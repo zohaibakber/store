@@ -31,6 +31,7 @@ import {
   SettingsSectionPage,
   SignInPage,
   NotFoundPage,
+  KitGalleryPage,
 } from "@/pages/lazy";
 import { AppRoute } from "@/routes";
 
@@ -146,6 +147,7 @@ export const WorkspaceNoDeps = Html.component({
         Purchase: page(PurchasePage),
         Settings: page(SettingsPage),
         SettingsSection: page(SettingsSectionPage),
+        KitGallery: page(KitGalleryPage),
         NotFound: page(NotFoundPage),
       }),
     );

@@ -48,3 +48,6 @@ export const SignInPage = Component.lazy("SignInPage", () =>
 export const NotFoundPage = Component.lazy("NotFoundPage", () =>
   import("@/pages/NotFoundPage").then((module) => module.NotFoundPage),
 );
+export const KitGalleryPage = Component.lazy("KitGalleryPage", () =>
+  import("@/pages/dev/kit/KitGalleryPage").then((module) => module.KitGalleryPage),
+);
