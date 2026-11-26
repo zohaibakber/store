@@ -6,6 +6,7 @@ import { Query, Router } from "@effect/ui";
 import { DevTools } from "@effect/ui-devtools";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
 import { init } from "@sentry/electron/renderer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -27,6 +28,7 @@ const Main = BrowserHost.mount(App, Router.props(AppRoute), root, {
     BrowserRouter.layerHash({ routes: AppRoute }),
     Query.layer(),
     ShellClient.layer,
+    SecureRandom.layerWebCrypto,
     BrowserKeyValueStore.layerLocalStorage,
     import.meta.env.DEV ? DevTools.layer({ position: "BottomRight" }) : Layer.empty,
   ]),

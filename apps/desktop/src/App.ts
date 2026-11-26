@@ -1,5 +1,5 @@
-import { Command, Component, Head, Router, Subscription, UiSchema, UiStruct } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
 import { unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -8,7 +8,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { Loading } from "@/components/Loading";
-import { ResolvedTheme, resolveTheme, ThemePreference } from "@/domain/Theme";
 import { UNEXPECTED_FAILURE } from "@/inventory/errors";
 import { SignInPage } from "@/pages/lazy";
 import { ShellClient } from "@/platform/ShellClient";
@@ -16,12 +15,18 @@ import { AppRoute } from "@/routes";
 import { DeviceWorkspace } from "@/session/device-workspace";
 import { SessionProvider } from "@/session/SessionProvider";
 import { accessOf, deviceChangeOf, recordFor } from "@/session/WorkspaceSession";
+import {
+  AppUpdater,
+  InstallUpdate,
+  UPDATE_READY_TOAST_ID,
+  UpdaterCommands,
+} from "@/shell/AppUpdater";
+import { ThemeCommands, ThemeProvider } from "@/shell/ThemeProvider";
+import { Toasts } from "@/ui/Toast";
+import { TooltipProvider } from "@/ui/Tooltip";
 import { Workspace } from "@/workspace/Workspace";
 
 const DEVICE_WORKSPACE_KEY = "store.device-workspace";
-const THEME_PREFERENCE_KEY = "store-electron-theme";
-const DEFAULT_THEME_PREFERENCE: ThemePreference = "dark";
-const LIGHT_SCHEME = "(prefers-color-scheme: light)";
 
 const AppSession = UiSchema.TaggedEnum({
   Loading: {},
@@ -33,9 +38,10 @@ type ReadySession = Extract<AppSession, { readonly _tag: "Ready" }>;
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ChangedSession: { snapshot: WorkspaceSnapshot },
-  ChangedSystemTheme: { theme: ResolvedTheme },
   CompletedLoadSession: { snapshot: WorkspaceSnapshot, device: Schema.NullOr(DeviceWorkspace) },
-  CompletedLoadThemePreference: { preference: ThemePreference },
+  RequestedSelectWorkspace: { active: DeviceWorkspace.fields.active },
+  RequestedWitnessLocalCatalog: { state: DeviceWorkspace.fields.localCatalog },
+  ClickedRestartToUpdate: {},
 });
 
 class LoadSession extends Command.Service<LoadSession>()("app/LoadSession", {
@@ -70,26 +76,6 @@ class LoadSession extends Command.Service<LoadSession>()("app/LoadSession", {
   );
 }
 
-class LoadThemePreference extends Command.Service<LoadThemePreference>()(
-  "app/LoadThemePreference",
-  { args: {}, success: AppMessage },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const preferences = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        ThemePreference,
-      );
-      return () =>
-        preferences.get(THEME_PREFERENCE_KEY).pipe(
-          Effect.map(Option.getOrElse(() => DEFAULT_THEME_PREFERENCE)),
-          Effect.orElseSucceed(() => DEFAULT_THEME_PREFERENCE),
-          Effect.map((preference) => AppMessage.CompletedLoadThemePreference({ preference })),
-        );
-    }),
-  );
-}
-
 class WriteDeviceWorkspace extends Command.Service<WriteDeviceWorkspace>()(
   "app/WriteDeviceWorkspace",
   { args: { device: DeviceWorkspace }, success: Schema.Void },
@@ -104,30 +90,6 @@ class WriteDeviceWorkspace extends Command.Service<WriteDeviceWorkspace>()(
     }),
   );
 }
-
-class SyncNativeTheme extends Command.Service<SyncNativeTheme>()("app/SyncNativeTheme", {
-  args: { source: ThemePreference },
-  success: Schema.Void,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      ShellClient,
-      (shell) =>
-        ({ source }) =>
-          Effect.ignore(shell.ThemeSetSource({ source })),
-    ),
-  );
-}
-
-const ApplyTheme = Command.make("ApplyTheme", { args: { theme: ResolvedTheme } }, ({ theme }) =>
-  Effect.sync(() => {
-    const root = document.documentElement;
-    root.classList.remove("light", "dark");
-    root.classList.add(theme);
-    root.style.colorScheme = theme;
-    return Component.noop;
-  }),
-);
 
 const redirectsFor = (route: AppRoute, session: ReadySession) => {
   const verdict = accessOf(session.device).admit({
@@ -166,22 +128,17 @@ const sessionChanges = Stream.unwrap(
   Effect.map(ShellClient, (shell) => shell.SessionChanges().pipe(Stream.orDie)),
 );
 
+const deviceChanged = (session: ReadySession, change: Parameters<typeof deviceChangeOf>[0]) =>
+  recordFor(session.device, deviceChangeOf(change, session.snapshot));
+
 export const AppNoDeps = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({
-    route: AppRoute,
-    session: AppSession,
-    theme: Schema.Struct({ preference: ThemePreference, system: ResolvedTheme }),
-  }),
+  model: Schema.Struct({ route: AppRoute, session: AppSession }),
   message: AppMessage,
 }).make({
   init: ($) =>
-    $.set({
-      route: $.props.route,
-      session: AppSession.Loading(),
-      theme: { preference: DEFAULT_THEME_PREFERENCE, system: "dark" },
-    }).run(LoadSession.make(), LoadThemePreference.make()),
+    $.set({ route: $.props.route, session: AppSession.Loading() }).run(LoadSession.make()),
   update: ($, message) =>
     AppMessage.match(message, {
       ChangedRoute: ({ route }) =>
@@ -201,21 +158,35 @@ export const AppNoDeps = Html.component({
         const adopted = adopting($.model.route, snapshot, device, null);
         return $.evolve({ session: adopted.session }).run(...adopted.commands);
       },
-      CompletedLoadThemePreference: ({ preference }) =>
-        $.evolve({ theme: UiStruct.evolve({ preference }) }).run(
-          ApplyTheme.make({ theme: resolveTheme(preference, $.model.theme.system) }),
-          SyncNativeTheme.make({ source: preference }).pipe(Command.asNoop),
-        ),
-      ChangedSystemTheme: ({ theme }) =>
-        $.evolve({ theme: UiStruct.evolve({ system: theme }) }).run(
-          ApplyTheme.make({ theme: resolveTheme($.model.theme.preference, theme) }),
-        ),
+      RequestedSelectWorkspace: ({ active }) =>
+        AppSession.match($.model.session, {
+          Loading: () => $.model,
+          Ready: (session) => {
+            const record = deviceChanged(session, { _tag: "Selected", active });
+            return record === null
+              ? $.model
+              : $.evolve({ session: AppSession.Ready({ ...session, device: record }) }).run(
+                  WriteDeviceWorkspace.make({ device: record }).pipe(Command.asNoop),
+                  Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
+                );
+          },
+        }),
+      RequestedWitnessLocalCatalog: ({ state }) =>
+        AppSession.match($.model.session, {
+          Loading: () => $.model,
+          Ready: (session) => {
+            const record = deviceChanged(session, { _tag: "LocalCatalog", state });
+            return record === null
+              ? $.model
+              : $.evolve({ session: AppSession.Ready({ ...session, device: record }) }).run(
+                  WriteDeviceWorkspace.make({ device: record }).pipe(Command.asNoop),
+                );
+          },
+        }),
+      ClickedRestartToUpdate: () => $.run(InstallUpdate.make().pipe(Command.asNoop)),
     }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-    HtmlSubscription.onMediaQuery(LIGHT_SCHEME, (light) =>
-      AppMessage.ChangedSystemTheme({ theme: light ? "light" : "dark" }),
-    ),
     model.session._tag === "Ready" &&
       Subscription.make(
         "session",
@@ -224,31 +195,64 @@ export const AppNoDeps = Html.component({
   ],
   head: () => [Head.title("Tabaaq")],
   view: (h, model) =>
-    AppSession.match(model.session, {
-      Loading: () => Loading(h),
-      Ready: ({ snapshot, device }) => {
-        const scope = accessOf(device).inventoryScope(snapshot);
-        if (scope === null) {
-          return SignInPage(h, { key: "sign-in", props: { route: AppRoute.SignIn() } });
-        }
-        return SessionProvider(h, {
-          key: "session",
-          props: { snapshot, device },
-          view: () =>
-            Workspace(h, {
-              key: `${scope.organizationId}:${scope.userId}`,
-              props: { scope, route: model.route },
+    TooltipProvider(h, {
+      key: "tooltips",
+      props: {},
+      view: () =>
+        Toasts(h, {
+          children: [
+            ThemeProvider(h, {
+              key: "theme",
+              view: () =>
+                AppUpdater(h, {
+                  key: "updater",
+                  view: () =>
+                    AppSession.match(model.session, {
+                      Loading: () => Loading(h),
+                      Ready: ({ snapshot, device }) => {
+                        const scope = accessOf(device).inventoryScope(snapshot);
+                        if (scope === null) {
+                          return SignInPage(h, {
+                            key: "sign-in",
+                            props: { route: AppRoute.SignIn() },
+                          });
+                        }
+                        return SessionProvider(h, {
+                          key: "session",
+                          onEmit: {
+                            RequestedSelectWorkspace: ({ active }) =>
+                              AppMessage.RequestedSelectWorkspace({ active }),
+                            RequestedWitnessLocalCatalog: ({ state }) =>
+                              AppMessage.RequestedWitnessLocalCatalog({ state }),
+                          },
+                          props: { snapshot, device },
+                          view: () =>
+                            Workspace(h, {
+                              key: `${scope.organizationId}:${scope.userId}`,
+                              props: { scope, route: model.route },
+                            }),
+                        });
+                      },
+                    }),
+                }),
             }),
-        });
-      },
+          ],
+          controls: (toast) =>
+            toast.id === UPDATE_READY_TOAST_ID
+              ? {
+                  action: { label: "Restart", onClick: AppMessage.ClickedRestartToUpdate() },
+                  dismissLabel: "Later",
+                }
+              : undefined,
+        }),
     }),
 });
 
 export const App = AppNoDeps.pipe(
   Component.provide([
     LoadSession.layer,
-    LoadThemePreference.layer,
     WriteDeviceWorkspace.layer,
-    SyncNativeTheme.layer,
+    ...ThemeCommands,
+    ...UpdaterCommands,
   ]),
 );

@@ -8,13 +8,14 @@ import {
   type AnalyticsStatus,
   type InsightsContext,
 } from "@store/contracts";
-import type { InsightsChange } from "@store/contracts/replica";
+import { InsightsChange } from "@store/contracts/replica";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -276,6 +277,8 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
       if (stale) yield* schedule;
       return yield* statusFor(context);
     }),
-    events: SubscriptionRef.changes(event),
+    events: SubscriptionRef.changes(event).pipe(
+      Stream.changesWith(Schema.toEquivalence(InsightsChange)),
+    ),
   } satisfies AnalyticsScheduler;
 });

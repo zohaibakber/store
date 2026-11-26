@@ -63,6 +63,7 @@ import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Stream from "effect/Stream";
 
 import { boundedHistoryPage, historyPayload } from "@/domain/HistoryPage";
+import { insightsContextOf } from "@/domain/InsightsContext";
 
 import { replicaUnavailableCopy, RestockExportStale, STORAGE_FAILED, STORAGE_FULL } from "./errors";
 import {
@@ -145,11 +146,6 @@ const keepingEqualValue = <A>(atom: Read<A>): Read<A> =>
       left.waiting === right.waiting &&
       Equal.equals(left.value, right.value),
   );
-
-const insightsContextOf = (policy: StockPolicy): InsightsContext => ({
-  policy,
-  utcOffsetMinutes: -new Date().getTimezoneOffset(),
-});
 
 class ProductInsightRequest extends Request.Class<
   { readonly productId: ProductId; readonly context: InsightsContext },

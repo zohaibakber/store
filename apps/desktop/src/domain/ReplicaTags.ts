@@ -27,3 +27,5 @@ export const detailRowOf = (
   const entity = key.slice(0, split);
   return isDetailEntity(entity) ? Option.some({ entity, id: key.slice(split + 1) }) : Option.none();
 };
+
+export const SyncActivityTag = Query.Tag("syncActivity");
