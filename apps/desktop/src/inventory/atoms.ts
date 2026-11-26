@@ -36,7 +36,6 @@ import {
   entityKey,
   FULL_INVALIDATION_KEY,
   INSIGHTS_KEY,
-  MAX_HISTORY_ROWS,
   MAX_IN_VALUES,
   PRODUCT_FACET_COLUMNS,
   rowKey,
@@ -62,6 +61,8 @@ import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Stream from "effect/Stream";
+
+import { boundedHistoryPage, historyPayload } from "@/domain/HistoryPage";
 
 import { replicaUnavailableCopy, RestockExportStale, STORAGE_FAILED, STORAGE_FULL } from "./errors";
 import {
@@ -158,17 +159,11 @@ class ProductInsightRequest extends Request.Class<
 
 type MovementHistoryKey = { readonly productId: ProductId; readonly pageSize: number };
 
-const boundedHistoryPage = (pageSize: number) =>
-  Math.min(MAX_HISTORY_ROWS, Math.max(1, Math.floor(pageSize)));
-
 type HistoryPageRead<Row> = {
   readonly rows: ReadonlyArray<Row>;
   readonly hasMore: boolean;
   readonly next: HistoryCursor | null;
 };
-
-const historyPayload = (limit: number, before: HistoryCursor | undefined) =>
-  before === undefined ? { limit } : { limit, before };
 
 const chainHistory = <Row>(
   requested: Atom.Atom<number>,

@@ -1,3 +1,4 @@
+import type { StaffState } from "@store/contracts";
 import {
   InventoryInsights,
   InventoryReads,
@@ -5,7 +6,9 @@ import {
   ReplicaUnavailable,
   type ReplicaKey,
   type ReplicaPortRole,
+  type ReplicaUnavailableReason,
   type Stamp,
+  type SyncHealth,
   type WorkspaceToken,
   type WorkspaceState,
 } from "@store/contracts/replica";
@@ -52,6 +55,7 @@ type Clients = {
 
 const PORTS_WAIT = "15 seconds";
 const FIRST_READ_WAIT = "20 seconds";
+const WAKE_WAIT = "5 seconds";
 
 const openRetrySchedule = Schedule.exponential("200 millis").pipe(
   Schedule.jittered,
@@ -78,7 +82,11 @@ export class InventoryWorkspace extends Context.Service<
     ) => Effect.Effect<A, E | ReplicaUnavailable>;
     readonly commits: Stream.Stream<TouchedKeys>;
     readonly insightChanges: Stream.Stream<void>;
+    readonly health: Stream.Stream<SyncHealth>;
+    readonly staffState: Stream.Stream<StaffState>;
+    readonly unavailable: Stream.Stream<Option.Option<ReplicaUnavailableReason>>;
     readonly retryRecovery: Effect.Effect<void>;
+    readonly wake: Effect.Effect<void>;
   }
 >()("@store/desktop/InventoryWorkspace") {
   static readonly layer = (scope: InventoryScope) =>
@@ -233,18 +241,29 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     ),
   );
 
-  const insightChanges = SubscriptionRef.changes(held).pipe(
-    Stream.switchMap(
-      Option.match({
-        onNone: () => Stream.empty,
-        onSome: ({ insights: client }) =>
-          client("Changes", undefined).pipe(
-            Stream.map((): void => undefined),
-            Stream.ignore({ log: true }),
-          ),
-      }),
-    ),
+  const whileHeld = <A>(pick: (clients: Clients) => Stream.Stream<A, unknown>): Stream.Stream<A> =>
+    SubscriptionRef.changes(held).pipe(
+      Stream.switchMap(
+        Option.match({
+          onNone: () => Stream.empty,
+          onSome: (clients) => pick(clients).pipe(Stream.ignore({ log: true })),
+        }),
+      ),
+    );
+
+  const insightChanges = whileHeld(({ insights: client }) =>
+    client("Changes", undefined).pipe(Stream.map((): void => undefined)),
   );
+
+  const health = whileHeld(({ store: client }) => client("Health", undefined));
+
+  const staffState = whileHeld(({ store: client }) => client("StaffState", undefined));
+
+  const unavailable = Stream.zipLatestWith(
+    generation,
+    SubscriptionRef.changes(workspaceState),
+    unavailableReason,
+  ).pipe(Stream.changes);
 
   return InventoryWorkspace.of({
     reads,
@@ -257,7 +276,14 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     command,
     commits,
     insightChanges,
+    health,
+    staffState,
+    unavailable,
     retryRecovery: Effect.ignore(shell.ReplicaRetry({ workspaceToken: opened.workspaceToken })),
+    wake: Effect.flatMap(store, (client) => client("WakeSyncUpload", undefined)).pipe(
+      Effect.timeout(WAKE_WAIT),
+      Effect.ignore,
+    ),
   });
 });
 

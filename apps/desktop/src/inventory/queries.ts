@@ -14,13 +14,15 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import * as React from "react";
 
+import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";
+
 import type { HistoryAtoms } from "./atoms";
 import type { InvoiceListFilters, InvoiceListRequest } from "./invoice-list";
 import type { ProductFacets, ProductListFilters, ProductListRequest } from "./product-list";
 import { useCatalogReplica } from "./provider";
 import { type ProductSearchStock } from "./search";
 
-export const HISTORY_PAGE_SIZE = 50;
+export { HISTORY_PAGE_SIZE };
 
 const readState = <A, E>(result: AsyncResult.AsyncResult<A, E>) => ({
   isLoading: AsyncResult.isInitial(result),
