@@ -14,6 +14,9 @@ catalog:
   "@effect/sql-sqlite-do": 4.1.5
   "@effect/sql-sqlite-node": 4.1.5
   "@effect/vitest": 4.1.5
+  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b
+  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@87a704b
+  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@87a704b
   alchemy: 2.0.0-beta.87
   drizzle-kit: 1.0.0-rc.6
   drizzle-orm: 1.0.0-rc.6
@@ -24,6 +27,9 @@ catalog:
   vitest: 5.1.1
 
 overrides:
+  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b
+  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@87a704b
+  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@87a704b
   "@cloudflare/workers-types": 5.20261124.1
   "@effect/atom-react": 4.1.5
   "@effect/platform-browser": 4.1.5

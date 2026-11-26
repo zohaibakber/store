@@ -55,8 +55,8 @@ other weights or sizes. Follow the rules anyway.
   `text-xs` (12), `text-sm` (14, body default), `text-base` (16), `text-lg`
   (18), `text-2xl` (24). Avoid `text-xl` and `text-3xl`+ and don't introduce
   new sizes.
-- **Icons.** Hugeicons, via `<HugeiconsIcon icon={...} />` from
-  `@hugeicons/react` with icons from `@hugeicons/core-free-icons`.
+- **Icons.** Hugeicons data from `@hugeicons/core-free-icons`, drawn with the
+  `Icon` view function in `apps/desktop/src/components/Icon.ts`.
 
 ## Effect
 
@@ -96,16 +96,26 @@ say so in the PR.
 
 ## UI components
 
-`apps/desktop/src/components/ui` is a registry managed by `components.json`, not
-application code. Primitives there may have no importer yet. That is inventory,
-not dead code, so don't delete them for being unused.
+The desktop renderer is Effect UI (`@effect/ui`, `@effect/ui/html`,
+`@effect/ui-kit`), pinned to a pkg.pr.new snapshot SHA in the
+`pnpm-workspace.yaml` catalog and overrides. Bump all three together.
 
-Before composing these primitives, read `.agents/skills/coss/SKILL.md`. The skill
-is portable; what is local to this repo is this section, Typography, and
-`apps/desktop/components.json`, whose directory is where `shadcn` commands run.
+Before writing or reviewing renderer code, read
+`apps/desktop/node_modules/@effect/ui/AGENTS.md` and the examples under its
+`ai-docs/src/10_ui` that the change touches. The app follows its "Organizing an
+app" layout: `main.ts` provides platform Layers only, `routes.ts` holds
+`AppRoute`, `App.ts` is the root, and `domain/`, `queries/`, `components/`,
+feature folders and `pages/` sit beside them.
 
-Registry-owned COSS primitives under `apps/desktop/src/components/ui` stay
-governed by their upstream definitions.
+- Each `InventoryReads` or `InventoryInsights` member is one `Query.Service` in
+  `queries/`. Each write is a `Command.Service` in the file of the component
+  that runs it, with `invalidates` naming `Query.Tag`s from `domain/`.
+- A Model holds what the user did, never a copy of fetched data.
+- `components/ui` holds the styled kit: `@effect/ui-kit` headless components
+  with the app's Tailwind classes. Style through the kit's parts and data
+  attributes; don't rebuild keyboard, focus or ARIA handling that the kit owns.
+- When Effect UI lacks something, fix it upstream in Effect-TS/ui rather than
+  working around it in the app.
 
 ## Cursor Cloud instructions
 
