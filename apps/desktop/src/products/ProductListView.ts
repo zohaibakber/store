@@ -1,5 +1,5 @@
-import { productList, type ProductListView } from "@/components/products/list";
 import type { ProductListRequest } from "@/inventory/product-list";
+import { productList, type ProductListView } from "@/products/list";
 import { AppRoute } from "@/routes";
 
 const ProductsRoute = AppRoute.subset(["Products"]);

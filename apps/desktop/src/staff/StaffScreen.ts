@@ -8,10 +8,10 @@ import * as Schema from "effect/Schema";
 
 import { Icon } from "@/components/Icon";
 import { Brand, PageLoading } from "@/components/Loading";
-import { pinDigits } from "@/components/staff/access";
 import { ShellClient } from "@/platform/ShellClient";
 import { TitleBar, TitleBarEnd, TitleBarStart } from "@/shell/TitleBar";
 import { WindowControls } from "@/shell/WindowControls";
+import { pinDigits } from "@/staff/access";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { Toast, ToastProvider } from "@/ui/Toast";

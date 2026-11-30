@@ -29,7 +29,15 @@ import * as Stream from "effect/Stream";
 import { type DataTableColumn } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
-import { buyListHeader, buyListLine, downloadText } from "@/components/insights/buy-list";
+import { ListView } from "@/components/ListView";
+import { PageLoading } from "@/components/Loading";
+import { PageHeading, PageToolbar } from "@/components/PageLayout";
+import { StatusBadge } from "@/components/StatusBadge";
+import { ReadError } from "@/domain/ReadError";
+import { titleOf } from "@/domain/RouteMeta";
+import { buyListHeader, buyListLine, downloadText } from "@/insights/buy-list";
+import { InsightsBuilding } from "@/insights/InsightsBuilding";
+import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
 import {
   describeDemand,
   formatOrder,
@@ -37,15 +45,7 @@ import {
   formatStockCover,
   RESTOCK_PAGE_SIZE,
   restockActionCount,
-} from "@/components/insights/presentation";
-import { ListView } from "@/components/ListView";
-import { PageLoading } from "@/components/Loading";
-import { PageHeading, PageToolbar } from "@/components/PageLayout";
-import { StatusBadge } from "@/components/StatusBadge";
-import { ReadError } from "@/domain/ReadError";
-import { titleOf } from "@/domain/RouteMeta";
-import { InsightsBuilding } from "@/insights/InsightsBuilding";
-import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
+} from "@/insights/presentation";
 import { productHref } from "@/insights/SectionParts";
 import { failureSurface, RestockExportStale } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";

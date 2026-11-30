@@ -1,4 +1,4 @@
-import { createRevenueTrendChart, createWeekdayChart } from "@/components/insights/charts";
+import { createRevenueTrendChart, createWeekdayChart } from "@/insights/charts";
 
 const memoByRows = <Rows extends object, Definition>(create: (rows: Rows) => Definition) => {
   const cache = new WeakMap<Rows, Definition>();

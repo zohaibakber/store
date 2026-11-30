@@ -7,23 +7,23 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { FrameCard } from "@/components/FrameCard";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   describeDemand,
   formatOrder,
   formatRate,
   formatShare,
   formatStockCover,
-} from "@/components/insights/presentation";
+} from "@/insights/presentation";
+import { productsOnOrder } from "@/inventory/purchasing";
+import { EMPTY, formatCount } from "@/lib/format";
+import { formatDate } from "@/lib/format-date";
 import {
   formatOrderNumber,
   PROGRESS_META,
   supplierNamesOf,
   UNKNOWN_SUPPLIER,
-} from "@/components/purchases/presentation";
-import { StatusBadge } from "@/components/StatusBadge";
-import { productsOnOrder } from "@/inventory/purchasing";
-import { EMPTY, formatCount } from "@/lib/format";
-import { formatDate } from "@/lib/format-date";
+} from "@/purchases/presentation";
 import { OpenOrderLines } from "@/queries/OpenOrderLines";
 import { ProductInsight } from "@/queries/ProductInsight";
 import { Suppliers } from "@/queries/Suppliers";

@@ -6,7 +6,7 @@ import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { curveLinear } from "d3-shape";
 import { format } from "date-fns";
 
-import { chartTheme, chartTooltip } from "@/components/ui/chart";
+import { chartTheme, chartTooltip } from "@/components/Chart";
 import { formatCount } from "@/lib/format";
 
 import { WEEKDAY_SHORT } from "./presentation";

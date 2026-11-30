@@ -15,7 +15,12 @@ import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
-import { DEFAULT_PURCHASE_ORDER_TAB, purchaseOrderList } from "@/components/purchases/order-list";
+import { ToneBadge } from "@/components/StatusBadge";
+import { titleOf } from "@/domain/RouteMeta";
+import { EMPTY, formatNumber } from "@/lib/format";
+import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
+import { DEFAULT_PURCHASE_ORDER_TAB, purchaseOrderList } from "@/purchases/order-list";
+import { OrderBuilder, SaveOrderDrafts } from "@/purchases/OrderBuilder";
 import {
   formatOrderNumber,
   orderProgress,
@@ -24,12 +29,7 @@ import {
   supplierIdsMatching,
   supplierNamesOf,
   UNKNOWN_SUPPLIER,
-} from "@/components/purchases/presentation";
-import { ToneBadge } from "@/components/StatusBadge";
-import { titleOf } from "@/domain/RouteMeta";
-import { EMPTY, formatNumber } from "@/lib/format";
-import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
-import { OrderBuilder, SaveOrderDrafts } from "@/purchases/OrderBuilder";
+} from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
 import { CreateSupplier } from "@/purchases/SupplierPicker";
 import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";

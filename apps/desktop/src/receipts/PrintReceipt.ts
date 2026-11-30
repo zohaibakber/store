@@ -6,11 +6,11 @@ import * as Layer from "effect/Layer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
-import { receiptOf } from "@/components/receipts/receipt";
 import { PrintPage, SavePdfOutcome } from "@/host/share";
 import { ReceiptPaper, receiptStoreName, RollWidth } from "@/lib/receipt-format";
 import { ShellClient } from "@/platform/ShellClient";
 import { InvoiceDetail } from "@/queries/InvoiceDetail";
+import { receiptOf } from "@/receipts/receipt";
 import { ReceiptSheet } from "@/receipts/ReceiptSheet";
 import { SessionProvider } from "@/session/SessionProvider";
 import { Toast, ToastProvider } from "@/ui/Toast";

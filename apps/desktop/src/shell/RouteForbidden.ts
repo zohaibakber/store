@@ -3,8 +3,8 @@ import { SquareLock02Icon } from "@hugeicons/core-free-icons";
 import type { StaffRole } from "@store/contracts";
 
 import { Icon } from "@/components/Icon";
-import { landingPath } from "@/components/staff/access";
 import { AppRoute } from "@/routes";
+import { landingPath } from "@/staff/access";
 import { Button } from "@/ui/Button";
 import {
   Empty,

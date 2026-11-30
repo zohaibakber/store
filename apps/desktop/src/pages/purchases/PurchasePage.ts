@@ -24,13 +24,6 @@ import {
   PageHeading,
   PageLayout,
 } from "@/components/PageLayout";
-import {
-  formatOrderNumber,
-  orderProgress,
-  orderUnits,
-  PROGRESS_META,
-  UNKNOWN_SUPPLIER,
-} from "@/components/purchases/presentation";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { ToneBadge } from "@/components/StatusBadge";
 import { replicaTags } from "@/domain/ReplicaTags";
@@ -40,6 +33,13 @@ import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatCount } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
 import { DeliveriesCard, LinesCard } from "@/purchases/OrderCards";
+import {
+  formatOrderNumber,
+  orderProgress,
+  orderUnits,
+  PROGRESS_META,
+  UNKNOWN_SUPPLIER,
+} from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
 import { ReceiveDeliveryLayer, ReceiveDeliverySheet } from "@/purchases/ReceiveDeliverySheet";
 import { SendOrderAction, SendOrderLayer } from "@/purchases/SendOrder";

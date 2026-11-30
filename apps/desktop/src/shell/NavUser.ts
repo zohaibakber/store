@@ -14,7 +14,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { Icon, type IconData } from "@/components/Icon";
-import { staffRoleLabel } from "@/components/staff/access";
 import { syncIssueOf } from "@/domain/SyncStatus";
 import { THEME_OPTIONS } from "@/domain/Theme";
 import { ShellClient } from "@/platform/ShellClient";
@@ -22,6 +21,7 @@ import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
+import { staffRoleLabel } from "@/staff/access";
 import { Avatar } from "@/ui/Avatar";
 import {
   Menu,

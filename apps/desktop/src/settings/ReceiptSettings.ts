@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 
 import { FormField } from "@/components/FormField";
 import { FrameCard } from "@/components/FrameCard";
-import { SAMPLE_RECEIPT } from "@/components/receipts/receipt";
 import { SegmentedRadio, type SegmentedOption } from "@/components/SegmentedRadio";
 import {
   RECEIPT_TEXT_LIMITS,
@@ -13,6 +12,7 @@ import {
   ReceiptPaper,
   type RollWidth,
 } from "@/lib/receipt-format";
+import { SAMPLE_RECEIPT } from "@/receipts/receipt";
 import { ReceiptSheet } from "@/receipts/ReceiptSheet";
 import { SessionProvider } from "@/session/SessionProvider";
 import { Input } from "@/ui/Input";

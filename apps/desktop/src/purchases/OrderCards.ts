@@ -8,10 +8,10 @@ import {
 import { formatPrice } from "@store/services/format";
 
 import { FrameCard } from "@/components/FrameCard";
-import { formatDelta } from "@/components/products/stock";
-import { byProductName, formatLineQuantity, orderUnits } from "@/components/purchases/presentation";
 import { EMPTY, formatCount } from "@/lib/format";
 import { formatDateTime } from "@/lib/format-date";
+import { formatDelta } from "@/products/stock";
+import { byProductName, formatLineQuantity, orderUnits } from "@/purchases/presentation";
 import { AppRoute } from "@/routes";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
 import { Kbd } from "@/ui/Kbd";

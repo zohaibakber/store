@@ -3,9 +3,9 @@ import { permits } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { routePermission } from "@/components/staff/access";
 import { AppRoute } from "@/routes";
 import { RouteForbidden } from "@/shell/RouteForbidden";
+import { routePermission } from "@/staff/access";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 export const StaffRouteGuard = Html.component({

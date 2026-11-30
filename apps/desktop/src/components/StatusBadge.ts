@@ -1,7 +1,7 @@
 import type { Html } from "@effect/ui/html";
 import type { StockStatus } from "@store/contracts";
 
-import { STATUS_META, type Tone } from "@/components/insights/presentation";
+import { STATUS_META, type Tone } from "@/insights/presentation";
 import { Badge } from "@/ui/Badge";
 
 const DOT = {

@@ -19,6 +19,9 @@ import { formatPrice } from "@store/services/format";
 import { Chart } from "@/components/Chart";
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
+import { StatusBadge, StatusDot } from "@/components/StatusBadge";
+import { revenueTrendDefinition, weekdayDefinition } from "@/insights/ChartDefinitions";
+import { InsightMeter } from "@/insights/InsightMeter";
 import {
   formatHour,
   formatOrder,
@@ -27,10 +30,7 @@ import {
   HEALTH_ORDER,
   STATUS_META,
   WEEKDAY_SHORT,
-} from "@/components/insights/presentation";
-import { StatusBadge, StatusDot } from "@/components/StatusBadge";
-import { revenueTrendDefinition, weekdayDefinition } from "@/insights/ChartDefinitions";
-import { InsightMeter } from "@/insights/InsightMeter";
+} from "@/insights/presentation";
 import { EmptyState, End, Muted, ProductLink, ViewAll } from "@/insights/SectionParts";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";

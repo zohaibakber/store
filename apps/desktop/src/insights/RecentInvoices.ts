@@ -7,7 +7,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { FrameCard } from "@/components/FrameCard";
-import { RECENT_INVOICE_LIMIT } from "@/components/insights/presentation";
+import { RECENT_INVOICE_LIMIT } from "@/insights/presentation";
 import { EmptyState, End, ViewAll } from "@/insights/SectionParts";
 import { formatRelativeTime } from "@/lib/format";
 import { InvoiceHistory } from "@/queries/InvoiceHistory";

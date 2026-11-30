@@ -10,14 +10,8 @@ import * as Stream from "effect/Stream";
 
 import { FormField } from "@/components/FormField";
 import { Icon } from "@/components/Icon";
-import {
-  isPin,
-  newPinProblem,
-  ownerFirst,
-  PIN_HINT,
-  staffRoleLabel,
-} from "@/components/staff/access";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { isPin, newPinProblem, ownerFirst, PIN_HINT, staffRoleLabel } from "@/staff/access";
 import {
   asRefusal,
   isThrottled,

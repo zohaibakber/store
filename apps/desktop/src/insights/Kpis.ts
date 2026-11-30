@@ -3,7 +3,7 @@ import type { Html } from "@effect/ui/html";
 import type { InsightsSummary, SalesPeriod } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 
-import { changeTone, formatChange, formatShare } from "@/components/insights/presentation";
+import { changeTone, formatChange, formatShare } from "@/insights/presentation";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
 

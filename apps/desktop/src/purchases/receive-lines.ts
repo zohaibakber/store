@@ -7,10 +7,11 @@ import {
   type Product,
   type PurchaseOrderItem,
 } from "@store/contracts";
-
-import type { ReceiveDeliveryLineInput } from "@/inventory/commands";
+import type { ReceiveDeliveryLineInput } from "@store/contracts/replica";
 
 import { byProductName } from "./presentation";
+
+type ReceiveDeliveryLineEncoded = typeof ReceiveDeliveryLineInput.Encoded;
 
 export type ReceiveProduct = {
   readonly tracksPacks: boolean;
@@ -96,7 +97,7 @@ const remainingRow = (item: PurchaseOrderItem, product: ReceiveProduct | undefin
 const prefilledRow = (
   item: PurchaseOrderItem,
   product: ReceiveProduct,
-  line: ReceiveDeliveryLineInput,
+  line: ReceiveDeliveryLineEncoded,
   index: number,
 ): ReceiveRow => {
   const stated = { packs: line.packQuantity ?? 0, units: line.unitQuantity ?? 0 };
@@ -123,7 +124,7 @@ const prefilledRow = (
 export const initialReceiveRows = (
   lines: ReadonlyArray<PurchaseOrderItem>,
   productOf: (item: PurchaseOrderItem) => ReceiveProduct | undefined,
-  prefill: ReadonlyArray<ReceiveDeliveryLineInput> | undefined,
+  prefill: ReadonlyArray<ReceiveDeliveryLineEncoded> | undefined,
 ): ReadonlyArray<ReceiveRow> => {
   const items = [...lines].sort(byProductName);
   if (prefill === undefined || prefill.length === 0) {
@@ -163,7 +164,7 @@ export const splitRow = (
 export const receiveLineInputs = (
   rows: ReadonlyArray<ReceiveRow>,
   productOfItem: (itemId: string) => ReceiveProduct | undefined,
-): ReadonlyArray<ReceiveDeliveryLineInput> =>
+): ReadonlyArray<ReceiveDeliveryLineEncoded> =>
   rows.flatMap((row) => {
     const product = productOfItem(row.itemId);
     if (!product || rowBaseUnits(row, product) === 0) return [];

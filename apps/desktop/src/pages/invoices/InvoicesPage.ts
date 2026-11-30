@@ -10,11 +10,11 @@ import * as Schema from "effect/Schema";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
-import { invoiceList, type InvoiceListView } from "@/components/invoices/list";
 import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { titleOf } from "@/domain/RouteMeta";
 import { invoiceFiltersPayload, invoicePagePayload } from "@/inventory/invoice-list";
+import { invoiceList, type InvoiceListView } from "@/invoices/list";
 import { NewSaleLink } from "@/invoices/NewSaleLink";
 import { formatNumber } from "@/lib/format";
 import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";

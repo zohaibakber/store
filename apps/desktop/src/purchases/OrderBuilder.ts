@@ -21,13 +21,13 @@ import * as Schema from "effect/Schema";
 
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
-import { draftLineCost, quantityNoun } from "@/components/purchases/presentation";
 import { canonicalIds } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { productsOnOrder } from "@/inventory/purchasing";
 import { EMPTY, formatCount, pluralize } from "@/lib/format";
+import { draftLineCost, quantityNoun } from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
 import { SupplierPicker } from "@/purchases/SupplierPicker";
 import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";

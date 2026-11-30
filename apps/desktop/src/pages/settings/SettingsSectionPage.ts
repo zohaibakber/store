@@ -3,11 +3,6 @@ import { Html } from "@effect/ui/html";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import {
-  availableSettingsSections,
-  SettingsSection,
-  staffSectionPlace,
-} from "@/components/settings/sections";
 import { titleOf } from "@/domain/RouteMeta";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
@@ -16,6 +11,7 @@ import { DataSettings } from "@/settings/DataSettings";
 import { GeneralSettings } from "@/settings/GeneralSettings";
 import { OrganizationSettings } from "@/settings/OrganizationSettings";
 import { ReceiptSettings } from "@/settings/ReceiptSettings";
+import { availableSettingsSections, SettingsSection, staffSectionPlace } from "@/settings/sections";
 import { SectionRedirect, SettingsLayout } from "@/settings/SettingsLayout";
 import { StaffSettings } from "@/settings/StaffSettings";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";

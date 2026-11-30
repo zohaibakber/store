@@ -2,22 +2,11 @@ import {
   MAX_STAFF_NAME_LENGTH,
   MAX_STAFF_PIN_LENGTH,
   MIN_STAFF_PIN_LENGTH,
-  permits,
   type StaffMember,
   type StaffPermission,
   type StaffRole,
   type StaffState,
 } from "@store/contracts";
-import { createContext, useContext } from "react";
-
-const NO_STAFF: StaffState = { _tag: "disabled" };
-
-export const StaffAccessContext = createContext<StaffState>(NO_STAFF);
-
-export const useStaffAccess = (): StaffState => useContext(StaffAccessContext);
-
-export const useStaffAllows = (permission: StaffPermission): boolean =>
-  permits(useStaffAccess(), permission);
 
 export const staffRoleLabel = (role: StaffRole): string => {
   switch (role) {

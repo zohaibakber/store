@@ -11,7 +11,7 @@ import {
   formatInvoiceNumber,
 } from "@store/contracts";
 
-import type { Tone } from "@/components/insights/presentation";
+import type { Tone } from "@/insights/presentation";
 import { formatCount } from "@/lib/format";
 
 export const PROGRESS_META = {

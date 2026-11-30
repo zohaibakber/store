@@ -9,11 +9,11 @@ import {
 import { PURCHASE_ORDER_TABS } from "@store/contracts/replica";
 import * as Schema from "effect/Schema";
 
-import { invoiceList } from "@/components/invoices/list";
-import { productList } from "@/components/products/list";
-import { purchaseOrderList } from "@/components/purchases/order-list";
+import { invoiceList } from "@/invoices/list";
 import { ListSearchText } from "@/lib/list-view";
 import { lenientSearchParam } from "@/lib/search-param";
+import { productList } from "@/products/list";
+import { purchaseOrderList } from "@/purchases/order-list";
 
 export const AppRoute = Route.union({
   Home: Route.make("/", {
