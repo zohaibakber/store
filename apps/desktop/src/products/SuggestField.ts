@@ -68,7 +68,7 @@ export const SuggestField = Html.component({
         Settled: noop,
       },
       view: (autocomplete) =>
-        h.div(
+        h.div.class("w-full").children(
           AutocompleteInput(h, autocomplete, {
             class: "w-full",
             element: h.input

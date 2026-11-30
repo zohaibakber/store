@@ -112,7 +112,7 @@ export const ProductFormEvents = UiSchema.TaggedEnum({
   Cancelled: {},
 });
 
-const ProductFields = {
+export const ProductFields = {
   name: Schema.String,
   categoryId: Schema.String,
   aisle: Schema.NullOr(Schema.String),

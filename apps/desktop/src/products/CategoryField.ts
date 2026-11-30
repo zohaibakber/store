@@ -162,7 +162,7 @@ export const CategoryFieldNoDeps = Html.component({
         Settled: noop,
       },
       view: (combobox) =>
-        h.div(
+        h.div.class("w-full").children(
           ComboboxInput(h, combobox, {
             element: h.input.attrs({ "aria-invalid": invalid === true ? "true" : undefined }),
             placeholder: "Search or add a category…",
