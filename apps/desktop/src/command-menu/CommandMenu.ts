@@ -89,6 +89,7 @@ const CommandMenuMessage = UiSchema.TaggedEnum({
   ClickedBackToResults: {},
   PressedTab: { backwards: Schema.Boolean },
   PressedBackspace: {},
+  PressedEnter: {},
   PressedAddToSale: {},
   PressedOpenActions: {},
   RequestedCloseCommandDialog: { reason: Schema.String },
@@ -131,6 +132,14 @@ const groupsOf = (input: {
 
 const entryIndex = (groups: ReadonlyArray<EntryGroup>) =>
   new Map<string, Entry>(groups.flatMap((group) => group.items.map((entry) => [entry.id, entry])));
+
+const highlightedOf = (
+  highlighted: string | null,
+  groups: ReadonlyArray<EntryGroup>,
+): Entry | undefined => {
+  const index = entryIndex(groups);
+  return (highlighted === null ? undefined : index.get(highlighted)) ?? groups[0]?.items[0];
+};
 
 const ProductName = <M>(
   h: Html.H<M>,
@@ -294,8 +303,7 @@ export const CommandMenuNoDeps = Html.component({
         staff,
         theme: $.reads.theme.resolved,
       });
-    const highlightedEntry = () =>
-      $.model.highlighted === null ? undefined : entryIndex(groups()).get($.model.highlighted);
+    const highlightedEntry = () => highlightedOf($.model.highlighted, groups());
     const target = () => $.model.page ?? entryTarget(highlightedEntry());
     const close = () =>
       $.send(CommandMenuProvider, CommandMenuProviderRequests.RequestedCloseCommandMenu());
@@ -374,20 +382,24 @@ export const CommandMenuNoDeps = Html.component({
           return entry === undefined ? $.model : runEntry(entry);
         }
         return reason === "input-change" || reason === "input-clear" || reason === "clear-press"
-          ? $.evolve({ query: value })
+          ? $.evolve({ query: value, highlighted: null })
           : $.model;
       },
       HighlightedCommandEntry: ({ value }) => $.evolve({ highlighted: value }),
-      ClickedScope: ({ scope }) => $.evolve({ scope }).run(focusSearch),
+      ClickedScope: ({ scope }) => $.evolve({ scope, highlighted: null }).run(focusSearch),
       ClickedBackToResults: () => closePage(),
       PressedTab: ({ backwards }) => {
         if ($.model.page !== null) return $.model;
         const index = SCOPES.findIndex((entry) => entry.value === $.model.scope);
         const next = SCOPES[(index + (backwards ? -1 : 1) + SCOPES.length) % SCOPES.length];
-        return next === undefined ? $.model : $.evolve({ scope: next.value });
+        return next === undefined ? $.model : $.evolve({ scope: next.value, highlighted: null });
       },
       PressedBackspace: () =>
         $.model.page !== null && $.model.query === "" ? closePage() : $.model,
+      PressedEnter: () => {
+        const entry = highlightedEntry();
+        return entry === undefined ? $.model : runEntry(entry);
+      },
       PressedAddToSale: () => {
         const product = target();
         return product === undefined
@@ -420,6 +432,12 @@ export const CommandMenuNoDeps = Html.component({
             key: "Tab",
             message: CommandMenuMessage.PressedTab({ backwards: true }),
             shift: true,
+            whileModal: true,
+            whileTyping: true,
+          },
+          {
+            key: "Enter",
+            message: CommandMenuMessage.PressedEnter(),
             whileModal: true,
             whileTyping: true,
           },
@@ -458,7 +476,7 @@ export const CommandMenuNoDeps = Html.component({
             whileTyping: true,
           },
         ],
-        { capture: true },
+        { capture: true, preventDefault: true },
       ),
   ],
   view: (h, model) => {
@@ -480,7 +498,7 @@ export const CommandMenuNoDeps = Html.component({
         value: entry.id,
       })),
     );
-    const highlighted = model.highlighted === null ? undefined : index.get(model.highlighted);
+    const highlighted = highlightedOf(model.highlighted, groups);
     return CommandDialog(h, {
       key: "dialog",
       props: { open: h.props.open },
@@ -492,6 +510,7 @@ export const CommandMenuNoDeps = Html.component({
       view: (dialog) =>
         h.div.class("contents").children(
           CommandDialogPopup(h, dialog, {
+            class: "max-h-128 max-w-2xl",
             children: [
               CommandRoot(h, {
                 key: "command",

@@ -96,14 +96,18 @@ const elsewhereHint = (line: SaleLine) => {
 
 const noop = () => undefined;
 
-const returnsToSearch = (event: {
+const fieldKey = (event: {
   readonly key: string;
   readonly ctrl: boolean;
   readonly meta: boolean;
-}) =>
-  event.key === "Enter" && !event.ctrl && !event.meta
-    ? SaleLineRowMessage.PressedEnterInField()
+}) => {
+  if (event.key === "Enter" && !event.ctrl && !event.meta) {
+    return SaleLineRowMessage.PressedEnterInField();
+  }
+  return event.key === "Backspace" && (event.ctrl || event.meta)
+    ? SaleLineRowMessage.PressedRemoveKey()
     : undefined;
+};
 
 export const LineNumber = <M>(h: Html.H<M>, index: number) =>
   TableCell(h).children(
@@ -338,7 +342,7 @@ export const SaleLineRow = Html.component({
                   .attr("aria-label", `Quantity of ${product.name}`)
                   .attr("aria-invalid", error === null ? undefined : "true")
                   .attr("class", "text-end")
-                  .on("keydown", returnsToSearch, { preventDefault: true }),
+                  .on("keydown", fieldKey, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedQuantity({ value: event.value })
@@ -399,7 +403,7 @@ export const SaleLineRow = Html.component({
                 input: h.input
                   .attr("aria-label", `Unit price of ${product.name} in PKR`)
                   .attr("class", "text-end")
-                  .on("keydown", returnsToSearch, { preventDefault: true }),
+                  .on("keydown", fieldKey, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedPrice({ value: event.value })

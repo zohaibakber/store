@@ -2,6 +2,7 @@ import type { View } from "@effect/ui";
 import type { InputElement } from "@effect/ui-kit";
 import type { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
+import type { ClassValue } from "clsx";
 
 import { Icon } from "@/components/Icon";
 import {
@@ -46,7 +47,7 @@ export const Command = <Msg, RV = never, RF = never>(
 export const CommandDialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   dialog: DialogParts,
-  options: { readonly children: C },
+  options: { readonly children: C; readonly class?: ClassValue },
 ) =>
   dialog
     .portal(h.div)
@@ -67,6 +68,7 @@ export const CommandDialogPopup = <M, C extends View.Children<M>>(
                 h.div,
                 "command-dialog-popup",
                 "relative row-start-2 flex max-h-105 min-h-0 w-full max-w-xl min-w-0 translate-y-[calc(-1.25rem*var(--nested-dialogs))] scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-2xl border bg-popover text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 transition-[scale,opacity,translate] duration-200 ease-in-out will-change-transform outline-none not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:bg-muted/72 before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-ending-style:opacity-0 data-nested:data-ending-style:translate-y-8 data-nested-dialog-open:origin-top data-starting-style:scale-98 data-starting-style:opacity-0 data-nested:data-starting-style:translate-y-8 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+                options.class,
               ),
             )
             .children(options.children),

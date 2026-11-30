@@ -138,7 +138,8 @@ const focusOf = (event: {
       ? "emptyField"
       : "field";
 
-const keyMessage = (event: Html.KeyPayload) => {
+const keyMessage = (event: Html.KeyPayload & { readonly defaultPrevented: boolean }) => {
+  if (event.defaultPrevented) return undefined;
   if ((event.ctrl || event.meta) && event.key === "Enter") {
     return SaleScreenMessage.PressedCompleteChord();
   }
