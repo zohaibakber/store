@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
 
-import { WindowDragStrip } from "@/shell/WindowControls";
+import { WindowTitleBar } from "@/shell/TitleBar";
 import { Spinner } from "@/ui/Spinner";
 
 export const Brand = <M>(h: Html.H<M>, className: string) =>
@@ -19,7 +19,7 @@ export const Loading = <M>(h: Html.H<M>, label = "Loading") =>
   h.main
     .class("relative flex min-h-svh items-center justify-center bg-background")
     .children(
-      WindowDragStrip(h),
+      WindowTitleBar(h),
       h.div
         .attr("aria-label", label)
         .class("flex size-24 items-center justify-center")

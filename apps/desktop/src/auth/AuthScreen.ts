@@ -4,7 +4,7 @@ import { EyeClosedIcon, EyeIcon } from "@hugeicons/core-free-icons";
 
 import { Icon } from "@/components/Icon";
 import { Brand } from "@/components/Loading";
-import { WindowDragStrip } from "@/shell/WindowControls";
+import { WindowTitleBar } from "@/shell/TitleBar";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 
@@ -19,7 +19,7 @@ export const AuthScreen = <M>(h: Html.H<M>, options: { readonly standalone: bool
             .class(
               "relative flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10",
             )
-            .children(WindowDragStrip(h), content)
+            .children(WindowTitleBar(h), content)
         : h.main
             .class("flex min-h-[70svh] flex-col items-center justify-center gap-6 p-6")
             .children(content),

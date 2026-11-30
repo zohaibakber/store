@@ -10,7 +10,6 @@ import { Icon } from "@/components/Icon";
 import { Brand, PageLoading } from "@/components/Loading";
 import { ShellClient } from "@/platform/ShellClient";
 import { TitleBar, TitleBarEnd, TitleBarStart } from "@/shell/TitleBar";
-import { WindowControls } from "@/shell/WindowControls";
 import { pinDigits } from "@/staff/access";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -27,7 +26,7 @@ export const StaffScreen = <M>(h: Html.H<M>) =>
         TitleBar(h).children(
           TitleBarStart(h).children(Brand(h, "size-5 rounded-sm")),
           h.span,
-          TitleBarEnd(h).children(WindowControls(h, { key: "window-controls" })),
+          TitleBarEnd(h),
         ),
         h.main
           .class("flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-6")

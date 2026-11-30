@@ -94,11 +94,6 @@ export const layerDesktopShell = (config: DesktopShellConfig) =>
         rendererChannel: () => new MessageChannelMain(),
         oauthRedirectUri: config.oauthRedirectUri,
         dialogs: makeDialogs(window),
-        minimizeWindow: window.use((current) => current.minimize()),
-        toggleMaximizeWindow: window.use((current) =>
-          current.isMaximized() ? current.unmaximize() : current.maximize(),
-        ),
-        closeWindow: window.use((current) => current.close()),
         setThemeSource: (source) =>
           Effect.sync(() => {
             nativeTheme.themeSource = source;

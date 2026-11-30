@@ -3,7 +3,7 @@ import { permits } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { AppRoute } from "@/routes";
+import { AppRoute, appPathOf } from "@/routes";
 import { RouteForbidden } from "@/shell/RouteForbidden";
 import { routePermission } from "@/staff/access";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
@@ -20,7 +20,7 @@ export const StaffRouteGuard = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const staff = Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const);
-    return permits(staff, routePermission(AppRoute.printPath(h.props.route)))
+    return permits(staff, routePermission(appPathOf(h.props.route)))
       ? h.slots.content
       : RouteForbidden(h, staff._tag === "unlocked" ? staff.actor.role : null);
   },

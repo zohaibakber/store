@@ -20,7 +20,7 @@ import { isHalted, syncIssueOf } from "@/domain/SyncStatus";
 import { restockActionCount } from "@/insights/presentation";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
-import { AppRoute } from "@/routes";
+import { AppRoute, appPathOf } from "@/routes";
 import { NavMain } from "@/shell/NavMain";
 import { NavUser } from "@/shell/NavUser";
 import { WorkspaceLogo } from "@/shell/WorkspaceLogo";
@@ -97,7 +97,7 @@ export const AppSidebar = <M>(
   },
 ) => {
   const items = NAV_ITEMS.filter((item) =>
-    permits(options.staff, routePermission(AppRoute.printPath(item.route))),
+    permits(options.staff, routePermission(appPathOf(item.route))),
   );
   return Sidebar(h, {
     children: [

@@ -11,7 +11,6 @@ export class ShellEvents extends Context.Service<
   ShellEvents,
   {
     readonly session: PubSub.PubSub<WorkspaceSnapshot>;
-    readonly maximized: PubSub.PubSub<boolean>;
     readonly newSale: PubSub.PubSub<void>;
     readonly updater: PubSub.PubSub<UpdaterEvent>;
     readonly publishProgress: PubSub.PubSub<PublishProgress>;
@@ -22,7 +21,6 @@ export class ShellEvents extends Context.Service<
     ShellEvents,
     Effect.all({
       session: PubSub.unbounded<WorkspaceSnapshot>({ replay: 1 }),
-      maximized: PubSub.unbounded<boolean>({ replay: 1 }),
       newSale: PubSub.unbounded<void>(),
       updater: PubSub.unbounded<UpdaterEvent>(),
       publishProgress: PubSub.unbounded<PublishProgress>(),

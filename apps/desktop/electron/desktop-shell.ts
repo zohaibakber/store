@@ -30,9 +30,6 @@ export class DesktopShell extends Context.Service<
     readonly rendererChannel: () => MessageChannelMain;
     readonly oauthRedirectUri: string;
     readonly dialogs: Dialogs;
-    readonly minimizeWindow: Effect.Effect<void>;
-    readonly toggleMaximizeWindow: Effect.Effect<void>;
-    readonly closeWindow: Effect.Effect<void>;
     readonly setThemeSource: (source: ThemeSource) => Effect.Effect<void>;
     readonly openExternal: (url: string) => Effect.Effect<void, OpenExternalFailed>;
     readonly writeClipboardText: (text: string) => Effect.Effect<void>;

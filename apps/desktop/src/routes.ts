@@ -63,3 +63,6 @@ export const AppRoute = Route.union({
 });
 
 export type AppRoute = typeof AppRoute.Type;
+
+export const appPathOf = (route: AppRoute): string =>
+  AppRoute.printPath(route).slice(AppRoute.base().length);

@@ -12,7 +12,7 @@ import { UNEXPECTED_FAILURE } from "@/inventory/errors";
 import { SALE_ISSUED_TOAST_PREFIX } from "@/invoices/SaleState";
 import { SignInPage } from "@/pages/lazy";
 import { ShellClient } from "@/platform/ShellClient";
-import { AppRoute } from "@/routes";
+import { AppRoute, appPathOf } from "@/routes";
 import { DeviceWorkspace } from "@/session/device-workspace";
 import { SessionProvider } from "@/session/SessionProvider";
 import { accessOf, deviceChangeOf, recordFor } from "@/session/WorkspaceSession";
@@ -94,7 +94,7 @@ class WriteDeviceWorkspace extends Command.Service<WriteDeviceWorkspace>()(
 
 const redirectsFor = (route: AppRoute, session: ReadySession) => {
   const verdict = accessOf(session.device).admit({
-    location: { pathname: AppRoute.printPath(route) },
+    location: { pathname: appPathOf(route) },
     snapshot: session.snapshot,
   });
   return verdict._tag === "Allow"

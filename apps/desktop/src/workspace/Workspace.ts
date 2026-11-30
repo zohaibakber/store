@@ -43,7 +43,7 @@ import { AppShell } from "@/shell/AppShell";
 import { FirstSyncGate } from "@/shell/FirstSync";
 import { RouteError } from "@/shell/RouteError";
 import { StaffRouteGuard } from "@/shell/StaffRouteGuard";
-import { WindowDragStrip } from "@/shell/WindowControls";
+import { WindowTitleBar } from "@/shell/TitleBar";
 import { Button } from "@/ui/Button";
 import { fromWorkspace } from "@/workspace/fromWorkspace";
 import { IdleLock } from "@/workspace/IdleLock";
@@ -202,7 +202,7 @@ export const WorkspaceNoDeps = Html.component({
       return h.main
         .class("relative flex min-h-svh flex-col items-center justify-center gap-3 p-4 text-sm")
         .children(
-          WindowDragStrip(h),
+          WindowTitleBar(h),
           h.p.class("text-destructive").children(model.failure),
           Button(h, { size: "sm", variant: "outline" })
             .on("click", WorkspaceMessage.ClickedRetryOpenWorkspace())

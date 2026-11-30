@@ -44,11 +44,17 @@ export interface MainProgramConfig extends DesktopHostConfig {
   readonly iconPath: string;
 }
 
-const WINDOW_LIGHT_BACKGROUND = "#ffffff";
-const WINDOW_DARK_BACKGROUND = "#161616";
+const TITLE_BAR_HEIGHT = 39;
 
-const windowBackground = () =>
-  nativeTheme.shouldUseDarkColors ? WINDOW_DARK_BACKGROUND : WINDOW_LIGHT_BACKGROUND;
+const LIGHT_CHROME = { background: "#ffffff", titleBar: "#fafafa", symbols: "#737373" };
+const DARK_CHROME = { background: "#161616", titleBar: "#111111", symbols: "#a3a3a3" };
+
+const chrome = () => (nativeTheme.shouldUseDarkColors ? DARK_CHROME : LIGHT_CHROME);
+
+const titleBarOverlay = (): Electron.TitleBarOverlay => {
+  const { titleBar, symbols } = chrome();
+  return { color: titleBar, symbolColor: symbols, height: TITLE_BAR_HEIGHT };
+};
 
 // Small and square screens (800x600, 1024x768, 1280x1024) have no room to spare,
 // so the window opens maximized there; larger screens get a comfortable size.
@@ -134,7 +140,6 @@ const watchApp = Effect.fn("Main.watchApp")(function* (
  */
 const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgramConfig) {
   const mainWindow = yield* MainWindow;
-  const events = yield* ShellEvents;
   const replicas = yield* ReplicaHost;
   const server = yield* ShellServer;
   const programScope = yield* Effect.scope;
@@ -149,8 +154,10 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
     icon: config.iconPath,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: windowBackground(),
+    backgroundColor: chrome().background,
     titleBarStyle: "hidden",
+    titleBarOverlay: titleBarOverlay(),
+    trafficLightPosition: { x: 14, y: 13 },
     webPreferences: {
       preload: config.preloadPath,
       backgroundThrottling: true,
@@ -169,9 +176,6 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
 
   const publishForeground = (visible: boolean) => () =>
     run(replicas.setForeground(visible).pipe(reported("replica-foreground")));
-  const publishMaximized = () => {
-    if (!window.isDestroyed()) PubSub.publishUnsafe(events.maximized, window.isMaximized());
-  };
 
   const shellPort = makeShellPort<WebContents, MessagePortMain>({
     allowedOrigins: config.allowedOrigins,
@@ -190,7 +194,9 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
   ).pipe(Scope.provide(windowScope));
 
   const onThemeUpdated = () => {
-    if (!window.isDestroyed()) window.setBackgroundColor(windowBackground());
+    if (window.isDestroyed()) return;
+    window.setBackgroundColor(chrome().background);
+    if (process.platform !== "darwin") window.setTitleBarOverlay(titleBarOverlay());
   };
   yield* listen(
     () => nativeTheme.on("updated", onThemeUpdated),
@@ -216,15 +222,12 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
         .pipe(Effect.andThen(Scope.close(windowScope, Exit.void)), reported("window-closed")),
     );
   });
-  window.on("maximize", publishMaximized);
-  window.on("unmaximize", publishMaximized);
   window.on("blur", publishForeground(false));
   window.on("minimize", publishForeground(false));
   window.on("hide", publishForeground(false));
   window.on("focus", publishForeground(true));
   window.on("restore", publishForeground(true));
   window.on("show", publishForeground(true));
-  publishMaximized();
 
   void window.loadURL(desktopRendererUrl(config.scheme));
 });

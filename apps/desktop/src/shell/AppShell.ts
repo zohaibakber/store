@@ -18,7 +18,6 @@ import { PublishOffer } from "@/shell/PublishOffer";
 import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
 import { SyncAction } from "@/shell/SyncAction";
 import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
-import { WindowControls } from "@/shell/WindowControls";
 import { StaffGate } from "@/staff/StaffGate";
 import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
@@ -146,10 +145,7 @@ export const AppShellNoDeps = Html.component({
                 SiteBreadcrumbs(h, { key: "breadcrumbs", props: { route } }),
               ),
               TitleBarSearch(h, { key: "search" }),
-              TitleBarEnd(h).children(
-                SyncAction(h, { key: "sync-action" }),
-                WindowControls(h, { key: "window-controls" }),
-              ),
+              TitleBarEnd(h).children(SyncAction(h, { key: "sync-action" })),
             ),
             h.div.class("flex min-h-0 flex-1").children(
               AppSidebar(h, {
