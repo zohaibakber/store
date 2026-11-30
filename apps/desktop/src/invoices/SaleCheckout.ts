@@ -6,14 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";
 import { FrameCard } from "@/components/FrameCard";
 import { EMPTY, formatCount } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
-import { InputGroup, InputGroupAddon, InputGroupText } from "@/ui/InputGroup";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
-import { NumberField } from "@/ui/NumberField";
 import { Separator } from "@/ui/Separator";
 
 export interface SaleTotals {
@@ -101,19 +100,14 @@ export const SaleSummary = <M>(
             invalid: !options.validBulkDiscount,
             error: options.validBulkDiscount ? undefined : "Enter a discount between 0% and 100%.",
             control: [
-              InputGroup(h).children(
-                NumberField(h, {
-                  key: "bulk-discount",
-                  props: { value: options.bulkDiscount, min: 0, max: 100 },
-                  input: h.input.attr("aria-label", "Bulk discount percentage"),
-                  onEmit: (event) =>
-                    event._tag === "Updated" ? options.onDiscount(event.value) : undefined,
-                  view: (field) => [field.input],
-                }),
-                InputGroupAddon(h, { align: "inline-end" }).children(
-                  InputGroupText(h).children("%"),
-                ),
-              ),
+              NumberControl(h, {
+                key: "bulk-discount",
+                props: { value: options.bulkDiscount, min: 0, max: 100 },
+                input: h.input.attr("aria-label", "Bulk discount percentage"),
+                onEmit: (event) =>
+                  event._tag === "Updated" ? options.onDiscount(event.value) : undefined,
+                addon: "%",
+              }),
             ],
           }),
         ),
