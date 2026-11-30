@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { browserStorage } from "@/inventory/preferences";
+import { browserStorage } from "@/lib/browser-storage";
 import {
   adoptSaleDrafts,
   canOpenSaleDraft,

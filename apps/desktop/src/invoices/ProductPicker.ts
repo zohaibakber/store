@@ -12,8 +12,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { Icon } from "@/components/Icon";
-import { parseSaleQuery } from "@/components/invoices/sale-query";
 import { RecentProduct } from "@/domain/RecentProduct";
+import { parseSaleQuery } from "@/invoices/sale-query";
 import { productsWithStock } from "@/invoices/SaleProducts";
 import { formatNumber } from "@/lib/format";
 import { SALE_SEARCH_LIMIT } from "@/lib/sale-drafts";

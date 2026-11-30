@@ -10,7 +10,7 @@ import {
   saleItems,
   saleTotal,
   type ProductLookup,
-} from "@/components/invoices/sale-line";
+} from "@/invoices/sale-line";
 import type { SaleDraftTab } from "@/invoices/SaleDraftTabs";
 import {
   activeSaleDraft,

@@ -21,18 +21,18 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { Icon } from "@/components/Icon";
-import {
-  byProductName,
-  formatLineQuantity,
-  formatOrderNumber,
-  UNKNOWN_SUPPLIER,
-} from "@/components/purchases/presentation";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatDate } from "@/lib/format-date";
 import { ShellClient } from "@/platform/ShellClient";
+import {
+  byProductName,
+  formatLineQuantity,
+  formatOrderNumber,
+  UNKNOWN_SUPPLIER,
+} from "@/purchases/presentation";
 import { Button } from "@/ui/Button";
 import { Group, GroupSeparator } from "@/ui/Group";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator } from "@/ui/Menu";

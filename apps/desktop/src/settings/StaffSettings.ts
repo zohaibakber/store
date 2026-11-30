@@ -19,18 +19,12 @@ import * as Schema from "effect/Schema";
 import { FormField } from "@/components/FormField";
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
-import {
-  isPin,
-  nameProblem,
-  ownerFirst,
-  PIN_HINT,
-  staffRoleLabel,
-} from "@/components/staff/access";
 import { StaffEventsTag } from "@/domain/ReplicaTags";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatInvoiceTime } from "@/lib/format-date";
 import { StaffEvents } from "@/queries/StaffEvents";
+import { isPin, nameProblem, ownerFirst, PIN_HINT, staffRoleLabel } from "@/staff/access";
 import { PinInput, RecoveryCode, WRITTEN_DOWN } from "@/staff/StaffScreen";
 import { Alert, AlertDescription } from "@/ui/Alert";
 import {

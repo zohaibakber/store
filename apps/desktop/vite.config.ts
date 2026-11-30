@@ -2,8 +2,6 @@
 import path from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
-import { tanstackRouter, type CodeSplittingOptions } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import type { ElectronOptions } from "vite-plugin-electron";
 import electron from "vite-plugin-electron/simple";
@@ -32,10 +30,6 @@ const devSplash = (): Plugin => ({
       .replaceAll('href="/logo.svg"', 'href="/logo-dev.svg"');
   },
 });
-
-const keepShellInStartupBundle: CodeSplittingOptions = {
-  splitBehavior: ({ routeId }) => (routeId === "/_app" ? [] : undefined),
-};
 
 type ElectronStart = NonNullable<ElectronOptions["onstart"]>;
 
@@ -76,35 +70,21 @@ export default defineConfig(({ command }) => {
       "*": "vp check --fix",
     },
     fmt: {
-      ignorePatterns: ["dist/**", "dist-electron/**", "src/routeTree.gen.ts"],
+      ignorePatterns: ["dist/**", "dist-electron/**"],
     },
     lint: {
       env: { browser: true, node: true, es2020: true },
-      ignorePatterns: ["dist/**", "dist-electron/**", "src/routeTree.gen.ts"],
-      plugins: ["eslint", "typescript", "unicorn", "oxc", "react"],
+      ignorePatterns: ["dist/**", "dist-electron/**"],
+      plugins: ["eslint", "typescript", "unicorn", "oxc"],
       jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
       rules: {
-        "react/exhaustive-deps": "warn",
-        "react/only-export-components": [
-          "warn",
-          { allowConstantExport: true, allowExportNames: ["Route"] },
-        ],
-        "react/rules-of-hooks": "error",
         "vite-plus/prefer-vite-plus-imports": "error",
       },
       options: { maxWarnings: 0 },
     },
     plugins: lazyPlugins(async () => [
       devSplash(),
-      tanstackRouter({
-        target: "react",
-        autoCodeSplitting: true,
-        codeSplittingOptions: keepShellInStartupBundle,
-        routesDirectory: path.join(desktopRoot, "src/routes"),
-        generatedRouteTree: path.join(desktopRoot, "src/routeTree.gen.ts"),
-      }),
       tailwindcss(),
-      react({ compiler: true }),
       ...(await electron({
         main: {
           entry: path.join(electronSource, "main.ts"),

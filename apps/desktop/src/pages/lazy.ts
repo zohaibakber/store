@@ -1,5 +1,8 @@
 import { Component } from "@effect/ui";
 
+export const HomePage = Component.lazy("HomePage", () =>
+  import("@/pages/HomePage").then((module) => module.HomePage),
+);
 export const CategoriesPage = Component.lazy("CategoriesPage", () =>
   import("@/pages/categories/CategoriesPage").then((module) => module.CategoriesPage),
 );
@@ -49,5 +52,7 @@ export const NotFoundPage = Component.lazy("NotFoundPage", () =>
   import("@/pages/NotFoundPage").then((module) => module.NotFoundPage),
 );
 export const KitGalleryPage = Component.lazy("KitGalleryPage", () =>
-  import("@/pages/dev/kit/KitGalleryPage").then((module) => module.KitGalleryPage),
+  import.meta.env.DEV
+    ? import("@/pages/dev/kit/KitGalleryPage").then((module) => module.KitGalleryPage)
+    : import("@/pages/dev/kit/KitGalleryClosed").then((module) => module.KitGalleryPage),
 );

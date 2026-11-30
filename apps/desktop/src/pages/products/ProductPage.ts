@@ -28,7 +28,6 @@ import {
   PageHeading,
   PageLayout,
 } from "@/components/PageLayout";
-import { formatBatchQuantity, formatStock } from "@/components/products/stock";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { RecentProduct } from "@/domain/RecentProduct";
@@ -42,6 +41,7 @@ import { staffAllows } from "@/products/access";
 import { failureCopy } from "@/products/failureCopy";
 import { MovementsCard } from "@/products/MovementsCard";
 import { ProductStockPlan } from "@/products/ProductStockPlan";
+import { formatBatchQuantity, formatStock } from "@/products/stock";
 import { StockSheet } from "@/products/StockSheet";
 import { VisibilitySelect } from "@/products/VisibilitySelect";
 import { ProductDetail } from "@/queries/ProductDetail";

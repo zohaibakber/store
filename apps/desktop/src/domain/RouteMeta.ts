@@ -1,5 +1,5 @@
-import { settingsBreadcrumb } from "@/components/settings/sections";
 import { AppRoute } from "@/routes";
+import { settingsBreadcrumb } from "@/settings/sections";
 
 export interface Crumb {
   readonly label: string;

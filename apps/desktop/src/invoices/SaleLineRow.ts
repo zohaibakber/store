@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import * as Schema from "effect/Schema";
 
 import { Icon } from "@/components/Icon";
+import { SaleDraftChange } from "@/domain/SaleDraftChange";
 import {
   enteredPrice,
   lineTotal,
@@ -14,8 +15,7 @@ import {
   suggestedRupees,
   type MissingSaleLine,
   type SaleLine,
-} from "@/components/invoices/sale-line";
-import { SaleDraftChange } from "@/domain/SaleDraftChange";
+} from "@/invoices/sale-line";
 import { expiryDaysLeft, expiryTone } from "@/lib/expiry";
 import { EMPTY, formatCount, formatNumber, pluralize } from "@/lib/format";
 import { AUTO_BATCH, SaleDraftLine } from "@/lib/sale-drafts";

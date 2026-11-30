@@ -15,16 +15,16 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
-import { restockActionCount } from "@/components/insights/presentation";
-import { routePermission } from "@/components/staff/access";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { isHalted, syncIssueOf } from "@/domain/SyncStatus";
+import { restockActionCount } from "@/insights/presentation";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { NavMain } from "@/shell/NavMain";
 import { NavUser } from "@/shell/NavUser";
 import { WorkspaceLogo } from "@/shell/WorkspaceLogo";
+import { routePermission } from "@/staff/access";
 import {
   Sidebar,
   SidebarContent,

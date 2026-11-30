@@ -5,8 +5,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { landingPath } from "@/components/staff/access";
 import { AppRoute } from "@/routes";
+import { landingPath } from "@/staff/access";
 import { LockScreen } from "@/staff/LockScreen";
 import {
   RecoveryCode,

@@ -19,11 +19,13 @@ import * as Schema from "effect/Schema";
 
 import { ExpiryPicker } from "@/components/ExpiryPicker";
 import { Icon } from "@/components/Icon";
-import {
-  formatLineQuantity,
-  formatOrderNumber,
-  UNKNOWN_SUPPLIER,
-} from "@/components/purchases/presentation";
+import { replicaTags } from "@/domain/ReplicaTags";
+import { failureSurface } from "@/inventory/errors";
+import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { EMPTY, formatCount } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { formatLineQuantity, formatOrderNumber, UNKNOWN_SUPPLIER } from "@/purchases/presentation";
+import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
 import {
   initialReceiveRows,
   MAX_BATCH_NUMBER_LENGTH,
@@ -34,13 +36,7 @@ import {
   summarizeDelivery,
   type ReceiveProduct,
   type ReceiveRow,
-} from "@/components/purchases/receive-lines";
-import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
-import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { EMPTY, formatCount } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
+} from "@/purchases/receive-lines";
 import { ProductsById } from "@/queries/ProductsById";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { SessionProvider } from "@/session/SessionProvider";

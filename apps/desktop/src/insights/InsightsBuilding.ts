@@ -3,7 +3,7 @@ import { ChartLineData02Icon } from "@hugeicons/core-free-icons";
 import type { AnalyticsStatus } from "@store/contracts";
 
 import { Icon } from "@/components/Icon";
-import { progressPercent } from "@/components/insights/presentation";
+import { progressPercent } from "@/insights/presentation";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/ui/Empty";
 import { Progress } from "@/ui/Progress";
 

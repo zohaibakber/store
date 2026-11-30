@@ -4,9 +4,9 @@ import { InsightsContext, ProductId } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
-import { formatStock } from "@/components/products/stock";
 import { StatusLabel } from "@/components/StatusBadge";
 import { EMPTY } from "@/lib/format";
+import { formatStock } from "@/products/stock";
 import { ProductInsight } from "@/queries/ProductInsight";
 
 export const ProductInsightCellNoDeps = Html.component({

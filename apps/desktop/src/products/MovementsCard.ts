@@ -5,10 +5,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { FrameCard } from "@/components/FrameCard";
-import { formatDelta } from "@/components/products/stock";
 import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
+import { formatDelta } from "@/products/stock";
 import { InvoiceDetail } from "@/queries/InvoiceDetail";
 import { StockMovementHistory } from "@/queries/StockMovementHistory";
 import { AppRoute } from "@/routes";

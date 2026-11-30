@@ -1,8 +1,8 @@
 import type { Html } from "@effect/ui/html";
 
-import type { Receipt } from "@/components/receipts/receipt";
 import { formatDateTime } from "@/lib/format-date";
 import type { ReceiptFormat, ReceiptPaper } from "@/lib/receipt-format";
+import type { Receipt } from "@/receipts/receipt";
 
 const WALK_IN = "Walk-in customer";
 

@@ -12,12 +12,12 @@ import * as Schema from "effect/Schema";
 
 import { Icon, type IconData } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { AppRoute } from "@/routes";
 import {
   defaultSettingsSection,
   settingsSectionTitle,
   type SettingsSection as Section,
-} from "@/components/settings/sections";
-import { AppRoute } from "@/routes";
+} from "@/settings/sections";
 
 const sectionIcon = (section: Section): IconData => {
   switch (section) {
