@@ -47,9 +47,7 @@ export const EditProductPageNoDeps = Html.component({
       CancelledProductForm: () => open($.props.route.params.productId),
     });
   },
-  head: () => [
-    Head.title(titleOf(AppRoute.EditProduct({ params: { productId: ProductId.make("") } }))),
-  ],
+  head: ({ props }) => [Head.title(titleOf(props.route))],
   view: (h) => {
     const { product, categories, facets } = h.queries;
     if (AsyncResult.isFailure(product)) {

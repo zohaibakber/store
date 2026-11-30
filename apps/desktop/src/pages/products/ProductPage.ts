@@ -472,6 +472,20 @@ export const ProductPageNoDeps = Html.component({
             actions,
           ),
       ),
+      PageContent(h).children(
+        detailsCard,
+        h.div.class("grid grid-cols-1 items-start gap-4 xl:grid-cols-2").children(
+          h.div.class("flex min-w-0 flex-col gap-4").children(
+            batchesCard,
+            canManage &&
+              ProductStockPlan(h, {
+                key: "plan",
+                props: { productId: product.id, context },
+              }),
+          ),
+          MovementsCard(h, { key: "movements", props: { product } }),
+        ),
+      ),
       AlertDialog(h, {
         key: "delete-product",
         props: { open: model.deleteOpen },
@@ -524,20 +538,6 @@ export const ProductPageNoDeps = Html.component({
             Saved: () => ProductPageMessage.SavedEditedStock(),
           },
         }),
-      PageContent(h).children(
-        detailsCard,
-        h.div.class("grid grid-cols-1 items-start gap-4 xl:grid-cols-2").children(
-          h.div.class("flex min-w-0 flex-col gap-4").children(
-            batchesCard,
-            canManage &&
-              ProductStockPlan(h, {
-                key: "plan",
-                props: { productId: product.id, context },
-              }),
-          ),
-          MovementsCard(h, { key: "movements", props: { product } }),
-        ),
-      ),
     );
   },
 });
