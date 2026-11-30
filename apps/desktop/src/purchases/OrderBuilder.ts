@@ -32,6 +32,7 @@ import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGa
 import { SupplierPicker } from "@/purchases/SupplierPicker";
 import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";
 import { OpenOrderLines } from "@/queries/OpenOrderLines";
+import { ProductsById } from "@/queries/ProductsById";
 import { SearchProductStock } from "@/queries/SearchProductStock";
 import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
@@ -63,18 +64,20 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 const RESULT_LIMIT = 20;
 const UNASSIGNED = "unassigned";
 
-const BuilderLine = Schema.Struct({
+export const BuilderLine = Schema.Struct({
   productId: ProductId,
-  name: Schema.String,
-  strength: Schema.NullOr(Schema.String),
   quantity: Schema.NullOr(Schema.Number),
   quantityType: PurchaseOrderItem.fields.quantityType,
-  unitsPerPack: Schema.Number,
-  tracksPacks: Schema.Boolean,
-  packCost: Schema.NullOr(Money),
   supplierId: Schema.optional(Schema.NullOr(SupplierId)),
 });
-type BuilderLine = typeof BuilderLine.Type;
+export type BuilderLine = typeof BuilderLine.Type;
+
+interface ResolvedLine extends BuilderLine {
+  readonly name: string;
+  readonly unitsPerPack: number;
+  readonly tracksPacks: boolean;
+  readonly packCost: Money | null;
+}
 
 const Draft = Schema.Struct({
   supplierId: SupplierId,
@@ -111,7 +114,7 @@ const OrderBuilderMessage = UiSchema.TaggedEnum({
 
 export const OrderBuilderEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
-  Created: { orderIds: Schema.Array(PurchaseOrderId) },
+  Created: { orderIds: Schema.Array(PurchaseOrderId), productIds: Schema.Array(ProductId) },
 });
 
 export class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()(
@@ -168,36 +171,31 @@ const lineOfProduct = (
   category: typeof CategoryRow.Type,
 ): BuilderLine => ({
   productId: product.id,
-  name: product.name,
-  strength: product.strength,
   quantity: 1,
   quantityType: category.tracksPacks ? "pack" : "unit",
-  unitsPerPack: product.unitsPerPack,
-  tracksPacks: category.tracksPacks,
-  packCost: product.purchasePrice,
 });
 
 const isOrderable = (quantity: number | null): quantity is number =>
   quantity !== null && Number.isInteger(quantity) && quantity >= 1;
 
-const lineCost = (line: BuilderLine) =>
+const lineCost = (line: ResolvedLine) =>
   isOrderable(line.quantity) ? draftLineCost(line, line.quantity) : null;
 
-const groupTotal = (lines: ReadonlyArray<BuilderLine>) => sumMoney(lines.map(lineCost));
+const groupTotal = (lines: ReadonlyArray<ResolvedLine>) => sumMoney(lines.map(lineCost));
 
-interface BuilderGroup {
+interface BuilderGroup<L extends BuilderLine> {
   readonly key: string;
   readonly supplier: Supplier | null;
-  readonly lines: ReadonlyArray<BuilderLine>;
+  readonly lines: ReadonlyArray<L>;
 }
 
-const groupsOf = (
-  lines: ReadonlyArray<BuilderLine>,
+const groupsOf = <L extends BuilderLine>(
+  lines: ReadonlyArray<L>,
   suppliers: ReadonlyArray<Supplier>,
   learned: ReadonlyMap<ProductId, SupplierId>,
-): ReadonlyArray<BuilderGroup> => {
+): ReadonlyArray<BuilderGroup<L>> => {
   const known = new Map(suppliers.map((supplier) => [supplier.id, supplier]));
-  const grouped = new Map<string, { supplier: Supplier | null; lines: Array<BuilderLine> }>();
+  const grouped = new Map<string, { supplier: Supplier | null; lines: Array<L> }>();
   for (const line of lines) {
     const supplierId =
       line.supplierId === undefined ? (learned.get(line.productId) ?? null) : line.supplierId;
@@ -222,6 +220,7 @@ const productIdsOf = (lines: ReadonlyArray<BuilderLine>) =>
 
 export const OrderBuilder = Html.component({
   name: "OrderBuilder",
+  props: Schema.Struct({ seed: Schema.optional(Schema.Array(BuilderLine)) }),
   model: Schema.Struct({
     lines: Schema.Array(BuilderLine),
     search: Schema.String,
@@ -235,6 +234,11 @@ export const OrderBuilder = Html.component({
   queries: {
     suppliers: { query: Suppliers, args: () => ({}) },
     activity: { query: SyncActivity, args: () => ({}) },
+    products: {
+      query: ProductsById,
+      args: ({ model }) =>
+        model.lines.length === 0 ? undefined : { ids: productIdsOf(model.lines) },
+    },
     found: {
       query: SearchProductStock,
       debounce: "150 millis",
@@ -255,8 +259,8 @@ export const OrderBuilder = Html.component({
     },
   },
 }).make({
-  init: () => ({
-    lines: [],
+  init: ($) => ({
+    lines: $.props.seed ?? [],
     search: "",
     searchOpen: false,
     unitSelect: null,
@@ -343,7 +347,12 @@ export const OrderBuilder = Html.component({
               title: `${formatCount(created.length, "draft order")} created`,
             }),
           )
-          .emit(OrderBuilderEvents.Created({ orderIds: created.map(({ orderId }) => orderId) })),
+          .emit(
+            OrderBuilderEvents.Created({
+              orderIds: created.map(({ orderId }) => orderId),
+              productIds: created.flatMap(({ productIds }) => productIds),
+            }),
+          ),
       FailedSaveOrderDrafts: ({ created, message }) =>
         $.evolve({
           creating: false,
@@ -374,13 +383,39 @@ export const OrderBuilder = Html.component({
       Option.getOrElse(AsyncResult.value(h.queries.onOrder), () => ({ orders: [], lines: [] })),
     );
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
-    const groups = groupsOf(model.lines, suppliers, learned);
+    const products = new Map(
+      Option.getOrElse(AsyncResult.value(h.queries.products), () => []).map((product) => [
+        product.id,
+        product,
+      ]),
+    );
+    const lines = model.lines.flatMap((line): ReadonlyArray<ResolvedLine> => {
+      const product = products.get(line.productId);
+      return product === undefined
+        ? []
+        : [
+            {
+              ...line,
+              name: product.name,
+              unitsPerPack: product.unitsPerPack,
+              tracksPacks: product.category.tracksPacks,
+              packCost: product.purchasePrice,
+            },
+          ];
+    });
+    const resolving = lines.length < model.lines.length;
+    const groups = groupsOf(lines, suppliers, learned);
     const unassigned = groups.find((group) => group.supplier === null)?.lines.length ?? 0;
     const orderCount = groups.length - (unassigned > 0 ? 1 : 0);
     const invalid = model.lines.some((line) => !isOrderable(line.quantity));
     const loadingLearned = model.lines.length > 0 && AsyncResult.isInitial(h.queries.learned);
     const canCreate =
-      !gate.blocked && !model.creating && model.lines.length > 0 && unassigned === 0 && !invalid;
+      !gate.blocked &&
+      !model.creating &&
+      !resolving &&
+      model.lines.length > 0 &&
+      unassigned === 0 &&
+      !invalid;
     const summary =
       model.lines.length === 0
         ? ""
@@ -388,7 +423,7 @@ export const OrderBuilder = Html.component({
           ? `${formatCount(unassigned, "line")} still ${unassigned === 1 ? "needs" : "need"} a supplier`
           : invalid
             ? "Enter a quantity of at least 1 on every line"
-            : `${formatCount(model.lines.length, "line")} · est. ${formatPrice(groupTotal(model.lines))}`;
+            : `${formatCount(model.lines.length, "line")} · est. ${formatPrice(groupTotal(lines))}`;
 
     const found = Option.getOrElse(AsyncResult.value(h.queries.found), () => ({
       batches: [],
@@ -471,7 +506,7 @@ export const OrderBuilder = Html.component({
         },
       });
 
-    const lineRow = (line: BuilderLine, supplier: Supplier | null) => {
+    const lineRow = (line: ResolvedLine, supplier: Supplier | null) => {
       const cost = lineCost(line);
       const onOrderUnits = onOrder.get(line.productId)?.onOrderBaseUnits ?? 0;
       const details = [
@@ -598,7 +633,7 @@ export const OrderBuilder = Html.component({
         );
     };
 
-    const groupCard = (group: BuilderGroup) =>
+    const groupCard = (group: BuilderGroup<ResolvedLine>) =>
       FrameCard(h, {
         table: true,
         title: group.supplier?.name ?? "Needs a supplier",
