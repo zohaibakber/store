@@ -36,6 +36,7 @@ import {
   MenuShortcut,
 } from "@/ui/Menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/ui/Sidebar";
+import { PublishProvider, isMoving } from "@/workspace/PublishProvider";
 import { RejectionAcknowledgements } from "@/workspace/RejectionAcknowledgements";
 import { LockStaff } from "@/workspace/StaffCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
@@ -87,6 +88,7 @@ export const NavUserNoDeps = Html.component({
   message: NavUserMessage,
   reads: {
     acknowledged: RejectionAcknowledgements,
+    publish: PublishProvider,
     session: SessionProvider,
     status: WorkspaceStatus,
     theme: ThemeProvider,
@@ -163,7 +165,9 @@ export const NavUserNoDeps = Html.component({
           ]
         : []),
       ...themeItems,
-      ...(signedIn && canManageShop ? [{ label: "Log out", value: "sign-out" }] : []),
+      ...(signedIn && canManageShop
+        ? [{ label: "Log out", value: "sign-out", disabled: isMoving(h.reads.publish) }]
+        : []),
     ];
     return SidebarMenu(h).children(
       SidebarMenuItem(h).children(

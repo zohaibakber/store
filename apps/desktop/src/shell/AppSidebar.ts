@@ -93,7 +93,6 @@ export const AppSidebar = <M>(
     readonly staff: StaffState;
     readonly parked: number;
     readonly policy: StockPolicy;
-    readonly moving: boolean;
     readonly onNavigate: M;
   },
 ) => {
@@ -109,9 +108,7 @@ export const AppSidebar = <M>(
             .class(
               "flex h-8 items-center px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0",
             )
-            .children(
-              WorkspaceLogo(h, { key: "workspace-logo", props: { moving: options.moving } }),
-            ),
+            .children(WorkspaceLogo(h, { key: "workspace-logo" })),
         ),
       SidebarContent(h, {
         children: [

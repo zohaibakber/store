@@ -19,8 +19,10 @@ import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
 import { SyncAction } from "@/shell/SyncAction";
 import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
 import { WindowControls } from "@/shell/WindowControls";
+import { StaffGate } from "@/staff/StaffGate";
 import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
+import { publishTarget } from "@/workspace/PublishProvider";
 import {
   LoadAcknowledged,
   RejectionAcknowledgements,
@@ -36,7 +38,6 @@ const SIDEBAR_OPEN_KEY = "store.sidebar-open";
 const AppShellMessage = UiSchema.TaggedEnum({
   CompletedLoadSidebarOpen: { open: Schema.Boolean },
   ChangedSidebarOpen: { open: Schema.Boolean },
-  ChangedMovingPublish: { moving: Schema.Boolean },
   ChangedNarrowWindow: { narrow: Schema.Boolean },
   ClickedNavigationLink: {},
   RequestedStartSale: {},
@@ -77,7 +78,7 @@ const newSaleRequests = Stream.unwrap(
 export const AppShellNoDeps = Html.component({
   name: "AppShell",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean, moving: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean }),
   message: AppShellMessage,
   slots: ["content"],
   reads: {
@@ -87,12 +88,11 @@ export const AppShellNoDeps = Html.component({
     status: WorkspaceStatus,
   },
 }).make({
-  init: ($) => $.set({ open: false, narrow: false, moving: false }).run(LoadSidebarOpen.make()),
+  init: ($) => $.set({ open: false, narrow: false }).run(LoadSidebarOpen.make()),
   update: ($, message) =>
     AppShellMessage.match(message, {
       CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open: $.model.narrow ? false : open }),
       ChangedSidebarOpen: ({ open }) => $.evolve({ open }).run(SaveSidebarOpen.make({ open })),
-      ChangedMovingPublish: ({ moving }) => $.evolve({ moving }),
       ChangedNarrowWindow: ({ narrow }) =>
         $.evolve({ narrow, open: narrow ? false : $.model.open }),
       ClickedNavigationLink: () =>
@@ -126,13 +126,7 @@ export const AppShellNoDeps = Html.component({
       h.reads.drafts.drafts === null
         ? 0
         : parkedSaleCount(h.reads.drafts.drafts, route._tag === "NewInvoice");
-    const { snapshot: _snapshot, workspace, workspaces } = h.reads.session;
-    const target =
-      workspace._tag === "Organization" &&
-      workspace.organization.role === "owner" &&
-      workspaces.some((open) => open._tag === "Local")
-        ? workspace.organization
-        : null;
+    const target = publishTarget(h.reads.session);
     const sidebar = SidebarProvider(h, {
       key: "sidebar",
       onEmit: { RequestedOpen: ({ open }) => AppShellMessage.ChangedSidebarOpen({ open }) },
@@ -159,7 +153,6 @@ export const AppShellNoDeps = Html.component({
             ),
             h.div.class("flex min-h-0 flex-1").children(
               AppSidebar(h, {
-                moving: model.moving,
                 onNavigate: AppShellMessage.ClickedNavigationLink(),
                 parked,
                 policy: h.reads.policy,
@@ -174,10 +167,6 @@ export const AppShellNoDeps = Html.component({
                   target !== null &&
                     PublishOffer(h, {
                       key: `publish-${target.id}`,
-                      onEmit: {
-                        ChangedMoving: ({ moving }) =>
-                          AppShellMessage.ChangedMovingPublish({ moving }),
-                      },
                       props: { organization: target },
                     }),
                   h.slots.content,
@@ -185,7 +174,7 @@ export const AppShellNoDeps = Html.component({
             ),
           ),
     });
-    return RejectionAcknowledgements(h, {
+    const content = RejectionAcknowledgements(h, {
       key: "rejection-acknowledgements",
       view: () =>
         CommandMenuProvider(h, {
@@ -196,6 +185,7 @@ export const AppShellNoDeps = Html.component({
               .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
         }),
     });
+    return StaffGate(h, { key: "staff-gate", slots: { content } });
   },
 });
 

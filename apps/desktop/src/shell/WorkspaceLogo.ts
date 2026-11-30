@@ -16,6 +16,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
 } from "@/ui/Menu";
+import { PublishProvider, isMoving } from "@/workspace/PublishProvider";
 
 const WorkspaceLogoMessage = UiSchema.TaggedEnum({
   RequestedOpenWorkspaceMenu: {},
@@ -27,15 +28,14 @@ const noop = () => undefined;
 
 export const WorkspaceLogo = Html.component({
   name: "WorkspaceLogo",
-  props: Schema.Struct({ moving: Schema.Boolean }),
   model: Schema.Struct({ open: Schema.Boolean }),
   message: WorkspaceLogoMessage,
-  reads: { session: SessionProvider },
+  reads: { publish: PublishProvider, session: SessionProvider },
 }).make({
   init: () => ({ open: false }),
   update: ($, message) =>
     WorkspaceLogoMessage.match(message, {
-      RequestedOpenWorkspaceMenu: () => ($.props.moving ? $.model : $.evolve({ open: true })),
+      RequestedOpenWorkspaceMenu: () => $.evolve({ open: true }),
       RequestedCloseWorkspaceMenu: () => $.evolve({ open: false }),
       PickedWorkspace: ({ value }) =>
         value === "local" || value === "organization"
@@ -47,6 +47,7 @@ export const WorkspaceLogo = Html.component({
     }),
   view: (h, model) => {
     const { workspace, workspaces } = h.reads.session;
+    const moving = isMoving(h.reads.publish);
     const name = workspaceName(workspace);
     const mark = h.span
       .class(
@@ -64,7 +65,7 @@ export const WorkspaceLogo = Html.component({
     }));
     return Menu(h, {
       key: "workspaces",
-      props: { open: model.open && !h.props.moving, items, align: "start" },
+      props: { open: model.open && !moving, items, align: "start" },
       onEmit: {
         RequestedOpen: () => WorkspaceLogoMessage.RequestedOpenWorkspaceMenu(),
         RequestedClose: () => WorkspaceLogoMessage.RequestedCloseWorkspaceMenu(),
@@ -79,7 +80,7 @@ export const WorkspaceLogo = Html.component({
             .trigger({
               element: Button(h, { size: "sm", variant: "ghost" })
                 .attr("aria-label", `Workspace: ${name}. Switch workspace`)
-                .attr("disabled", h.props.moving ? "" : undefined)
+                .attr("disabled", moving ? "" : undefined)
                 .class(
                   "-ms-2 min-w-0 shrink justify-start group-data-[collapsible=icon]:ms-0 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center",
                 ),

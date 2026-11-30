@@ -9,7 +9,7 @@ import { DEFAULT_RECEIPT_FORMAT, ReceiptFormat } from "@/lib/receipt-format";
 
 const receiptFormatKey = (workspace: string) => `store.receipt-format.${workspace}`;
 
-const ReceiptFormatProviderMessage = UiSchema.TaggedEnum({
+export const ReceiptFormatProviderMessage = UiSchema.TaggedEnum({
   CompletedLoadReceiptFormat: { format: ReceiptFormat },
   RequestedReceiptFormat: { format: ReceiptFormat },
 });
