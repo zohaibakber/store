@@ -32,6 +32,10 @@ const Phase = UiSchema.TaggedEnum({
 });
 type Phase = typeof Phase.Type;
 
+export const PublishOfferEvents = UiSchema.TaggedEnum({
+  ChangedMoving: { moving: Schema.Boolean },
+});
+
 const PublishOfferMessage = UiSchema.TaggedEnum({
   CompletedLoadPublishOffer: { offer: PublishOfferRead, dismissed: Schema.Array(Schema.String) },
   CompletedDiscardPublish: { offer: PublishOfferRead },
@@ -153,6 +157,7 @@ export const PublishOfferNoDeps = Html.component({
     dismissed: Schema.Array(Schema.String),
   }),
   message: PublishOfferMessage,
+  events: PublishOfferEvents,
   reads: { session: SessionProvider },
   queries: {
     products: { query: ProductSummary, args: () => ({ filters: {}, distinct: [] }) },
@@ -165,15 +170,15 @@ export const PublishOfferNoDeps = Html.component({
     ),
   update: ($, message) => {
     const organizationId = $.props.organization.id;
-    const start = $.evolve({ phase: Phase.Moving({ progress: null }) }).run(
-      StartPublish.make({ organizationId }),
-    );
+    const start = $.evolve({ phase: Phase.Moving({ progress: null }) })
+      .emit(PublishOfferEvents.ChangedMoving({ moving: true }))
+      .run(StartPublish.make({ organizationId }));
     return PublishOfferMessage.match(message, {
       CompletedLoadPublishOffer: ({ dismissed, offer }) =>
         offer._tag === "available" && offer.resuming && $.model.phase._tag === "Idle"
-          ? $.evolve({ dismissed, offer, phase: Phase.Moving({ progress: null }) }).run(
-              StartPublish.make({ organizationId }),
-            )
+          ? $.evolve({ dismissed, offer, phase: Phase.Moving({ progress: null }) })
+              .emit(PublishOfferEvents.ChangedMoving({ moving: true }))
+              .run(StartPublish.make({ organizationId }))
           : $.evolve({ dismissed, offer }),
       CompletedDiscardPublish: ({ offer }) => $.evolve({ offer }),
       ReceivedPublishProgress: ({ progress }) =>
@@ -189,8 +194,11 @@ export const PublishOfferNoDeps = Html.component({
         $.model.phase._tag === "Moving" ? $.model : $.run(DiscardPublish.make({ organizationId })),
       CompletedStartPublish: ({ outcome }) =>
         outcome._tag === "failed"
-          ? $.evolve({ phase: Phase.Failed({ message: outcome.message }) })
+          ? $.evolve({ phase: Phase.Failed({ message: outcome.message }) }).emit(
+              PublishOfferEvents.ChangedMoving({ moving: false }),
+            )
           : $.evolve({ offer: { _tag: "none" }, phase: Phase.Idle() })
+              .emit(PublishOfferEvents.ChangedMoving({ moving: false }))
               .send(
                 ToastProvider,
                 Toast.success({

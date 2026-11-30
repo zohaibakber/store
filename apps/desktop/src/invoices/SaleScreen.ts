@@ -28,7 +28,7 @@ import { ProductPicker, recentOf } from "@/invoices/ProductPicker";
 import { SaleCheckoutBar, SaleSummary, WatchSummaryEnd } from "@/invoices/SaleCheckout";
 import { SaleDraftTabs } from "@/invoices/SaleDraftTabs";
 import { MissingSaleLineRow, SaleLineRow } from "@/invoices/SaleLineRow";
-import { saleOf } from "@/invoices/SaleState";
+import { SALE_ISSUED_TOAST_PREFIX, saleOf } from "@/invoices/SaleState";
 import { formatCount } from "@/lib/format";
 import { saleDraftShortcut, type ShortcutFocus } from "@/lib/sale-draft-shortcut";
 import { isBlankDraft } from "@/lib/sale-drafts";
@@ -66,6 +66,7 @@ type SaleScreenMessage = typeof SaleScreenMessage.Type;
 const SaleScreenMessage = UiSchema.TaggedEnum({
   ChangedSaleLine: { change: SaleDraftChange },
   RemovedSaleLine: { key: Schema.Int },
+  RequestedFocusSaleSearch: {},
   PickedProduct: { recent: RecentProduct, quantity: Schema.Number },
   ClickedRecentProduct: { recent: RecentProduct },
   UpdatedCustomerName: { value: Schema.String },
@@ -137,7 +138,8 @@ const focusOf = (event: {
       ? "emptyField"
       : "field";
 
-const keyMessage = (event: Html.KeyPayload) => {
+const keyMessage = (event: Html.KeyPayload & { readonly defaultPrevented: boolean }) => {
+  if (event.defaultPrevented) return undefined;
   if ((event.ctrl || event.meta) && event.key === "Enter") {
     return SaleScreenMessage.PressedCompleteChord();
   }
@@ -164,6 +166,18 @@ const keyMessage = (event: Html.KeyPayload) => {
 };
 
 const noop = () => undefined;
+
+class FocusSaleLine extends Command.Service<FocusSaleLine>()("invoices/FocusSaleLine", {
+  args: { key: Schema.Int },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ key }) => {
+      return Effect.sync(() =>
+        document.querySelector<HTMLElement>(`[data-sale-line-key="${key}"]`)?.focus(),
+      );
+    }),
+  );
+}
 
 export const SaleScreenNoDeps = Html.component({
   name: "SaleScreen",
@@ -252,11 +266,16 @@ export const SaleScreenNoDeps = Html.component({
     };
     return SaleScreenMessage.match(message, {
       ChangedSaleLine: ({ change: next }) => $.send(SaleDraftsProvider, change(next)),
-      RemovedSaleLine: ({ key }) =>
-        $.send(SaleDraftsProvider, change(SaleDraftChange.RemoveLine({ key }))).send(
-          SaleDraftsProvider,
-          focusSearch,
-        ),
+      RequestedFocusSaleSearch: () => $.send(SaleDraftsProvider, focusSearch),
+      RemovedSaleLine: ({ key }) => {
+        const removed = $.send(SaleDraftsProvider, change(SaleDraftChange.RemoveLine({ key })));
+        const lines = drafts === null ? [] : saleOf(drafts, $.queries.products).lines;
+        const at = lines.findIndex((line) => line.key === key);
+        const neighbour = lines[at + 1] ?? lines[at - 1];
+        return neighbour === undefined || at === -1
+          ? removed.send(SaleDraftsProvider, focusSearch)
+          : removed.run(FocusSaleLine.make({ key: neighbour.key }));
+      },
       PickedProduct: ({ quantity, recent }) =>
         drafts === null ? $.model : addProduct(drafts.activeId, recent, quantity),
       ClickedRecentProduct: ({ recent }) =>
@@ -312,7 +331,7 @@ export const SaleScreenNoDeps = Html.component({
           .send(
             ToastProvider,
             Toast.success({
-              id: `sale-issued-${invoiceId}`,
+              id: `${SALE_ISSUED_TOAST_PREFIX}${invoiceId}`,
               title: `Invoice #${formatInvoiceNumber(invoiceNumber)} created`,
             }),
           );
@@ -474,6 +493,8 @@ export const SaleScreenNoDeps = Html.component({
                                   Changed: ({ change }) =>
                                     SaleScreenMessage.ChangedSaleLine({ change }),
                                   Removed: ({ key }) => SaleScreenMessage.RemovedSaleLine({ key }),
+                                  RequestedFocusSearch: () =>
+                                    SaleScreenMessage.RequestedFocusSaleSearch(),
                                 },
                               })
                             : MissingSaleLineRow(h, {
@@ -626,6 +647,7 @@ export const SaleScreen = SaleScreenNoDeps.pipe(
       ProductDetail.layer,
       IssuedInvoices.layer,
       IssueInvoice.layer,
+      FocusSaleLine.layer,
     ),
   ),
 );

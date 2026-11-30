@@ -22,6 +22,7 @@ import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
+import { Avatar } from "@/ui/Avatar";
 import {
   Menu,
   MenuGroup,
@@ -35,6 +36,7 @@ import {
   MenuShortcut,
 } from "@/ui/Menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/ui/Sidebar";
+import { RejectionAcknowledgements } from "@/workspace/RejectionAcknowledgements";
 import { LockStaff } from "@/workspace/StaffCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
@@ -53,17 +55,25 @@ export class SignOut extends Command.Service<SignOut>()("auth/SignOut") {
 const noop = () => undefined;
 
 type Face =
-  | { readonly _tag: "Initials"; readonly text: string }
+  | { readonly _tag: "Initials"; readonly text: string; readonly image?: string | null | undefined }
   | { readonly _tag: "Glyph"; readonly icon: IconData };
 
 const avatar = <M>(h: Html.H<M>, face: Face, size: "size-5" | "size-8") =>
-  h.span
-    .class(
-      "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-medium select-none",
-      size,
-      size === "size-5" && "-mx-0.5",
-    )
-    .children(face._tag === "Initials" ? face.text : Icon(h, face.icon, { class: "size-4" }));
+  face._tag === "Initials" && face.image != null
+    ? Avatar(h, {
+        alt: "",
+        class: ["bg-muted", size, size === "size-5" && "-mx-0.5"],
+        fallback: [face.text],
+        key: `avatar-${size}`,
+        props: { src: face.image },
+      })
+    : h.span
+        .class(
+          "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-medium select-none",
+          size,
+          size === "size-5" && "-mx-0.5",
+        )
+        .children(face._tag === "Initials" ? face.text : Icon(h, face.icon, { class: "size-4" }));
 
 interface Identity {
   readonly name: string;
@@ -75,7 +85,12 @@ export const NavUserNoDeps = Html.component({
   name: "NavUser",
   model: Schema.Struct({ open: Schema.Boolean }),
   message: NavUserMessage,
-  reads: { session: SessionProvider, status: WorkspaceStatus, theme: ThemeProvider },
+  reads: {
+    acknowledged: RejectionAcknowledgements,
+    session: SessionProvider,
+    status: WorkspaceStatus,
+    theme: ThemeProvider,
+  },
   queries: { activity: { query: SyncActivity, args: () => ({}) } },
 }).make({
   init: () => ({ open: false }),
@@ -112,7 +127,11 @@ export const NavUserNoDeps = Html.component({
         ? {
             name: snapshot.user.name,
             detail: snapshot.user.email,
-            face: { _tag: "Initials", text: initials(snapshot.user.name) },
+            face: {
+              _tag: "Initials",
+              image: snapshot.user.image,
+              text: initials(snapshot.user.name),
+            },
           }
         : {
             name: "This device",
@@ -120,12 +139,14 @@ export const NavUserNoDeps = Html.component({
             face: { _tag: "Glyph", icon: ComputerIcon },
           };
     const sync = syncIssueOf(h.reads.status, h.queries.activity);
+    const dismissed = sync.status._tag === "rejected" && h.reads.acknowledged.includes(sync.key);
+    const issue = dismissed ? null : sync.issue;
     const detail =
       actor === null && workspace._tag === "Local"
         ? h.span
             .attr("role", "status")
-            .class("truncate text-xs", sync.issue?.tone ?? "text-muted-foreground")
-            .children(sync.issue ? sync.label : "Saved on this device")
+            .class("truncate text-xs", issue?.tone ?? "text-muted-foreground")
+            .children(issue ? sync.label : "Saved on this device")
         : h.span.class("truncate text-xs text-muted-foreground").children(identity.detail);
     const themeItems = THEME_OPTIONS.map((option) => ({
       label: option.label,

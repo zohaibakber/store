@@ -27,6 +27,7 @@ const noop = () => undefined;
 
 export const WorkspaceLogo = Html.component({
   name: "WorkspaceLogo",
+  props: Schema.Struct({ moving: Schema.Boolean }),
   model: Schema.Struct({ open: Schema.Boolean }),
   message: WorkspaceLogoMessage,
   reads: { session: SessionProvider },
@@ -34,7 +35,7 @@ export const WorkspaceLogo = Html.component({
   init: () => ({ open: false }),
   update: ($, message) =>
     WorkspaceLogoMessage.match(message, {
-      RequestedOpenWorkspaceMenu: () => $.evolve({ open: true }),
+      RequestedOpenWorkspaceMenu: () => ($.props.moving ? $.model : $.evolve({ open: true })),
       RequestedCloseWorkspaceMenu: () => $.evolve({ open: false }),
       PickedWorkspace: ({ value }) =>
         value === "local" || value === "organization"
@@ -63,7 +64,7 @@ export const WorkspaceLogo = Html.component({
     }));
     return Menu(h, {
       key: "workspaces",
-      props: { open: model.open, items, align: "start" },
+      props: { open: model.open && !h.props.moving, items, align: "start" },
       onEmit: {
         RequestedOpen: () => WorkspaceLogoMessage.RequestedOpenWorkspaceMenu(),
         RequestedClose: () => WorkspaceLogoMessage.RequestedCloseWorkspaceMenu(),
@@ -78,6 +79,7 @@ export const WorkspaceLogo = Html.component({
             .trigger({
               element: Button(h, { size: "sm", variant: "ghost" })
                 .attr("aria-label", `Workspace: ${name}. Switch workspace`)
+                .attr("disabled", h.props.moving ? "" : undefined)
                 .class(
                   "-ms-2 min-w-0 shrink justify-start group-data-[collapsible=icon]:ms-0 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center",
                 ),

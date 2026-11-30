@@ -61,3 +61,5 @@ export const saleOf = (
     items: isValidDiscount(draft.bulkDiscount) ? saleItems(lines, draft.bulkDiscount) : null,
   };
 };
+
+export const SALE_ISSUED_TOAST_PREFIX = "sale-issued-";
