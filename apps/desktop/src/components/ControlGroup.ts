@@ -5,7 +5,7 @@ import { isString } from "@/lib/predicates";
 import { InputGroup, InputGroupAddon, InputGroupText } from "@/ui/InputGroup";
 import { NumberField, type NumberFieldOptions } from "@/ui/NumberField";
 
-export const NumberControl = <M, const A extends View.Children<M>>(
+export const NumberControl = <M, const A extends View.Children<M, never>>(
   h: Html.H<M>,
   options: Omit<NumberFieldOptions<M, never>, "view"> & { readonly addon: A | string },
 ) => {

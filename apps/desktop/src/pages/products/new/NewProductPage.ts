@@ -1,13 +1,14 @@
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { ProductId } from "@store/contracts";
+import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";
 import { ProductForm } from "@/products/ProductForm";
-import { categoriesQuery, facetsQuery, suggestionsFrom } from "@/products/ProductFormLoader";
+import { suggestionsFrom } from "@/products/ProductFormLoader";
 import { Categories } from "@/queries/Categories";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
@@ -22,7 +23,13 @@ export const NewProductPageNoDeps = Html.component({
   props: Schema.Struct({ route: AppRoute.subset(["NewProduct"]) }),
   model: Schema.Null,
   message: NewProductPageMessage,
-  queries: { categories: categoriesQuery, facets: facetsQuery },
+  queries: {
+    categories: { query: Categories, args: () => ({}) },
+    facets: {
+      query: ProductSummary,
+      args: () => ({ filters: {}, distinct: PRODUCT_FACET_COLUMNS }),
+    },
+  },
 }).make({
   init: () => null,
   update: ($, message) =>

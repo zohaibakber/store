@@ -8,7 +8,6 @@ import {
   Money,
   moneyFromRupees,
   moneyToRupees,
-  Product,
   ProductId,
   ProductSuggestions,
 } from "@store/contracts";
@@ -169,6 +168,20 @@ export class UpdateProduct extends Command.Service<UpdateProduct>()("products/Up
   );
 }
 
+const EditableProduct = Schema.Struct({
+  id: ProductId,
+  name: Schema.String,
+  categoryId: Schema.String,
+  aisle: Schema.NullOr(Schema.String),
+  composition: Schema.NullOr(Schema.String),
+  strength: Schema.NullOr(Schema.String),
+  unitsPerPack: Schema.Number,
+  purchasePrice: Schema.NullOr(Money),
+  retailPrice: Schema.NullOr(Money),
+  unitPrice: Schema.NullOr(Money),
+});
+type EditableProduct = typeof EditableProduct.Type;
+
 const STRENGTH_WITH_UNIT = /^([\d.]+)\s*(mg|mcg|g|ml|l)$/i;
 
 const parseStrength = (value: string | null) => {
@@ -194,7 +207,7 @@ const computeUnitPrice = (unitsPerPack: string, retailPrice: string) => {
 
 const nullableText = (value: string) => value.trim() || null;
 
-const initialValues = (product: Product | null, categories: ReadonlyArray<Category>) => {
+const initialValues = (product: EditableProduct | null, categories: ReadonlyArray<Category>) => {
   if (product === null) {
     return {
       name: "",
@@ -229,7 +242,7 @@ const noop = () => undefined;
 export const ProductFormNoDeps = Html.component({
   name: "ProductForm",
   props: Schema.Struct({
-    product: Schema.NullOr(Product),
+    product: Schema.NullOr(EditableProduct),
     categories: Schema.Array(Category),
     suggestions: ProductSuggestions,
   }),
