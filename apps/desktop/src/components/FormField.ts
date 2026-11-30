@@ -16,7 +16,11 @@ export const FormField = <M, const C extends View.Children<M>>(
 ) =>
   Field(h, {
     key: options.id,
-    props: { id: options.id, invalid: options.invalid ?? options.error !== undefined },
+    props: {
+      described: options.description !== undefined,
+      id: options.id,
+      invalid: options.invalid ?? options.error !== undefined,
+    },
     view: (field) => [
       field.label.children(options.label),
       ...options.control,

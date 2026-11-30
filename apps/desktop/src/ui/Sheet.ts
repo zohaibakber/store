@@ -2,6 +2,7 @@ import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { cva, type VariantProps } from "class-variance-authority";
+import type { ClassValue } from "clsx";
 
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
@@ -70,6 +71,7 @@ export const SheetPopup = <M, C extends View.Children<M>>(
   sheet: SheetParts,
   options: {
     readonly children: C;
+    readonly class?: ClassValue;
     readonly showCloseButton?: boolean;
     readonly side?: SheetSide;
     readonly variant?: SheetVariant;
@@ -79,17 +81,19 @@ export const SheetPopup = <M, C extends View.Children<M>>(
   return sheet.portal(h.dialog)?.children(
     sheet.backdrop(slot(h.div, "sheet-backdrop", modalBackdrop)),
     sheet.viewport(slot(h.div, "sheet-viewport", sheetViewport({ side, variant }))).children(
-      sheet.popup(slot(h.div, "sheet-popup", sheetPopup({ side, variant }))).children(
-        children,
-        showCloseButton &&
-          Button(h, {
-            element: sheet.close(h.button.attr("aria-label", "Close")),
-            size: "icon",
-            variant: "ghost",
-          })
-            .class("absolute end-2 top-2")
-            .children(Icon(h, Cancel01Icon)),
-      ),
+      sheet
+        .popup(slot(h.div, "sheet-popup", sheetPopup({ side, variant }), options.class))
+        .children(
+          children,
+          showCloseButton &&
+            Button(h, {
+              element: sheet.close(h.button.attr("aria-label", "Close")),
+              size: "icon",
+              variant: "ghost",
+            })
+              .class("absolute end-2 top-2")
+              .children(Icon(h, Cancel01Icon)),
+        ),
     ),
   );
 };
