@@ -77,7 +77,7 @@ const newSaleRequests = Stream.unwrap(
 export const AppShellNoDeps = Html.component({
   name: "AppShell",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean, animate: Schema.Boolean }),
   message: AppShellMessage,
   slots: ["content"],
   reads: {
@@ -87,15 +87,16 @@ export const AppShellNoDeps = Html.component({
     status: WorkspaceStatus,
   },
 }).make({
-  init: ($) => $.set({ open: false, narrow: false }).run(LoadSidebarOpen.make()),
+  init: ($) => $.set({ open: false, narrow: false, animate: false }).run(LoadSidebarOpen.make()),
   update: ($, message) =>
     AppShellMessage.match(message, {
       CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open: $.model.narrow ? false : open }),
-      ChangedSidebarOpen: ({ open }) => $.evolve({ open }).run(SaveSidebarOpen.make({ open })),
+      ChangedSidebarOpen: ({ open }) =>
+        $.evolve({ open, animate: true }).run(SaveSidebarOpen.make({ open })),
       ChangedNarrowWindow: ({ narrow }) =>
         $.evolve({ narrow, open: narrow ? false : $.model.open }),
       ClickedNavigationLink: () =>
-        $.model.narrow && $.model.open ? $.evolve({ open: false }) : $.model,
+        $.model.narrow && $.model.open ? $.evolve({ open: false, animate: true }) : $.model,
       RequestedStartSale: () =>
         $.props.route._tag === "NewInvoice"
           ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
@@ -133,8 +134,9 @@ export const AppShellNoDeps = Html.component({
       view: (sidebar) =>
         SidebarWrapper(h)
           .attr("data-app-shell", "")
+          .attr("data-sidebar-motion", model.animate ? "on" : "off")
           .class(
-            "h-svh min-h-0 flex-col overflow-hidden max-lg:**:data-[slot=sidebar-gap]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-lg",
+            "h-svh min-h-0 flex-col overflow-hidden max-lg:**:data-[slot=sidebar-gap]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-lg data-[sidebar-motion=off]:[&_[data-slot=sidebar]_*]:transition-none",
           )
           .children(
             TitleBar(h).children(
