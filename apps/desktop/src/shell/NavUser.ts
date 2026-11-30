@@ -36,6 +36,7 @@ import {
   MenuShortcut,
 } from "@/ui/Menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/ui/Sidebar";
+import { RejectionAcknowledgements } from "@/workspace/RejectionAcknowledgements";
 import { LockStaff } from "@/workspace/StaffCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
@@ -84,7 +85,12 @@ export const NavUserNoDeps = Html.component({
   name: "NavUser",
   model: Schema.Struct({ open: Schema.Boolean }),
   message: NavUserMessage,
-  reads: { session: SessionProvider, status: WorkspaceStatus, theme: ThemeProvider },
+  reads: {
+    acknowledged: RejectionAcknowledgements,
+    session: SessionProvider,
+    status: WorkspaceStatus,
+    theme: ThemeProvider,
+  },
   queries: { activity: { query: SyncActivity, args: () => ({}) } },
 }).make({
   init: () => ({ open: false }),
@@ -133,12 +139,14 @@ export const NavUserNoDeps = Html.component({
             face: { _tag: "Glyph", icon: ComputerIcon },
           };
     const sync = syncIssueOf(h.reads.status, h.queries.activity);
+    const dismissed = sync.status._tag === "rejected" && h.reads.acknowledged.includes(sync.key);
+    const issue = dismissed ? null : sync.issue;
     const detail =
       actor === null && workspace._tag === "Local"
         ? h.span
             .attr("role", "status")
-            .class("truncate text-xs", sync.issue?.tone ?? "text-muted-foreground")
-            .children(sync.issue ? sync.label : "Saved on this device")
+            .class("truncate text-xs", issue?.tone ?? "text-muted-foreground")
+            .children(issue ? sync.label : "Saved on this device")
         : h.span.class("truncate text-xs text-muted-foreground").children(identity.detail);
     const themeItems = THEME_OPTIONS.map((option) => ({
       label: option.label,

@@ -21,6 +21,11 @@ import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/Ti
 import { WindowControls } from "@/shell/WindowControls";
 import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
+import {
+  LoadAcknowledged,
+  RejectionAcknowledgements,
+  SaveAcknowledged,
+} from "@/workspace/RejectionAcknowledgements";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
 import { LockStaff } from "@/workspace/StaffCommands";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
@@ -180,16 +185,25 @@ export const AppShellNoDeps = Html.component({
             ),
           ),
     });
-    return CommandMenuProvider(h, {
-      key: "command-menu",
-      view: ({ open }) =>
-        h.div
-          .class("contents")
-          .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
+    return RejectionAcknowledgements(h, {
+      key: "rejection-acknowledgements",
+      view: () =>
+        CommandMenuProvider(h, {
+          key: "command-menu",
+          view: ({ open }) =>
+            h.div
+              .class("contents")
+              .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
+        }),
     });
   },
 });
 
 export const AppShell = AppShellNoDeps.pipe(
-  Component.provide([LoadSidebarOpen.layer, SaveSidebarOpen.layer]),
+  Component.provide([
+    LoadSidebarOpen.layer,
+    SaveSidebarOpen.layer,
+    LoadAcknowledged.layer,
+    SaveAcknowledged.layer,
+  ]),
 );

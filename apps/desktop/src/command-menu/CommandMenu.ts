@@ -88,8 +88,8 @@ const CommandMenuMessage = UiSchema.TaggedEnum({
   ClickedScope: { scope: Scope },
   ClickedBackToResults: {},
   PressedTab: { backwards: Schema.Boolean },
-  PressedBackspace: {},
   PressedEnter: {},
+  PressedBackspace: {},
   PressedAddToSale: {},
   PressedOpenActions: {},
   RequestedCloseCommandDialog: { reason: Schema.String },
@@ -394,12 +394,12 @@ export const CommandMenuNoDeps = Html.component({
         const next = SCOPES[(index + (backwards ? -1 : 1) + SCOPES.length) % SCOPES.length];
         return next === undefined ? $.model : $.evolve({ scope: next.value, highlighted: null });
       },
-      PressedBackspace: () =>
-        $.model.page !== null && $.model.query === "" ? closePage() : $.model,
       PressedEnter: () => {
         const entry = highlightedEntry();
         return entry === undefined ? $.model : runEntry(entry);
       },
+      PressedBackspace: () =>
+        $.model.page !== null && $.model.query === "" ? closePage() : $.model,
       PressedAddToSale: () => {
         const product = target();
         return product === undefined
@@ -530,7 +530,7 @@ export const CommandMenuNoDeps = Html.component({
                 view: (command) =>
                   h.div.class("contents").children(
                     CommandInput(h, command, {
-                      element: h.input.ref(SearchInput),
+                      element: dialog.initialFocus(h.input.ref(SearchInput)),
                       placeholder:
                         model.page === null ? PLACEHOLDERS[model.scope] : "Search actions…",
                     }),
