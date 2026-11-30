@@ -247,7 +247,7 @@ export const SaleLineRow = Html.component({
         },
         view: (select) =>
           h.div(
-            SelectTrigger(h, select, { size: "sm" }),
+            SelectTrigger(h, select, { size: "sm" }).class("w-full min-w-0"),
             SelectPopup(h, select, {
               children: items.map((item) =>
                 SelectItem(h, select, { value: item.value, children: [item.label] }),
@@ -346,7 +346,7 @@ export const SaleLineRow = Html.component({
                     },
                     view: (select) =>
                       h.div(
-                        SelectTrigger(h, select, { size: "sm" }),
+                        SelectTrigger(h, select, { size: "sm" }).class("w-full min-w-0"),
                         SelectPopup(h, select, {
                           children: QUANTITY_UNITS.map((item) =>
                             SelectItem(h, select, { value: item.value, children: [item.label] }),

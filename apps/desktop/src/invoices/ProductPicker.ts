@@ -147,11 +147,15 @@ export const ProductPickerNoDeps = Html.component({
         if (reason !== "item-press") return $.evolve({ query: value });
         const { quantity, term } = parseSaleQuery($.model.query);
         if (AsyncResult.isWaiting($.queries.found)) return $.model;
-        const picked = suggestionsOf(
+        const named = suggestionsOf(
           term,
           AsyncResult.value($.queries.found),
           $.reads.recents,
-        ).find(({ recent }) => recent.id === $.model.highlighted);
+        ).filter(({ recent }) => recent.name === value);
+        const picked =
+          named.length === 1
+            ? named[0]
+            : named.find(({ recent }) => recent.id === $.model.highlighted);
         return picked === undefined
           ? $.model
           : $.evolve({ query: "", open: false }).emit(
