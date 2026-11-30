@@ -38,9 +38,18 @@ export const ComboboxInput = <M>(
     readonly showTrigger?: boolean;
     readonly showClear?: boolean;
     readonly startAddon?: View.Input<M>;
+    readonly label?: string;
+    readonly placeholder?: string;
   } = {},
 ) => {
-  const { showClear = false, showTrigger = true, size = "default", startAddon } = options;
+  const {
+    label,
+    placeholder,
+    showClear = false,
+    showTrigger = true,
+    size = "default",
+    startAddon,
+  } = options;
   const actionEnd = size === "sm" ? "inset-e-0" : "inset-e-0.5";
   return combobox
     .inputGroup(
@@ -60,7 +69,7 @@ export const ComboboxInput = <M>(
           )
           .children(startAddon),
       combobox.input(
-        InputShell(h, h.input, {
+        InputShell(h, h.input.attrs({ "aria-label": label, placeholder }), {
           class: [
             startAddon !== undefined &&
               "*:data-[slot=combobox-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=combobox-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7)-1px)]",
