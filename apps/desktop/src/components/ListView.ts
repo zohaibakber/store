@@ -4,8 +4,8 @@ import type { Html } from "@effect/ui/html";
 import { DataTable, DataTablePagination, type DataTableOptions } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 
-export interface ListViewOptions<M, Row, C extends View.Children<M>> {
-  readonly table: Omit<DataTableOptions<M, Row>, "footer">;
+export interface ListViewOptions<M, Row, C extends View.Children<M>, R = never> {
+  readonly table: Omit<DataTableOptions<M, Row, R>, "footer">;
   readonly page: number;
   readonly pageSize: number;
   readonly total: number;
@@ -15,9 +15,9 @@ export interface ListViewOptions<M, Row, C extends View.Children<M>> {
   readonly toolbar?: C;
 }
 
-export const ListView = <M, Row, const C extends View.Children<M> = never>(
+export const ListView = <M, Row, const C extends View.Children<M> = never, R = never>(
   h: Html.H<M>,
-  options: ListViewOptions<M, Row, C>,
+  options: ListViewOptions<M, Row, C, R>,
 ) => {
   const footer = DataTablePagination(h, {
     onNext: options.onNext,

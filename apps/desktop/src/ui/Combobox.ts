@@ -1,5 +1,5 @@
 import type { View } from "@effect/ui";
-import { Combobox as KitCombobox } from "@effect/ui-kit";
+import { Combobox as KitCombobox, type InputElement } from "@effect/ui-kit";
 import type * as Component from "@effect/ui/Component";
 import type { Html } from "@effect/ui/html";
 import { Cancel01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
@@ -38,6 +38,8 @@ export const ComboboxInput = <M>(
     readonly showTrigger?: boolean;
     readonly showClear?: boolean;
     readonly startAddon?: View.Input<M>;
+    readonly placeholder?: string;
+    readonly element?: InputElement<M, never>;
   } = {},
 ) => {
   const { showClear = false, showTrigger = true, size = "default", startAddon } = options;
@@ -60,7 +62,7 @@ export const ComboboxInput = <M>(
           )
           .children(startAddon),
       combobox.input(
-        InputShell(h, h.input, {
+        InputShell(h, (options.element ?? h.input).attr("placeholder", options.placeholder), {
           class: [
             startAddon !== undefined &&
               "*:data-[slot=combobox-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=combobox-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7)-1px)]",

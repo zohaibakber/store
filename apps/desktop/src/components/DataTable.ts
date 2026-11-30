@@ -24,16 +24,16 @@ export const nextSort = (current: SortState | undefined, key: string): SortState
       ? { direction: "desc", key }
       : undefined;
 
-export interface DataTableColumn<M, Row> {
+export interface DataTableColumn<M, Row, R = never> {
   readonly key: string;
   readonly title: string;
-  readonly cell: (row: Row) => View.Content<M> | string;
+  readonly cell: (row: Row) => View.Content<M, R> | string;
   readonly align?: "start" | "end";
   readonly sortable?: boolean;
 }
 
-export interface DataTableOptions<M, Row> {
-  readonly columns: ReadonlyArray<DataTableColumn<M, Row>>;
+export interface DataTableOptions<M, Row, R = never> {
+  readonly columns: ReadonlyArray<DataTableColumn<M, Row, R>>;
   readonly rows: ReadonlyArray<Row>;
   readonly rowKey: (row: Row) => string;
   readonly sort?: SortState | undefined;
@@ -46,7 +46,10 @@ export interface DataTableOptions<M, Row> {
 const sortIcon = (sort: SortState | undefined, key: string) =>
   sort?.key !== key ? UnfoldMoreIcon : sort.direction === "asc" ? ArrowUp01Icon : ArrowDown01Icon;
 
-export const DataTable = <M, Row>(h: Html.H<M>, options: DataTableOptions<M, Row>) => {
+export const DataTable = <M, Row, R = never>(
+  h: Html.H<M>,
+  options: DataTableOptions<M, Row, R>,
+) => {
   const {
     columns,
     empty = "No results.",
@@ -57,7 +60,7 @@ export const DataTable = <M, Row>(h: Html.H<M>, options: DataTableOptions<M, Row
     rows,
     sort,
   } = options;
-  const header = (column: DataTableColumn<M, Row>) => {
+  const header = (column: DataTableColumn<M, Row, R>) => {
     const title =
       column.sortable === true && onSort !== undefined
         ? h.div
@@ -94,7 +97,7 @@ export const DataTable = <M, Row>(h: Html.H<M>, options: DataTableOptions<M, Row
           : title,
       );
   };
-  const cell = (column: DataTableColumn<M, Row>, row: Row) =>
+  const cell = (column: DataTableColumn<M, Row, R>, row: Row) =>
     TableCell(h).children(
       column.align === "end"
         ? h.div.attr("class", "text-end tabular-nums").children(column.cell(row))
