@@ -59,6 +59,7 @@ export const WorkspaceLogo = Html.component({
     const items = workspaces.map((open) => ({
       label: workspaceName(open),
       value: workspaceChoice(open),
+      checked: workspaceChoice(open) === workspaceChoice(workspace),
     }));
     return Menu(h, {
       key: "workspaces",
@@ -92,7 +93,7 @@ export const WorkspaceLogo = Html.component({
             children: [
               MenuGroup(h, menu, { group: "workspace" }).children(
                 MenuGroupLabel(h, menu, { group: "workspace" }).children("Workspace"),
-                MenuRadioGroup(h, menu, { value: workspaceChoice(workspace) }).children(
+                MenuRadioGroup(h, menu).children(
                   workspaces.map((open) =>
                     MenuRadioItem(h, menu, {
                       children: [

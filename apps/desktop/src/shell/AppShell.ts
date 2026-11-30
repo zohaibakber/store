@@ -34,7 +34,6 @@ const AppShellMessage = UiSchema.TaggedEnum({
 });
 
 class LoadSidebarOpen extends Command.Service<LoadSidebarOpen>()("shell/LoadSidebarOpen", {
-  args: {},
   success: AppShellMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -52,7 +51,6 @@ class LoadSidebarOpen extends Command.Service<LoadSidebarOpen>()("shell/LoadSide
 
 class SaveSidebarOpen extends Command.Service<SaveSidebarOpen>()("shell/SaveSidebarOpen", {
   args: { open: Schema.Boolean },
-  success: Schema.Void,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -83,13 +81,12 @@ export const AppShellNoDeps = Html.component({
   update: ($, message) =>
     AppShellMessage.match(message, {
       CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open }),
-      ChangedSidebarOpen: ({ open }) =>
-        $.evolve({ open }).run(SaveSidebarOpen.make({ open }).pipe(Command.asNoop)),
+      ChangedSidebarOpen: ({ open }) => $.evolve({ open }).run(SaveSidebarOpen.make({ open })),
       RequestedStartSale: () =>
         $.props.route._tag === "NewInvoice"
           ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
           : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
-      RequestedLockStaff: () => $.run(LockStaff.make().pipe(Command.asNoop)),
+      RequestedLockStaff: () => $.run(LockStaff.make()),
     }),
   subscriptions: ({ model: _model, props: _props }) => [
     HtmlSubscription.shortcuts(

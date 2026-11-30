@@ -1,4 +1,4 @@
-import { Command, Subscription, UiSchema } from "@effect/ui";
+import { Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { StaffState } from "@store/contracts";
 import * as Duration from "effect/Duration";
@@ -49,7 +49,7 @@ export const IdleLock = Html.component({
   update: ($, message) =>
     IdleLockMessage.match(message, {
       ChangedStaff: ({ staff }) => $.evolve({ minutes: minutesOf(staff) }),
-      ElapsedIdle: () => $.run(LockStaff.make().pipe(Command.asNoop)),
+      ElapsedIdle: () => $.run(LockStaff.make()),
     }),
   subscriptions: ({ model }) => [
     model.minutes !== null && Subscription.make(`idle-${model.minutes}`, idleAfter(model.minutes)),

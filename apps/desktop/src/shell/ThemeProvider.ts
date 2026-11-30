@@ -20,7 +20,7 @@ export const ThemeProviderMessage = UiSchema.TaggedEnum({
 
 export class LoadThemePreference extends Command.Service<LoadThemePreference>()(
   "theme/LoadThemePreference",
-  { args: {}, success: ThemeProviderMessage },
+  { success: ThemeProviderMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -42,7 +42,7 @@ export class LoadThemePreference extends Command.Service<LoadThemePreference>()(
 
 export class SaveThemePreference extends Command.Service<SaveThemePreference>()(
   "theme/SaveThemePreference",
-  { args: { preference: ThemePreference }, success: Schema.Void },
+  { args: { preference: ThemePreference } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -57,7 +57,6 @@ export class SaveThemePreference extends Command.Service<SaveThemePreference>()(
 
 export class SyncNativeTheme extends Command.Service<SyncNativeTheme>()("theme/SyncNativeTheme", {
   args: { source: ThemePreference },
-  success: Schema.Void,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -106,15 +105,15 @@ export const ThemeProvider = Html.component({
       CompletedLoadThemePreference: ({ preference }) =>
         $.evolve({ preference }).run(
           ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
-          SyncNativeTheme.make({ source: preference }).pipe(Command.asNoop),
+          SyncNativeTheme.make({ source: preference }),
         ),
       RequestedThemePreference: ({ preference }) =>
         preference === $.model.preference
           ? $.model
           : $.evolve({ preference }).run(
               ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
-              SaveThemePreference.make({ preference }).pipe(Command.asNoop),
-              SyncNativeTheme.make({ source: preference }).pipe(Command.asNoop),
+              SaveThemePreference.make({ preference }),
+              SyncNativeTheme.make({ source: preference }),
             ),
     }),
   subscriptions: () => [

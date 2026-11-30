@@ -38,7 +38,7 @@ export class LoadReceiptFormat extends Command.Service<LoadReceiptFormat>()(
 
 export class SaveReceiptFormat extends Command.Service<SaveReceiptFormat>()(
   "workspace/SaveReceiptFormat",
-  { args: { workspace: Schema.String, format: ReceiptFormat }, success: Schema.Void },
+  { args: { workspace: Schema.String, format: ReceiptFormat } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -72,9 +72,7 @@ export const ReceiptFormatProvider = Html.component({
     ReceiptFormatProviderMessage.match(message, {
       CompletedLoadReceiptFormat: ({ format }) => $.evolve({ format, loaded: true }),
       RequestedReceiptFormat: ({ format }) =>
-        $.evolve({ format }).run(
-          SaveReceiptFormat.make({ workspace: $.props.workspace, format }).pipe(Command.asNoop),
-        ),
+        $.evolve({ format }).run(SaveReceiptFormat.make({ workspace: $.props.workspace, format })),
     }),
   parts: (_, model) => ({ ready: model.loaded }),
 });

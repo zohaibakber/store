@@ -111,14 +111,12 @@ export const MenuCheckboxItem = <M, C extends View.Children<M>>(
   menu: MenuParts,
   options: {
     readonly value: string;
-    readonly checked: boolean;
     readonly children: C;
     readonly variant?: "default" | "switch";
   },
 ) => {
-  const { checked, children, value, variant = "default" } = options;
+  const { children, value, variant = "default" } = options;
   const item = menu.checkboxItem({
-    checked,
     element: slot(
       h.div,
       "menu-checkbox-item",
@@ -152,11 +150,8 @@ export const MenuCheckboxItem = <M, C extends View.Children<M>>(
       );
 };
 
-export const MenuRadioGroup = <M>(
-  h: Html.H<M>,
-  menu: MenuParts,
-  options: { readonly value: string | null },
-) => menu.radioGroup({ element: slot(h.div, "menu-radio-group"), value: options.value });
+export const MenuRadioGroup = <M>(h: Html.H<M>, menu: MenuParts) =>
+  menu.radioGroup(slot(h.div, "menu-radio-group"));
 
 export const MenuRadioItem = <M, C extends View.Children<M>>(
   h: Html.H<M>,
