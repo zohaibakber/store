@@ -385,7 +385,7 @@ export const SaleDraftsProvider = Html.component({
         }
         return step
           .evolve({ drafts: next, searchFocus: (count) => count + 1 })
-          .run(SaveSaleDrafts.make({ owner, drafts: next }).pipe(Command.asNoop))
+          .run(SaveSaleDrafts.make({ owner, drafts: next }))
           .send(
             ToastProvider,
             Toast.success({
@@ -403,10 +403,7 @@ export const SaleDraftsProvider = Html.component({
         const subject = customer ? `The sale for ${customer}` : `Sale ${draft.ordinal}`;
         const closed = closeSaleDraft(drafts, id, spareId);
         return $.evolve({ drafts: closed, spareId: null })
-          .run(
-            SaveSaleDrafts.make({ owner, drafts: closed }).pipe(Command.asNoop),
-            GenerateSaleDraftId.make(),
-          )
+          .run(SaveSaleDrafts.make({ owner, drafts: closed }), GenerateSaleDraftId.make())
           .send(
             ToastProvider,
             Toast.info({

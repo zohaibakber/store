@@ -164,11 +164,7 @@ export const ProductPickerNoDeps = Html.component({
   ],
   view: (h, model) => {
     const { term } = parseSaleQuery(model.query);
-    const suggestions = suggestionsOf(
-      term,
-      Option.orElse(AsyncResult.value(h.queries.found), () => h.previous.found),
-      h.reads.recents,
-    );
+    const suggestions = suggestionsOf(term, AsyncResult.value(h.queries.found), h.reads.recents);
     const byId = new Map<string, Suggestion>(
       suggestions.map((suggestion) => [suggestion.recent.id, suggestion]),
     );

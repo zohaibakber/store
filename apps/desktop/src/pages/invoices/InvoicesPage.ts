@@ -149,13 +149,9 @@ export const InvoicesPageNoDeps = Html.component({
   view: (h) => {
     const view = viewOf(h.props.route);
     const rows = AsyncResult.value(h.queries.invoices).pipe(
-      Option.orElse(() => h.previous.invoices),
       Option.getOrElse((): ReadonlyArray<Invoice> => []),
     );
-    const total = AsyncResult.value(h.queries.count).pipe(
-      Option.orElse(() => h.previous.count),
-      Option.getOrElse(() => 0),
-    );
+    const total = AsyncResult.value(h.queries.count).pipe(Option.getOrElse(() => 0));
     return PageLayout(h).children(
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Invoices"),

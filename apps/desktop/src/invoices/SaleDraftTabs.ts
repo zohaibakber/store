@@ -41,7 +41,7 @@ const DraftButton = <M>(
       Button(h, { size: "sm", variant: active ? "default" : "secondary" })
         .attr("aria-describedby", hintId)
         .attr("aria-keyshortcuts", index < MAX_SALE_DRAFTS ? `Alt+${index + 1}` : undefined)
-        .attr("aria-pressed", String(active))
+        .attr("aria-pressed", active ? "true" : "false")
         .on("click", onActivate)
         .on("keydown", (event) => (event.key === "Delete" ? onDiscard : undefined), {
           preventDefault: true,
