@@ -11,7 +11,7 @@ const RecentProducts = Schema.Array(RecentProduct);
 
 const recentProductsKey = (workspace: string) => `store.recent-products.${workspace}`;
 
-const RecentProductsProviderMessage = UiSchema.TaggedEnum({
+export const RecentProductsProviderMessage = UiSchema.TaggedEnum({
   CompletedLoadRecentProducts: { recents: RecentProducts },
   RequestedRememberRecentProduct: { product: RecentProduct },
 });
