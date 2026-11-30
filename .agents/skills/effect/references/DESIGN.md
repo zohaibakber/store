@@ -27,7 +27,7 @@ A service owns at least one of:
 - effect sequencing or policy reused across entry points;
 - state, or behaviour that really varies between production, tests and hosts.
 
-Effect already ships the common ones: `Clock`, `Random`, `Crypto.Crypto`, `Config`, `HttpClient`, `FileSystem`, `Path`, `KeyValueStore`, `SqlClient`. Use those before defining your own.
+Effect already ships the common ones: `Clock`, `Random`, `SecureRandom` and `Digest` (`effect/crypto/*`), `Config`, `HttpClient`, `FileSystem`, `Path`, `KeyValueStore`, `SqlClient`. Use those before defining your own.
 
 Everything else is a value or a pure module: parsed inputs and per-call request data, deterministic calculations and constructors, options that select a policy for one call, framework values that stay inside their adapter. A wrapper that only renames or forwards another service is neither; delete it. Wanting to inject something in a test is a reason for a fixture, and a service only when production also varies.
 
