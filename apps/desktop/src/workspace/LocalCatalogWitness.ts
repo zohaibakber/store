@@ -13,7 +13,7 @@ const LocalCatalogWitnessMessage = UiSchema.TaggedEnum({
 
 export class ReadLocalCatalog extends Command.Service<ReadLocalCatalog>()(
   "workspace/ReadLocalCatalog",
-  { args: {}, success: LocalCatalogWitnessMessage },
+  { success: LocalCatalogWitnessMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(

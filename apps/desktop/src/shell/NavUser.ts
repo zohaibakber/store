@@ -44,10 +44,7 @@ const NavUserMessage = UiSchema.TaggedEnum({
   PickedAccountItem: { value: Schema.String },
 });
 
-export class SignOut extends Command.Service<SignOut>()("auth/SignOut", {
-  args: {},
-  success: Schema.Void,
-}) {
+export class SignOut extends Command.Service<SignOut>()("auth/SignOut") {
   static readonly layer = this.toLayer(
     Effect.map(ShellClient, (shell) => () => Effect.ignore(shell.AuthSignOut())),
   );
@@ -88,8 +85,8 @@ export const NavUserNoDeps = Html.component({
       RequestedCloseAccountMenu: () => $.evolve({ open: false }),
       PickedAccountItem: ({ value }) => {
         const closed = $.evolve({ open: false });
-        if (value === "lock") return closed.run(LockStaff.make().pipe(Command.asNoop));
-        if (value === "sign-out") return closed.run(SignOut.make().pipe(Command.asNoop));
+        if (value === "lock") return closed.run(LockStaff.make());
+        if (value === "sign-out") return closed.run(SignOut.make());
         const preference = THEME_OPTIONS.find((option) => option.value === value);
         return preference === undefined
           ? closed
@@ -133,6 +130,7 @@ export const NavUserNoDeps = Html.component({
     const themeItems = THEME_OPTIONS.map((option) => ({
       label: option.label,
       value: option.value,
+      checked: option.value === h.reads.theme.preference,
     }));
     const items = [
       ...(actor ? [{ label: "Lock", value: "lock" }] : []),
@@ -224,7 +222,7 @@ export const NavUserNoDeps = Html.component({
                   MenuSeparator(h, menu),
                   MenuGroup(h, menu, { group: "theme" }).children(
                     MenuGroupLabel(h, menu, { group: "theme" }).children("Theme"),
-                    MenuRadioGroup(h, menu, { value: h.reads.theme.preference }).children(
+                    MenuRadioGroup(h, menu).children(
                       THEME_OPTIONS.map((option) =>
                         MenuRadioItem(h, menu, {
                           children: [

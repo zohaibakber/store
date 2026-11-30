@@ -94,7 +94,7 @@ export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace
 
 export class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
   "workspace/GenerateSaleDraftId",
-  { args: {}, success: SaleDraftsProviderMessage },
+  { success: SaleDraftsProviderMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -109,7 +109,6 @@ export class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
 
 export class SaveSaleDrafts extends Command.Service<SaveSaleDrafts>()("workspace/SaveSaleDrafts", {
   args: { owner: Schema.String, drafts: SaleDrafts },
-  success: Schema.Void,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -122,7 +121,7 @@ export class SaveSaleDrafts extends Command.Service<SaveSaleDrafts>()("workspace
 
 export class ClearSaleDrafts extends Command.Service<ClearSaleDrafts>()(
   "workspace/ClearSaleDrafts",
-  { args: { workspace: Schema.String }, success: Schema.Void },
+  { args: { workspace: Schema.String } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -190,7 +189,7 @@ export const SaleDraftsProvider = Html.component({
             searchFocus: refocus(focus),
             spareId: consumesSpare ? null : spareId,
           }).run(
-            SaveSaleDrafts.make({ owner, drafts: next }).pipe(Command.asNoop),
+            SaveSaleDrafts.make({ owner, drafts: next }),
             ...(consumesSpare ? [GenerateSaleDraftId.make()] : []),
           );
     return SaleDraftsProviderMessage.match(message, {

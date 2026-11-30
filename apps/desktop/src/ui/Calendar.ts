@@ -25,18 +25,9 @@ const dayButton =
 const rangeDay =
   "data-in-range:rounded-none data-in-range:bg-accent data-in-range:text-foreground data-range-start:rounded-s-lg data-range-end:rounded-e-lg data-range-start:bg-primary data-range-start:text-primary-foreground data-range-end:bg-primary data-range-end:text-primary-foreground";
 
-const grid = <M>(h: Html.H<M>, calendar: KitCalendarParts, day: string) => [
-  h.div
-    .class(
-      "relative mx-(--cell-size) z-2 mb-1 flex h-(--cell-size) items-center justify-center px-1",
-    )
-    .children(
-      slot(
-        calendar.heading(h.h2),
-        "calendar-heading",
-        "flex h-full items-center gap-2 text-base font-medium sm:text-sm",
-      ).children(calendar.title),
-    ),
+type CalendarMonth = KitCalendarParts["months"][number];
+
+const navigation = <M>(h: Html.H<M>, calendar: KitCalendarParts) =>
   h.div
     .class("absolute top-0 z-1 flex w-full justify-between")
     .children(
@@ -52,39 +43,65 @@ const grid = <M>(h: Html.H<M>, calendar: KitCalendarParts, day: string) => [
       ).children(
         Icon(h, ArrowRight01Icon, { class: "rtl:rotate-180" }).attr("aria-hidden", "true"),
       ),
-    ),
-  slot(calendar.grid(h.table), "calendar-grid", "w-full border-collapse").children(
-    h.thead(
-      h.tr(
-        calendar.weekdays.map((weekday, index) =>
-          calendar
-            .weekday({ element: h.th, index })
-            .class("size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72")
-            .attr("aria-label", weekday.long)
-            .children(weekday.short),
+    );
+
+const monthView = <M>(
+  h: Html.H<M>,
+  calendar: KitCalendarParts,
+  month: CalendarMonth,
+  day: string,
+) =>
+  h.div.class("relative").children(
+    h.div
+      .class(
+        "relative mx-(--cell-size) z-2 mb-1 flex h-(--cell-size) items-center justify-center px-1",
+      )
+      .children(
+        slot(
+          month.heading(h.h2),
+          "calendar-heading",
+          "flex h-full items-center gap-2 text-base font-medium sm:text-sm",
+        ).children(month.title),
+      ),
+    slot(month.grid(h.table), "calendar-grid", "w-full border-collapse").children(
+      h.thead(
+        h.tr(
+          calendar.weekdays.map((weekday, index) =>
+            calendar
+              .weekday({ element: h.th, index })
+              .class("size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72")
+              .attr("aria-label", weekday.long)
+              .children(weekday.short),
+          ),
         ),
       ),
-    ),
-    h.tbody(
-      calendar.weeks.map((week) =>
-        h.tr(
-          week.map((date) =>
-            calendar
-              .cell({ element: h.td, date })
-              .class("size-(--cell-size) p-0 py-px text-sm")
-              .children(
-                slot(
-                  calendar.day({ element: h.button, date }),
-                  "calendar-day",
-                  dayButton,
-                  day,
-                ).children(String(DateTime.getPartUtc(date, "day"))),
-              ),
+      h.tbody(
+        month.weeks.map((week) =>
+          h.tr(
+            week.map((date) =>
+              month
+                .cell({ element: h.td, date })
+                .class("size-(--cell-size) p-0 py-px text-sm")
+                .children(
+                  slot(
+                    month.day({ element: h.button, date }),
+                    "calendar-day",
+                    dayButton,
+                    day,
+                  ).children(String(DateTime.getPartUtc(date, "day"))),
+                ),
+            ),
           ),
         ),
       ),
     ),
-  ),
+  );
+
+const grid = <M>(h: Html.H<M>, calendar: KitCalendarParts, day: string) => [
+  navigation(h, calendar),
+  h.div
+    .class("flex flex-col gap-4 sm:flex-row")
+    .children(calendar.months.map((month) => monthView(h, calendar, month, day))),
 ];
 
 const root = "relative w-fit [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)]";

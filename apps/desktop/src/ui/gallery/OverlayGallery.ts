@@ -413,7 +413,18 @@ const OverlayGalleryBody = Html.component({
         .children(
           Menu(h, {
             key: "menu",
-            props: { open: model.menu, items: menuItems },
+            props: {
+              open: model.menu,
+              items: menuItems.map((item) => ({
+                ...item,
+                checked:
+                  item.value === "wrap"
+                    ? model.wrapLines
+                    : item.value === "compact" || item.value === "comfortable"
+                      ? item.value === model.density
+                      : undefined,
+              })),
+            },
             onEmit: {
               RequestedOpen: () => OverlayMessage.RequestedOpenMenu(),
               RequestedClose: () => OverlayMessage.RequestedCloseMenu(),
@@ -434,12 +445,11 @@ const OverlayGalleryBody = Html.component({
                     MenuItem(h, menu, { value: "paste" }).children("Paste"),
                     MenuSeparator(h, menu),
                     MenuCheckboxItem(h, menu, {
-                      checked: model.wrapLines,
                       children: ["Wrap lines"],
                       value: "wrap",
                     }),
                     MenuSeparator(h, menu),
-                    MenuRadioGroup(h, menu, { value: model.density }).children(
+                    MenuRadioGroup(h, menu).children(
                       MenuRadioItem(h, menu, { children: ["Compact"], value: "compact" }),
                       MenuRadioItem(h, menu, { children: ["Comfortable"], value: "comfortable" }),
                     ),
