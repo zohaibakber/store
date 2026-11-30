@@ -159,15 +159,16 @@ export const DataTablePagination = <M>(h: Html.H<M>, options: DataTablePaginatio
     h.p
       .attr("class", "text-xs text-muted-foreground tabular-nums")
       .children(`${formatNumber(first)}–${formatNumber(last)} of ${formatNumber(rowCount)}`),
-    h.div.attr("class", "flex items-center gap-2").children(
-      Button(h, { size: "sm", variant: "outline" })
-        .attr("disabled", page === 0 ? "" : undefined)
-        .on("click", onPrevious)
-        .children("Previous"),
-      Button(h, { size: "sm", variant: "outline" })
-        .attr("disabled", last >= rowCount ? "" : undefined)
-        .on("click", onNext)
-        .children("Next"),
-    ),
+    rowCount > pageSize &&
+      h.div.attr("class", "flex items-center gap-2").children(
+        Button(h, { size: "sm", variant: "outline" })
+          .attr("disabled", page === 0 ? "" : undefined)
+          .on("click", onPrevious)
+          .children("Previous"),
+        Button(h, { size: "sm", variant: "outline" })
+          .attr("disabled", last >= rowCount ? "" : undefined)
+          .on("click", onNext)
+          .children("Next"),
+      ),
   );
 };
