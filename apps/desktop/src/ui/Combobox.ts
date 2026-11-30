@@ -70,10 +70,7 @@ export const ComboboxInput = <M>(
           )
           .children(startAddon),
       combobox.input(
-        InputShell(
-          h,
-          (options.element ?? h.input).attrs({ "aria-label": label, placeholder }),
-          {
+        InputShell(h, (options.element ?? h.input).attrs({ "aria-label": label, placeholder }), {
           class: [
             startAddon !== undefined &&
               "*:data-[slot=combobox-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=combobox-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7)-1px)]",
@@ -83,8 +80,7 @@ export const ComboboxInput = <M>(
           ],
           name: "combobox-input",
           size,
-          },
-        ),
+        }),
       ),
       showTrigger &&
         combobox
