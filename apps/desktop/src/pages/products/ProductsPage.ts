@@ -214,16 +214,12 @@ export const ProductsPageNoDeps = Html.component({
       AsyncResult.isSuccess(h.queries.facets) ? h.queries.facets.value : { distinct: [] },
     );
     const names = new Map(categories.map((category) => [category.id, category.name]));
-    const shownRows = AsyncResult.isSuccess(h.queries.rows)
-      ? h.queries.rows.value
-      : Option.getOrElse(h.previous.rows, () => []);
+    const shownRows = AsyncResult.isSuccess(h.queries.rows) ? h.queries.rows.value : [];
     const rows = shownRows.map((product) => ({
       ...product,
       categoryName: names.get(product.categoryId) ?? "Uncategorized",
     }));
-    const total = AsyncResult.isSuccess(h.queries.total)
-      ? h.queries.total.value.count
-      : Option.match(h.previous.total, { onNone: () => 0, onSome: ({ count }) => count });
+    const total = AsyncResult.isSuccess(h.queries.total) ? h.queries.total.value.count : 0;
     const loading = !AsyncResult.isSuccess(h.queries.rows) || AsyncResult.isWaiting(h.queries.rows);
     const manageStock = staffAllows(h.reads.status.staff, "manageStock");
     const viewReports = staffAllows(h.reads.status.staff, "viewReports");
@@ -423,7 +419,7 @@ export const ProductsPageNoDeps = Html.component({
       props: {
         open: model.columnsOpen,
         align: "end",
-        items: menuColumns.map(([value, label]) => ({ value, label })),
+        items: menuColumns.map(([value, label]) => ({ value, label, checked: visible(value) })),
       },
       onEmit: {
         RequestedOpen: () => ProductsPageMessage.RequestedOpenColumns(),
@@ -452,7 +448,6 @@ export const ProductsPageNoDeps = Html.component({
               MenuSeparator(h, menu),
               ...menuColumns.map(([value, label]) =>
                 MenuCheckboxItem(h, menu, {
-                  checked: visible(value),
                   children: [label],
                   value,
                 }).key(value),

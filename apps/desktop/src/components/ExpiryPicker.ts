@@ -18,6 +18,8 @@ const ExpiryPickerMessage = UiSchema.TaggedEnum({
   RequestedCloseExpiryCalendar: {},
   PickedExpiryDate: { date: Schema.DateTimeUtc },
   RequestedExpiryMonth: { month: Schema.DateTimeUtc },
+  PickedExpiryMonthName: { month: Schema.Number },
+  PickedExpiryYear: { year: Schema.Number },
 });
 
 const ExpiryPickerEvents = UiSchema.TaggedEnum({
@@ -47,6 +49,15 @@ const monthYearText = (date: DateTime.Utc | null) =>
       ).padStart(2, "0")}`;
 
 const noop = () => undefined;
+
+const MONTH_NAMES = Array.from({ length: 12 }, (_, month) =>
+  new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }).format(
+    Date.UTC(2000, month, 1),
+  ),
+);
+
+const YEARS_BEFORE = 1;
+const YEARS_AFTER = 15;
 
 export const ExpiryPicker = Html.component({
   name: "ExpiryPicker",
@@ -87,9 +98,27 @@ export const ExpiryPicker = Html.component({
       PickedExpiryDate: ({ date }) =>
         $.evolve({ open: false, typed: null }).emit(ExpiryPickerEvents.ChangedExpiry({ date })),
       RequestedExpiryMonth: ({ month }) => $.evolve({ month }),
+      PickedExpiryMonthName: ({ month }) =>
+        $.evolve({
+          month: (current) =>
+            DateTime.makeUnsafe(Date.UTC(DateTime.getPartUtc(current, "year"), month, 1)),
+        }),
+      PickedExpiryYear: ({ year }) =>
+        $.evolve({
+          month: (current) =>
+            DateTime.makeUnsafe(Date.UTC(year, DateTime.getPartUtc(current, "month") - 1, 1)),
+        }),
     }),
   view: (h, model) => {
     const { disabled, id, invalid, name, placeholder = "MM/YY", today, value } = h.props;
+    const triggerId = `${id ?? "expiry"}-calendar-trigger`;
+    const shownYear = DateTime.getPartUtc(model.month, "year");
+    const todayYear = DateTime.getPartUtc(today, "year");
+    const firstYear = Math.min(todayYear - YEARS_BEFORE, shownYear);
+    const lastYear = Math.max(todayYear + YEARS_AFTER, shownYear);
+    const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
+    const pickerSelect =
+      "h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24";
     return Popover(h, {
       key: "popover",
       onEmit: {
@@ -97,7 +126,7 @@ export const ExpiryPicker = Html.component({
         RequestedClose: () => ExpiryPickerMessage.RequestedCloseExpiryCalendar(),
         Settled: noop,
       },
-      props: { align: "end", open: model.open },
+      props: { align: "end", open: model.open, triggerId },
       view: (popover) =>
         h.div.children(
           InputGroup(h).children(
@@ -119,7 +148,7 @@ export const ExpiryPicker = Html.component({
               popover
                 .trigger({
                   element: Button(h, { size: "icon-xs", variant: "ghost" })
-                    .attr("aria-label", "Pick an expiry date")
+                    .attrs({ "aria-label": "Pick an expiry date", id: triggerId })
                     .disabled(disabled === true),
                 })
                 .children(Icon(h, Calendar03Icon).attr("aria-hidden", "true")),
@@ -127,15 +156,52 @@ export const ExpiryPicker = Html.component({
           ),
           PopoverPopup(h, popover, {
             children: [
-              Calendar(h, {
-                key: "calendar",
-                onEmit: {
-                  Picked: ({ date }) => ExpiryPickerMessage.PickedExpiryDate({ date }),
-                  RequestedMonth: ({ month }) =>
-                    ExpiryPickerMessage.RequestedExpiryMonth({ month }),
-                },
-                props: { month: model.month, today, value },
-              }),
+              h.div.class("flex flex-col gap-1").children(
+                h.div.class("flex gap-2 px-2 pt-1").children(
+                  h.select
+                    .attr("aria-label", "Month")
+                    .class(pickerSelect, "flex-1")
+                    .on("change", ({ value: month }) =>
+                      ExpiryPickerMessage.PickedExpiryMonthName({ month: Number(month) }),
+                    )
+                    .children(
+                      MONTH_NAMES.map((label, month) =>
+                        h.option
+                          .attr("value", String(month))
+                          .attr(
+                            "selected",
+                            month === DateTime.getPartUtc(model.month, "month") - 1
+                              ? ""
+                              : undefined,
+                          )
+                          .children(label),
+                      ),
+                    ),
+                  h.select
+                    .attr("aria-label", "Year")
+                    .class(pickerSelect)
+                    .on("change", ({ value: year }) =>
+                      ExpiryPickerMessage.PickedExpiryYear({ year: Number(year) }),
+                    )
+                    .children(
+                      years.map((year) =>
+                        h.option
+                          .attr("value", String(year))
+                          .attr("selected", year === shownYear ? "" : undefined)
+                          .children(String(year)),
+                      ),
+                    ),
+                ),
+                Calendar(h, {
+                  key: "calendar",
+                  onEmit: {
+                    Picked: ({ date }) => ExpiryPickerMessage.PickedExpiryDate({ date }),
+                    RequestedMonth: ({ month }) =>
+                      ExpiryPickerMessage.RequestedExpiryMonth({ month }),
+                  },
+                  props: { month: model.month, today, value },
+                }),
+              ),
             ],
           }),
         ),

@@ -1,16 +1,59 @@
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
+import { ProductId } from "@store/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
-import { Placeholder } from "@/components/Placeholder";
+import { PageLoading } from "@/components/Loading";
+import { titleOf } from "@/domain/RouteMeta";
+import { ProductForm } from "@/products/ProductForm";
+import { categoriesQuery, facetsQuery, suggestionsFrom } from "@/products/ProductFormLoader";
+import { Categories } from "@/queries/Categories";
+import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
 
-export const NewProductPage = Html.component({
+const NewProductPageMessage = UiSchema.TaggedEnum({
+  SavedProduct: { id: ProductId },
+  CancelledProductForm: {},
+});
+
+export const NewProductPageNoDeps = Html.component({
   name: "NewProductPage",
   props: Schema.Struct({ route: AppRoute.subset(["NewProduct"]) }),
   model: Schema.Null,
-  message: Schema.Never,
+  message: NewProductPageMessage,
+  queries: { categories: categoriesQuery, facets: facetsQuery },
 }).make({
   init: () => null,
-  update: ($) => $.model,
-  view: (h) => Placeholder(h, h.props.route),
+  update: ($, message) =>
+    NewProductPageMessage.match(message, {
+      SavedProduct: ({ id }) =>
+        $.run(
+          Router.push(AppRoute, AppRoute.Product({ params: { productId: id } })).pipe(
+            Command.asNoop,
+          ),
+        ),
+      CancelledProductForm: () =>
+        $.run(Router.push(AppRoute, AppRoute.Products()).pipe(Command.asNoop)),
+    }),
+  head: () => [Head.title(titleOf(AppRoute.NewProduct()))],
+  view: (h) =>
+    AsyncResult.isSuccess(h.queries.categories) && AsyncResult.isSuccess(h.queries.facets)
+      ? ProductForm(h, {
+          key: "form",
+          props: {
+            product: null,
+            categories: h.queries.categories.value,
+            suggestions: suggestionsFrom(h.queries.facets.value),
+          },
+          onEmit: {
+            Saved: ({ id }) => NewProductPageMessage.SavedProduct({ id }),
+            Cancelled: () => NewProductPageMessage.CancelledProductForm(),
+          },
+        })
+      : PageLoading(h),
 });
+
+export const NewProductPage = NewProductPageNoDeps.pipe(
+  Component.provide([Categories.layer, ProductSummary.layer]),
+);

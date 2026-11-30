@@ -104,7 +104,7 @@ export const StockTilesNoDeps = Html.component({
                 Button(h, { size: "icon-xs", variant: "ghost" })
                   .attrs({
                     "aria-label": actionLabel,
-                    "aria-pressed": String(model.valueVisible),
+                    "aria-pressed": model.valueVisible ? "true" : "false",
                     title: actionLabel,
                   })
                   .on("click", StockTilesMessage.ClickedToggleStockValue())
