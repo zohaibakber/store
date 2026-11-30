@@ -17,7 +17,6 @@ import * as Schema from "effect/Schema";
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { browserStorage } from "@/lib/browser-storage";
 import {
   adoptSaleDrafts,
   canOpenSaleDraft,
@@ -78,11 +77,14 @@ const memberOf = (staff: Option.Option<StaffState>): StaffMemberType | null =>
 const ownerKeyOf = (workspace: string, member: StaffMemberType | null) =>
   saleDraftOwnerKey(workspace, member?.id ?? null);
 
-const storedMemberKeys = (workspace: string) => {
+const storedMemberKeys = (store: KeyValueStore.KeyValueStore, workspace: string) => {
   const members = `${SALE_DRAFTS_KEY}${saleDraftMemberKeyPrefix(workspace)}`;
-  return Object.keys(browserStorage() ?? {})
-    .filter((key) => key.startsWith(members))
-    .map((key) => key.slice(SALE_DRAFTS_KEY.length));
+  return store.keys.pipe(
+    Effect.map((keys) =>
+      keys.filter((key) => key.startsWith(members)).map((key) => key.slice(SALE_DRAFTS_KEY.length)),
+    ),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
 };
 
 export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace/LoadSaleDrafts", {
@@ -154,18 +156,22 @@ export class ClearSaleDrafts extends Command.Service<ClearSaleDrafts>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
+      const store = yield* KeyValueStore.KeyValueStore;
+      const drafts = KeyValueStore.toSchemaStore(store, SaleDrafts);
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
-      return ({ workspace }) => {
-        return Effect.forEach(
-          [workspace, ...storedMemberKeys(workspace)],
-          (key) =>
-            Effect.flatMap(newSaleId, (id) =>
-              Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${key}`, initialSaleDrafts(id))),
+      return ({ workspace }) =>
+        storedMemberKeys(store, workspace).pipe(
+          Effect.flatMap((members) =>
+            Effect.forEach(
+              [workspace, ...members],
+              (key) =>
+                Effect.flatMap(newSaleId, (id) =>
+                  Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${key}`, initialSaleDrafts(id))),
+                ),
+              { discard: true },
             ),
-          { discard: true },
+          ),
         );
-      };
     }),
   );
 }
@@ -248,7 +254,8 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
+      const store = yield* KeyValueStore.KeyValueStore;
+      const drafts = KeyValueStore.toSchemaStore(store, SaleDrafts);
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
       const read = (key: string) =>
         drafts.get(`${SALE_DRAFTS_KEY}${key}`).pipe(
@@ -259,7 +266,7 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
         Effect.gen(function* () {
           let unowned = (yield* read(workspace)) ?? initialSaleDrafts(yield* newSaleId);
           let dropped = 0;
-          for (const key of storedMemberKeys(workspace)) {
+          for (const key of yield* storedMemberKeys(store, workspace)) {
             const member = yield* read(key);
             for (const draft of member === undefined ? [] : heldSaleDrafts(member)) {
               const next = receiveSaleDraft(unowned, draft);
