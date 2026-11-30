@@ -29,3 +29,5 @@ export const detailRowOf = (
 };
 
 export const SyncActivityTag = Query.Tag("syncActivity");
+
+export const StaffEventsTag = Query.Tag("staffEvents");

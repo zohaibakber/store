@@ -211,7 +211,11 @@ export const AppNoDeps = Html.component({
                         if (scope === null) {
                           return SignInPage(h, {
                             key: "sign-in",
-                            props: { route: AppRoute.SignIn() },
+                            props: { route: AppRoute.SignIn(), standalone: true },
+                            onEmit: {
+                              RequestedSelectWorkspace: ({ active }) =>
+                                AppMessage.RequestedSelectWorkspace({ active }),
+                            },
                           });
                         }
                         return SessionProvider(h, {

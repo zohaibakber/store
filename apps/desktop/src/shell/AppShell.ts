@@ -17,6 +17,7 @@ import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
 import { SyncAction } from "@/shell/SyncAction";
 import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
 import { WindowControls } from "@/shell/WindowControls";
+import { StaffGate } from "@/staff/StaffGate";
 import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
@@ -115,7 +116,7 @@ export const AppShellNoDeps = Html.component({
       workspaces.some((open) => open._tag === "Local")
         ? workspace.organization
         : null;
-    return SidebarProvider(h, {
+    const shell = SidebarProvider(h, {
       key: "sidebar",
       onEmit: { RequestedOpen: ({ open }) => AppShellMessage.ChangedSidebarOpen({ open }) },
       props: { open: model.open },
@@ -161,6 +162,7 @@ export const AppShellNoDeps = Html.component({
             ),
           ),
     });
+    return StaffGate(h, { key: "staff-gate", slots: { content: shell } });
   },
 });
 
