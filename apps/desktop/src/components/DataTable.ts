@@ -27,6 +27,7 @@ export const nextSort = (current: SortState | undefined, key: string): SortState
 export interface DataTableColumn<M, Row, R = never> {
   readonly key: string;
   readonly title: string;
+  readonly head?: View.Content<M, R>;
   readonly cell: (row: Row) => View.Content<M, R> | string;
   readonly align?: "start" | "end";
   readonly sortable?: boolean;
@@ -88,7 +89,7 @@ export const DataTable = <M, Row, R = never>(
                 ),
               }),
             )
-        : h.div.children(column.title);
+        : h.div.children(column.head ?? column.title);
     return TableHead(h)
       .attr("class", "h-8")
       .children(

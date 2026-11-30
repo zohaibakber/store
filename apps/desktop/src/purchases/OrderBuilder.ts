@@ -63,7 +63,7 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 const RESULT_LIMIT = 20;
 const UNASSIGNED = "unassigned";
 
-const BuilderLine = Schema.Struct({
+export const BuilderLine = Schema.Struct({
   productId: ProductId,
   name: Schema.String,
   strength: Schema.NullOr(Schema.String),
@@ -74,7 +74,7 @@ const BuilderLine = Schema.Struct({
   packCost: Schema.NullOr(Money),
   supplierId: Schema.optional(Schema.NullOr(SupplierId)),
 });
-type BuilderLine = typeof BuilderLine.Type;
+export type BuilderLine = typeof BuilderLine.Type;
 
 const Draft = Schema.Struct({
   supplierId: SupplierId,
@@ -111,7 +111,7 @@ const OrderBuilderMessage = UiSchema.TaggedEnum({
 
 export const OrderBuilderEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
-  Created: { orderIds: Schema.Array(PurchaseOrderId) },
+  Created: { orderIds: Schema.Array(PurchaseOrderId), productIds: Schema.Array(ProductId) },
 });
 
 export class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()(
@@ -222,6 +222,7 @@ const productIdsOf = (lines: ReadonlyArray<BuilderLine>) =>
 
 export const OrderBuilder = Html.component({
   name: "OrderBuilder",
+  props: Schema.Struct({ seed: Schema.optional(Schema.Array(BuilderLine)) }),
   model: Schema.Struct({
     lines: Schema.Array(BuilderLine),
     search: Schema.String,
@@ -255,8 +256,8 @@ export const OrderBuilder = Html.component({
     },
   },
 }).make({
-  init: () => ({
-    lines: [],
+  init: ($) => ({
+    lines: $.props.seed ?? [],
     search: "",
     searchOpen: false,
     unitSelect: null,
@@ -343,7 +344,12 @@ export const OrderBuilder = Html.component({
               title: `${formatCount(created.length, "draft order")} created`,
             }),
           )
-          .emit(OrderBuilderEvents.Created({ orderIds: created.map(({ orderId }) => orderId) })),
+          .emit(
+            OrderBuilderEvents.Created({
+              orderIds: created.map(({ orderId }) => orderId),
+              productIds: created.flatMap(({ productIds }) => productIds),
+            }),
+          ),
       FailedSaveOrderDrafts: ({ created, message }) =>
         $.evolve({
           creating: false,

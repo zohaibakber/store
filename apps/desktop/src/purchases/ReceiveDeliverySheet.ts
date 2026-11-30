@@ -1,5 +1,5 @@
 import { Command, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import {
   Product,
@@ -67,6 +67,20 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 const WHOLE_NUMBER = { maximumFractionDigits: 0, useGrouping: false } as const;
 const MONEY = { maximumFractionDigits: 2, useGrouping: false } as const;
 
+const CELL_COLUMNS = ["batch", "packs", "units", "cost"] as const;
+const CellColumn = Schema.Literals(CELL_COLUMNS);
+type CellColumn = typeof CellColumn.Type;
+
+const Cell = Html.ref("ReceiveCell", "input");
+
+const cellRef = (key: string, column: CellColumn) => Cell.at(`${key}|${column}`);
+
+const focusCell = (key: string, column: CellColumn) =>
+  HtmlCommand.focus(cellRef(key, column), () => undefined).pipe(Command.asNoop);
+
+const selectCell = (key: string, column: CellColumn) =>
+  HtmlCommand.select(cellRef(key, column), () => undefined).pipe(Command.asNoop);
+
 const Row = Schema.Struct({
   key: Schema.String,
   itemId: PurchaseOrderItem.fields.id,
@@ -86,6 +100,7 @@ const ReceiveFormMessage = UiSchema.TaggedEnum({
   ClickedSplitRow: { key: Schema.String },
   ClickedRemoveRow: { key: Schema.String },
   ToggledClose: { checked: Schema.Boolean },
+  PressedCellEnter: { key: Schema.String, column: CellColumn, backwards: Schema.Boolean },
   ClickedReceive: {},
   RequestedCloseSheet: {},
   SucceededReceiveDelivery: { batches: Schema.Number, closed: Schema.Boolean },
@@ -145,6 +160,35 @@ const productOfItem = (
 const patchRow = (key: string, patch: Partial<ReceiveRow>) => (rows: ReadonlyArray<ReceiveRow>) =>
   rows.map((row) => (row.key === key ? { ...row, ...patch } : row));
 
+const hasCell = (product: ReceiveProduct | undefined, column: CellColumn) =>
+  product !== undefined && (product.tracksPacks || column === "units" || column === "cost");
+
+const firstCell = (
+  rows: ReadonlyArray<ReceiveRow>,
+  productOf: (itemId: string) => ReceiveProduct | undefined,
+) => {
+  for (const row of rows) {
+    const column = CELL_COLUMNS.find((candidate) => hasCell(productOf(row.itemId), candidate));
+    if (column !== undefined) return { key: row.key, column };
+  }
+  return undefined;
+};
+
+const adjacentCell = (
+  rows: ReadonlyArray<ReceiveRow>,
+  productOf: (itemId: string) => ReceiveProduct | undefined,
+  from: { readonly key: string; readonly column: CellColumn; readonly backwards: boolean },
+) => {
+  const start = rows.findIndex((row) => row.key === from.key);
+  if (start < 0) return undefined;
+  const step = from.backwards ? -1 : 1;
+  for (let index = start + step; index >= 0 && index < rows.length; index += step) {
+    const row = rows[index];
+    if (row !== undefined && hasCell(productOf(row.itemId), from.column)) return row.key;
+  }
+  return undefined;
+};
+
 const ReceiveDeliveryForm = Html.component({
   name: "ReceiveDeliveryForm",
   props: Schema.Struct({
@@ -165,17 +209,24 @@ const ReceiveDeliveryForm = Html.component({
 }).make({
   init: ($) => {
     const products = receiveProductsOf($.props.products);
-    return {
-      rows: initialReceiveRows(
-        $.props.order.items,
-        (item) => products.get(item.productId),
-        undefined,
-      ),
+    const rows = initialReceiveRows(
+      $.props.order.items,
+      (item) => products.get(item.productId),
+      undefined,
+    );
+    const model = {
+      rows,
       splits: 0,
       closeChoice: null,
       pending: false,
       today: DateTime.nowUnsafe(),
     };
+    const target = firstCell(rows, (itemId) => productOfItem($.props.order, products, itemId));
+    return target === undefined
+      ? $.set(model)
+      : $.set(model)
+          .run(focusCell(target.key, target.column))
+          .run(selectCell(target.key, target.column));
   },
   update: ($, message) => {
     const { order } = $.props;
@@ -203,6 +254,12 @@ const ReceiveDeliveryForm = Html.component({
       ClickedRemoveRow: ({ key }) =>
         $.evolve({ rows: (rows) => rows.filter((row) => row.key !== key) }),
       ToggledClose: ({ checked }) => $.evolve({ closeChoice: checked }),
+      PressedCellEnter: ({ backwards, column, key }) => {
+        const next = adjacentCell($.model.rows, productOf, { backwards, column, key });
+        return next === undefined
+          ? $.model
+          : $.run(focusCell(next, column)).run(selectCell(next, column));
+      },
       ClickedReceive: () =>
         gate.blocked || $.model.pending || invalid || summary.lines === 0
           ? $.model
@@ -268,6 +325,11 @@ const ReceiveDeliveryForm = Html.component({
           ? "Fix the highlighted fields"
           : `${formatCount(summary.lines, "batch", "batches")} · ${formatCount(summary.baseUnits, "unit")} · ${formatPrice(summary.cost)}`;
 
+    const enterKey = (row: ReceiveRow, column: CellColumn) => (event: Html.KeyPayload) =>
+      event.key === "Enter" && !event.ctrl && !event.meta && !event.alt
+        ? ReceiveFormMessage.PressedCellEnter({ key: row.key, column, backwards: event.shift })
+        : undefined;
+
     const count = (row: ReceiveRow, kind: "packs" | "units", label: string, invalid: boolean) =>
       NumberField(h, {
         key: `${kind}-${row.key}`,
@@ -280,11 +342,14 @@ const ReceiveDeliveryForm = Html.component({
               : ReceiveFormMessage.UpdatedUnits({ key: row.key, value }),
           Committed: () => undefined,
         },
-        input: h.input.attrs({
-          "aria-invalid": invalid ? "true" : undefined,
-          "aria-label": label,
-          placeholder: "0",
-        }),
+        input: h.input
+          .ref(cellRef(row.key, kind))
+          .attrs({
+            "aria-invalid": invalid ? "true" : undefined,
+            "aria-label": label,
+            placeholder: "0",
+          })
+          .on("keydown", enterKey(row, kind)),
         view: (field) => [field.group.children(field.input)],
       });
 
@@ -354,13 +419,16 @@ const ReceiveDeliveryForm = Html.component({
                     props: { value: row.batchNumber },
                     onUpdate: ({ value }) =>
                       ReceiveFormMessage.UpdatedBatchNumber({ key: row.key, value }),
-                    element: h.input.attrs({
-                      "aria-invalid": problems.has("batchNumber") ? "true" : undefined,
-                      "aria-label": `Batch number of ${item.productName}`,
-                      autocomplete: "off",
-                      maxlength: String(MAX_BATCH_NUMBER_LENGTH),
-                      placeholder: "Optional",
-                    }),
+                    element: h.input
+                      .ref(cellRef(row.key, "batch"))
+                      .attrs({
+                        "aria-invalid": problems.has("batchNumber") ? "true" : undefined,
+                        "aria-label": `Batch number of ${item.productName}`,
+                        autocomplete: "off",
+                        maxlength: String(MAX_BATCH_NUMBER_LENGTH),
+                        placeholder: "Optional",
+                      })
+                      .on("keydown", enterKey(row, "batch")),
                   })
                 : muted,
             ),
@@ -413,11 +481,14 @@ const ReceiveDeliveryForm = Html.component({
                   Updated: ({ value }) => ReceiveFormMessage.UpdatedCost({ key: row.key, value }),
                   Committed: () => undefined,
                 },
-                input: h.input.attrs({
-                  "aria-invalid": problems.has("cost") ? "true" : undefined,
-                  "aria-label": `Cost of ${item.productName}`,
-                  placeholder: EMPTY,
-                }),
+                input: h.input
+                  .ref(cellRef(row.key, "cost"))
+                  .attrs({
+                    "aria-invalid": problems.has("cost") ? "true" : undefined,
+                    "aria-label": `Cost of ${item.productName}`,
+                    placeholder: EMPTY,
+                  })
+                  .on("keydown", enterKey(row, "cost")),
                 view: (field) => [field.group.children(field.input.class("text-end"))],
               }),
             ),
