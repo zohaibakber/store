@@ -1,6 +1,6 @@
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
+import { InvoiceId, unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 
 import { Loading } from "@/components/Loading";
 import { UNEXPECTED_FAILURE } from "@/inventory/errors";
+import { SALE_ISSUED_TOAST_PREFIX } from "@/invoices/SaleState";
 import { SignInPage } from "@/pages/lazy";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
@@ -42,6 +43,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedSelectWorkspace: { active: DeviceWorkspace.fields.active },
   RequestedWitnessLocalCatalog: { state: DeviceWorkspace.fields.localCatalog },
   ClickedRestartToUpdate: {},
+  ClickedViewInvoice: { invoiceId: InvoiceId },
 });
 
 class LoadSession extends Command.Service<LoadSession>()("app/LoadSession", {
@@ -181,6 +183,10 @@ export const AppNoDeps = Html.component({
           },
         }),
       ClickedRestartToUpdate: () => $.run(InstallUpdate.make()),
+      ClickedViewInvoice: ({ invoiceId }) =>
+        $.run(
+          Router.push(AppRoute, AppRoute.Invoice({ params: { invoiceId } })).pipe(Command.asNoop),
+        ),
     }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
@@ -238,13 +244,26 @@ export const AppNoDeps = Html.component({
                 }),
             }),
           ],
-          controls: (toast) =>
-            toast.id === UPDATE_READY_TOAST_ID
-              ? {
-                  action: { label: "Restart", onClick: AppMessage.ClickedRestartToUpdate() },
-                  dismissLabel: "Later",
-                }
-              : undefined,
+          controls: (toast) => {
+            if (toast.id === UPDATE_READY_TOAST_ID) {
+              return {
+                action: { label: "Restart", onClick: AppMessage.ClickedRestartToUpdate() },
+                dismissLabel: "Later",
+              };
+            }
+            if (toast.id?.startsWith(SALE_ISSUED_TOAST_PREFIX) !== true) return undefined;
+            return Option.match(
+              Schema.decodeUnknownOption(InvoiceId)(
+                toast.id.slice(SALE_ISSUED_TOAST_PREFIX.length),
+              ),
+              {
+                onNone: () => undefined,
+                onSome: (invoiceId) => ({
+                  action: { label: "View", onClick: AppMessage.ClickedViewInvoice({ invoiceId }) },
+                }),
+              },
+            );
+          },
         }),
     }),
 });

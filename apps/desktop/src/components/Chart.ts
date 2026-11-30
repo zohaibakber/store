@@ -1,6 +1,6 @@
 import { Component, Mount } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
-import type { ChartPoint, ChartTheme, ChartTooltipContent } from "@tanstack/charts";
+import type { ChartPoint, ChartTheme, ChartTooltipContent, ChartValue } from "@tanstack/charts";
 import type { DomChartDefinition } from "@tanstack/charts";
 import { mountChart } from "@tanstack/charts/dom";
 import { tooltip } from "@tanstack/charts/tooltip";
@@ -53,14 +53,26 @@ const HostChart = Mount.makeStream(
     ),
 );
 
-export interface ChartOptions {
-  readonly definition: DomChartDefinition;
+export interface ChartOptions<
+  TDatum = unknown,
+  TXValue extends ChartValue = ChartValue,
+  TYValue extends ChartValue = ChartValue,
+> {
+  readonly definition: DomChartDefinition<TDatum, TXValue, TYValue>;
   readonly ariaLabel: string;
   readonly height?: number;
   readonly class?: string;
 }
 
-export const Chart = <M>(h: Html.H<M>, options: ChartOptions) =>
+export const Chart = <
+  M,
+  TDatum,
+  TXValue extends ChartValue = ChartValue,
+  TYValue extends ChartValue = ChartValue,
+>(
+  h: Html.H<M>,
+  options: ChartOptions<TDatum, TXValue, TYValue>,
+) =>
   slot(
     h.div.onMount(
       HostChart({

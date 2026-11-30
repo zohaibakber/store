@@ -93,6 +93,8 @@ export const AppSidebar = <M>(
     readonly staff: StaffState;
     readonly parked: number;
     readonly policy: StockPolicy;
+    readonly moving: boolean;
+    readonly onNavigate: M;
   },
 ) => {
   const items = NAV_ITEMS.filter((item) =>
@@ -107,7 +109,9 @@ export const AppSidebar = <M>(
             .class(
               "flex h-8 items-center px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0",
             )
-            .children(WorkspaceLogo(h, { key: "workspace-logo" })),
+            .children(
+              WorkspaceLogo(h, { key: "workspace-logo", props: { moving: options.moving } }),
+            ),
         ),
       SidebarContent(h, {
         children: [
@@ -118,6 +122,7 @@ export const AppSidebar = <M>(
             ],
             collapsed: options.state === "collapsed",
             items,
+            onNavigate: options.onNavigate,
             parked: options.parked,
             route: options.route,
           }),

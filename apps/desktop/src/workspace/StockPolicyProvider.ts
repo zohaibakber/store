@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 const STOCK_POLICY_KEY = "tabaaq.stock-policy.v2";
 
-const StockPolicyProviderMessage = UiSchema.TaggedEnum({
+export const StockPolicyProviderMessage = UiSchema.TaggedEnum({
   CompletedLoadStockPolicy: { policy: StockPolicy },
   RequestedStockPolicy: { policy: StockPolicy },
 });
