@@ -1,8 +1,40 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss";
-@import "shadcn/tailwind.css";
-
 @custom-variant dark (&:is(.dark *));
+
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
 
 @theme inline {
   --font-heading: var(--font-sans);
@@ -380,5 +412,22 @@
 
   body:has(> [data-print-root]) > :not([data-print-root]) {
     display: none !important;
+  }
+
+  body:has(#root [data-print-root])
+    :not(:has([data-print-root])):not([data-print-root], [data-print-root] *) {
+    display: none !important;
+  }
+
+  body:has(#root [data-print-root]) :has([data-print-root]):not([data-print-root]) {
+    position: static !important;
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 }

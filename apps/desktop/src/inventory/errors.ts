@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Schema from "effect/Schema";
 
-const CATALOG_STORAGE_UNAVAILABLE = "Catalog storage is unavailable.";
+export const CATALOG_STORAGE_UNAVAILABLE = "Catalog storage is unavailable.";
 
 export class CatalogOpenFailure extends Schema.TaggedError<CatalogOpenFailure>()(
   "CatalogOpenFailure",

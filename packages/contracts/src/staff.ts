@@ -1,3 +1,4 @@
+import * as ErrorReporter from "effect/ErrorReporter";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -169,7 +170,9 @@ export type StaffRefusalReason = typeof StaffRefusalReason.Type;
 export class StaffRefusal extends Schema.TaggedError<StaffRefusal>()("StaffRefusal", {
   reason: StaffRefusalReason,
   retryAfterMillis: Schema.optionalKey(Schema.Number),
-}) {}
+}) {
+  readonly [ErrorReporter.ignore] = true;
+}
 
 export const StaffEventKind = Schema.Literals([
   "ownerSetUp",

@@ -44,9 +44,17 @@ import {
 } from "./workspace/session-broker";
 import { SessionHttp, layerSessionHttp, type RequestError } from "./workspace/session-http";
 
-const canPersistEncryptedSession = () =>
-  safeStorage.isEncryptionAvailable() &&
-  (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+const canPersistEncryptedSession = Effect.promise(() =>
+  safeStorage.isAsyncEncryptionAvailable(),
+).pipe(
+  Effect.map(
+    (available) =>
+      available &&
+      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+  ),
+);
+
+const encrypt = (text: string) => Effect.tryPromise(() => safeStorage.encryptStringAsync(text));
 
 const PersistedAuth = Schema.Struct({ snapshot: WorkspaceSnapshot, tokens: TokenSet });
 type PersistedAuth = typeof PersistedAuth.Type;
@@ -98,25 +106,29 @@ const proofKey = Effect.fnUntraced(function* (
 
 const storagePath = () => path.join(app.getPath("userData"), "auth", "session.bin");
 
-const persistence = (files: PrivateFiles["Service"]) => ({
-  forgetPersisted: Effect.ignore(files.remove(storagePath())),
-  readPersisted: Effect.gen(function* () {
-    const encrypted = yield* files.readBytes(storagePath());
-    const text = yield* Effect.try(() =>
-      canPersistEncryptedSession() && Option.isSome(encrypted)
-        ? safeStorage.decryptString(Buffer.from(encrypted.value))
-        : undefined,
-    );
-    return yield* Schema.decodeUnknownEffect(PersistedAuthJson)(text);
-  }).pipe(Effect.option),
-  writePersisted: (value: PersistedAuth) =>
-    Effect.gen(function* () {
-      const text = yield* Schema.encodeEffect(PersistedAuthJson)(value);
-      yield* canPersistEncryptedSession()
-        ? files.replace(storagePath(), safeStorage.encryptString(text))
-        : files.remove(storagePath());
-    }),
-});
+const persistence = (files: PrivateFiles["Service"]) => {
+  const store = (text: string) =>
+    Effect.flatMap(encrypt(text), (bytes) => files.replace(storagePath(), bytes));
+  return {
+    forgetPersisted: Effect.ignore(files.remove(storagePath())),
+    readPersisted: Effect.gen(function* () {
+      const encrypted = yield* files.readBytes(storagePath());
+      if (Option.isNone(encrypted) || !(yield* canPersistEncryptedSession)) {
+        return Option.none<PersistedAuth>();
+      }
+      const { result, shouldReEncrypt } = yield* Effect.tryPromise(() =>
+        safeStorage.decryptStringAsync(Buffer.from(encrypted.value)),
+      );
+      if (shouldReEncrypt) yield* Effect.ignore(store(result));
+      return Option.some(yield* Schema.decodeUnknownEffect(PersistedAuthJson)(result));
+    }).pipe(Effect.orElseSucceed(Option.none<PersistedAuth>)),
+    writePersisted: (value: PersistedAuth) =>
+      Effect.gen(function* () {
+        const text = yield* Schema.encodeEffect(PersistedAuthJson)(value);
+        yield* (yield* canPersistEncryptedSession) ? store(text) : files.remove(storagePath());
+      }),
+  };
+};
 
 export interface DesktopAuthOptions {
   readonly apiBaseUrl: string;

@@ -24,8 +24,9 @@
         background: color-mix(in srgb, #0a0a0a 95%, #fff);
       }
       #boot-shell {
+        position: fixed;
+        inset: 0;
         display: flex;
-        min-height: 100%;
         align-items: center;
         justify-content: center;
         background: inherit;
@@ -51,22 +52,24 @@
       html.dark #boot-shell-logo-dark {
         display: block;
       }
+      body:has(#root > *) #boot-shell {
+        display: none;
+      }
     </style>
   </head>
   <body>
-    <div id="root">
-      <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="Tabaaq splash screen">
-          <img
-            id="boot-shell-logo-light"
-            class="boot-shell-logo"
-            src="/logo-light.svg"
-            alt="Tabaaq"
-          />
-          <img id="boot-shell-logo-dark" class="boot-shell-logo" src="/logo-dark.svg" alt="" />
-        </div>
+    <div id="root"></div>
+    <div id="boot-shell">
+      <div id="boot-shell-card" aria-label="Tabaaq splash screen">
+        <img
+          id="boot-shell-logo-light"
+          class="boot-shell-logo"
+          src="/logo-light.svg"
+          alt="Tabaaq"
+        />
+        <img id="boot-shell-logo-dark" class="boot-shell-logo" src="/logo-dark.svg" alt="" />
       </div>
     </div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
