@@ -40,7 +40,7 @@ export class LoadRecentProducts extends Command.Service<LoadRecentProducts>()(
 
 export class SaveRecentProducts extends Command.Service<SaveRecentProducts>()(
   "workspace/SaveRecentProducts",
-  { args: { workspace: Schema.String, recents: RecentProducts }, success: Schema.Void },
+  { args: { workspace: Schema.String, recents: RecentProducts } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -76,7 +76,7 @@ export const RecentProductsProvider = Html.component({
       RequestedRememberRecentProduct: ({ product }) => {
         const recents = rememberRecentProduct($.model.recents, product);
         return $.evolve({ recents }).run(
-          SaveRecentProducts.make({ workspace: $.props.workspace, recents }).pipe(Command.asNoop),
+          SaveRecentProducts.make({ workspace: $.props.workspace, recents }),
         );
       },
     }),

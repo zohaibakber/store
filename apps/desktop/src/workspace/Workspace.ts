@@ -90,7 +90,6 @@ export class InvalidateTouched extends Command.Service<InvalidateTouched>()(
   "inventory/InvalidateTouched",
   {
     args: { keys: Schema.Array(ReplicaKey) },
-    success: Schema.Void,
     invalidates: ({ keys }) => [...keys.map(Query.Tag), ...rowEntries(keys)],
   },
 ) {
@@ -99,20 +98,16 @@ export class InvalidateTouched extends Command.Service<InvalidateTouched>()(
 
 export class InvalidateSyncActivity extends Command.Service<InvalidateSyncActivity>()(
   "inventory/InvalidateSyncActivity",
-  { args: {}, success: Schema.Void, invalidates: () => [SyncActivityTag] },
+  { invalidates: () => [SyncActivityTag] },
 ) {
   static readonly layer = this.toLayer(() => Effect.void);
 }
 
-class ReloadWindow extends Command.Service<ReloadWindow>()("window/ReloadWindow", {
-  args: {},
-  success: Schema.Void,
-}) {
+class ReloadWindow extends Command.Service<ReloadWindow>()("window/ReloadWindow") {
   static readonly layer = this.toLayer(() => Effect.sync(() => window.location.reload()));
 }
 
-const invalidate = (keys: ReadonlyArray<ReplicaKey>) =>
-  InvalidateTouched.make({ keys }).pipe(Command.asNoop);
+const invalidate = (keys: ReadonlyArray<ReplicaKey>) => InvalidateTouched.make({ keys });
 
 const openFailureCopy = (failure: AsyncResult.Failure<never, CatalogOpenFailure>) =>
   Option.match(Cause.findErrorOption(failure.cause), {
@@ -150,11 +145,11 @@ export const WorkspaceNoDeps = Html.component({
     WorkspaceMessage.match(message, {
       LandedCommit: ({ touchedKeys }) => $.run(invalidate(touchedKeys)),
       ChangedInsights: () => $.run(invalidate([INSIGHTS_KEY])),
-      ChangedHealth: () => $.run(InvalidateSyncActivity.make().pipe(Command.asNoop)),
+      ChangedHealth: () => $.run(InvalidateSyncActivity.make()),
       MovedGeneration: () =>
         $.model.opened ? $.run(invalidate([FULL_INVALIDATION_KEY])) : $.evolve({ opened: true }),
       FailedOpenWorkspace: ({ message }) => $.evolve({ failure: message }),
-      FailedPreloadModule: () => $.run(ReloadWindow.make().pipe(Command.asNoop)),
+      FailedPreloadModule: () => $.run(ReloadWindow.make()),
       ClickedRetryOpenWorkspace: () =>
         $.evolve({ failure: null, attempt: (attempt) => attempt + 1 }),
       ClickedRetryPage: () => $.evolve({ pageAttempt: (attempt) => attempt + 1 }),

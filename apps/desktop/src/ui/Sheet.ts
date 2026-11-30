@@ -78,7 +78,7 @@ export const SheetPopup = <M, C extends View.Children<M>>(
   },
 ) => {
   const { children, showCloseButton = true, side, variant } = options;
-  return sheet.portal(h.dialog)?.children(
+  return sheet.portal(h.div)?.children(
     sheet.backdrop(slot(h.div, "sheet-backdrop", modalBackdrop)),
     sheet.viewport(slot(h.div, "sheet-viewport", sheetViewport({ side, variant }))).children(
       sheet

@@ -127,7 +127,7 @@ class DiscardPublish extends Command.Service<DiscardPublish>()("publish/DiscardP
 
 class SaveDismissedOffers extends Command.Service<SaveDismissedOffers>()(
   "publish/SaveDismissedOffers",
-  { args: { dismissed: Schema.Array(Schema.String) }, success: Schema.Void },
+  { args: { dismissed: Schema.Array(Schema.String) } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -183,9 +183,7 @@ export const PublishOfferNoDeps = Html.component({
         const dismissed = $.model.dismissed.includes(organizationId)
           ? $.model.dismissed
           : [...$.model.dismissed, organizationId];
-        return $.evolve({ dismissed }).run(
-          SaveDismissedOffers.make({ dismissed }).pipe(Command.asNoop),
-        );
+        return $.evolve({ dismissed }).run(SaveDismissedOffers.make({ dismissed }));
       },
       ClickedCancelElsewhere: () =>
         $.model.phase._tag === "Moving" ? $.model : $.run(DiscardPublish.make({ organizationId })),
@@ -205,7 +203,7 @@ export const PublishOfferNoDeps = Html.component({
                 SessionProvider,
                 SessionProviderRequests.RequestedWitnessLocalCatalog({ state: "empty" }),
               )
-              .run(ClearSaleDrafts.make({ workspace: "local" }).pipe(Command.asNoop)),
+              .run(ClearSaleDrafts.make({ workspace: "local" })),
     });
   },
   subscriptions: ({ model }) => [

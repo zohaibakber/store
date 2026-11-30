@@ -3,44 +3,44 @@ packages:
   - packages/*
 
 catalog:
-  "@effect/atom-react": 4.1.5
-  "@effect/platform-browser": 4.1.5
-  "@effect/platform-node": 4.1.5
-  "@effect/platform-cloudflare": 4.1.5
+  "@effect/atom-react": 4.1.7
+  "@effect/platform-browser": 4.1.7
+  "@effect/platform-node": 4.1.7
+  "@effect/platform-cloudflare": 4.1.7
   "@alchemy.run/cloudflare": 2.0.0-beta.87
   "@alchemy.run/drizzle": 2.0.0-beta.87
   "@alchemy.run/github": 2.0.0-beta.87
-  "@effect/sql-d1": 4.1.5
-  "@effect/sql-sqlite-do": 4.1.5
-  "@effect/sql-sqlite-node": 4.1.5
-  "@effect/vitest": 4.1.5
-  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b
-  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@87a704b
-  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@87a704b
+  "@effect/sql-d1": 4.1.7
+  "@effect/sql-sqlite-do": 4.1.7
+  "@effect/sql-sqlite-node": 4.1.7
+  "@effect/vitest": 4.1.7
+  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263
+  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@6679263
+  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@6679263
   alchemy: 2.0.0-beta.87
   drizzle-kit: 1.0.0-rc.6
   drizzle-orm: 1.0.0-rc.6
-  effect: 4.1.5
+  effect: 4.1.7
   typescript: 7.0.2
   vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
   vite-plus: 1.8.0
-  vitest: 5.1.1
+  vitest: 5.1.2
 
 overrides:
-  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b
-  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@87a704b
-  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@87a704b
-  "@cloudflare/workers-types": 5.20261124.1
-  "@effect/atom-react": 4.1.5
-  "@effect/platform-browser": 4.1.5
-  "@effect/platform-node": 4.1.5
-  "@effect/platform-node-shared": 4.1.5
-  "@effect/platform-cloudflare": 4.1.5
-  "@effect/sql-d1": 4.1.5
-  "@effect/sql-sqlite-do": 4.1.5
-  "@effect/sql-sqlite-node": 4.1.5
-  "@effect/vitest": 4.1.5
-  effect: 4.1.5
+  "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263
+  "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@6679263
+  "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@6679263
+  "@cloudflare/workers-types": 5.20261129.1
+  "@effect/atom-react": 4.1.7
+  "@effect/platform-browser": 4.1.7
+  "@effect/platform-node": 4.1.7
+  "@effect/platform-node-shared": 4.1.7
+  "@effect/platform-cloudflare": 4.1.7
+  "@effect/sql-d1": 4.1.7
+  "@effect/sql-sqlite-do": 4.1.7
+  "@effect/sql-sqlite-node": 4.1.7
+  "@effect/vitest": 4.1.7
+  effect: 4.1.7
   drizzle-kit: "catalog:"
   drizzle-orm: "catalog:"
   vite@*: "catalog:"
@@ -54,7 +54,7 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAgeExclude:
-  - "@cloudflare/workers-types@5.20261121.1 || 5.20261124.1"
+  - "@cloudflare/workers-types@5.20261121.1 || 5.20261129.1"
   - "@voidzero-dev/vite-plus-core@8.3.8000 || 8.3.8001"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.7.0 || 1.8.0"
   - "@voidzero-dev/vite-plus-darwin-x64@1.7.0 || 1.8.0"
@@ -78,4 +78,3 @@ peerDependencyRules:
 
 patchedDependencies:
   alchemy@2.0.0-beta.87: patches/alchemy@2.0.0-beta.87.patch
-  effect@4.1.5: patches/effect@4.1.5.patch

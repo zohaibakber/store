@@ -41,7 +41,7 @@ This skill describes the **target**: idiomatic Effect 4. A codebase is usually p
 - Bind a service to a name, then call it: `const feed = yield* PriceFeed`.
 - Errors are `Schema.TaggedError` classes whose tag is the class name, built with `new` and raised with `return yield* new X({...})`.
 - Data is `Schema.Struct` with `export type X = typeof X.Type`. IDs are branded strings, each defined once in the package its consumers share.
-- The clock, randomness and crypto come from Effect (`Clock`, `DateTime`, `Random`, `Crypto.Crypto`), so tests control them.
+- The clock, randomness and crypto come from Effect (`Clock`, `DateTime`, `Random`, and the `effect/crypto/*` services: `SecureRandom`, `Digest`, `Mac`, `Aead`, `Kdf`, each with a `layerWebCrypto`), so tests control them.
 - Effect code is tested with `@effect/vitest`.
 - A cast carries `// SAFETY:` on the line above, naming the runtime evidence TypeScript cannot express.
 
