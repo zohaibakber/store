@@ -56,9 +56,9 @@ const RegistrationValidation = Validation.make({
 const firstError = (field: { readonly _tag: string; readonly errors?: ReadonlyArray<string> }) =>
   field._tag === "Invalid" ? field.errors?.[0] : undefined;
 
-const Step = <M, R, const C extends View.Children<M, R>>(
+const Step = <M, R>(
   h: Html.H<M>,
-  options: { readonly onSubmit: NoInfer<M>; readonly children: C },
+  options: { readonly onSubmit: NoInfer<M>; readonly children: View.Children<M, R> },
 ) =>
   h.form
     .attr("novalidate", "")

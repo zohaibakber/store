@@ -33,6 +33,33 @@ import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 
 const PinField = Html.ref("LockPinField", "input");
+const MemberRow = Html.ref("LockMember", "button");
+
+const focusedMember = (staff: ReadonlyArray<StaffMember>, lastActorId: StaffId | null) =>
+  ownerFirst(staff).find((member) => member.id === lastActorId)?.id ?? ownerFirst(staff)[0]?.id;
+
+const memberAfterKey = (
+  members: ReadonlyArray<StaffMember>,
+  from: StaffId,
+  key: string,
+): StaffId | undefined => {
+  const current = members.findIndex((member) => member.id === from);
+  const wrap = (index: number) => members[(index + members.length) % members.length]?.id;
+  switch (key) {
+    case "ArrowDown":
+      return wrap(current + 1);
+    case "ArrowUp":
+      return wrap(current - 1);
+    case "Home":
+      return wrap(0);
+    case "End":
+      return wrap(members.length - 1);
+  }
+  const letter = key.toLowerCase();
+  return members
+    .map((_, offset) => members[(current + 1 + offset) % members.length])
+    .find((member) => member?.name.toLowerCase().startsWith(letter))?.id;
+};
 
 const throttle = <Msg>(refusal: Refusal, changed: (now: number) => Msg) =>
   isThrottled(refusal) && Subscription.make("throttle", throttleTicks.pipe(Stream.map(changed)));
@@ -355,6 +382,7 @@ const LockView = UiSchema.TaggedEnum({
 
 const LockScreenMessage = UiSchema.TaggedEnum({
   PickedMember: { id: StaffId },
+  PressedMemberKey: { id: StaffId, key: Schema.String },
   ReturnedToList: {},
   ClickedForgotPin: {},
   RecoveredOwner: { recoveryCode: Schema.String },
@@ -375,11 +403,29 @@ export const LockScreen = Html.component({
   events: LockScreenEvents,
   restore: false,
 }).make({
-  init: () => ({ view: LockView.List() }),
+  init: ($) => {
+    const first = focusedMember($.props.staff, $.props.lastActorId);
+    const list = $.set({ view: LockView.List() });
+    return first === undefined || $.props.staff.length === 1
+      ? list
+      : list.run(HtmlCommand.focus(MemberRow.at(first), () => undefined).pipe(Command.asNoop));
+  },
   update: ($, message) =>
     LockScreenMessage.match(message, {
       PickedMember: ({ id }) => $.evolve({ view: LockView.Pin({ id }) }),
-      ReturnedToList: () => $.evolve({ view: LockView.List() }),
+      PressedMemberKey: ({ id, key }) => {
+        const target = memberAfterKey(ownerFirst($.props.staff), id, key);
+        return target === undefined
+          ? $.model
+          : $.run(HtmlCommand.focus(MemberRow.at(target), () => undefined).pipe(Command.asNoop));
+      },
+      ReturnedToList: () => {
+        const first = focusedMember($.props.staff, $.props.lastActorId);
+        const list = $.evolve({ view: LockView.List() });
+        return first === undefined
+          ? list
+          : list.run(HtmlCommand.focus(MemberRow.at(first), () => undefined).pipe(Command.asNoop));
+      },
       ClickedForgotPin: () => $.evolve({ view: LockView.Recover() }),
       RecoveredOwner: ({ recoveryCode }) => $.emit(LockScreenEvents.Recovered({ recoveryCode })),
     }),
@@ -392,9 +438,6 @@ export const LockScreen = Html.component({
       Recover: () => undefined,
     });
     const selected = model.view._tag === "Recover" ? undefined : (only ?? picked);
-    const focused = members.some((member) => member.id === h.props.lastActorId)
-      ? h.props.lastActorId
-      : members[0]?.id;
     return StaffScreen(h).children(
       model.view._tag === "Recover"
         ? OwnerRecovery(h, {
@@ -426,11 +469,23 @@ export const LockScreen = Html.component({
                         members.map((member) =>
                           h.li.key(member.id).children(
                             Button(h, { size: "lg", variant: "outline" })
+                              .ref(MemberRow.at(member.id))
                               .attrs({
-                                autofocus: member.id === focused ? "" : undefined,
                                 "data-testid": "lock-member",
                                 type: "button",
                               })
+                              .on(
+                                "keydown",
+                                ({ alt, ctrl, key, meta }) =>
+                                  !alt &&
+                                  !ctrl &&
+                                  !meta &&
+                                  (["ArrowDown", "ArrowUp", "Home", "End"].includes(key) ||
+                                    (key.length === 1 && key !== " "))
+                                    ? LockScreenMessage.PressedMemberKey({ id: member.id, key })
+                                    : undefined,
+                                { preventDefault: true },
+                              )
                               .class("w-full justify-start")
                               .on("click", LockScreenMessage.PickedMember({ id: member.id }))
                               .children(

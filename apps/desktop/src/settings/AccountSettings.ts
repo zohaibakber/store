@@ -11,6 +11,7 @@ import { SessionProvider } from "@/session/SessionProvider";
 import { SignOut } from "@/shell/NavUser";
 import { Avatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
+import { PublishProvider, isMoving } from "@/workspace/PublishProvider";
 
 const AccountSettingsMessage = UiSchema.TaggedEnum({ ClickedLogOut: {} });
 
@@ -18,7 +19,7 @@ export const AccountSettingsNoDeps = Html.component({
   name: "AccountSettings",
   model: Schema.Null,
   message: AccountSettingsMessage,
-  reads: { session: SessionProvider },
+  reads: { publish: PublishProvider, session: SessionProvider },
   restore: false,
 }).make({
   init: () => null,
@@ -71,6 +72,7 @@ export const AccountSettingsNoDeps = Html.component({
               h.p.class("truncate text-xs text-muted-foreground").children(user.email),
             ),
           Button(h, { size: "sm", variant: "destructive-outline" })
+            .disabled(isMoving(h.reads.publish))
             .attr("title", "Local data stays on this device until another account signs in.")
             .class("shrink-0")
             .on("click", AccountSettingsMessage.ClickedLogOut())

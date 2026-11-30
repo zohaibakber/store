@@ -36,12 +36,12 @@ const sectionIcon = (section: Section): IconData => {
   }
 };
 
-export const SettingsLayout = <M, R, const C extends View.Children<M, R>>(
+export const SettingsLayout = <M, R>(
   h: Html.H<M>,
   options: {
     readonly section: Section;
     readonly sections: ReadonlyArray<Section>;
-    readonly children: C;
+    readonly children: View.Children<M, R>;
   },
 ) =>
   PageLayout(h).children(

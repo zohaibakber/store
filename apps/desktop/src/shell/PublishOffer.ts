@@ -1,131 +1,47 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Alert02Icon, CloudUploadIcon } from "@hugeicons/core-free-icons";
-import { OrganizationId } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import { Icon } from "@/components/Icon";
-import { PublishOffer as PublishOfferRead, PublishProgress } from "@/host/workspace-publish";
 import { catalogContents } from "@/lib/catalog-counts";
-import { ShellClient } from "@/platform/ShellClient";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { SupplierCount } from "@/queries/SupplierCount";
-import { SessionProvider, SessionProviderRequests } from "@/session/SessionProvider";
+import { SessionProvider } from "@/session/SessionProvider";
 import { PublishProgressBar } from "@/shell/PublishProgress";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/Alert";
 import { Button } from "@/ui/Button";
-import { Toast, ToastProvider } from "@/ui/Toast";
-import { ClearSaleDrafts } from "@/workspace/SaleDraftsProvider";
+import { PublishProvider, PublishProviderMessage } from "@/workspace/PublishProvider";
 
 const DISMISSED_KEY = "store.publish-offer-dismissed";
-const MAX_MESSAGE = "The move did not finish.";
-
-const Phase = UiSchema.TaggedEnum({
-  Idle: {},
-  Moving: { progress: Schema.NullOr(PublishProgress) },
-  Failed: { message: Schema.String },
-});
-type Phase = typeof Phase.Type;
-
-export const PublishOfferEvents = UiSchema.TaggedEnum({
-  ChangedMoving: { moving: Schema.Boolean },
-});
-
 const PublishOfferMessage = UiSchema.TaggedEnum({
-  CompletedLoadPublishOffer: { offer: PublishOfferRead, dismissed: Schema.Array(Schema.String) },
-  CompletedDiscardPublish: { offer: PublishOfferRead },
-  CompletedStartPublish: {
-    outcome: Schema.Union([
-      Schema.TaggedStruct("published", {
-        counts: Schema.Struct({
-          products: Schema.Natural,
-          sales: Schema.Natural,
-          purchaseOrders: Schema.Natural,
-        }),
-      }),
-      Schema.TaggedStruct("failed", { message: Schema.String }),
-    ]),
-  },
-  ReceivedPublishProgress: { progress: PublishProgress },
+  CompletedLoadDismissed: { dismissed: Schema.Array(Schema.String) },
   ClickedMoveData: {},
   ClickedDismissOffer: {},
   ClickedCancelElsewhere: {},
 });
 
-const decodeOrganizationId = Schema.decodeUnknownEffect(OrganizationId);
-
-class LoadPublishOffer extends Command.Service<LoadPublishOffer>()("publish/LoadPublishOffer", {
-  args: { organizationId: Schema.String },
-  success: PublishOfferMessage,
-}) {
+class LoadDismissedOffers extends Command.Service<LoadDismissedOffers>()(
+  "publish/LoadDismissedOffers",
+  { success: PublishOfferMessage },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const shell = yield* ShellClient;
       const store = KeyValueStore.toSchemaStore(
         yield* KeyValueStore.KeyValueStore,
         Schema.Array(Schema.String),
       );
-      return ({ organizationId }) =>
-        Effect.all({
-          offer: decodeOrganizationId(organizationId).pipe(
-            Effect.flatMap((id) => shell.PublishOffer({ organizationId: id })),
-            Effect.orElseSucceed((): typeof PublishOfferRead.Type => ({ _tag: "none" })),
-          ),
-          dismissed: store.get(DISMISSED_KEY).pipe(
-            Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          ),
-        }).pipe(Effect.map(PublishOfferMessage.CompletedLoadPublishOffer));
+      return () =>
+        store.get(DISMISSED_KEY).pipe(
+          Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          Effect.map((dismissed) => PublishOfferMessage.CompletedLoadDismissed({ dismissed })),
+        );
     }),
-  );
-}
-
-class StartPublish extends Command.Service<StartPublish>()("publish/StartPublish", {
-  args: { organizationId: Schema.String },
-  success: PublishOfferMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      ShellClient,
-      (shell) =>
-        ({ organizationId }) =>
-          decodeOrganizationId(organizationId).pipe(
-            Effect.flatMap((id) => shell.PublishStart({ organizationId: id })),
-            Effect.match({
-              onFailure: (failure) => ({
-                _tag: "failed" as const,
-                message: Schema.is(Schema.Struct({ message: Schema.String }))(failure)
-                  ? failure.message
-                  : MAX_MESSAGE,
-              }),
-              onSuccess: (published) => published,
-            }),
-            Effect.map((outcome) => PublishOfferMessage.CompletedStartPublish({ outcome })),
-          ),
-    ),
-  );
-}
-
-class DiscardPublish extends Command.Service<DiscardPublish>()("publish/DiscardPublish", {
-  args: { organizationId: Schema.String },
-  success: PublishOfferMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      ShellClient,
-      (shell) =>
-        ({ organizationId }) =>
-          decodeOrganizationId(organizationId).pipe(
-            Effect.flatMap((id) => shell.PublishDiscard({ organizationId: id })),
-            Effect.orElseSucceed((): typeof PublishOfferRead.Type => ({ _tag: "none" })),
-            Effect.map((offer) => PublishOfferMessage.CompletedDiscardPublish({ offer })),
-          ),
-    ),
   );
 }
 
@@ -144,106 +60,54 @@ class SaveDismissedOffers extends Command.Service<SaveDismissedOffers>()(
   );
 }
 
-const publishProgress = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.PublishProgress().pipe(Stream.orDie)),
-);
-
 export const PublishOfferNoDeps = Html.component({
   name: "PublishOffer",
   props: Schema.Struct({ organization: Schema.Struct({ id: Schema.String, name: Schema.String }) }),
-  model: Schema.Struct({
-    offer: Schema.NullOr(PublishOfferRead),
-    phase: Phase,
-    dismissed: Schema.Array(Schema.String),
-  }),
+  model: Schema.Struct({ dismissed: Schema.Array(Schema.String) }),
   message: PublishOfferMessage,
-  events: PublishOfferEvents,
-  reads: { session: SessionProvider },
+  reads: { publish: PublishProvider, session: SessionProvider },
   queries: {
     products: { query: ProductSummary, args: () => ({ filters: {}, distinct: [] }) },
     suppliers: { query: SupplierCount, args: () => ({}) },
   },
 }).make({
-  init: ($) =>
-    $.set({ offer: null, phase: Phase.Idle(), dismissed: [] }).run(
-      LoadPublishOffer.make({ organizationId: $.props.organization.id }),
-    ),
-  update: ($, message) => {
-    const organizationId = $.props.organization.id;
-    const start = $.evolve({ phase: Phase.Moving({ progress: null }) })
-      .emit(PublishOfferEvents.ChangedMoving({ moving: true }))
-      .run(StartPublish.make({ organizationId }));
-    return PublishOfferMessage.match(message, {
-      CompletedLoadPublishOffer: ({ dismissed, offer }) =>
-        offer._tag === "available" && offer.resuming && $.model.phase._tag === "Idle"
-          ? $.evolve({ dismissed, offer, phase: Phase.Moving({ progress: null }) })
-              .emit(PublishOfferEvents.ChangedMoving({ moving: true }))
-              .run(StartPublish.make({ organizationId }))
-          : $.evolve({ dismissed, offer }),
-      CompletedDiscardPublish: ({ offer }) => $.evolve({ offer }),
-      ReceivedPublishProgress: ({ progress }) =>
-        $.model.phase._tag === "Moving" ? $.evolve({ phase: Phase.Moving({ progress }) }) : $.model,
-      ClickedMoveData: () => start,
+  init: ($) => $.set({ dismissed: [] }).run(LoadDismissedOffers.make()),
+  update: ($, message) =>
+    PublishOfferMessage.match(message, {
+      CompletedLoadDismissed: ({ dismissed }) => $.evolve({ dismissed }),
+      ClickedMoveData: () => $.send(PublishProvider, PublishProviderMessage.RequestedMoveData()),
+      ClickedCancelElsewhere: () =>
+        $.send(PublishProvider, PublishProviderMessage.RequestedCancelElsewhere()),
       ClickedDismissOffer: () => {
-        const dismissed = $.model.dismissed.includes(organizationId)
+        const id = $.props.organization.id;
+        const dismissed = $.model.dismissed.includes(id)
           ? $.model.dismissed
-          : [...$.model.dismissed, organizationId];
+          : [...$.model.dismissed, id];
         return $.evolve({ dismissed }).run(SaveDismissedOffers.make({ dismissed }));
       },
-      ClickedCancelElsewhere: () =>
-        $.model.phase._tag === "Moving" ? $.model : $.run(DiscardPublish.make({ organizationId })),
-      CompletedStartPublish: ({ outcome }) =>
-        outcome._tag === "failed"
-          ? $.evolve({ phase: Phase.Failed({ message: outcome.message }) }).emit(
-              PublishOfferEvents.ChangedMoving({ moving: false }),
-            )
-          : $.evolve({ offer: { _tag: "none" }, phase: Phase.Idle() })
-              .emit(PublishOfferEvents.ChangedMoving({ moving: false }))
-              .send(
-                ToastProvider,
-                Toast.success({
-                  description: `${catalogContents(outcome.counts)} from this device now sync with ${$.props.organization.name}.`,
-                  id: "publish-moved",
-                  title: `Moved to ${$.props.organization.name}`,
-                }),
-              )
-              .send(
-                SessionProvider,
-                SessionProviderRequests.RequestedWitnessLocalCatalog({ state: "empty" }),
-              )
-              .run(ClearSaleDrafts.make({ workspace: "local" })),
-    });
-  },
-  subscriptions: ({ model }) => [
-    model.phase._tag === "Moving" &&
-      Subscription.make(
-        "progress",
-        publishProgress.pipe(
-          Stream.map((progress) => PublishOfferMessage.ReceivedPublishProgress({ progress })),
-        ),
-      ),
-  ],
+    }),
   view: (h, model) => {
     const { name } = h.props.organization;
+    const { offer, phase } = h.reads.publish;
     const dismissed = model.dismissed.includes(h.props.organization.id);
     const wrap = () => h.div.class("px-4 pt-2");
-    if (model.phase._tag === "Moving") {
+    if (phase._tag === "Moving") {
       return wrap().children(
         Alert(h, { variant: "info" })
           .attr("aria-busy", "true")
           .children(
             Icon(h, CloudUploadIcon).attr("aria-hidden", "true"),
             AlertTitle(h).children(`Moving this device’s data to ${name}`),
-            AlertDescription(h).children(PublishProgressBar(h, model.phase.progress)),
+            AlertDescription(h).children(PublishProgressBar(h, phase.progress)),
           ),
       );
     }
-    if (model.phase._tag === "Failed") {
+    if (phase._tag === "Failed") {
       return wrap().children(
         Alert(h, { variant: "error" }).children(
           Icon(h, Alert02Icon).attr("aria-hidden", "true"),
           AlertTitle(h).children(`The move to ${name} did not finish`),
-          AlertDescription(h).children(model.phase.message),
+          AlertDescription(h).children(phase.message),
           AlertAction(h).children(
             Button(h, { size: "xs", variant: "outline" })
               .on("click", PublishOfferMessage.ClickedMoveData())
@@ -252,8 +116,7 @@ export const PublishOfferNoDeps = Html.component({
         ),
       );
     }
-    const offer = model.offer;
-    if (offer === null || offer._tag === "none") return h.div.class("contents");
+    if (offer._tag === "none") return h.div.class("contents");
     const holdsNothing =
       AsyncResult.value(h.queries.products)
         .pipe(Option.map((read) => read.count))
@@ -309,9 +172,7 @@ export const PublishOfferNoDeps = Html.component({
 
 export const PublishOffer = PublishOfferNoDeps.pipe(
   Component.provide([
-    LoadPublishOffer.layer,
-    StartPublish.layer,
-    DiscardPublish.layer,
+    LoadDismissedOffers.layer,
     SaveDismissedOffers.layer,
     ProductSummary.layer,
     SupplierCount.layer,

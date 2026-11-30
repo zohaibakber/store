@@ -38,6 +38,7 @@ import {
 } from "@/pages/lazy";
 import { rowEntries } from "@/queries/RowEntries";
 import { AppRoute } from "@/routes";
+import { SessionProvider } from "@/session/SessionProvider";
 import { AppShell } from "@/shell/AppShell";
 import { FirstSyncGate } from "@/shell/FirstSync";
 import { RouteError } from "@/shell/RouteError";
@@ -47,6 +48,13 @@ import { Button } from "@/ui/Button";
 import { fromWorkspace } from "@/workspace/fromWorkspace";
 import { IdleLock } from "@/workspace/IdleLock";
 import { LocalCatalogWitness, ReadLocalCatalog } from "@/workspace/LocalCatalogWitness";
+import {
+  DiscardPublishOffer,
+  LoadPublishOffer,
+  PublishProvider,
+  publishTarget,
+  StartPublishMove,
+} from "@/workspace/PublishProvider";
 import {
   LoadReceiptFormat,
   ReceiptFormatProvider,
@@ -135,6 +143,7 @@ const preloadErrors = Stream.callback<void>((queue) =>
 export const WorkspaceNoDeps = Html.component({
   name: "Workspace",
   props: Schema.Struct({ scope: WorkspaceScope, route: AppRoute }),
+  reads: { session: SessionProvider },
   model: Schema.Struct({
     attempt: Schema.Number,
     pageAttempt: Schema.Number,
@@ -202,6 +211,7 @@ export const WorkspaceNoDeps = Html.component({
     }
     if (!model.opened) return Loading(h);
     const workspace = workspaceKeyOf(h.props.scope);
+    const organization = publishTarget(h.reads.session);
     const fallback = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
       result._tag === "Failure"
         ? RouteError(h, {
@@ -267,24 +277,29 @@ export const WorkspaceNoDeps = Html.component({
                         key: "sale-drafts",
                         props: { workspace },
                         view: (drafts) =>
-                          policy.ready && receipt.ready && recents.ready && drafts.ready
-                            ? AppShell(h, {
-                                key: "shell",
-                                props: { route: h.props.route },
-                                slots: {
-                                  content: StaffRouteGuard(h, {
-                                    key: "staff-guard",
+                          PublishProvider(h, {
+                            key: `publish-${organization?.id ?? "none"}`,
+                            props: { organization },
+                            view: () =>
+                              policy.ready && receipt.ready && recents.ready && drafts.ready
+                                ? AppShell(h, {
+                                    key: "shell",
                                     props: { route: h.props.route },
                                     slots: {
-                                      content: FirstSyncGate(h, {
-                                        key: "first-sync",
-                                        slots: { content: pages },
+                                      content: StaffRouteGuard(h, {
+                                        key: "staff-guard",
+                                        props: { route: h.props.route },
+                                        slots: {
+                                          content: FirstSyncGate(h, {
+                                            key: "first-sync",
+                                            slots: { content: pages },
+                                          }),
+                                        },
                                       }),
                                     },
-                                  }),
-                                },
-                              })
-                            : Loading(h),
+                                  })
+                                : Loading(h),
+                          }),
                       }),
                   }),
               }),
@@ -314,6 +329,9 @@ export const Workspace = Component.provide(
         ReleaseSaleDrafts.layer,
         SaveSaleDrafts.layer,
         ClearSaleDrafts.layer,
+        LoadPublishOffer.layer,
+        StartPublishMove.layer,
+        DiscardPublishOffer.layer,
         LoadStockPolicy.layer,
         SaveStockPolicy.layer,
         LoadReceiptFormat.layer,

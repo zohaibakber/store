@@ -425,7 +425,7 @@ export const SaleDraftsProvider = Html.component({
           ? reload
           : reload.send(
               ToastProvider,
-              Toast.info({
+              Toast.warning({
                 id: "sale-drafts-released",
                 title: `${dropped} held ${dropped === 1 ? "sale" : "sales"} could not be kept.`,
               }),

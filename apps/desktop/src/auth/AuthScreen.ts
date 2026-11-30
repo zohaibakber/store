@@ -25,9 +25,9 @@ export const AuthScreen = <M>(h: Html.H<M>, options: { readonly standalone: bool
             .children(content),
     );
 
-export const AuthHeader = <M, R, const D extends View.Children<M, R> = never>(
+export const AuthHeader = <M, R = never>(
   h: Html.H<M>,
-  options: { readonly title: string; readonly description?: D },
+  options: { readonly title: string; readonly description?: View.Children<M, R> },
 ) =>
   h.div
     .class("flex flex-col items-center gap-2 text-center")
