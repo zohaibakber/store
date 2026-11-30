@@ -8,6 +8,7 @@ import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
 export const ShortcutButton = <M, const C extends View.Children<M>>(
   h: Html.H<M>,
   options: ButtonOptions & {
+    readonly disabled?: boolean;
     readonly key: string;
     readonly label: string;
     readonly shortcut: string;
@@ -15,7 +16,7 @@ export const ShortcutButton = <M, const C extends View.Children<M>>(
     readonly children: C;
   },
 ) => {
-  const { children, key, label, onClick, shortcut, ...variants } = options;
+  const { children, disabled = false, key, label, onClick, shortcut, ...variants } = options;
   return Tooltip(h, {
     key,
     props: {},
@@ -25,6 +26,7 @@ export const ShortcutButton = <M, const C extends View.Children<M>>(
           .trigger(
             Button(h, { size: "sm", ...variants })
               .attr("aria-keyshortcuts", shortcut)
+              .disabled(disabled)
               .on("click", onClick),
           )
           .children(children),
