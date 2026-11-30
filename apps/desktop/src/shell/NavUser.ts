@@ -22,6 +22,7 @@ import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
+import { Avatar } from "@/ui/Avatar";
 import {
   Menu,
   MenuGroup,
@@ -53,17 +54,25 @@ export class SignOut extends Command.Service<SignOut>()("auth/SignOut") {
 const noop = () => undefined;
 
 type Face =
-  | { readonly _tag: "Initials"; readonly text: string }
+  | { readonly _tag: "Initials"; readonly text: string; readonly image?: string | null | undefined }
   | { readonly _tag: "Glyph"; readonly icon: IconData };
 
 const avatar = <M>(h: Html.H<M>, face: Face, size: "size-5" | "size-8") =>
-  h.span
-    .class(
-      "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-medium select-none",
-      size,
-      size === "size-5" && "-mx-0.5",
-    )
-    .children(face._tag === "Initials" ? face.text : Icon(h, face.icon, { class: "size-4" }));
+  face._tag === "Initials" && face.image != null
+    ? Avatar(h, {
+        alt: "",
+        class: ["bg-muted", size, size === "size-5" && "-mx-0.5"],
+        fallback: [face.text],
+        key: `avatar-${size}`,
+        props: { src: face.image },
+      })
+    : h.span
+        .class(
+          "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-medium select-none",
+          size,
+          size === "size-5" && "-mx-0.5",
+        )
+        .children(face._tag === "Initials" ? face.text : Icon(h, face.icon, { class: "size-4" }));
 
 interface Identity {
   readonly name: string;
@@ -112,7 +121,11 @@ export const NavUserNoDeps = Html.component({
         ? {
             name: snapshot.user.name,
             detail: snapshot.user.email,
-            face: { _tag: "Initials", text: initials(snapshot.user.name) },
+            face: {
+              _tag: "Initials",
+              image: snapshot.user.image,
+              text: initials(snapshot.user.name),
+            },
           }
         : {
             name: "This device",

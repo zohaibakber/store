@@ -38,6 +38,7 @@ const SaleLineProps = Schema.Struct({
 
 const SaleLineRowMessage = UiSchema.TaggedEnum({
   PressedRemoveKey: {},
+  PressedEnterInField: {},
   ClickedRemoveLine: {},
   RequestedOpenBatchSelect: {},
   RequestedCloseBatchSelect: {},
@@ -52,6 +53,7 @@ const SaleLineRowMessage = UiSchema.TaggedEnum({
 export const SaleLineRowEvents = UiSchema.TaggedEnum({
   Changed: { change: SaleDraftChange },
   Removed: { key: SaleDraftLine.fields.key },
+  RequestedFocusSearch: {},
 });
 
 const isBatchChoice = Schema.is(SaleDraftLine.fields.batchId);
@@ -94,6 +96,15 @@ const elsewhereHint = (line: SaleLine) => {
 
 const noop = () => undefined;
 
+const returnsToSearch = (event: {
+  readonly key: string;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+}) =>
+  event.key === "Enter" && !event.ctrl && !event.meta
+    ? SaleLineRowMessage.PressedEnterInField()
+    : undefined;
+
 export const LineNumber = <M>(h: Html.H<M>, index: number) =>
   TableCell(h).children(
     h.span
@@ -101,8 +112,14 @@ export const LineNumber = <M>(h: Html.H<M>, index: number) =>
       .children(String(index + 1)),
   );
 
-const removeKey = (key: string, editable: boolean) =>
-  !editable && (key === "Delete" || key === "Backspace");
+const removeKey = (event: {
+  readonly key: string;
+  readonly editable: boolean;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+}) =>
+  (!event.editable && (event.key === "Delete" || event.key === "Backspace")) ||
+  (event.key === "Backspace" && (event.ctrl || event.meta));
 
 export const MissingSaleLineRow = <M>(
   h: Html.H<M>,
@@ -113,8 +130,9 @@ export const MissingSaleLineRow = <M>(
     .key(String(line.key))
     .attr("tabindex", "0")
     .attr("data-sale-line", "")
+    .attr("data-sale-line-key", String(line.key))
     .attr("aria-invalid", line.kind === "unavailable" ? "true" : undefined)
-    .on("keydown", (event) => (removeKey(event.key, event.editable) ? onRemove : undefined), {
+    .on("keydown", (event) => (removeKey(event) ? onRemove : undefined), {
       preventDefault: true,
     })
     .children(
@@ -175,6 +193,7 @@ export const SaleLineRow = Html.component({
     const remove = () => $.emit(SaleLineRowEvents.Removed({ key }));
     return SaleLineRowMessage.match(message, {
       PressedRemoveKey: remove,
+      PressedEnterInField: () => $.emit(SaleLineRowEvents.RequestedFocusSearch()),
       ClickedRemoveLine: remove,
       RequestedOpenBatchSelect: () => $.evolve({ batchOpen: true }),
       RequestedCloseBatchSelect: () => $.evolve({ batchOpen: false }),
@@ -260,11 +279,11 @@ export const SaleLineRow = Html.component({
     return TableRow(h)
       .attr("tabindex", "0")
       .attr("data-sale-line", "")
+      .attr("data-sale-line-key", String(line.key))
       .attr("aria-invalid", error === null ? undefined : "true")
       .on(
         "keydown",
-        (event) =>
-          removeKey(event.key, event.editable) ? SaleLineRowMessage.PressedRemoveKey() : undefined,
+        (event) => (removeKey(event) ? SaleLineRowMessage.PressedRemoveKey() : undefined),
         {
           preventDefault: true,
         },
@@ -318,7 +337,8 @@ export const SaleLineRow = Html.component({
                 input: h.input
                   .attr("aria-label", `Quantity of ${product.name}`)
                   .attr("aria-invalid", error === null ? undefined : "true")
-                  .attr("class", "text-end"),
+                  .attr("class", "text-end")
+                  .on("keydown", returnsToSearch, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedQuantity({ value: event.value })
@@ -378,7 +398,8 @@ export const SaleLineRow = Html.component({
                 },
                 input: h.input
                   .attr("aria-label", `Unit price of ${product.name} in PKR`)
-                  .attr("class", "text-end"),
+                  .attr("class", "text-end")
+                  .on("keydown", returnsToSearch, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedPrice({ value: event.value })
