@@ -5,7 +5,6 @@ import * as BrowserKeyValueStore from "@effect/platform-browser/BrowserKeyValueS
 import { Query, Router } from "@effect/ui";
 import { DevTools } from "@effect/ui-devtools";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
-import { init } from "@sentry/electron/renderer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +13,7 @@ import { App } from "@/App";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
 
-if (__SENTRY_DSN__) init({});
+if (__SENTRY_DSN__) void import("@sentry/electron/renderer").then(({ init }) => init({}));
 
 const root = document.getElementById("root")!;
 

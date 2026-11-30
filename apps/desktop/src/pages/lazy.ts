@@ -1,5 +1,8 @@
 import { Component } from "@effect/ui";
 
+export const HomePage = Component.lazy("HomePage", () =>
+  import("@/pages/HomePage").then((module) => module.HomePage),
+);
 export const CategoriesPage = Component.lazy("CategoriesPage", () =>
   import("@/pages/categories/CategoriesPage").then((module) => module.CategoriesPage),
 );

@@ -16,8 +16,8 @@ import { SyncActivityTag } from "@/domain/ReplicaTags";
 import { workspaceKeyOf } from "@/domain/WorkspaceKey";
 import { CATALOG_STORAGE_UNAVAILABLE, type CatalogOpenFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { HomePage } from "@/pages/HomePage";
 import {
+  HomePage,
   CategoriesPage,
   SuppliersPage,
   RestockPage,
