@@ -24,7 +24,7 @@ const AppUpdaterMessage = UiSchema.TaggedEnum({
 
 export class RequestUpdaterCheck extends Command.Service<RequestUpdaterCheck>()(
   "updater/RequestUpdaterCheck",
-  { args: {}, success: AppUpdaterMessage },
+  { success: AppUpdaterMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -40,10 +40,7 @@ export class RequestUpdaterCheck extends Command.Service<RequestUpdaterCheck>()(
   );
 }
 
-export class InstallUpdate extends Command.Service<InstallUpdate>()("updater/InstallUpdate", {
-  args: {},
-  success: Schema.Void,
-}) {
+export class InstallUpdate extends Command.Service<InstallUpdate>()("updater/InstallUpdate") {
   static readonly layer = this.toLayer(
     Effect.map(ShellClient, (shell) => () => Effect.ignore(shell.UpdaterInstall())),
   );

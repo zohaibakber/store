@@ -45,7 +45,6 @@ export const AppMessage = UiSchema.TaggedEnum({
 });
 
 class LoadSession extends Command.Service<LoadSession>()("app/LoadSession", {
-  args: {},
   success: AppMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -78,7 +77,7 @@ class LoadSession extends Command.Service<LoadSession>()("app/LoadSession", {
 
 class WriteDeviceWorkspace extends Command.Service<WriteDeviceWorkspace>()(
   "app/WriteDeviceWorkspace",
-  { args: { device: DeviceWorkspace }, success: Schema.Void },
+  { args: { device: DeviceWorkspace } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -116,9 +115,7 @@ const adopting = (
   return {
     session,
     commands: [
-      ...(record === null
-        ? []
-        : [WriteDeviceWorkspace.make({ device: record }).pipe(Command.asNoop)]),
+      ...(record === null ? [] : [WriteDeviceWorkspace.make({ device: record })]),
       ...redirectsFor(route, session),
     ],
   };
@@ -166,7 +163,7 @@ export const AppNoDeps = Html.component({
             return record === null
               ? $.model
               : $.evolve({ session: AppSession.Ready({ ...session, device: record }) }).run(
-                  WriteDeviceWorkspace.make({ device: record }).pipe(Command.asNoop),
+                  WriteDeviceWorkspace.make({ device: record }),
                   Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
                 );
           },
@@ -179,11 +176,11 @@ export const AppNoDeps = Html.component({
             return record === null
               ? $.model
               : $.evolve({ session: AppSession.Ready({ ...session, device: record }) }).run(
-                  WriteDeviceWorkspace.make({ device: record }).pipe(Command.asNoop),
+                  WriteDeviceWorkspace.make({ device: record }),
                 );
           },
         }),
-      ClickedRestartToUpdate: () => $.run(InstallUpdate.make().pipe(Command.asNoop)),
+      ClickedRestartToUpdate: () => $.run(InstallUpdate.make()),
     }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),

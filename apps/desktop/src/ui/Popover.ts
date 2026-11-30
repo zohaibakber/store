@@ -28,7 +28,7 @@ export const PopoverPopup = <M, C extends View.Children<M>>(
 ) => {
   const { children, tooltipStyle = false } = options;
   return popover
-    .portal(h.dialog)
+    .portal(h.div)
     ?.children(
       popover
         .positioner(

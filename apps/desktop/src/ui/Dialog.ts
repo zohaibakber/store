@@ -33,7 +33,7 @@ export const DialogPopup = <M, C extends View.Children<M>>(
   },
 ) => {
   const { children, showCloseButton = true, bottomStickOnMobile = true } = options;
-  return dialog.portal(h.dialog)?.children(
+  return dialog.portal(h.div)?.children(
     dialog.backdrop(slot(h.div, "dialog-backdrop", modalBackdrop)),
     dialog
       .viewport(

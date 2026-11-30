@@ -139,6 +139,7 @@ const identityRejection = (error: Jwt.JwtError) => {
           return malformed();
       }
     case "InvalidKey":
+    case "CryptoFailed":
     case "DecryptionFailed":
     case "KeySetUnavailable":
       return oauthError("keys.request", error);

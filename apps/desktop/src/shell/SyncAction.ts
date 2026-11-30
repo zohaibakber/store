@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "@effect/ui";
+import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { RefreshCwIcon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
@@ -35,7 +35,7 @@ export const SyncActionNoDeps = Html.component({
     if (status._tag === "updateRequired") {
       return $.send(AppUpdater, AppUpdaterRequests.RequestedCheckForUpdate());
     }
-    return $.run(RetrySync.make().pipe(Command.asNoop));
+    return $.run(RetrySync.make());
   },
   view: (h, model) => {
     const { status, issue, label, key } = syncIssueOf(h.reads.status, h.queries.activity);

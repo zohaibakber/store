@@ -16,10 +16,7 @@ const WindowControlsMessage = UiSchema.TaggedEnum({
   ClickedClose: {},
 });
 
-class MinimiseWindow extends Command.Service<MinimiseWindow>()("window/MinimiseWindow", {
-  args: {},
-  success: Schema.Void,
-}) {
+class MinimiseWindow extends Command.Service<MinimiseWindow>()("window/MinimiseWindow") {
   static readonly layer = this.toLayer(
     Effect.map(ShellClient, (shell) => () => Effect.ignore(shell.WindowMinimize())),
   );
@@ -27,17 +24,13 @@ class MinimiseWindow extends Command.Service<MinimiseWindow>()("window/MinimiseW
 
 class ToggleMaximiseWindow extends Command.Service<ToggleMaximiseWindow>()(
   "window/ToggleMaximiseWindow",
-  { args: {}, success: Schema.Void },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(ShellClient, (shell) => () => Effect.ignore(shell.WindowToggleMaximize())),
   );
 }
 
-class CloseWindow extends Command.Service<CloseWindow>()("window/CloseWindow", {
-  args: {},
-  success: Schema.Void,
-}) {
+class CloseWindow extends Command.Service<CloseWindow>()("window/CloseWindow") {
   static readonly layer = this.toLayer(
     Effect.map(ShellClient, (shell) => () => Effect.ignore(shell.WindowClose())),
   );
@@ -55,9 +48,9 @@ export const WindowControlsNoDeps = Html.component({
   init: () => ({ maximized: false }),
   update: {
     ChangedMaximized: ($, { maximized }) => $.evolve({ maximized }),
-    ClickedMinimise: ($) => $.run(MinimiseWindow.make().pipe(Command.asNoop)),
-    ClickedMaximise: ($) => $.run(ToggleMaximiseWindow.make().pipe(Command.asNoop)),
-    ClickedClose: ($) => $.run(CloseWindow.make().pipe(Command.asNoop)),
+    ClickedMinimise: ($) => $.run(MinimiseWindow.make()),
+    ClickedMaximise: ($) => $.run(ToggleMaximiseWindow.make()),
+    ClickedClose: ($) => $.run(CloseWindow.make()),
   },
   subscriptions: () => [
     Subscription.make(

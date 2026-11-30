@@ -131,5 +131,5 @@ Streams are in [streams](STREAMS.md). Retry, repeat, polling and deadlines are i
 
 - Now: `Clock.currentTimeMillis`, or `DateTime.now` when you need calendar or time-zone arithmetic and formatting.
 - Waiting: `Effect.sleep("750 millis")`. Durations are `Duration` values or strings.
-- Random values and ids: `Random`, `Crypto.Crypto` (`randomUUIDv4`, `randomBytes`, `digest`).
+- Random values and ids: `Random`, `SecureRandom` (`uuidV4`, `ulid`, `randomBytes`); hashes: `Digest` (`digest`, `digestHex`). Both from `effect/crypto/*`.
 - `Date.now()`, `setTimeout`, `Math.random()` and the `crypto` global inside Effect code make the code untestable with `TestClock` and a seeded `Random`.

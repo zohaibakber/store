@@ -25,7 +25,7 @@ export const AlertDialogPopup = <M, C extends View.Children<M>>(
 ) => {
   const { children, bottomStickOnMobile = true } = options;
   return alertDialog
-    .portal(h.dialog)
+    .portal(h.div)
     ?.children(
       alertDialog.backdrop(slot(h.div, "alert-dialog-backdrop", modalBackdrop)),
       alertDialog

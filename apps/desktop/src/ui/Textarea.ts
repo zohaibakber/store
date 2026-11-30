@@ -21,7 +21,7 @@ const textarea = (size: NonNullable<TextareaOptions["size"]>) => [
 
 const framed = <M, R, E, N, Tag extends string>(
   h: Html.H<M>,
-  element: Html.Element<M, R, E, N, Tag>,
+  element: Html.VoidElement<M, R, E, N, Tag>,
   options: TextareaOptions,
 ) => {
   const { size = "default", unstyled = false } = options;
@@ -38,14 +38,16 @@ const framed = <M, R, E, N, Tag extends string>(
 export function Textarea<M>(
   h: Html.H<M>,
   options?: TextareaOptions,
-): Html.Element<M, never, Html.EventsOf<"textarea">, HTMLTextAreaElement, "textarea">;
+): Html.VoidElement<M, never, Html.EventsOf<"textarea">, HTMLTextAreaElement, "textarea">;
 export function Textarea<M, R, E, N, Tag extends string>(
   h: Html.H<M>,
-  options: TextareaOptions & { readonly element: Html.Element<M, R, E, N, Tag> },
-): Html.Element<M, R, E, N, Tag>;
+  options: TextareaOptions & { readonly element: Html.VoidElement<M, R, E, N, Tag> },
+): Html.VoidElement<M, R, E, N, Tag>;
 export function Textarea<M, R, E, N, Tag extends string>(
   h: Html.H<M>,
-  options: TextareaOptions & { readonly element?: Html.Element<M, R, E, N, Tag> | undefined } = {},
+  options: TextareaOptions & {
+    readonly element?: Html.VoidElement<M, R, E, N, Tag> | undefined;
+  } = {},
 ) {
   const { element, ...rest } = options;
   return element === undefined ? framed(h, h.textarea, rest) : framed(h, element, rest);

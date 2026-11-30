@@ -48,7 +48,7 @@ export const CommandDialogPopup = <M, C extends View.Children<M>>(
   options: { readonly children: C },
 ) =>
   dialog
-    .portal(h.dialog)
+    .portal(h.div)
     ?.children(
       dialog.backdrop(slot(h.div, "command-dialog-backdrop", modalBackdrop)),
       dialog

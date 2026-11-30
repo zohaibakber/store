@@ -89,6 +89,7 @@ const jwtError = (error: Jwt.JwtError) => {
         ? known("Expired", "The access token has expired.")
         : known("InvalidClaims", "The access token issuer or audience is invalid.");
     case "InvalidKey":
+    case "CryptoFailed":
     case "InvalidArgument":
     case "DecryptionFailed":
     case "KeySetUnavailable":

@@ -14,8 +14,8 @@ export const Icon = <M>(
   } = {},
 ) => {
   const { size = 24, strokeWidth } = options;
-  return h
-    .el("svg")
+  return h.svg
+    .class(options.class)
     .attrs({
       xmlns: "http://www.w3.org/2000/svg",
       width: String(size),
@@ -23,7 +23,6 @@ export const Icon = <M>(
       viewBox: "0 0 24 24",
       fill: "none",
       color: "currentColor",
-      class: options.class,
       "stroke-width": strokeWidth === undefined ? undefined : String(strokeWidth),
       stroke: strokeWidth === undefined ? undefined : "currentColor",
     })

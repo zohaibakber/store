@@ -65,7 +65,7 @@ Find the need in the left column before writing the code yourself. Every module 
 | `process.env` reads | `Config`, `ConfigProvider` |
 | `node:fs`, `node:path` in Effect code | `FileSystem`, `Path` |
 | `child_process` wrappers | `effect/process/ChildProcess` |
-| The `crypto` global | `Crypto.Crypto` |
+| The `crypto` global | `effect/crypto/*`: `SecureRandom`, `Digest`, `Mac`, `Aead`, `Kdf`, `Signature` (each with `layerWebCrypto`) |
 | `localStorage` wrappers | `effect/persistence/KeyValueStore` (`layerStorage`, `layerMemory`, `toSchemaStore`) |
 | Cache that survives a restart | `effect/persistence/PersistedCache` |
 | Durable work queue | `effect/persistence/PersistedQueue` |

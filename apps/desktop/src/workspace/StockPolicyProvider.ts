@@ -16,7 +16,7 @@ const StockPolicyProviderMessage = UiSchema.TaggedEnum({
 
 export class LoadStockPolicy extends Command.Service<LoadStockPolicy>()(
   "workspace/LoadStockPolicy",
-  { args: {}, success: StockPolicyProviderMessage },
+  { success: StockPolicyProviderMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -33,7 +33,7 @@ export class LoadStockPolicy extends Command.Service<LoadStockPolicy>()(
 
 export class SaveStockPolicy extends Command.Service<SaveStockPolicy>()(
   "workspace/SaveStockPolicy",
-  { args: { policy: StockPolicy }, success: Schema.Void },
+  { args: { policy: StockPolicy } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -59,7 +59,7 @@ export const StockPolicyProvider = Html.component({
     StockPolicyProviderMessage.match(message, {
       CompletedLoadStockPolicy: ({ policy }) => $.evolve({ policy, loaded: true }),
       RequestedStockPolicy: ({ policy }) =>
-        $.evolve({ policy }).run(SaveStockPolicy.make({ policy }).pipe(Command.asNoop)),
+        $.evolve({ policy }).run(SaveStockPolicy.make({ policy })),
     }),
   parts: (_, model) => ({ ready: model.loaded }),
 });
