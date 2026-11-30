@@ -1,3 +1,4 @@
+import * as ErrorReporter from "effect/ErrorReporter";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -85,7 +86,9 @@ export class CatalogRefusal extends Schema.TaggedError<CatalogRefusal>()("Catalo
   reason: CatalogRefusalReason,
   message: Schema.String,
   field: Schema.optionalKey(Schema.String),
-}) {}
+}) {
+  readonly [ErrorReporter.ignore] = true;
+}
 
 export const decideField = <S extends Schema.Decoder<unknown>>(
   schema: S,

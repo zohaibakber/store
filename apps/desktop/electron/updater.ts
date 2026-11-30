@@ -143,7 +143,10 @@ const updaterEvents = Stream.callback<AutoUpdaterEvent>((queue) => {
 );
 
 const checkForUpdates = Effect.tryPromise({
-  try: () => autoUpdater.checkForUpdates().then(() => undefined),
+  try: () =>
+    autoUpdater.checkForUpdates().then((result) => {
+      result?.downloadPromise?.catch(() => undefined);
+    }),
   catch: (cause) => new UpdaterCheckFailed({ cause }),
 });
 
