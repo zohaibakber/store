@@ -62,7 +62,7 @@ interface Suggestion {
   readonly product: Product | null;
 }
 
-const recentOf = (product: Product): RecentProduct => ({
+export const recentOf = (product: Product): RecentProduct => ({
   id: product.id,
   name: product.name,
   strength: product.strength,

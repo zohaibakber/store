@@ -107,7 +107,7 @@ export const SaleDraftTabs = <M, const P extends View.Children<M>>(
     readonly activeId: InvoiceId;
     readonly started: boolean;
     readonly canOpenDraft: boolean;
-    readonly parked: P | false;
+    readonly parked: P;
     readonly onActivate: (id: InvoiceId) => M;
     readonly onDiscard: (id: InvoiceId) => M;
     readonly onHold: M;
