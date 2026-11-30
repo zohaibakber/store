@@ -54,9 +54,11 @@ import {
 import { Input } from "@/ui/Input";
 import { Tabs } from "@/ui/Tabs";
 
+const PurchaseOrderTabSchema = Schema.Literals(PURCHASE_ORDER_TABS);
+
 const PurchasesPageMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { text: Schema.String },
-  SelectedTab: { tab: Schema.Literals(PURCHASE_ORDER_TABS) },
+  SelectedTab: { tab: PurchaseOrderTabSchema },
   ClickedSortColumn: { key: Schema.String },
   ClickedPreviousPage: {},
   ClickedNextPage: {},
@@ -361,10 +363,10 @@ export const PurchasesPageNoDeps = Html.component({
       Tabs(h, {
         props: { tabs: PURCHASE_ORDER_TABS.map((value) => ({ value })), value: tab },
         onEmit: {
-          Selected: ({ value }) => {
-            const next = PURCHASE_ORDER_TABS.find((candidate) => candidate === value);
-            return next === undefined ? undefined : PurchasesPageMessage.SelectedTab({ tab: next });
-          },
+          Selected: ({ value }) =>
+            Schema.is(PurchaseOrderTabSchema)(value)
+              ? PurchasesPageMessage.SelectedTab({ tab: value })
+              : undefined,
         },
         view: (tabs) => [
           tabs.list
@@ -385,8 +387,7 @@ export const PurchasesPageNoDeps = Html.component({
         ],
       }),
       content(),
-      h.queries.suppliers !== undefined &&
-        search.new === true &&
+      search.new === true &&
         OrderBuilder(h, {
           key: "builder",
           props: {},

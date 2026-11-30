@@ -98,11 +98,7 @@ export const ReceiveDeliveryEvents = UiSchema.TaggedEnum({
 });
 
 class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/ReceiveDelivery", {
-  args: {
-    close: Schema.Boolean,
-    input: Schema.toEncoded(ReceiveDeliveryInput),
-    number: Schema.String,
-  },
+  args: { input: Schema.toEncoded(ReceiveDeliveryInput) },
   success: ReceiveFormMessage,
   invalidates: () =>
     replicaTags(
@@ -117,7 +113,7 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
     Effect.map(
       InventoryWorkspace,
       ({ command }) =>
-        ({ close, input }) =>
+        ({ input }) =>
           Schema.decodeUnknownEffect(ReceiveDeliveryInput)(input).pipe(
             Effect.orDie,
             Effect.flatMap((delivery) => command((store) => store("ReceiveDelivery", delivery))),
@@ -129,16 +125,13 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
               onSuccess: ({ result }) =>
                 ReceiveFormMessage.SucceededReceiveDelivery({
                   batches: result.batches.length,
-                  closed: close,
+                  closed: input.close === true,
                 }),
             }),
           ),
     ),
   );
 }
-
-const nextKey = (rows: ReadonlyArray<ReceiveRow>) =>
-  `split:${rows.length}:${rows.reduce((total, row) => total + row.key.length, 0)}`;
 
 const productOfItem = (
   order: PurchaseOrder,
@@ -204,7 +197,7 @@ const ReceiveDeliveryForm = Html.component({
         }),
       ClickedSplitRow: ({ key }) =>
         $.evolve({
-          rows: (rows) => splitRow(rows, key, nextKey(rows)),
+          rows: (rows) => splitRow(rows, key, `split:${$.model.splits}`),
           splits: (splits) => splits + 1,
         }),
       ClickedRemoveRow: ({ key }) =>
@@ -215,14 +208,12 @@ const ReceiveDeliveryForm = Html.component({
           ? $.model
           : $.evolve({ pending: true }).run(
               ReceiveDelivery.make({
-                close: closing,
                 input: {
                   close: closing,
                   lines: receiveLineInputs($.model.rows, productOf),
                   note: null,
                   orderId: order.id,
                 },
-                number: formatOrderNumber(order.orderNumber),
               }),
             ),
       RequestedCloseSheet: () => $.emit(ReceiveDeliveryEvents.RequestedClose()),
@@ -508,7 +499,6 @@ const ReceiveDeliveryForm = Html.component({
 
 const ReceiveSheetMessage = UiSchema.TaggedEnum({
   RequestedCloseSheet: {},
-  ReceivedDelivery: {},
 });
 
 export const ReceiveDeliverySheetEvents = UiSchema.TaggedEnum({
@@ -537,7 +527,6 @@ export const ReceiveDeliverySheet = Html.component({
   update: ($, message) =>
     ReceiveSheetMessage.match(message, {
       RequestedCloseSheet: () => $.emit(ReceiveDeliverySheetEvents.RequestedClose()),
-      ReceivedDelivery: () => $.emit(ReceiveDeliverySheetEvents.RequestedClose()),
     }),
   view: (h) => {
     const { order, supplier } = h.props;
@@ -583,7 +572,7 @@ export const ReceiveDeliverySheet = Html.component({
                     props: { order, products },
                     onEmit: {
                       RequestedClose: () => ReceiveSheetMessage.RequestedCloseSheet(),
-                      Received: () => ReceiveSheetMessage.ReceivedDelivery(),
+                      Received: () => ReceiveSheetMessage.RequestedCloseSheet(),
                     },
                   }),
               }),

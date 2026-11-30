@@ -73,39 +73,34 @@ const PurchasePageMessage = UiSchema.TaggedEnum({
   RequestedCloseReceive: {},
 });
 
-const finishOrder = (kind: Closing) =>
-  class FinishOrder extends Command.Service<FinishOrder>()(
-    kind === "close" ? "purchases/CloseOrder" : "purchases/CancelOrder",
-    {
-      args: { id: PurchaseOrderId, number: Schema.String },
-      success: PurchasePageMessage,
-      invalidates: () => replicaTags(entityKey("purchaseOrder")),
-    },
-  ) {
-    static readonly layer = this.toLayer(
-      Effect.map(
-        InventoryWorkspace,
-        ({ command }) =>
-          ({ id, number }) =>
-            command((store) => store(kind === "close" ? "CloseOrder" : "CancelOrder", { id })).pipe(
-              Effect.match({
-                onFailure: (failure) =>
-                  PurchasePageMessage.FailedFinishOrder({
-                    message: failureSurface(failure).message,
-                  }),
-                onSuccess: () =>
-                  PurchasePageMessage.SucceededFinishOrder({
-                    title:
-                      kind === "close" ? `Order ${number} closed` : `Order ${number} cancelled`,
-                  }),
-              }),
-            ),
-      ),
-    );
-  };
-
-class CloseOrder extends finishOrder("close") {}
-class CancelOrder extends finishOrder("cancel") {}
+class FinishOrder extends Command.Service<FinishOrder>()("purchases/FinishOrder", {
+  args: { id: PurchaseOrderId, closing: Closing, number: Schema.String },
+  success: PurchasePageMessage,
+  invalidates: () => replicaTags(entityKey("purchaseOrder")),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      InventoryWorkspace,
+      ({ command }) =>
+        ({ closing, id, number }) =>
+          command((store) =>
+            store(closing === "close" ? "CloseOrder" : "CancelOrder", { id }),
+          ).pipe(
+            Effect.match({
+              onFailure: (failure) =>
+                PurchasePageMessage.FailedFinishOrder({
+                  message: failureSurface(failure).message,
+                }),
+              onSuccess: () =>
+                PurchasePageMessage.SucceededFinishOrder({
+                  title:
+                    closing === "close" ? `Order ${number} closed` : `Order ${number} cancelled`,
+                }),
+            }),
+          ),
+    ),
+  );
+}
 
 const PurchaseRoute = AppRoute.subset(["Purchase"]);
 
@@ -140,9 +135,7 @@ export const PurchasePageNoDeps = Html.component({
       ClickedClose: () => $.evolve({ confirming: true }),
       RequestedCloseDialog: () => $.evolve({ confirming: false }),
       ClickedConfirmClose: ({ closing, id, number }) =>
-        $.evolve({ confirming: false }).run(
-          closing === "close" ? CloseOrder.make({ id, number }) : CancelOrder.make({ id, number }),
-        ),
+        $.evolve({ confirming: false }).run(FinishOrder.make({ closing, id, number })),
       SucceededFinishOrder: ({ title }) =>
         $.send(ToastProvider, Toast.success({ id: "order-finished", title })),
       FailedFinishOrder: ({ message: title }) =>
@@ -314,8 +307,7 @@ export const PurchasePage = PurchasePageNoDeps.pipe(
       Suppliers.layer,
       SyncActivity.layer,
       ProductsById.layer,
-      CloseOrder.layer,
-      CancelOrder.layer,
+      FinishOrder.layer,
       SendOrderLayer,
       ReceiveDeliveryLayer,
     ),

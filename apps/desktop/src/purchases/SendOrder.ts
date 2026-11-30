@@ -41,10 +41,12 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 const Delivery = Schema.Literals(["whatsapp", "copy"]);
 type Delivery = typeof Delivery.Type;
 
+const MenuValue = Schema.Literals(["whatsapp", "copy", "pdf", "mark-sent"]);
+
 const SendOrderMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
-  PickedMenuItem: { value: Schema.String },
+  PickedMenuItem: { value: MenuValue },
   ClickedPrimary: {},
   SucceededHandOff: { delivery: Delivery },
   FailedHandOff: { message: Schema.String },
@@ -235,8 +237,6 @@ export const SendOrderAction = Html.component({
             return canDeliver && draft
               ? busy.run(SendOrder.make({ id: order.id, title: markedSent }))
               : closed;
-          default:
-            return closed;
         }
       },
       ClickedPrimary: () =>
@@ -328,7 +328,8 @@ export const SendOrderAction = Html.component({
           onEmit: {
             RequestedOpen: () => SendOrderMessage.RequestedOpenMenu(),
             RequestedClose: () => SendOrderMessage.RequestedCloseMenu(),
-            Picked: ({ value }) => SendOrderMessage.PickedMenuItem({ value }),
+            Picked: ({ value }) =>
+              Schema.is(MenuValue)(value) ? SendOrderMessage.PickedMenuItem({ value }) : undefined,
             Highlighted: () => undefined,
             RequestedQuery: () => undefined,
             Settled: () => undefined,

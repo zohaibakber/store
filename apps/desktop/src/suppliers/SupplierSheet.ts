@@ -58,6 +58,9 @@ const digitsOf = (value: string) => value.replace(/\D/gu, "").slice(0, MAX_PHONE
 
 const normalized = (name: string) => name.trim().toLocaleLowerCase();
 
+const isDuplicate = (taken: ReadonlyArray<string>, current: string | undefined, name: string) =>
+  taken.includes(normalized(name)) && normalized(name) !== normalized(current ?? "");
+
 export class SaveSupplier extends Command.Service<SaveSupplier>()("suppliers/SaveSupplier", {
   args: {
     id: Schema.optional(SupplierId),
@@ -108,9 +111,6 @@ export const SupplierSheet = Html.component({
     saving: false,
   }),
   update: ($, message) => {
-    const duplicate = (name: string) =>
-      $.props.taken.includes(normalized(name)) &&
-      normalized(name) !== normalized($.props.initialSupplier?.name ?? "");
     return SupplierSheetMessage.match(message, {
       UpdatedField: ({ name, value }) =>
         $.model.saving
@@ -126,7 +126,11 @@ export const SupplierSheet = Html.component({
       SubmittedForm: () => {
         const form = SupplierFormValidation.submit($.model.form);
         const values = SupplierFormValidation.validate(form).value;
-        if ($.model.saving || Option.isNone(values) || duplicate(values.value.name)) {
+        if (
+          $.model.saving ||
+          Option.isNone(values) ||
+          isDuplicate($.props.taken, $.props.initialSupplier?.name, values.value.name)
+        ) {
           return $.evolve({ form });
         }
         const { name, note, phone } = values.value;
@@ -161,8 +165,7 @@ export const SupplierSheet = Html.component({
     const { initialSupplier, taken } = h.props;
     const { fields } = SupplierFormValidation.validate(model.form, {
       name: AsyncResult.success(
-        taken.includes(normalized(model.form.values.name)) &&
-          normalized(model.form.values.name) !== normalized(initialSupplier?.name ?? "")
+        isDuplicate(taken, initialSupplier?.name, model.form.values.name)
           ? ["A supplier with this name already exists."]
           : [],
       ),

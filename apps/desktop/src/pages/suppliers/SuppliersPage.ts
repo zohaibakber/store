@@ -86,13 +86,13 @@ class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/Delete
 
 const normalized = (name: string) => name.trim().toLocaleLowerCase();
 
-const NO_SHEET = Schema.Struct({ editing: Schema.NullOr(SupplierId) });
+const SheetState = Schema.Struct({ editing: Schema.NullOr(SupplierId) });
 
 export const SuppliersPageNoDeps = Html.component({
   name: "SuppliersPage",
   props: Schema.Struct({ route: AppRoute.subset(["Suppliers"]) }),
   model: Schema.Struct({
-    sheet: Schema.NullOr(NO_SHEET),
+    sheet: Schema.NullOr(SheetState),
     deleting: Schema.NullOr(SupplierId),
   }),
   message: SuppliersPageMessage,
