@@ -381,4 +381,21 @@
   body:has(> [data-print-root]) > :not([data-print-root]) {
     display: none !important;
   }
+
+  body:has(#root [data-print-root])
+    :not(:has([data-print-root])):not([data-print-root], [data-print-root] *) {
+    display: none !important;
+  }
+
+  body:has(#root [data-print-root]) :has([data-print-root]):not([data-print-root]) {
+    position: static !important;
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }

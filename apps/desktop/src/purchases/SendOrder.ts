@@ -376,7 +376,9 @@ export const SendOrderAction = Html.component({
       ),
       h.div
         .attr("data-print-root", "")
-        .class("hidden bg-background text-sm text-foreground print:block")
+        .class(
+          "hidden bg-background text-sm text-foreground print:absolute print:top-0 print:left-0 print:block print:w-full",
+        )
         .children(
           h.div.class("flex flex-col gap-4").children(
             h.div

@@ -137,7 +137,6 @@ export const SupplierPicker = Html.component({
         inputValue: model.text === "" && selected !== undefined ? selected.name : model.text,
         items,
         open: model.open,
-        placeholder: selected?.name ?? placeholder,
         value: value === null ? null : String(value),
       },
       onEmit: {
@@ -154,7 +153,7 @@ export const SupplierPicker = Html.component({
       },
       view: (combobox) =>
         h.div(
-          ComboboxInput(h, combobox, { label, size: "sm" }),
+          ComboboxInput(h, combobox, { label, placeholder, size: "sm" }),
           ComboboxPopup(h, combobox, {
             children: [
               ComboboxEmpty(h, combobox).children(

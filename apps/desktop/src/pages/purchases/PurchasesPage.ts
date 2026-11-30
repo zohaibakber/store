@@ -197,8 +197,8 @@ export const PurchasesPageNoDeps = Html.component({
     const suppliers = AsyncResult.value(h.queries.suppliers);
     const searching = (search.q ?? "").trim() !== "";
 
-    const orders = Option.orElse(AsyncResult.value(h.queries.orders), () => h.previous.orders);
-    const total = Option.orElse(AsyncResult.value(h.queries.total), () => h.previous.total);
+    const orders = AsyncResult.value(h.queries.orders);
+    const total = AsyncResult.value(h.queries.total);
     const loading = !AsyncResult.isSuccess(h.queries.orders) || h.queries.orders.waiting;
     const failed = AsyncResult.isFailure(h.queries.orders) ? h.queries.orders : undefined;
 
