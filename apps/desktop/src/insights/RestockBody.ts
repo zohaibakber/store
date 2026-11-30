@@ -14,7 +14,6 @@ import {
   PurchaseOrderId,
   RESTOCK_VIEWS,
   RestockCursor,
-  roundedMoney,
   type InsightsSummary as InsightsSummaryRecord,
   type ProductInsight,
   type RestockView,
@@ -57,6 +56,7 @@ import { CreateSupplier } from "@/purchases/SupplierPicker";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";
 import { OpenOrderLines } from "@/queries/OpenOrderLines";
+import { ProductsById } from "@/queries/ProductsById";
 import { RestockPage } from "@/queries/RestockPage";
 import { SearchProductStock } from "@/queries/SearchProductStock";
 import { Suppliers } from "@/queries/Suppliers";
@@ -190,14 +190,8 @@ const viewCount = (summary: InsightsSummaryRecord, view: RestockView) => {
 
 const draftLineOf = (insight: ProductInsight): BuilderLine => ({
   productId: insight.productId,
-  name: insight.name,
-  strength: null,
   quantity: insight.order?.quantity ?? 1,
   quantityType: insight.tracksPacks ? "pack" : "unit",
-  unitsPerPack: insight.unitsPerPack,
-  tracksPacks: insight.tracksPacks,
-  packCost:
-    insight.unitCost === null ? null : roundedMoney(insight.unitCost * insight.unitsPerPack),
 });
 
 const trendArrow = (trend: ProductInsight["demand"]["trend"]) =>
@@ -689,6 +683,7 @@ export const RestockBody = RestockBodyNoDeps.pipe(
       SearchProductStock.layer,
       LearnedSupplierIds.layer,
       OpenOrderLines.layer,
+      ProductsById.layer,
       CreateSupplier.layer,
     ),
   ),

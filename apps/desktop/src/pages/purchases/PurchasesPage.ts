@@ -34,6 +34,7 @@ import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGa
 import { CreateSupplier } from "@/purchases/SupplierPicker";
 import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";
 import { OpenOrderLines } from "@/queries/OpenOrderLines";
+import { ProductsById } from "@/queries/ProductsById";
 import { PurchaseOrderCount } from "@/queries/PurchaseOrderCount";
 import { PurchaseOrderPage } from "@/queries/PurchaseOrderPage";
 import { SearchProductStock } from "@/queries/SearchProductStock";
@@ -411,6 +412,7 @@ export const PurchasesPage = PurchasesPageNoDeps.pipe(
       SearchProductStock.layer,
       LearnedSupplierIds.layer,
       OpenOrderLines.layer,
+      ProductsById.layer,
       CreateSupplier.layer,
     ),
   ),

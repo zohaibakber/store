@@ -11,8 +11,7 @@ export interface CheckboxOptions<M> extends View.Child.Options<CheckboxProps, Ch
 }
 
 const mark = <M>(h: Html.H<M>, path: string) =>
-  h
-    .el("svg")
+  h.svg
     .attrs({
       "aria-hidden": "true",
       class: "size-3.5 sm:size-3",
@@ -26,7 +25,7 @@ const mark = <M>(h: Html.H<M>, path: string) =>
       width: "24",
       xmlns: "http://www.w3.org/2000/svg",
     })
-    .children(h.el("path").attr("d", path));
+    .children(h.path.attr("d", path));
 
 export const Checkbox = <M>(h: Html.H<M>, options: CheckboxOptions<M>) => {
   const { element, ...child } = options;
