@@ -92,7 +92,7 @@ const Crumbs = <M>(h: Html.H<M>, route: AppRoute, leaf: string | undefined) => {
                 .key(crumb.label)
                 .class(
                   "min-w-0",
-                  isCurrent ? "shrink" : "max-w-40 shrink-[2]",
+                  isCurrent ? "shrink" : "max-w-40 shrink-0",
                   isDistant && "max-lg:hidden",
                 )
                 .children(
