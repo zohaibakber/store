@@ -25,7 +25,6 @@ import { DEFAULT_DIGEST_VERIFICATION_INTERVAL_MILLIS } from "../src/replica/cade
 import { makeSqliteReplicaStore } from "../src/replica/sqlite/store";
 import type { ReplicaStore } from "../src/replica/store";
 import { SyncTransport } from "../src/transport";
-import { applyGroup } from "./lib/authority";
 import {
   authorityDigest,
   commitToAuthority,
@@ -339,7 +338,7 @@ describe.each(harnesses)("digest verification (%s)", (_name, makeHarness) => {
           yield* engine.catchUp;
           const [tampered] = remoteChanges;
           if (tampered === undefined) return yield* Effect.die("missing fixture");
-          yield* applyGroup(harness.store, tampered);
+          commitToAuthority(authority.partition, tampered);
           yield* TestClock.adjust("7 hours");
           const failure = yield* Effect.exit(engine.catchUp);
           expect(Exit.isFailure(failure)).toBe(true);

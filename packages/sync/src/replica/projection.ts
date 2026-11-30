@@ -550,6 +550,9 @@ const writeBatch = (pass: CatalogPass, write: WriteOf<"batch">) =>
         return;
       }
       case "upsert": {
+        if (existing !== undefined && existing.productId !== write.row.productId) {
+          yield* halt(pass, conflict(`Batch ${write.id} cannot move to another product.`));
+        }
         const line = yield* receiptLine(pass, write);
         const row: SyncEntityRow<"batch"> = {
           id: write.id,

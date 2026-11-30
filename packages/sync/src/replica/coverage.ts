@@ -1,4 +1,5 @@
 import {
+  compareDecimalSequence,
   type PartitionDigestReport,
   type SyncCoverage,
   type SyncPullResult,
@@ -244,6 +245,16 @@ export const verifyPulledDigest = Effect.fn("ReplicaCoverage.verifyPulledDigest"
   fence: DigestFence | undefined,
 ) {
   if (pulled.digest === undefined || fence === undefined) return UNVERIFIED;
+  if (compareDecimalSequence(fence.appliedCommitSequence, pulled.nextCommitSequence) !== 0) {
+    yield* Effect.logInfo("replica.digest_deferred").pipe(
+      Effect.annotateLogs({
+        reason: "the replica moved past the digested commit",
+        digestedThrough: pulled.nextCommitSequence,
+        currentThrough: fence.appliedCommitSequence,
+      }),
+    );
+    return UNVERIFIED;
+  }
   const scanned = yield* scanUnderFence(transact, fence);
   if (scanned === undefined) return UNVERIFIED;
   return yield* transact("SqliteReplicaStore.settleDigestCoverage", (tx) =>

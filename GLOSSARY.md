@@ -20,7 +20,7 @@ Something the shop sells. It belongs to one category. Its units per pack stay fi
 
 ## Batch
 
-One lot of a product, with its own quantities. A batch that still holds stock cannot be removed.
+One lot of a product, with its own quantities. A batch stays with the product it was created for. A batch that still holds stock cannot be removed.
 
 ## Stock
 
