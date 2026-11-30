@@ -103,7 +103,7 @@ The desktop renderer is Effect UI (`@effect/ui`, `@effect/ui/html`,
 Before writing or reviewing renderer code, read
 `apps/desktop/node_modules/@effect/ui/AGENTS.md` and the examples under its
 `ai-docs/src/10_ui` that the change touches. The app follows its "Organizing an
-app" layout: `main.ts` provides platform Layers only, `routes.ts` holds
+app" layout: `main.ts` is the entry and provides platform Layers only, `routes.ts` holds
 `AppRoute`, `App.ts` is the root, and `domain/`, `queries/`, `components/`,
 feature folders and `pages/` sit beside them.
 
@@ -111,7 +111,7 @@ feature folders and `pages/` sit beside them.
   `queries/`. Each write is a `Command.Service` in the file of the component
   that runs it, with `invalidates` naming `Query.Tag`s from `domain/`.
 - A Model holds what the user did, never a copy of fetched data.
-- `components/ui` holds the styled kit: `@effect/ui-kit` headless components
+- `src/ui/` holds the styled kit: `@effect/ui-kit` headless components
   with the app's Tailwind classes. Style through the kit's parts and data
   attributes; don't rebuild keyboard, focus or ARIA handling that the kit owns.
 - When Effect UI lacks something, fix it upstream in Effect-TS/ui rather than

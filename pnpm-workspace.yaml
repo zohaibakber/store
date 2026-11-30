@@ -3,7 +3,6 @@ packages:
   - packages/*
 
 catalog:
-  "@effect/atom-react": 4.1.7
   "@effect/platform-browser": 4.1.7
   "@effect/platform-node": 4.1.7
   "@effect/platform-cloudflare": 4.1.7
@@ -31,7 +30,6 @@ overrides:
   "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@6679263
   "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@6679263
   "@cloudflare/workers-types": 5.20261129.1
-  "@effect/atom-react": 4.1.7
   "@effect/platform-browser": 4.1.7
   "@effect/platform-node": 4.1.7
   "@effect/platform-node-shared": 4.1.7

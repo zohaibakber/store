@@ -35,9 +35,9 @@ Tests live in a sibling `test` tree that mirrors each package's `src` domains.
 Shared helpers stay next to the tests that use them. The desktop renderer has no unit
 tests; the UI is tested end to end by hand.
 
-Renderer components are grouped by feature. `components/app` owns the application
-shell, `components/shared` holds reusable application components, and
-`components/ui` is the registry-managed primitive layer.
+The renderer is Effect UI, grouped by feature. `shell/` owns the application
+shell, `components/` holds components shared across features, and `ui/` is the
+styled kit over `@effect/ui-kit`.
 
 Inventory reads are named, bounded `InventoryReads` RPCs. On desktop the
 renderer calls them over a `MessagePort` to a read-only reader worker, and the
