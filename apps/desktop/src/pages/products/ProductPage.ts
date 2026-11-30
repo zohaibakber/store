@@ -7,7 +7,7 @@ import {
   PackageIcon,
   PencilEdit02Icon,
 } from "@hugeicons/core-free-icons";
-import { Batch, BatchId, Product, ProductId, productStock } from "@store/contracts";
+import { Batch, BatchId, ProductId, productStock } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import { formatPrice } from "@store/services/format";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +31,7 @@ import {
 import { formatBatchQuantity, formatStock } from "@/components/products/stock";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { insightsContextOf } from "@/domain/InsightsContext";
+import { RecentProduct } from "@/domain/RecentProduct";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -63,8 +64,10 @@ import { RecentProductsProvider } from "@/workspace/RecentProductsProvider";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
+const noop = () => undefined;
+
 const ProductPageMessage = UiSchema.TaggedEnum({
-  ChangedProduct: { product: Schema.Option(Schema.NullOr(Product)) },
+  ChangedProduct: { product: RecentProduct },
   PressedEditKey: {},
   PressedAddStockKey: {},
   ClickedEdit: {},
@@ -105,8 +108,6 @@ export class DeleteProduct extends Command.Service<DeleteProduct>()("products/De
   );
 }
 
-const noop = () => undefined;
-
 const dueDate = (expiresAt: number, now: number) => {
   const daysLeft = expiryDaysLeft(expiresAt, now);
   const date = formatDate(expiresAt);
@@ -130,7 +131,18 @@ export const ProductPageNoDeps = Html.component({
       query: ProductDetail,
       args: ({ props }) => ({ id: props.route.params.productId }),
       onChange: (result) =>
-        ProductPageMessage.ChangedProduct({ product: AsyncResult.value(result) }),
+        Option.match(Option.fromNullishOr(Option.getOrNull(AsyncResult.value(result))), {
+          onNone: noop,
+          onSome: (product) =>
+            ProductPageMessage.ChangedProduct({
+              product: {
+                id: product.id,
+                name: product.name,
+                strength: product.strength,
+                categoryName: product.category.name,
+              },
+            }),
+        }),
     },
   },
 }).make({
@@ -151,22 +163,8 @@ export const ProductPageNoDeps = Html.component({
     );
     const product = AsyncResult.isSuccess($.queries.product) ? $.queries.product.value : null;
     return ProductPageMessage.match(message, {
-      ChangedProduct: ({ product: loaded }) =>
-        Option.match(loaded, {
-          onNone: () => $.model,
-          onSome: (found) =>
-            found === null
-              ? $.model
-              : $.send(RecentProductsProvider, {
-                  _tag: "RequestedRememberRecentProduct",
-                  product: {
-                    id: found.id,
-                    name: found.name,
-                    strength: found.strength,
-                    categoryName: found.category.name,
-                  },
-                }),
-        }),
+      ChangedProduct: ({ product }) =>
+        $.send(RecentProductsProvider, { _tag: "RequestedRememberRecentProduct", product }),
       PressedEditKey: () => (allowed ? $.run(goEdit) : $.model),
       PressedAddStockKey: () => (allowed ? $.run(patchAddStock(true)) : $.model),
       ClickedEdit: () => $.run(goEdit),
@@ -204,11 +202,11 @@ export const ProductPageNoDeps = Html.component({
       { key: "a", message: ProductPageMessage.PressedAddStockKey() },
     ]),
   ],
-  head: ({ queries }) => [
+  head: ({ props, queries }) => [
     Head.title(
       AsyncResult.isSuccess(queries.product) && queries.product.value !== null
         ? queries.product.value.name
-        : titleOf(AppRoute.Product({ params: { productId: ProductId.make("") } })),
+        : titleOf(props.route),
     ),
   ],
   view: (h, model) => {
