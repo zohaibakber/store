@@ -3,6 +3,7 @@ import {
   InventoryInsights,
   InventoryReads,
   InventoryStore,
+  ReplicaStorageError,
   ReplicaUnavailable,
   type ReplicaKey,
   type ReplicaPortRole,
@@ -85,6 +86,7 @@ export class InventoryWorkspace extends Context.Service<
     readonly health: Stream.Stream<SyncHealth>;
     readonly staffState: Stream.Stream<StaffState>;
     readonly unavailable: Stream.Stream<Option.Option<ReplicaUnavailableReason>>;
+    readonly storageFull: Stream.Stream<boolean>;
     readonly retryRecovery: Effect.Effect<void>;
     readonly wake: Effect.Effect<void>;
   }
@@ -100,6 +102,7 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
   const held = yield* SubscriptionRef.make(Option.none<Clients>());
   const workspaceState = yield* SubscriptionRef.make(Option.none<WorkspaceState>());
   const lastStamp = yield* Ref.make(Option.none<Stamp>());
+  const storageFull = yield* SubscriptionRef.make(false);
   const readsClient = yield* lingeringClients(InventoryReads);
   const storeClient = yield* lingeringClients(InventoryStore);
   const insightsClient = yield* lingeringClients(InventoryInsights);
@@ -220,7 +223,17 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
         reason: Option.getOrElse(unavailableReason(started, state), () => "restarting" as const),
       });
     }
-    return yield* Effect.raceFirst(Effect.flatMap(store, send), generationMoved(started.value));
+    return yield* Effect.raceFirst(
+      Effect.flatMap(store, send),
+      generationMoved(started.value),
+    ).pipe(
+      Effect.tap(() => SubscriptionRef.set(storageFull, false)),
+      Effect.tapError((failure) =>
+        failure instanceof ReplicaStorageError && failure.full === true
+          ? SubscriptionRef.set(storageFull, true)
+          : Effect.void,
+      ),
+    );
   });
 
   const commits = SubscriptionRef.changes(held).pipe(
@@ -279,6 +292,7 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     health,
     staffState,
     unavailable,
+    storageFull: SubscriptionRef.changes(storageFull),
     retryRecovery: Effect.ignore(shell.ReplicaRetry({ workspaceToken: opened.workspaceToken })),
     wake: Effect.flatMap(store, (client) => client("WakeSyncUpload", undefined)).pipe(
       Effect.timeout(WAKE_WAIT),

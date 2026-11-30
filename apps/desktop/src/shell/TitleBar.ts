@@ -1,6 +1,12 @@
-import type { Html } from "@effect/ui/html";
+import { UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
+import * as Schema from "effect/Schema";
 
+import {
+  CommandMenuProvider,
+  CommandMenuProviderRequests,
+} from "@/command-menu/CommandMenuProvider";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";
@@ -19,12 +25,25 @@ export const TitleBarStart = <M>(h: Html.H<M>) =>
 export const TitleBarEnd = <M>(h: Html.H<M>) =>
   slot(h.div, "title-bar-end", "flex items-center justify-end gap-1 pe-2");
 
-export const TitleBarSearch = <M>(h: Html.H<M>) =>
-  Button(h, { size: "sm", variant: "outline" })
-    .attrs({ "aria-haspopup": "dialog", "aria-keyshortcuts": "Control+K" })
-    .class("w-48 justify-start lg:w-72 xl:w-96")
-    .children(
-      Icon(h, Search01Icon).attr("aria-hidden", "true"),
-      h.span.class("text-muted-foreground").children("Search"),
-      Kbd(h).class("ms-auto max-lg:hidden").children("Ctrl+K"),
-    );
+const TitleBarSearchMessage = UiSchema.TaggedEnum({ ClickedSearch: {} });
+
+export const TitleBarSearch = Html.component({
+  name: "TitleBarSearch",
+  model: Schema.Null,
+  message: TitleBarSearchMessage,
+  reads: { menu: CommandMenuProvider },
+}).make({
+  init: () => null,
+  update: ($) =>
+    $.send(CommandMenuProvider, CommandMenuProviderRequests.RequestedOpenCommandMenu()),
+  view: (h) =>
+    Button(h, { size: "sm", variant: "outline" })
+      .attrs({ "aria-haspopup": "dialog", "aria-keyshortcuts": "Control+K" })
+      .class("w-48 justify-start lg:w-72 xl:w-96")
+      .on("click", TitleBarSearchMessage.ClickedSearch())
+      .children(
+        Icon(h, Search01Icon).attr("aria-hidden", "true"),
+        h.span.class("text-muted-foreground").children("Search"),
+        Kbd(h).class("ms-auto max-lg:hidden").children("Ctrl+K"),
+      ),
+});

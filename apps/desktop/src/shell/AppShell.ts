@@ -6,6 +6,8 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { CommandMenu } from "@/command-menu/CommandMenu";
+import { CommandMenuProvider } from "@/command-menu/CommandMenuProvider";
 import { parkedSaleCount } from "@/lib/sale-drafts";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
@@ -29,6 +31,9 @@ const SIDEBAR_OPEN_KEY = "store.sidebar-open";
 const AppShellMessage = UiSchema.TaggedEnum({
   CompletedLoadSidebarOpen: { open: Schema.Boolean },
   ChangedSidebarOpen: { open: Schema.Boolean },
+  ChangedMovingPublish: { moving: Schema.Boolean },
+  ChangedNarrowWindow: { narrow: Schema.Boolean },
+  ClickedNavigationLink: {},
   RequestedStartSale: {},
   RequestedLockStaff: {},
 });
@@ -67,7 +72,7 @@ const newSaleRequests = Stream.unwrap(
 export const AppShellNoDeps = Html.component({
   name: "AppShell",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({ open: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean, moving: Schema.Boolean }),
   message: AppShellMessage,
   slots: ["content"],
   reads: {
@@ -77,18 +82,26 @@ export const AppShellNoDeps = Html.component({
     status: WorkspaceStatus,
   },
 }).make({
-  init: ($) => $.set({ open: false }).run(LoadSidebarOpen.make()),
+  init: ($) => $.set({ open: false, narrow: false, moving: false }).run(LoadSidebarOpen.make()),
   update: ($, message) =>
     AppShellMessage.match(message, {
-      CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open }),
+      CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open: $.model.narrow ? false : open }),
       ChangedSidebarOpen: ({ open }) => $.evolve({ open }).run(SaveSidebarOpen.make({ open })),
+      ChangedMovingPublish: ({ moving }) => $.evolve({ moving }),
+      ChangedNarrowWindow: ({ narrow }) =>
+        $.evolve({ narrow, open: narrow ? false : $.model.open }),
+      ClickedNavigationLink: () =>
+        $.model.narrow && $.model.open ? $.evolve({ open: false }) : $.model,
       RequestedStartSale: () =>
         $.props.route._tag === "NewInvoice"
           ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
           : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
       RequestedLockStaff: () => $.run(LockStaff.make()),
     }),
-  subscriptions: ({ model: _model, props: _props }) => [
+  subscriptions: () => [
+    HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
+      AppShellMessage.ChangedNarrowWindow({ narrow }),
+    ),
     HtmlSubscription.shortcuts(
       [
         { key: "n", message: AppShellMessage.RequestedStartSale(), mod: true, whileTyping: true },
@@ -115,7 +128,7 @@ export const AppShellNoDeps = Html.component({
       workspaces.some((open) => open._tag === "Local")
         ? workspace.organization
         : null;
-    return SidebarProvider(h, {
+    const sidebar = SidebarProvider(h, {
       key: "sidebar",
       onEmit: { RequestedOpen: ({ open }) => AppShellMessage.ChangedSidebarOpen({ open }) },
       props: { open: model.open },
@@ -131,9 +144,9 @@ export const AppShellNoDeps = Html.component({
                 SidebarTrigger(h, { key: "trigger" }),
                 NavHistory(h, { key: "history" }),
                 Separator(h, { class: "h-4", orientation: "vertical" }),
-                SiteBreadcrumbs(h, route),
+                SiteBreadcrumbs(h, { key: "breadcrumbs", props: { route } }),
               ),
-              TitleBarSearch(h),
+              TitleBarSearch(h, { key: "search" }),
               TitleBarEnd(h).children(
                 SyncAction(h, { key: "sync-action" }),
                 WindowControls(h, { key: "window-controls" }),
@@ -141,6 +154,8 @@ export const AppShellNoDeps = Html.component({
             ),
             h.div.class("flex min-h-0 flex-1").children(
               AppSidebar(h, {
+                moving: model.moving,
+                onNavigate: AppShellMessage.ClickedNavigationLink(),
                 parked,
                 policy: h.reads.policy,
                 route,
@@ -154,12 +169,23 @@ export const AppShellNoDeps = Html.component({
                   target !== null &&
                     PublishOffer(h, {
                       key: `publish-${target.id}`,
+                      onEmit: {
+                        ChangedMoving: ({ moving }) =>
+                          AppShellMessage.ChangedMovingPublish({ moving }),
+                      },
                       props: { organization: target },
                     }),
                   h.slots.content,
                 ),
             ),
           ),
+    });
+    return CommandMenuProvider(h, {
+      key: "command-menu",
+      view: ({ open }) =>
+        h.div
+          .class("contents")
+          .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
     });
   },
 });

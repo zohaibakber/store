@@ -21,12 +21,13 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { replicaUnavailableCopy, STORAGE_FAILED } from "@/inventory/errors";
+import { replicaUnavailableCopy, STORAGE_FAILED, STORAGE_FULL } from "@/inventory/errors";
 
 export const syncStatusOf = (input: {
   readonly unavailable: Option.Option<ReplicaUnavailableReason>;
   readonly snapshot: Option.Option<ReplicaSyncActivity>;
   readonly failed: boolean;
+  readonly full: boolean;
   readonly health: SyncHealth;
 }): InventorySyncStatus => {
   if (Option.isSome(input.unavailable)) {
@@ -36,6 +37,7 @@ export const syncStatusOf = (input: {
       message: replicaUnavailableCopy(input.unavailable.value),
     };
   }
+  if (input.full) return { _tag: "storageError", message: STORAGE_FULL };
   if (input.failed) return { _tag: "storageError", message: STORAGE_FAILED };
   const statuses = Option.match(input.snapshot, {
     onNone: () => [],
@@ -142,6 +144,7 @@ export const syncAttention = (status: InventorySyncStatus) => {
 export const syncIssueOf = (
   shared: {
     readonly sync: SyncHealth;
+    readonly storageFull: boolean;
     readonly unavailable: Option.Option<ReplicaUnavailableReason>;
   },
   activity: AsyncResult.AsyncResult<ReplicaSyncActivity, unknown>,
@@ -151,6 +154,7 @@ export const syncIssueOf = (
     unavailable: shared.unavailable,
     snapshot,
     failed: AsyncResult.isFailure(activity),
+    full: shared.storageFull,
     health: shared.sync,
   });
   return {

@@ -12,6 +12,7 @@ const WorkspaceStatusMessage = UiSchema.TaggedEnum({
   ChangedSync: { sync: SyncHealth },
   ChangedUnavailable: { unavailable: Schema.Option(ReplicaUnavailableReason) },
   ChangedStaff: { staff: StaffState },
+  ChangedStorageFull: { full: Schema.Boolean },
 });
 
 export const WorkspaceStatus = Html.component({
@@ -20,16 +21,28 @@ export const WorkspaceStatus = Html.component({
     sync: SyncHealth,
     unavailable: Schema.Option(ReplicaUnavailableReason),
     staff: Schema.Option(StaffState),
+    storageFull: Schema.Boolean,
   }),
   message: WorkspaceStatusMessage,
-  shares: ({ model: { sync, unavailable, staff } }) => ({ sync, unavailable, staff }),
+  shares: ({ model: { sync, unavailable, staff, storageFull } }) => ({
+    sync,
+    unavailable,
+    staff,
+    storageFull,
+  }),
 }).make({
-  init: () => ({ sync: { _tag: "running" }, unavailable: Option.none(), staff: Option.none() }),
+  init: () => ({
+    sync: { _tag: "running" },
+    unavailable: Option.none(),
+    staff: Option.none(),
+    storageFull: false,
+  }),
   update: ($, message) =>
     WorkspaceStatusMessage.match(message, {
       ChangedSync: ({ sync }) => $.evolve({ sync }),
       ChangedUnavailable: ({ unavailable }) => $.evolve({ unavailable }),
       ChangedStaff: ({ staff }) => $.evolve({ staff: Option.some(staff) }),
+      ChangedStorageFull: ({ full }) => $.evolve({ storageFull: full }),
     }),
   subscriptions: () => [
     Subscription.make(
@@ -48,6 +61,12 @@ export const WorkspaceStatus = Html.component({
       "staff",
       fromWorkspace((workspace) => workspace.staffState).pipe(
         Stream.map((staff) => WorkspaceStatusMessage.ChangedStaff({ staff })),
+      ),
+    ),
+    Subscription.make(
+      "storage-full",
+      fromWorkspace((workspace) => workspace.storageFull).pipe(
+        Stream.map((full) => WorkspaceStatusMessage.ChangedStorageFull({ full })),
       ),
     ),
   ],

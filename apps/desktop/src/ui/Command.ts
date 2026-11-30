@@ -1,4 +1,5 @@
 import type { View } from "@effect/ui";
+import type { InputElement } from "@effect/ui-kit";
 import type { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 
@@ -75,10 +76,14 @@ export const CommandDialogPopup = <M, C extends View.Children<M>>(
 export const CommandInput = <M>(
   h: Html.H<M>,
   command: CommandParts,
-  options: { readonly placeholder?: string } = {},
+  options: {
+    readonly placeholder?: string;
+    readonly element?: InputElement<M, never>;
+  } = {},
 ) =>
   h.div.class("px-2.5 py-1.5").children(
     AutocompleteInput(h, command, {
+      element: options.element,
       class:
         "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0",
       placeholder: options.placeholder,
