@@ -1,16 +1,495 @@
-import { Html } from "@effect/ui/html";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
+import {
+  Add01Icon,
+  Cancel01Icon,
+  ColumnsThreeCogIcon,
+  FilterIcon,
+  Search01Icon,
+} from "@hugeicons/core-free-icons";
+import { ProductId } from "@store/contracts";
+import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
+import { formatPrice } from "@store/services/format";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
-import { Placeholder } from "@/components/Placeholder";
+import { DataTableColumn, nextSort } from "@/components/DataTable";
+import { Icon } from "@/components/Icon";
+import { ListView } from "@/components/ListView";
+import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { productList, type ProductListView } from "@/components/products/list";
+import { insightsContextOf } from "@/domain/InsightsContext";
+import { titleOf } from "@/domain/RouteMeta";
+import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { facetsFrom, productFiltersPayload, productPagePayload } from "@/inventory/product-list";
+import { EMPTY, formatNumber } from "@/lib/format";
+import { formatDate } from "@/lib/format-date";
+import { staffAllows } from "@/products/access";
+import { FilterCombobox } from "@/products/FilterCombobox";
+import { ProductInsightCell } from "@/products/ProductInsightCell";
+import { requestOf, searchOf, viewOf } from "@/products/ProductListView";
+import { StockTiles } from "@/products/StockTiles";
+import { Categories } from "@/queries/Categories";
+import { ProductPage } from "@/queries/ProductPage";
+import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
+import { Button } from "@/ui/Button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
+import { Kbd } from "@/ui/Kbd";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuSeparator,
+} from "@/ui/Menu";
+import { Popover, PopoverPopup } from "@/ui/Popover";
+import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
+import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-export const ProductsPage = Html.component({
+const SearchInput = Html.ref("ProductsSearchInput", "input");
+
+const FILTER_COLUMNS = ["category", "composition", "aisle", "strength"] as const;
+const FilterColumn = Schema.Literals(FILTER_COLUMNS);
+
+const ProductsPageMessage = UiSchema.TaggedEnum({
+  UpdatedSearch: { text: Schema.String },
+  PressedSearchKey: { key: Schema.String },
+  ClickedClearSearch: {},
+  PressedSlash: {},
+  ClickedSort: { key: Schema.String },
+  ClickedPreviousPage: {},
+  ClickedNextPage: {},
+  PickedFilterValue: { column: FilterColumn, value: Schema.NullOr(Schema.String) },
+  ClickedClearFilters: {},
+  RequestedOpenFilters: {},
+  RequestedCloseFilters: {},
+  RequestedOpenColumns: {},
+  RequestedCloseColumns: {},
+  PickedColumn: { column: Schema.String, shown: Schema.Boolean },
+  ClickedProductRow: { id: ProductId },
+  ChangedProductTotal: { count: Schema.Option(Schema.Number) },
+});
+
+const noop = () => undefined;
+
+const narrowWindow = () => globalThis.matchMedia?.("(max-width: 1023px)").matches ?? false;
+
+const COLUMN_LABELS = [
+  ["category", "Category"],
+  ["stock", "Stock"],
+  ["status", "Status"],
+  ["unitPrice", "Unit price"],
+  ["retailPrice", "Retail price"],
+  ["purchasePrice", "Purchase price"],
+  ["aisle", "Aisle"],
+  ["composition", "Composition"],
+  ["unitsPerPack", "Units / pack"],
+  ["updatedAt", "Updated"],
+] as const;
+
+const OFF_BY_DEFAULT: ReadonlySet<string> = new Set([
+  "unitPrice",
+  "purchasePrice",
+  "unitsPerPack",
+  "updatedAt",
+]);
+
+export const ProductsPageNoDeps = Html.component({
   name: "ProductsPage",
   props: Schema.Struct({ route: AppRoute.subset(["Products"]) }),
-  model: Schema.Null,
-  message: Schema.Never,
+  model: Schema.Struct({
+    filtersOpen: Schema.Boolean,
+    columnsOpen: Schema.Boolean,
+    shown: Schema.Record(Schema.String, Schema.Boolean),
+  }),
+  message: ProductsPageMessage,
+  reads: { stockPolicy: StockPolicyProvider, status: WorkspaceStatus },
+  queries: {
+    categories: { query: Categories, args: () => ({}) },
+    facets: {
+      query: ProductSummary,
+      args: () => ({ filters: {}, distinct: PRODUCT_FACET_COLUMNS }),
+    },
+    rows: {
+      query: ProductPage,
+      debounce: "200 millis",
+      args: ({ props }) => productPagePayload(requestOf(viewOf(props.route.search))),
+    },
+    total: {
+      query: ProductSummary,
+      debounce: "200 millis",
+      args: ({ props }) => ({
+        filters: productFiltersPayload(requestOf(viewOf(props.route.search)).filters),
+        distinct: [],
+      }),
+      onChange: (result) =>
+        ProductsPageMessage.ChangedProductTotal({
+          count: Option.map(AsyncResult.value(result), ({ count }) => count),
+        }),
+    },
+  },
 }).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => Placeholder(h, h.props.route),
+  init: () => ({ filtersOpen: false, columnsOpen: false, shown: {} }),
+  update: ($, message) => {
+    const view = viewOf($.props.route.search);
+    const categories = AsyncResult.isSuccess($.queries.categories)
+      ? $.queries.categories.value
+      : [];
+    const navigate = (next: ProductListView) =>
+      $.run(Router.patchSearch(AppRoute, $.props.route, searchOf(next)).pipe(Command.asNoop));
+    return ProductsPageMessage.match(message, {
+      UpdatedSearch: ({ text }) => navigate({ ...view, q: text, page: 0 }),
+      PressedSearchKey: ({ key }) =>
+        key === "Escape" && view.q ? navigate({ ...view, q: undefined, page: 0 }) : $.model,
+      ClickedClearSearch: () => navigate({ ...view, q: undefined, page: 0 }),
+      PressedSlash: () =>
+        $.run(HtmlCommand.focus(SearchInput, () => undefined).pipe(Command.asNoop)),
+      ClickedSort: ({ key }) => {
+        const next = nextSort({ key: view.sort, direction: view.desc ? "desc" : "asc" }, key);
+        return navigate(
+          next !== undefined && productList.isSort(next.key)
+            ? { ...view, sort: next.key, desc: next.direction === "desc", page: 0 }
+            : {
+                ...view,
+                sort: productList.defaults.sort,
+                desc: productList.defaults.desc,
+                page: 0,
+              },
+        );
+      },
+      ClickedPreviousPage: () => navigate({ ...view, page: Math.max(0, view.page - 1) }),
+      ClickedNextPage: () => navigate({ ...view, page: view.page + 1 }),
+      PickedFilterValue: ({ column, value }) =>
+        navigate({
+          ...view,
+          page: 0,
+          ...(column === "category"
+            ? { category: categories.find((category) => category.name === value)?.id }
+            : { [column]: value ?? undefined }),
+        }),
+      ClickedClearFilters: () =>
+        navigate({
+          ...view,
+          page: 0,
+          category: undefined,
+          aisle: undefined,
+          composition: undefined,
+          strength: undefined,
+        }),
+      RequestedOpenFilters: () => $.evolve({ filtersOpen: true }),
+      RequestedCloseFilters: () => $.evolve({ filtersOpen: false }),
+      RequestedOpenColumns: () => $.evolve({ columnsOpen: true }),
+      RequestedCloseColumns: () => $.evolve({ columnsOpen: false }),
+      PickedColumn: ({ column, shown }) =>
+        $.evolve({ shown: (current) => ({ ...current, [column]: shown }) }),
+      ClickedProductRow: ({ id }) =>
+        $.run(
+          Router.push(AppRoute, AppRoute.Product({ params: { productId: id } })).pipe(
+            Command.asNoop,
+          ),
+        ),
+      ChangedProductTotal: ({ count }) =>
+        Option.match(count, {
+          onNone: () => $.model,
+          onSome: (total) => {
+            const last = Math.max(0, Math.ceil(total / Math.max(1, view.size)) - 1);
+            return view.page > last ? navigate({ ...view, page: last }) : $.model;
+          },
+        }),
+    });
+  },
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([{ key: "/", message: ProductsPageMessage.PressedSlash() }]),
+  ],
+  head: () => [Head.title(titleOf(AppRoute.Products()))],
+  view: (h, model) => {
+    const view = viewOf(h.props.route.search);
+    const categories = AsyncResult.isSuccess(h.queries.categories)
+      ? h.queries.categories.value
+      : [];
+    const facets = facetsFrom(
+      AsyncResult.isSuccess(h.queries.facets) ? h.queries.facets.value : { distinct: [] },
+    );
+    const names = new Map(categories.map((category) => [category.id, category.name]));
+    const shownRows = AsyncResult.isSuccess(h.queries.rows) ? h.queries.rows.value : [];
+    const rows = shownRows.map((product) => ({
+      ...product,
+      categoryName: names.get(product.categoryId) ?? "Uncategorized",
+    }));
+    const total = AsyncResult.isSuccess(h.queries.total) ? h.queries.total.value.count : 0;
+    const loading = !AsyncResult.isSuccess(h.queries.rows) || AsyncResult.isWaiting(h.queries.rows);
+    const manageStock = staffAllows(h.reads.status.staff, "manageStock");
+    const viewReports = staffAllows(h.reads.status.staff, "viewReports");
+    const context = insightsContextOf(h.reads.stockPolicy);
+    const hasAisles = facets.aisle.length > 0;
+
+    const visible = (column: string) =>
+      model.shown[column] ??
+      (column === "aisle"
+        ? hasAisles && !narrowWindow()
+        : column === "composition"
+          ? !narrowWindow()
+          : !OFF_BY_DEFAULT.has(column));
+
+    type Row = (typeof rows)[number];
+    type Column = DataTableColumn<typeof ProductsPageMessage.Type, Row, InventoryWorkspace>;
+    const muted = () => h.span.class("text-muted-foreground").children(EMPTY);
+    const price = (value: number | null) => (value === null ? muted() : formatPrice(value));
+    const text = (value: string | null) =>
+      value
+        ? h.span.attr("title", value).class("block max-w-64 truncate").children(value)
+        : muted();
+    const insight = (row: Row, field: "stock" | "status") =>
+      ProductInsightCell(h, {
+        key: `${row.id}-${field}`,
+        props: { productId: row.id, context, field },
+      });
+
+    const purchasePriceColumn: Column = {
+      key: "purchasePrice",
+      title: "Purchase price",
+      align: "end",
+      sortable: true,
+      cell: (row) => price(row.purchasePrice),
+    };
+    const allColumns: ReadonlyArray<Column> = [
+      {
+        key: "name",
+        title: "Name",
+        sortable: true,
+        cell: (row) =>
+          h.a
+            .attr("href", AppRoute.print(AppRoute.Product({ params: { productId: row.id } })))
+            .attr("title", row.name)
+            .class("block max-w-80 truncate font-medium hover:underline")
+            .children(
+              row.name,
+              row.strength &&
+                h.span.class("ms-1.5 font-normal text-muted-foreground").children(row.strength),
+            ),
+      },
+      { key: "category", title: "Category", cell: (row) => row.categoryName },
+      { key: "stock", title: "Stock", align: "end", cell: (row) => insight(row, "stock") },
+      { key: "status", title: "Status", cell: (row) => insight(row, "status") },
+      {
+        key: "unitPrice",
+        title: "Unit price",
+        align: "end",
+        sortable: true,
+        cell: (row) => price(row.unitPrice),
+      },
+      {
+        key: "retailPrice",
+        title: "Retail price",
+        align: "end",
+        sortable: true,
+        cell: (row) => price(row.retailPrice),
+      },
+      ...(manageStock ? [purchasePriceColumn] : []),
+      { key: "aisle", title: "Aisle", sortable: true, cell: (row) => text(row.aisle) },
+      { key: "composition", title: "Composition", cell: (row) => text(row.composition) },
+      {
+        key: "unitsPerPack",
+        title: "Units / pack",
+        align: "end",
+        sortable: true,
+        cell: (row) => formatNumber(row.unitsPerPack),
+      },
+      {
+        key: "updatedAt",
+        title: "Updated",
+        align: "end",
+        sortable: true,
+        cell: (row) => h.span.class("text-muted-foreground").children(formatDate(row.updatedAt)),
+      },
+    ];
+    const columns = allColumns.filter((column) => column.key === "name" || visible(column.key));
+    const menuColumns = COLUMN_LABELS.filter(([key]) => manageStock || key !== "purchasePrice");
+
+    const filterValues = {
+      category: categories.find((category) => category.id === view.category)?.name,
+      composition: view.composition,
+      aisle: view.aisle,
+      strength: view.strength,
+    };
+    const filterOptions = {
+      category: categories.map((category) => category.name),
+      composition: facets.composition,
+      aisle: facets.aisle,
+      strength: facets.strength,
+    };
+    const filterLabels = {
+      category: "Category",
+      composition: "Composition",
+      aisle: "Aisle",
+      strength: "Strength",
+    };
+    const filtered = FILTER_COLUMNS.some((column) => filterValues[column] !== undefined);
+
+    const search = InputGroup(h)
+      .class("w-64 shrink-0 me-auto")
+      .children(
+        InputGroupInput(h, {
+          size: "sm",
+          props: { value: view.q ?? "" },
+          onUpdate: ({ value }) => ProductsPageMessage.UpdatedSearch({ text: value }),
+          element: h.input
+            .ref(SearchInput)
+            .attrs({
+              "aria-keyshortcuts": "/",
+              "aria-label": "Search products",
+              placeholder: "Search products",
+              role: "searchbox",
+              type: "search",
+            })
+            .on("keydown", ({ key }) => ProductsPageMessage.PressedSearchKey({ key })),
+        }),
+        InputGroupAddon(h, { align: "inline-start" }).children(
+          Icon(h, Search01Icon).attr("aria-hidden", "true"),
+        ),
+        InputGroupAddon(h, { align: "inline-end" }).children(
+          view.q
+            ? Button(h, { size: "icon-xs", variant: "ghost" })
+                .attr("aria-label", "Clear search")
+                .on("click", ProductsPageMessage.ClickedClearSearch())
+                .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"))
+            : Kbd(h).children("/"),
+        ),
+      );
+
+    const filterMenu = Popover(h, {
+      key: "filters",
+      props: { open: model.filtersOpen, align: "end", triggerId: "products-filter-trigger" },
+      onEmit: {
+        RequestedOpen: () => ProductsPageMessage.RequestedOpenFilters(),
+        RequestedClose: () => ProductsPageMessage.RequestedCloseFilters(),
+        Settled: noop,
+      },
+      view: (popover) =>
+        h.div(
+          popover
+            .trigger({
+              element: Button(h, { size: "icon-sm", variant: "outline" })
+                .attrs({ "aria-label": "Filter products", id: "products-filter-trigger" })
+                .class("relative"),
+            })
+            .children(
+              Icon(h, FilterIcon).attr("aria-hidden", "true"),
+              filtered &&
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background",
+                  ),
+            ),
+          PopoverPopup(h, popover, {
+            class: "w-72",
+            children: [
+              h.div.class("flex w-full flex-col gap-3").children(
+                FILTER_COLUMNS.map((column) =>
+                  FilterCombobox(h, {
+                    key: column,
+                    props: {
+                      label: filterLabels[column],
+                      options: filterOptions[column],
+                      value: filterValues[column] ?? null,
+                    },
+                    onEmit: {
+                      PickedOption: ({ value }) =>
+                        ProductsPageMessage.PickedFilterValue({ column, value }),
+                    },
+                  }),
+                ),
+                Button(h, { size: "sm", variant: "ghost" })
+                  .class("self-end")
+                  .disabled(!filtered)
+                  .on("click", ProductsPageMessage.ClickedClearFilters())
+                  .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"), "Clear filters"),
+              ),
+            ],
+          }),
+        ),
+    });
+
+    const columnMenu = Menu(h, {
+      key: "columns",
+      props: {
+        open: model.columnsOpen,
+        align: "end",
+        items: menuColumns.map(([value, label]) => ({ value, label, checked: visible(value) })),
+      },
+      onEmit: {
+        RequestedOpen: () => ProductsPageMessage.RequestedOpenColumns(),
+        RequestedClose: () => ProductsPageMessage.RequestedCloseColumns(),
+        Picked: ({ value, checked }) =>
+          ProductsPageMessage.PickedColumn({ column: value, shown: checked === true }),
+        Highlighted: noop,
+        RequestedQuery: noop,
+        Settled: noop,
+      },
+      view: (menu) =>
+        h.div(
+          menu
+            .trigger({
+              element: Button(h, { size: "icon-sm", variant: "outline" }).attr(
+                "aria-label",
+                "Toggle columns",
+              ),
+            })
+            .children(Icon(h, ColumnsThreeCogIcon).attr("aria-hidden", "true")),
+          MenuPopup(h, menu, {
+            children: [
+              MenuGroup(h, menu, { group: "columns" }).children(
+                MenuGroupLabel(h, menu, { group: "columns" }).children("Toggle columns"),
+              ),
+              MenuSeparator(h, menu),
+              ...menuColumns.map(([value, label]) =>
+                MenuCheckboxItem(h, menu, {
+                  children: [label],
+                  value,
+                }).key(value),
+              ),
+            ],
+          }),
+        ),
+    });
+
+    return PageLayout(h).children(
+      PageToolbar(h).children(
+        PageHeading(h).class("me-2 shrink-0").children("Products"),
+        search,
+        filterMenu,
+        columnMenu,
+        manageStock &&
+          Button(h, {
+            element: h.a.attr("href", AppRoute.print(AppRoute.NewProduct())),
+            size: "sm",
+          }).children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "Add product"),
+      ),
+      viewReports && StockTiles(h, { props: { context } }),
+      ListView(h, {
+        loading,
+        onNext: ProductsPageMessage.ClickedNextPage(),
+        onPrevious: ProductsPageMessage.ClickedPreviousPage(),
+        page: view.page,
+        pageSize: view.size,
+        total,
+        table: {
+          columns,
+          rows,
+          rowKey: (row) => row.id,
+          sort: { key: view.sort, direction: view.desc ? "desc" : "asc" },
+          onSort: (key) => ProductsPageMessage.ClickedSort({ key }),
+          onRowClick: (row) => ProductsPageMessage.ClickedProductRow({ id: row.id }),
+        },
+      }),
+    );
+  },
 });
+
+export const ProductsPage = ProductsPageNoDeps.pipe(
+  Component.provide([Categories.layer, ProductSummary.layer, ProductPage.layer]),
+);

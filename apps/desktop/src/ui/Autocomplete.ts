@@ -1,5 +1,5 @@
 import type { View } from "@effect/ui";
-import { Autocomplete as KitAutocomplete } from "@effect/ui-kit";
+import { Autocomplete as KitAutocomplete, type InputElement } from "@effect/ui-kit";
 import type * as Component from "@effect/ui/Component";
 import type { Html } from "@effect/ui/html";
 import { Cancel01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
@@ -32,6 +32,7 @@ export const AutocompleteInput = <M>(
     readonly showClear?: boolean;
     readonly startAddon?: View.Input<M>;
     readonly placeholder?: string;
+    readonly element?: InputElement<M, never>;
     readonly class?: ClassValue;
   } = {},
 ) => {
@@ -55,7 +56,7 @@ export const AutocompleteInput = <M>(
           )
           .children(startAddon),
       autocomplete.input(
-        InputShell(h, h.input.attr("placeholder", options.placeholder), {
+        InputShell(h, (options.element ?? h.input).attr("placeholder", options.placeholder), {
           class: [
             startAddon !== undefined &&
               "*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7)-1px)]",
