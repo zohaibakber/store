@@ -11,7 +11,6 @@ import { byLocaleName } from "@/inventory/sorting";
 
 export class Categories extends Query.Service<Categories>()("inventory/Categories", {
   ...replicaRead,
-  args: {},
   success: Schema.Array(Category),
   tags: replicaTags(entityKey("category")),
 }) {

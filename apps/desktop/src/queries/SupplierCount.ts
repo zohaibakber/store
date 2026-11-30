@@ -9,7 +9,6 @@ import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
 export class SupplierCount extends Query.Service<SupplierCount>()("inventory/SupplierCount", {
   ...replicaRead,
-  args: {},
   success: Schema.Natural,
   tags: replicaTags(entityKey("supplier")),
 }) {

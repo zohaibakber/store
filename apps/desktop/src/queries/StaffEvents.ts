@@ -16,7 +16,6 @@ export class StaffEvents extends Query.Service<StaffEvents>()("inventory/StaffEv
   error: StaffEventsFailed,
   staleTime: "Infinity",
   idleTimeToLive: "30 seconds",
-  args: {},
   success: Schema.Array(StaffEvent),
   tags: [StaffEventsTag],
 }) {

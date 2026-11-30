@@ -8,7 +8,6 @@ import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
 export class SyncActivity extends Query.Service<SyncActivity>()("inventory/SyncActivity", {
   ...replicaRead,
-  args: {},
   success: ReplicaSyncActivity,
   tags: [SyncActivityTag, Query.Tag(FULL_INVALIDATION_KEY)],
 }) {
