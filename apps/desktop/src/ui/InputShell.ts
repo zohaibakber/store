@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import type { ClassValue } from "clsx";
+import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 

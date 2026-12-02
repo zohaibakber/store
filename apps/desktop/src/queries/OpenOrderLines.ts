@@ -1,10 +1,10 @@
-import { Query } from "@effect/ui";
 import { uniqueById } from "@store/client-db";
 import { ProductId } from "@store/contracts";
 import { PurchaseOrderItemRow, PurchaseOrderRow } from "@store/contracts/entity-rows";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { inChunks, replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

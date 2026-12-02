@@ -1,5 +1,3 @@
-import { Command, Component, UiSchema, Validation } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
   Category,
   CatalogName,
@@ -16,6 +14,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Component, UiSchema, Validation } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";
@@ -60,7 +61,7 @@ const ProductValidation = Validation.make({
   name: {
     required: "Product name is required.",
     rules: [
-      [(value) => value.trim() !== "", "Product name is required."],
+      [Str.hasNonWhitespace, "Product name is required."],
       Validation.Rule.fromSchema(
         CatalogName,
         `Product name can be at most ${MAX_CATALOG_NAME_LENGTH} characters.`,

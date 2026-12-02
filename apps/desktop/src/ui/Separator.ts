@@ -1,6 +1,6 @@
-import { Separator as KitSeparator } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
 import type { ClassValue } from "clsx";
+import type { Html } from "effect/ui/html";
+import { Separator as KitSeparator } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

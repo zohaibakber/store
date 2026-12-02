@@ -1,11 +1,11 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Alert02Icon, CloudUploadIcon } from "@hugeicons/core-free-icons";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { catalogContents } from "@/lib/catalog-counts";

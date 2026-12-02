@@ -1,4 +1,3 @@
-import type { Html } from "@effect/ui/html";
 import {
   ArrowDown01Icon,
   ArrowUp01Icon,
@@ -15,6 +14,7 @@ import type {
   TopProduct,
 } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
+import type { Html } from "effect/ui/html";
 
 import { Chart } from "@/components/Chart";
 import { FrameCard } from "@/components/FrameCard";

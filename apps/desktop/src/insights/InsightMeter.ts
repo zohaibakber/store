@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import type { Tone } from "@/insights/presentation";
 import { Meter } from "@/ui/Meter";

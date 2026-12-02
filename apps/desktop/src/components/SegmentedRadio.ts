@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import { RadioGroup as KitRadioGroup } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

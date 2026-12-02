@@ -1,6 +1,3 @@
-import { Component, Mount, UiSchema } from "@effect/ui";
-import { AutocompleteChangeReason } from "@effect/ui-kit";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { type Product, productStock } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
@@ -10,6 +7,9 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Component, Mount, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
+import { AutocompleteChangeReason } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { RecentProduct } from "@/domain/RecentProduct";

@@ -1,8 +1,8 @@
-import { Query } from "@effect/ui";
 import { Category } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

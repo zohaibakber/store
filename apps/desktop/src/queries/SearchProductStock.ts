@@ -1,8 +1,8 @@
-import { Query } from "@effect/ui";
 import { BatchRow, CategoryRow, ProductRow } from "@store/contracts/entity-rows";
 import { entityKey, SearchLimit, SearchQuery } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

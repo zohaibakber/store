@@ -1,9 +1,9 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 const ACKNOWLEDGED_KEY = "store.acknowledged-rejections";
 const MAX_ACKNOWLEDGED = 16;

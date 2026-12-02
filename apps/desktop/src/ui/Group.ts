@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import { cva, type VariantProps } from "class-variance-authority";
+import type { Html } from "effect/ui/html";
 
 import { Separator } from "@/ui/Separator";
 import { slot } from "@/ui/Slot";

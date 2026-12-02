@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import type { ClassValue } from "clsx";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { cn } from "@/lib/utils";
 

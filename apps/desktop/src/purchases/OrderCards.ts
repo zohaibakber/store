@@ -1,4 +1,3 @@
-import type { Html } from "@effect/ui/html";
 import {
   purchaseOrderLineRemaining,
   type PurchaseOrder,
@@ -6,6 +5,7 @@ import {
   type StockMovement,
 } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
+import type { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { EMPTY, formatCount } from "@/lib/format";

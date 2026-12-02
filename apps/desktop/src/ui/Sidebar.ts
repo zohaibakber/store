@@ -1,9 +1,9 @@
-import { UiSchema, type Component, type View } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { SidebarLeftIcon, SidebarRight01Icon } from "@hugeicons/core-free-icons";
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ClassValue } from "clsx";
 import * as Schema from "effect/Schema";
+import { UiSchema, type Component, type View } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";

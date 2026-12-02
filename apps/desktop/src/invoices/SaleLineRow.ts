@@ -1,10 +1,10 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { type Batch, Product } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import { format } from "date-fns";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { SaleDraftChange } from "@/domain/SaleDraftChange";

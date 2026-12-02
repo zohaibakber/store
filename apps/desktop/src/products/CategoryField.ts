@@ -1,5 +1,3 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { PlusSignCircleIcon } from "@hugeicons/core-free-icons";
 import { CategoryId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
@@ -7,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { replicaTags } from "@/domain/ReplicaTags";

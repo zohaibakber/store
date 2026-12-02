@@ -1,10 +1,10 @@
-import type { Component, View } from "@effect/ui";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   RadioGroup as KitRadioGroup,
   type RadioGroupEvents,
   type RadioGroupProps,
-} from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+} from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

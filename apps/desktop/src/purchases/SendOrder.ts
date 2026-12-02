@@ -1,5 +1,3 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
   ArrowDown01Icon,
   Copy01Icon,
@@ -19,6 +17,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { ShortcutButton } from "@/components/ShortcutButton";

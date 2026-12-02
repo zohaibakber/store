@@ -1,5 +1,3 @@
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import {
   Add01Icon,
   Cancel01Icon,
@@ -13,6 +11,8 @@ import { formatPrice } from "@store/services/format";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { DataTableColumn, nextSort } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";

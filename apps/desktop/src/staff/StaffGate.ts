@@ -1,9 +1,9 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { StaffId, StaffState } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Router, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { AppRoute } from "@/routes";
 import { landingPath } from "@/staff/access";

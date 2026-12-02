@@ -1,5 +1,3 @@
-import { Command, Component, Head, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import {
   Add01Icon,
   Delete02Icon,
@@ -12,6 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, Head, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";

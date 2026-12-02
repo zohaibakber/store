@@ -1,6 +1,6 @@
-import { UiSchema } from "@effect/ui";
 import { InvoiceId, ProductId } from "@store/contracts";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
 
 import {
   activateSaleDraft,

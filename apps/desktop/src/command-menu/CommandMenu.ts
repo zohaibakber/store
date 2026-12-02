@@ -1,7 +1,3 @@
-import { Command, Router, UiSchema, type View } from "@effect/ui";
-import { Component } from "@effect/ui";
-import { AutocompleteChangeReason } from "@effect/ui-kit";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import {
   ArrowDown01Icon,
   ArrowLeft01Icon,
@@ -13,6 +9,10 @@ import { formatPrice } from "@store/services/format";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Router, UiSchema, type View } from "effect/ui";
+import { Component } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { AutocompleteChangeReason } from "effect/ui/kit";
 
 import {
   CommandMenuProvider,

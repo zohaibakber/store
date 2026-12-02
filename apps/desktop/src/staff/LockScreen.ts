@@ -1,5 +1,3 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
 import { ArrowLeft01Icon } from "@hugeicons/core-free-icons";
 import { StaffId, StaffMember } from "@store/contracts";
 import { initials } from "@store/services/format";
@@ -7,6 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Str from "effect/String";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
 import { Icon } from "@/components/Icon";
@@ -254,7 +255,7 @@ const OwnerRecoveryNoDeps = Html.component({
       UpdatedPin: ({ pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
       UpdatedAgain: ({ again }) => ($.model.busy ? $.model : $.evolve({ again })),
       SubmittedRecovery: () => {
-        if ($.model.busy || isThrottled($.model.refusal) || $.model.code.trim() === "") {
+        if ($.model.busy || isThrottled($.model.refusal) || !Str.hasNonWhitespace($.model.code)) {
           return $.model;
         }
         const problem = newPinProblem($.model.pin, $.model.again);

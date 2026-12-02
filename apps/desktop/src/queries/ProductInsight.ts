@@ -1,4 +1,3 @@
-import { Query } from "@effect/ui";
 import {
   InsightsContext,
   MAX_PRODUCT_INSIGHT_IDS,
@@ -12,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { ReadError } from "@/domain/ReadError";
 import { replicaRead } from "@/domain/ReplicaRead";

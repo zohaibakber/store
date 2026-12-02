@@ -1,6 +1,6 @@
-import type { Component, View } from "@effect/ui";
-import { Field as KitField, type FieldProps } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Field as KitField, type FieldProps } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import { Add01Icon, Login01Icon, PackageIcon } from "@hugeicons/core-free-icons";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import type { Workspace } from "@/host-access";

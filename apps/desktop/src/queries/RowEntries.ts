@@ -1,9 +1,9 @@
-import type { Query } from "@effect/ui";
 import { InvoiceId, ProductId, PurchaseOrderId } from "@store/contracts";
 import type { ReplicaKey } from "@store/contracts/replica";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { Query } from "effect/ui";
 
 import { detailRowOf, type DetailEntity } from "@/domain/ReplicaTags";
 

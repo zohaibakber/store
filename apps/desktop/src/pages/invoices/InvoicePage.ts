@@ -1,5 +1,3 @@
-import { Component, Head } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { formatInvoiceNumber, type Invoice, type InvoiceItem } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import { format } from "date-fns";
@@ -8,6 +6,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component, Head } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";

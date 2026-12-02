@@ -1,11 +1,11 @@
-import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { InvoiceId, unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Loading } from "@/components/Loading";
 import { UNEXPECTED_FAILURE } from "@/inventory/errors";

@@ -1,14 +1,14 @@
-import { UiSchema, type View } from "@effect/ui";
-import { Tooltip as KitTooltip, TooltipProps } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import { Html } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
+import { UiSchema, type View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import { Html } from "effect/ui/html";
+import { Tooltip as KitTooltip, TooltipProps } from "effect/ui/kit";
 
 import { popupReset } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { TooltipProvider } from "@effect/ui-kit";
+export { TooltipProvider } from "effect/ui/kit";
 
 const TooltipMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: {},

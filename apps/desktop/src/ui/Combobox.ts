@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import { Combobox as KitCombobox, type InputElement } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import { Cancel01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Combobox as KitCombobox, type InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { InputShell, type InputShellSize } from "@/ui/InputShell";

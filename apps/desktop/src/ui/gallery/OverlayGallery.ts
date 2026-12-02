@@ -1,8 +1,8 @@
-import { UiSchema } from "@effect/ui";
-import { TooltipProvider } from "@effect/ui-kit";
-import { Html } from "@effect/ui/html";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { TooltipProvider } from "effect/ui/kit";
 
 import {
   AlertDialog,

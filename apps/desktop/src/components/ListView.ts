@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { DataTable, DataTablePagination, type DataTableOptions } from "@/components/DataTable";
 import { cn } from "@/lib/utils";

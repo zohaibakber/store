@@ -1,4 +1,3 @@
-import { Route } from "@effect/ui";
 import {
   InvoiceId,
   ProductId,
@@ -8,6 +7,7 @@ import {
 } from "@store/contracts";
 import { PURCHASE_ORDER_TABS } from "@store/contracts/replica";
 import * as Schema from "effect/Schema";
+import { Route } from "effect/ui";
 
 import { invoiceList } from "@/invoices/list";
 import { ListSearchText } from "@/lib/list-view";

@@ -1,5 +1,3 @@
-import { Command, Router, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import {
   Building03Icon,
   Database01Icon,
@@ -9,6 +7,8 @@ import {
   UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import { Command, Router, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon, type IconData } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";

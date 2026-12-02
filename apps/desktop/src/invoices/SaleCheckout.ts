@@ -1,10 +1,10 @@
-import { Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { MAX_CATALOG_NAME_LENGTH } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";

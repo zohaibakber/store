@@ -1,5 +1,5 @@
-import { Command } from "@effect/ui";
 import * as Effect from "effect/Effect";
+import { Command } from "effect/ui";
 
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 

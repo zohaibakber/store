@@ -1,5 +1,3 @@
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Add01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
 import { PurchaseOrder, PurchaseOrderId } from "@store/contracts";
 import { PURCHASE_ORDER_TABS, type PurchaseOrderTab } from "@store/contracts/replica";
@@ -8,6 +6,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -198,7 +199,7 @@ export const PurchasesPageNoDeps = Html.component({
     const tab = search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
     const suppliers = AsyncResult.value(h.queries.suppliers);
-    const searching = (search.q ?? "").trim() !== "";
+    const searching = Str.hasNonWhitespace(search.q ?? "");
 
     const orders = AsyncResult.value(h.queries.orders);
     const total = AsyncResult.value(h.queries.total);

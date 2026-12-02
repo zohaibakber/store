@@ -1,10 +1,10 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import type { InputElement } from "@effect/ui-kit";
-import { Html } from "@effect/ui/html";
 import { Copy01Icon } from "@hugeicons/core-free-icons";
 import { MAX_STAFF_PIN_LENGTH } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import type { InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { Brand, PageLoading } from "@/components/Loading";

@@ -1,5 +1,3 @@
-import { UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
   ArrowDown01Icon,
   Invoice01Icon,
@@ -10,6 +8,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { InvoiceId } from "@store/contracts";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { ShortcutButton } from "@/components/ShortcutButton";

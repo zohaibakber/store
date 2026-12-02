@@ -1,8 +1,8 @@
-import { Query } from "@effect/ui";
 import { ProductId } from "@store/contracts";
 import { entityKey, LearnedSupplier } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { inChunks, replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

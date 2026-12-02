@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import {
   CommandMenuProvider,

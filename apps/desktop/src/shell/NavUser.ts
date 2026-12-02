@@ -1,5 +1,3 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import {
   ComputerIcon,
   LockIcon,
@@ -12,6 +10,8 @@ import { initials } from "@store/services/format";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon, type IconData } from "@/components/Icon";
 import { syncIssueOf } from "@/domain/SyncStatus";

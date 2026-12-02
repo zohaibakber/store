@@ -1,6 +1,6 @@
-import type { Html } from "@effect/ui/html";
 import { ChartLineData02Icon } from "@hugeicons/core-free-icons";
 import type { AnalyticsStatus } from "@store/contracts";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { progressPercent } from "@/insights/presentation";

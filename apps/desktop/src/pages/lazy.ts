@@ -1,4 +1,4 @@
-import { Component } from "@effect/ui";
+import { Component } from "effect/ui";
 
 export const HomePage = Component.lazy("HomePage", () =>
   import("@/pages/HomePage").then((module) => module.HomePage),

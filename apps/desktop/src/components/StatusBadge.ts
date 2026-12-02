@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import type { StockStatus } from "@store/contracts";
+import type { Html } from "effect/ui/html";
 
 import { STATUS_META, type Tone } from "@/insights/presentation";
 import { Badge } from "@/ui/Badge";

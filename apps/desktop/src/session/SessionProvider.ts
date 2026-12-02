@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { WorkspaceSnapshot } from "@store/contracts";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { DeviceWorkspace } from "./device-workspace";
 import { accessOf, sessionOf } from "./WorkspaceSession";

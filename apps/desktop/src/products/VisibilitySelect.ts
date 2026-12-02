@@ -1,9 +1,9 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Product, ProductId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { replicaTags } from "@/domain/ReplicaTags";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";

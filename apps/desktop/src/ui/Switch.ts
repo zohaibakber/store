@@ -1,5 +1,5 @@
-import { Switch as KitSwitch, type SwitchProps } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
+import { Switch as KitSwitch, type SwitchProps } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

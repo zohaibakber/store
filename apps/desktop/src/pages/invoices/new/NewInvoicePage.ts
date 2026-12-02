@@ -1,6 +1,6 @@
-import { Head } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
+import { Head } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";

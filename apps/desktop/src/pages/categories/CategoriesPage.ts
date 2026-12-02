@@ -1,5 +1,3 @@
-import { Command, Component, Head, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Delete02Icon, InformationCircleIcon, PencilEdit02Icon } from "@hugeicons/core-free-icons";
 import { Category, CategoryId, MAX_CATALOG_NAME_LENGTH } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
@@ -7,6 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Component, Head, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
@@ -269,7 +270,7 @@ export const CategoriesPageNoDeps = Html.component({
     const taken = new Set(categories.map(({ name }) => normalized(name)));
     const duplicate = taken.has(normalized(model.newName));
     const canSave =
-      model.newName.trim().length > 0 &&
+      Str.hasNonWhitespace(model.newName) &&
       model.newName.trim().length <= MAX_CATALOG_NAME_LENGTH &&
       !duplicate &&
       !model.pending;

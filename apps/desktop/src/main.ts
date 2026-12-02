@@ -2,12 +2,12 @@ import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/geist-mono/index.css";
 import "@/styles.css";
 import * as BrowserKeyValueStore from "@effect/platform-browser/BrowserKeyValueStore";
-import { Query, Router } from "@effect/ui";
 import { DevTools } from "@effect/ui-devtools";
-import { BrowserHost, BrowserRouter } from "@effect/ui/html";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Query, Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
 import { App } from "@/App";
 import { ShellClient } from "@/platform/ShellClient";

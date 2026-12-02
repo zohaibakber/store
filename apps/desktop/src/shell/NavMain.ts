@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { PlusSignCircleIcon } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon, type IconData } from "@/components/Icon";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";

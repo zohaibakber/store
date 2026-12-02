@@ -1,9 +1,9 @@
-import { UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { ArrowReloadHorizontalIcon, Settings02Icon } from "@hugeicons/core-free-icons";
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
 import * as Schema from "effect/Schema";
+import { UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
 import { FrameCard } from "@/components/FrameCard";

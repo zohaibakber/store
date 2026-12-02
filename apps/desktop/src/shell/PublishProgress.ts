@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import type { PublishProgress } from "@/host/workspace-publish";
 import { formatNumber } from "@/lib/format";

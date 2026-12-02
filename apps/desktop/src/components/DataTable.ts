@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { ArrowDown01Icon, ArrowUp01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { formatNumber } from "@/lib/format";

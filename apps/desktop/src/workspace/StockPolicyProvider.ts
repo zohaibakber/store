@@ -1,11 +1,11 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 const STOCK_POLICY_KEY = "tabaaq.stock-policy.v2";
 

@@ -37,7 +37,7 @@ tests; the UI is tested end to end by hand.
 
 The renderer is Effect UI, grouped by feature. `shell/` owns the application
 shell, `components/` holds components shared across features, and `ui/` is the
-styled kit over `@effect/ui-kit`.
+styled kit over `effect/ui/kit`.
 
 Inventory reads are named, bounded `InventoryReads` RPCs. On desktop the
 renderer calls them over a `MessagePort` to a read-only reader worker, and the

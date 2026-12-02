@@ -1,9 +1,9 @@
-import { Command, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { classifyUpdateFailure, updateFailureMessage, type UpdaterEvent } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { UpdaterEventSchema } from "@/host/shell-rpcs";
 import { ShellClient } from "@/platform/ShellClient";

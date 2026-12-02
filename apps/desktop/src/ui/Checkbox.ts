@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import { Checkbox as KitCheckbox, type CheckboxEvents, type CheckboxProps } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Checkbox as KitCheckbox, type CheckboxEvents, type CheckboxProps } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

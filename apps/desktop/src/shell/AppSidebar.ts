@@ -1,5 +1,3 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import {
   HomeIcon,
   Invoice01Icon,
@@ -14,6 +12,8 @@ import { permits, StockPolicy, type StaffState } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { isHalted, syncIssueOf } from "@/domain/SyncStatus";

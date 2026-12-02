@@ -1,4 +1,3 @@
-import { Query } from "@effect/ui";
 import {
   entityKey,
   PRODUCT_FACET_COLUMNS,
@@ -7,6 +6,7 @@ import {
 } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";
