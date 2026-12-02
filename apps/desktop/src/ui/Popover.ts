@@ -1,13 +1,13 @@
-import type { View } from "@effect/ui";
-import { Popover as KitPopover } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import type { ClassValue } from "clsx";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Popover as KitPopover } from "effect/ui/kit";
 
 import { popupReset } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { PopoverTrigger } from "@effect/ui-kit";
+export { PopoverTrigger } from "effect/ui/kit";
 
 export type PopoverParts = Component.Headless.Parts<typeof KitPopover>;
 

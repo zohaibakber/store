@@ -1,8 +1,8 @@
-import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { AuthForm } from "@/auth/AuthForm";
 import { AuthScreen, SERVER_UNREACHABLE } from "@/auth/AuthScreen";

@@ -1,4 +1,5 @@
-import type { Html } from "@effect/ui/html";
+import * as Str from "effect/String";
+import type { Html } from "effect/ui/html";
 
 import { formatDateTime } from "@/lib/format-date";
 import type { ReceiptFormat, ReceiptPaper } from "@/lib/receipt-format";
@@ -7,7 +8,7 @@ import type { Receipt } from "@/receipts/receipt";
 const WALK_IN = "Walk-in customer";
 
 const Block = <M>(h: Html.H<M>, text: string, className?: string) =>
-  text.trim().length === 0
+  !Str.hasNonWhitespace(text)
     ? null
     : h.p.class("wrap-anywhere whitespace-pre-line", className).children(text.trim());
 
@@ -145,7 +146,7 @@ const ThermalReceipt = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutO
         Amounts(h, receipt),
         h.div.class("text-sm").children(AmountRow(h, "Total", receipt.total, true)),
       ),
-    format.footer.trim().length > 0 && [Rule(h), Block(h, format.footer, "text-center")],
+    Str.hasNonWhitespace(format.footer) && [Rule(h), Block(h, format.footer, "text-center")],
   );
 
 export const sheetOf = (paper: ReceiptPaper, format: Pick<ReceiptFormat, "rollWidth">) =>

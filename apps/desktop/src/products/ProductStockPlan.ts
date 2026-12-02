@@ -1,10 +1,10 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { InsightsContext, ProductId, type ProductInsight as InsightRecord } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import { serviceLevelFor } from "@store/services/insights";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { StatusBadge } from "@/components/StatusBadge";

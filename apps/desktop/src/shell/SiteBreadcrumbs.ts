@@ -1,9 +1,9 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { formatInvoiceNumber } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { breadcrumbsOf } from "@/domain/RouteMeta";
 import { InvoiceDetail } from "@/queries/InvoiceDetail";

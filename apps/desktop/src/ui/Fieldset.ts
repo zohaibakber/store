@@ -1,6 +1,6 @@
-import type { Component, View } from "@effect/ui";
-import { Fieldset as KitFieldset, type FieldsetProps } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Fieldset as KitFieldset, type FieldsetProps } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

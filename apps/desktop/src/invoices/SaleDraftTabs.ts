@@ -1,7 +1,7 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { Cancel01Icon, PauseIcon } from "@hugeicons/core-free-icons";
 import type { InvoiceId } from "@store/contracts";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageToolbar } from "@/components/PageLayout";

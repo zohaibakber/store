@@ -1,9 +1,9 @@
-import type { View } from "@effect/ui";
-import { Autocomplete as KitAutocomplete, type InputElement } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import { Cancel01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
 import type { ClassValue } from "clsx";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Autocomplete as KitAutocomplete, type InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { InputShell, type InputShellSize } from "@/ui/InputShell";

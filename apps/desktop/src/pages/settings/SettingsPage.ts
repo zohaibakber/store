@@ -1,6 +1,6 @@
-import { Head } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
+import { Head } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { titleOf } from "@/domain/RouteMeta";
 import { AppRoute } from "@/routes";

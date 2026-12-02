@@ -1,9 +1,9 @@
-import type { Html } from "@effect/ui/html";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { purchasingBlockedByStaleReplica, staleReplicaRejection } from "@store/contracts";
 import type { ReplicaSyncActivity } from "@store/contracts/replica";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import type { Workspace } from "@/host-access";

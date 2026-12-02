@@ -1,7 +1,7 @@
-import { Query } from "@effect/ui";
 import { InsightsContext, InsightsSummaryRead } from "@store/contracts";
 import { INSIGHTS_KEY } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

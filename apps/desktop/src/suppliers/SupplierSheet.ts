@@ -1,11 +1,11 @@
-import { Command, UiSchema, Validation } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Supplier, SupplierId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema, Validation } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
 import { replicaTags } from "@/domain/ReplicaTags";

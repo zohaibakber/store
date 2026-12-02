@@ -1,8 +1,8 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { formatInvoiceNumber, InvoiceId, Product, StockMovement } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";

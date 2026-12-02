@@ -1,10 +1,10 @@
-import { Command, Component, Mount, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { InvoiceId } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { PrintPage, SavePdfOutcome } from "@/host/share";
 import { ReceiptPaper, receiptStoreName, RollWidth } from "@/lib/receipt-format";

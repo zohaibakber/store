@@ -1,8 +1,8 @@
-import { UiSchema } from "@effect/ui";
-import { RadioGroup as KitRadioGroup } from "@effect/ui-kit";
-import { Html } from "@effect/ui/html";
 import { ReloadIcon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";

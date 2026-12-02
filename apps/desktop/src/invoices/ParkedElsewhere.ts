@@ -1,8 +1,8 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { UserMultipleIcon } from "@hugeicons/core-free-icons";
 import { InvoiceId, StaffMember } from "@store/contracts";
 import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { formatCount } from "@/lib/format";

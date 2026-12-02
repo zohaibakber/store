@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { isString } from "@/lib/predicates";
 import { InputGroup, InputGroupAddon, InputGroupText } from "@/ui/InputGroup";

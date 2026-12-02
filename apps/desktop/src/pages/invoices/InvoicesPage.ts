@@ -1,5 +1,3 @@
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { formatInvoiceNumber, InvoiceId, type Invoice } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
@@ -7,6 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";

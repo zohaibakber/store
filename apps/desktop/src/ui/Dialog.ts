@@ -1,9 +1,9 @@
-import type { View } from "@effect/ui";
-import { Dialog } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import type { VariantProps } from "class-variance-authority";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Dialog } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
@@ -19,7 +19,7 @@ import {
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog, DialogTrigger } from "@effect/ui-kit";
+export { Dialog, DialogTrigger } from "effect/ui/kit";
 
 export type DialogParts = Component.Headless.Parts<typeof Dialog>;
 

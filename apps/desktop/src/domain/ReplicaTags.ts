@@ -1,7 +1,7 @@
-import { Query } from "@effect/ui";
 import type { SyncEntity } from "@store/contracts";
 import { entityKey, FULL_INVALIDATION_KEY, type ReplicaKey } from "@store/contracts/replica";
 import * as Option from "effect/Option";
+import { Query } from "effect/ui";
 
 export const replicaTags = (...keys: ReadonlyArray<ReplicaKey>) =>
   [...keys, FULL_INVALIDATION_KEY].map(Query.Tag);

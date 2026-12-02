@@ -1,6 +1,6 @@
-import type { Html } from "@effect/ui/html";
 import { SquareLock02Icon } from "@hugeicons/core-free-icons";
 import type { StaffRole } from "@store/contracts";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { AppRoute } from "@/routes";

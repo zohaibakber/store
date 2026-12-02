@@ -1,7 +1,7 @@
-import type { View } from "@effect/ui";
-import type { AlertDialogParts } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
 import type { VariantProps } from "class-variance-authority";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import type { AlertDialogParts } from "effect/ui/kit";
 
 import {
   modalBackdrop,
@@ -15,8 +15,8 @@ import {
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { AlertDialog } from "@effect/ui-kit";
-export type { AlertDialogParts } from "@effect/ui-kit";
+export { AlertDialog } from "effect/ui/kit";
+export type { AlertDialogParts } from "effect/ui/kit";
 
 export const AlertDialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,

@@ -1,10 +1,11 @@
-import { Command, Component, UiSchema, Validation, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { EmailAddress, LoginRoute, normalizeEmail } from "@store/auth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Component, UiSchema, Validation, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { AuthHeader, PasswordInput, SERVER_UNREACHABLE, UseAnotherEmail } from "@/auth/AuthScreen";
 import { FormField } from "@/components/FormField";
@@ -39,7 +40,7 @@ const OtpValidation = Validation.make({
 const RegistrationValidation = Validation.make({
   name: {
     required: "Enter your name.",
-    rules: [[(name) => name.trim().length > 0, "Enter your name."]],
+    rules: [[Str.hasNonWhitespace, "Enter your name."]],
   },
   password: {
     required: "Choose a password.",

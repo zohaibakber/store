@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import { MoreHorizontalIcon } from "@hugeicons/core-free-icons";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { slot } from "@/ui/Slot";

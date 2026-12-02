@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
+import { Html } from "effect/ui/html";
 
 import { PageLayout } from "@/components/PageLayout";
 import { insightsContextOf } from "@/domain/InsightsContext";

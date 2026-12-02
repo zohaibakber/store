@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
 import { ArrowLeft01Icon, ArrowRight01Icon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { Button, buttonVariants } from "@/ui/Button";

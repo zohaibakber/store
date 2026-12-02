@@ -1,9 +1,9 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { ResolvedTheme, resolveTheme, ThemePreference } from "@/domain/Theme";
 import { ShellClient } from "@/platform/ShellClient";

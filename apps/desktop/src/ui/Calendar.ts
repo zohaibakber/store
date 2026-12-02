@@ -1,4 +1,7 @@
-import type { Component, View } from "@effect/ui";
+import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import * as DateTime from "effect/DateTime";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   Calendar as KitCalendar,
   RangeCalendar as KitRangeCalendar,
@@ -6,10 +9,7 @@ import {
   type CalendarProps,
   type RangeCalendarEvents,
   type RangeCalendarProps,
-} from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import * as DateTime from "effect/DateTime";
+} from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { slot } from "@/ui/Slot";

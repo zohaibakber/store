@@ -1,5 +1,3 @@
-import { Component, Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import type { ChartPoint, ChartTheme, ChartTooltipContent, ChartValue } from "@tanstack/charts";
 import type { DomChartDefinition } from "@tanstack/charts";
 import { mountChart } from "@tanstack/charts/dom";
@@ -8,6 +6,8 @@ import { portal } from "@tanstack/charts/tooltip/portal";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Component, Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 

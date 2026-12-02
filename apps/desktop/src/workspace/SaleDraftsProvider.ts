@@ -1,5 +1,3 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import {
   decodeInvoiceId,
   formatInvoiceNumber,
@@ -13,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureSurface } from "@/inventory/errors";

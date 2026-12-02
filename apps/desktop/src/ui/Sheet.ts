@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ClassValue } from "clsx";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
@@ -10,7 +10,7 @@ import type { DialogParts } from "@/ui/Dialog";
 import { modalBackdrop, modalDescription, modalTitle } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog as Sheet, DialogTrigger as SheetTrigger } from "@effect/ui-kit";
+export { Dialog as Sheet, DialogTrigger as SheetTrigger } from "effect/ui/kit";
 
 export type SheetParts = DialogParts;
 

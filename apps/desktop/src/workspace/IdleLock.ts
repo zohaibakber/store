@@ -1,10 +1,10 @@
-import { Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { StaffState } from "@store/contracts";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { LockStaff } from "@/workspace/StaffCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";

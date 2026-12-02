@@ -1,7 +1,7 @@
-import { Html } from "@effect/ui/html";
 import { permits } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Html } from "effect/ui/html";
 
 import { AppRoute, appPathOf } from "@/routes";
 import { RouteForbidden } from "@/shell/RouteForbidden";

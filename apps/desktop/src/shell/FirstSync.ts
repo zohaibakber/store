@@ -1,9 +1,9 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { CloudDownloadIcon } from "@hugeicons/core-free-icons";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { isHalted, syncIssueOf } from "@/domain/SyncStatus";

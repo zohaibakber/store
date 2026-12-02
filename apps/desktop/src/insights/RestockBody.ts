@@ -1,5 +1,3 @@
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import {
   Cancel01Icon,
   Download01Icon,
@@ -25,6 +23,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { type DataTableColumn } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";

@@ -1,6 +1,6 @@
-import { Query } from "@effect/ui";
 import { FULL_INVALIDATION_KEY, ReplicaSyncActivity } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { SyncActivityTag } from "@/domain/ReplicaTags";

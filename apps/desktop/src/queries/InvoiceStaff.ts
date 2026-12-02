@@ -1,6 +1,6 @@
-import { Query } from "@effect/ui";
 import { InvoiceId, InvoiceStaff as InvoiceStaffRecord } from "@store/contracts";
 import * as Effect from "effect/Effect";
+import { Query } from "effect/ui";
 
 import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";

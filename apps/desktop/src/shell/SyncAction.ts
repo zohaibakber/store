@@ -1,7 +1,7 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { RefreshCwIcon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { isRetryable, syncIssueOf } from "@/domain/SyncStatus";

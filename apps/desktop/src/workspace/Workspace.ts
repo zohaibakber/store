@@ -1,5 +1,3 @@
-import { Command, Component, Query, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { OrganizationId, UserId } from "@store/contracts";
 import { FULL_INVALIDATION_KEY, INSIGHTS_KEY, ReplicaKey } from "@store/contracts/replica";
 import * as Cause from "effect/Cause";
@@ -10,6 +8,8 @@ import * as Queue from "effect/Queue";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Loading, PageLoading } from "@/components/Loading";
 import { SyncActivityTag } from "@/domain/ReplicaTags";

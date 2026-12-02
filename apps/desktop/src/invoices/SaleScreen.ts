@@ -1,5 +1,3 @@
-import { Command, Component, Mount, Router, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
   CreateInvoiceInput,
   formatInvoiceNumber,
@@ -15,6 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { PageLayout } from "@/components/PageLayout";
@@ -416,7 +417,7 @@ export const SaleScreenNoDeps = Html.component({
     if (drafts === null) return h.div;
     const sale = saleOf(drafts, h.queries.products);
     const { draft } = sale;
-    const started = draft.lines.length > 0 || draft.customerName.trim() !== "";
+    const started = draft.lines.length > 0 || Str.hasNonWhitespace(draft.customerName);
     const recentProducts = new Map<string, Product>(
       Option.getOrElse(
         AsyncResult.value(h.queries.recentStock),

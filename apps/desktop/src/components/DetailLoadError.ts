@@ -1,7 +1,7 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { PageContent, PageLayout } from "@/components/PageLayout";

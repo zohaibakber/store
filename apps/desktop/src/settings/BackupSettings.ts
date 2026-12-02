@@ -1,8 +1,8 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { DatabaseExportIcon, DatabaseRestoreIcon } from "@hugeicons/core-free-icons";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { fileRefusalMessage } from "@/host/file-refusal-copy";

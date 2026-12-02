@@ -1,5 +1,3 @@
-import { Command, Head, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { Cancel01Icon, Search01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
 import {
   Money,
@@ -18,6 +16,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { Command, Head, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
@@ -243,9 +244,9 @@ export const OrderBuilder = Html.component({
       query: SearchProductStock,
       debounce: "150 millis",
       args: ({ model }) =>
-        model.search.trim() === ""
-          ? undefined
-          : { limit: RESULT_LIMIT, query: model.search.trim() },
+        Str.hasNonWhitespace(model.search)
+          ? { limit: RESULT_LIMIT, query: model.search.trim() }
+          : undefined,
     },
     learned: {
       query: LearnedSupplierIds,
@@ -431,7 +432,7 @@ export const OrderBuilder = Html.component({
       products: [],
     }));
     const categories = new Map(found.categories.map((category) => [category.id, category]));
-    const results = model.search.trim() === "" ? [] : found.products;
+    const results = Str.hasNonWhitespace(model.search) ? found.products : [];
 
     const productSearch = Autocomplete(h, {
       key: "product-search",

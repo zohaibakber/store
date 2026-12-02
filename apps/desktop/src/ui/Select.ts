@@ -1,9 +1,9 @@
-import type { View } from "@effect/ui";
-import { Select as KitSelect } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import { ArrowDown01Icon, ArrowUp01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
 import { cva, type VariantProps } from "class-variance-authority";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Select as KitSelect } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import {

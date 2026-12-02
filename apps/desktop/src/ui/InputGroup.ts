@@ -1,8 +1,8 @@
-import { Component, Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { Component, Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Input, type InputOptions } from "@/ui/Input";
 import { slot } from "@/ui/Slot";

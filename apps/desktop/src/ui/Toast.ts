@@ -1,20 +1,20 @@
-import type { View } from "@effect/ui";
-import { ToastProvider, type ToastData, type ToastItem } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
 import {
   Alert02Icon,
   AlertCircleIcon,
   CheckmarkCircle02Icon,
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { ToastProvider, type ToastData, type ToastItem } from "effect/ui/kit";
 
 import { Icon, type IconData } from "@/components/Icon";
 import { Button } from "@/ui/Button";
 import { slot } from "@/ui/Slot";
 import { Spinner } from "@/ui/Spinner";
 
-export { ToastProvider } from "@effect/ui-kit";
-export type { ToastData, ToastItem } from "@effect/ui-kit";
+export { ToastProvider } from "effect/ui/kit";
+export type { ToastData, ToastItem } from "effect/ui/kit";
 
 export type ToastPosition =
   | "top-left"

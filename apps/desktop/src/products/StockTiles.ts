@@ -1,10 +1,10 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { EyeClosedIcon, EyeIcon } from "@hugeicons/core-free-icons";
 import { InsightsContext, type RestockView } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { EMPTY, formatNumber } from "@/lib/format";

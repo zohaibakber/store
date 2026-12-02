@@ -1,7 +1,7 @@
-import { Query } from "@effect/ui";
 import { StaffEvent } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
 
 import { StaffEventsTag } from "@/domain/ReplicaTags";
 import { failureSurface } from "@/inventory/errors";

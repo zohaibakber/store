@@ -1,7 +1,7 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { LocalCatalogReport } from "@/host/workspace-publish";
 import { ShellClient } from "@/platform/ShellClient";

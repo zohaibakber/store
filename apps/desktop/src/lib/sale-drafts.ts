@@ -8,6 +8,7 @@ import {
   type StaffId,
 } from "@store/contracts";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 
 export const MAX_SALE_DRAFTS = 9;
 export const SALE_SEARCH_LIMIT = 20;
@@ -84,7 +85,7 @@ export const initialSaleDrafts = (id: InvoiceId): SaleDrafts => ({
 const draftHasLines = (draft: SaleDraft) => draft.lines.length > 0;
 
 export const isBlankDraft = (draft: SaleDraft) =>
-  !draftHasLines(draft) && draft.customerName.trim() === "";
+  !draftHasLines(draft) && !Str.hasNonWhitespace(draft.customerName);
 
 export const activeSaleDraft = (state: SaleDrafts): SaleDraft =>
   state.drafts.find((draft) => draft.id === state.activeId) ??

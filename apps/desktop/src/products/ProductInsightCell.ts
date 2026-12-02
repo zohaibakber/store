@@ -1,8 +1,8 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { InsightsContext, ProductId } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { StatusLabel } from "@/components/StatusBadge";
 import { EMPTY } from "@/lib/format";

@@ -1,6 +1,3 @@
-import { UiSchema, Validation, type View } from "@effect/ui";
-import { fieldValidationProps } from "@effect/ui-kit";
-import { Html } from "@effect/ui/html";
 import {
   Add01Icon,
   Delete02Icon,
@@ -13,6 +10,9 @@ import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { UiSchema, Validation, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { fieldValidationProps } from "effect/ui/kit";
 
 import { Chart, chartTheme } from "@/components/Chart";
 import {

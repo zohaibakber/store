@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Button, type ButtonOptions } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";

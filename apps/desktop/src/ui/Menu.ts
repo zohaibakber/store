@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import { Menu as KitMenu } from "@effect/ui-kit";
-import type * as Component from "@effect/ui/Component";
-import type { Html } from "@effect/ui/html";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type * as Component from "effect/ui/Component";
+import type { Html } from "effect/ui/html";
+import { Menu as KitMenu } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import {
@@ -15,7 +15,7 @@ import {
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { MenuTrigger } from "@effect/ui-kit";
+export { MenuTrigger } from "effect/ui/kit";
 
 export type MenuParts = Component.Headless.Parts<typeof KitMenu>;
 

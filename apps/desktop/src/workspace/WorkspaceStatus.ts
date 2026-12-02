@@ -1,10 +1,10 @@
-import { Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { StaffState } from "@store/contracts";
 import { ReplicaUnavailableReason, SyncHealth } from "@store/contracts/replica";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { fromWorkspace } from "@/workspace/fromWorkspace";
 

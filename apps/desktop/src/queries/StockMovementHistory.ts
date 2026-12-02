@@ -1,8 +1,8 @@
-import { Query } from "@effect/ui";
 import { ProductId, StockMovement } from "@store/contracts";
 import { entityKey, HistoryCursor, HistoryLimit } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { Query } from "effect/ui";
 
 import { historyPayload, HistoryRows } from "@/domain/HistoryPage";
 import { replicaRead } from "@/domain/ReplicaRead";

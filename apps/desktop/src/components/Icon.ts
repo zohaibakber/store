@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 export type IconData = ReadonlyArray<readonly [string, Readonly<Record<string, string | number>>]>;
 

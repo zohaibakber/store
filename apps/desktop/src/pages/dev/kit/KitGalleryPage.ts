@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
+import { Html } from "effect/ui/html";
 
 import { AppRoute } from "@/routes";
 import { OverlayGallery } from "@/ui/gallery/OverlayGallery";

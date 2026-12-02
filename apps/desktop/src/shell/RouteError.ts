@@ -1,6 +1,6 @@
-import type { Html } from "@effect/ui/html";
 import { Alert02Icon, RefreshIcon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/Alert";

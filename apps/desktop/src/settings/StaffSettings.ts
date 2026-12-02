@@ -1,5 +1,3 @@
-import { Command, Component, UiSchema, Validation } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Delete02Icon, PencilEdit02Icon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import {
   DEFAULT_AUTO_LOCK_MINUTES,
@@ -15,6 +13,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { Command, Component, UiSchema, Validation } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
 import { FrameCard } from "@/components/FrameCard";

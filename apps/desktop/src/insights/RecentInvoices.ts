@@ -1,10 +1,10 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Invoice01Icon } from "@hugeicons/core-free-icons";
 import { formatInvoiceNumber } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { RECENT_INVOICE_LIMIT } from "@/insights/presentation";

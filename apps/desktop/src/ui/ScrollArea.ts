@@ -1,6 +1,6 @@
-import type { Component, View } from "@effect/ui";
-import { ScrollArea as KitScrollArea, type ScrollAreaProps } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { ScrollArea as KitScrollArea, type ScrollAreaProps } from "effect/ui/kit";
 
 import { slot } from "@/ui/Slot";
 

@@ -1,9 +1,9 @@
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { ProductId } from "@store/contracts";
 import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";

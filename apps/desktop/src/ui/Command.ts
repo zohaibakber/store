@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import type { InputElement } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import type { ClassValue } from "clsx";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import type { InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import {
@@ -19,7 +19,7 @@ import type { DialogParts } from "@/ui/Dialog";
 import { listItem, modalBackdrop } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog as CommandDialog, DialogTrigger as CommandDialogTrigger } from "@effect/ui-kit";
+export { Dialog as CommandDialog, DialogTrigger as CommandDialogTrigger } from "effect/ui/kit";
 
 export type CommandParts = AutocompleteParts;
 

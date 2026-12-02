@@ -1,5 +1,3 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import {
   Product,
@@ -16,6 +14,8 @@ import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import { Command, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { ExpiryPicker } from "@/components/ExpiryPicker";
 import { Icon } from "@/components/Icon";

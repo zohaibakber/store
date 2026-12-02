@@ -1,8 +1,8 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Login01Icon, LogoutIcon } from "@hugeicons/core-free-icons";
 import { initials } from "@store/services/format";
 import * as Schema from "effect/Schema";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";

@@ -1,12 +1,12 @@
-import type { Component, View } from "@effect/ui";
+import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   NumberField as KitNumberField,
   type InputElement,
   type NumberFieldEvents,
   type NumberFieldProps,
-} from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
-import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
+} from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { slot } from "@/ui/Slot";

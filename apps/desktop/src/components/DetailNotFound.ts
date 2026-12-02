@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { RouteBlockIcon } from "@hugeicons/core-free-icons";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { PageLayout } from "@/components/PageLayout";
