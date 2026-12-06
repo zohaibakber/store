@@ -12,7 +12,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { AutocompleteChangeReason } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
-import { RecentProduct } from "@/domain/RecentProduct";
+import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { parseSaleQuery } from "@/invoices/sale-query";
 import { productsWithStock } from "@/invoices/SaleProducts";
 import { formatNumber } from "@/lib/format";
@@ -62,13 +62,6 @@ interface Suggestion {
   readonly product: Product | null;
 }
 
-export const recentOf = (product: Product): RecentProduct => ({
-  id: product.id,
-  name: product.name,
-  strength: product.strength,
-  categoryName: product.category.name,
-});
-
 const suggestionsOf = (
   term: string,
   found: Option.Option<Parameters<typeof productsWithStock>[0]>,
@@ -79,7 +72,10 @@ const suggestionsOf = (
     : Option.match(found, {
         onNone: () => [],
         onSome: (stock) =>
-          productsWithStock(stock).map((product) => ({ recent: recentOf(product), product })),
+          productsWithStock(stock).map((product) => ({
+            recent: recentProductOf(product),
+            product,
+          })),
       });
 
 const ProductName = <M>(h: Html.H<M>, recent: RecentProduct) =>

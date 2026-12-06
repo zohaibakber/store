@@ -134,11 +134,6 @@ export const AutocompleteItem = <M>(
     value: options.value,
   });
 
-export const AutocompleteSeparator = <M>(h: Html.H<M>, autocomplete: AutocompleteParts) =>
-  autocomplete.separator(
-    slot(h.div, "autocomplete-separator", "mx-2 my-1 h-px bg-border last:hidden"),
-  );
-
 export const AutocompleteGroup = <M>(
   h: Html.H<M>,
   autocomplete: AutocompleteParts,
@@ -161,9 +156,6 @@ export const AutocompleteGroupLabel = <M>(
 
 export const AutocompleteEmpty = <M>(h: Html.H<M>, autocomplete: AutocompleteParts) =>
   autocomplete.empty(slot(h.div, "autocomplete-empty", listEmpty));
-
-export const AutocompleteRow = <M>(h: Html.H<M>, autocomplete: AutocompleteParts) =>
-  autocomplete.row(slot(h.div, "autocomplete-row"));
 
 export const AutocompleteStatus = <M>(h: Html.H<M>, autocomplete: AutocompleteParts) =>
   autocomplete.status(

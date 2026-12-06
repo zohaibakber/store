@@ -6,9 +6,6 @@ import type {
   ReplicaUnavailableReason,
   StaffFailure,
 } from "@store/contracts/replica";
-import * as Cause from "effect/Cause";
-import type * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Schema from "effect/Schema";
 
@@ -65,8 +62,6 @@ export const catalogOpenRefused = (cause: unknown) =>
   );
 
 export type InventoryFailure = CommandFailure | ReadFailure | StaffFailure | RpcClientError;
-
-export type CommandExit<A> = Exit.Exit<A, InventoryFailure>;
 
 export type FailureSurface =
   | {
@@ -184,22 +179,3 @@ export const failureSurface = (failure: InventoryFailure): FailureSurface => {
       return { _tag: "defect", message: UNEXPECTED_FAILURE };
   }
 };
-
-export const RESTOCK_EXPORT_STALE_COPY = "The insights were recalculated. Try again in a moment.";
-
-export const restockExportFailureCopy = (
-  cause: Cause.Cause<InventoryFailure | RestockExportStale>,
-): string =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: () => UNEXPECTED_FAILURE,
-    onSome: (failure) =>
-      failure._tag === "RestockExportStale"
-        ? RESTOCK_EXPORT_STALE_COPY
-        : failureSurface(failure).message,
-  });
-
-export const causeSurface = (cause: Cause.Cause<InventoryFailure>): FailureSurface =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: (): FailureSurface => ({ _tag: "defect", message: UNEXPECTED_FAILURE }),
-    onSome: failureSurface,
-  });

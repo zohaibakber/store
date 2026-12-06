@@ -70,7 +70,6 @@ export default defineConfig({
           "apps/server/src/routes/sync.ts",
           "apps/server/test/{http,inventory}/**/*.ts",
           "apps/desktop/src/inventory/**/*.{ts,tsx}",
-          "apps/desktop/src/mount-app.tsx",
         ],
         rules: {
           "anti-slop/no-comments": "error",
@@ -97,20 +96,7 @@ export default defineConfig({
         },
       },
       {
-        files: [
-          "apps/desktop/src/components/products/batches.tsx",
-          "apps/desktop/src/inventory/atoms.ts",
-        ],
-        rules: {
-          "anti-slop/no-date-now-in-effect": "off",
-        },
-      },
-      {
-        files: [
-          "apps/desktop/electron/host.ts",
-          "apps/desktop/src/host/shell.ts",
-          "apps/desktop/src/inventory/preload.ts",
-        ],
+        files: ["apps/desktop/electron/host.ts"],
         rules: {
           "anti-slop/no-effect-run-outside-edge": "off",
         },
@@ -118,7 +104,6 @@ export default defineConfig({
       {
         files: [
           "apps/desktop/electron/replica-worker-handlers.ts",
-          "apps/desktop/src/components/shared/detail-load-error.tsx",
           "packages/client-db/src/replica/node-backup.ts",
           "packages/client-db/src/replica/node-readonly.ts",
           "packages/sync/src/replica/errors.ts",
@@ -129,7 +114,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/desktop/src/lib/preferences.ts", "packages/auth/src/web-crypto.ts"],
+        files: ["packages/auth/src/web-crypto.ts"],
         rules: {
           "anti-slop/no-global-crypto": "off",
         },
@@ -147,11 +132,8 @@ export default defineConfig({
       {
         files: [
           "apps/desktop/electron/auth.ts",
-          "apps/desktop/src/components/insights/restock-page.tsx",
-          "apps/desktop/src/components/theme/provider.tsx",
           "apps/server/src/auth/access-tokens.ts",
           "apps/server/src/runtime/isolate.ts",
-          "apps/server/src/runtime/production-domain.ts",
           "packages/client-db/src/analytics/store.ts",
           "packages/client-db/src/replica/pinned-http.ts",
         ],

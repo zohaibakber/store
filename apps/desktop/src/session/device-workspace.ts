@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const DeviceWorkspace = Schema.Struct({
@@ -46,33 +45,4 @@ export const deviceWorkspaceAfter = (
     case "LocalCatalog":
       return witnessing(device, change.state);
   }
-};
-
-export type DeviceWorkspaceStore = {
-  readonly current: () => DeviceWorkspace | null;
-  readonly write: (next: DeviceWorkspace) => void;
-};
-
-const STORAGE_KEY = "store.device-workspace";
-
-const DeviceWorkspaceJson = Schema.fromJsonString(DeviceWorkspace);
-const decodeStored = Schema.decodeUnknownOption(DeviceWorkspaceJson);
-const encodeStored = Schema.encodeSync(DeviceWorkspaceJson);
-
-export const deviceWorkspaceStore = (
-  storage: Pick<Storage, "getItem" | "setItem"> | null,
-): DeviceWorkspaceStore => {
-  let latest =
-    storage === null ? null : Option.getOrNull(decodeStored(storage.getItem(STORAGE_KEY)));
-  return {
-    current: () => latest,
-    write: (next) => {
-      latest = next;
-      try {
-        storage?.setItem(STORAGE_KEY, encodeStored(next));
-      } catch {
-        return;
-      }
-    },
-  };
 };

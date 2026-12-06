@@ -32,8 +32,6 @@ export type ProductOnOrder = {
   readonly lines: ReadonlyArray<ProductOrderLine>;
 };
 
-export const NOTHING_ON_ORDER: ProductOnOrder = { onOrderBaseUnits: 0, lines: [] };
-
 type OpenOrderLines = {
   readonly orders: ReadonlyArray<ReplicaPurchaseOrderRow>;
   readonly lines: ReadonlyArray<ReplicaPurchaseOrderItemRow>;

@@ -30,7 +30,7 @@ import {
 } from "@/components/PageLayout";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { insightsContextOf } from "@/domain/InsightsContext";
-import { RecentProduct } from "@/domain/RecentProduct";
+import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -135,12 +135,7 @@ export const ProductPageNoDeps = Html.component({
           onNone: noop,
           onSome: (product) =>
             ProductPageMessage.ChangedProduct({
-              product: {
-                id: product.id,
-                name: product.name,
-                strength: product.strength,
-                categoryName: product.category.name,
-              },
+              product: recentProductOf(product),
             }),
         }),
     },

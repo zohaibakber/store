@@ -8,7 +8,6 @@ export const CatalogCounts = Schema.Struct({
 export type CatalogCounts = typeof CatalogCounts.Type;
 
 const Cancelled = Schema.TaggedStruct("cancelled", {});
-const Failed = Schema.TaggedStruct("failed", { message: Schema.String });
 
 export const BackupSaved = Schema.Union([
   Schema.TaggedStruct("saved", { fileName: Schema.String, bytes: Schema.Natural }),
@@ -23,6 +22,5 @@ export const RestoreStaged = Schema.Union([
   }),
   Cancelled,
 ]);
-export type RestoreChoice = typeof RestoreStaged.Type | typeof Failed.Type;
 
 export const RestoreApplied = Schema.TaggedStruct("restored", {});

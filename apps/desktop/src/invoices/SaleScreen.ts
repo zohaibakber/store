@@ -19,13 +19,13 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { PageLayout } from "@/components/PageLayout";
-import { RecentProduct } from "@/domain/RecentProduct";
+import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { ParkedElsewhere } from "@/invoices/ParkedElsewhere";
-import { ProductPicker, recentOf } from "@/invoices/ProductPicker";
+import { ProductPicker } from "@/invoices/ProductPicker";
 import { SaleCheckoutBar, SaleSummary, WatchSummaryEnd } from "@/invoices/SaleCheckout";
 import { SaleDraftTabs } from "@/invoices/SaleDraftTabs";
 import { MissingSaleLineRow, SaleLineRow } from "@/invoices/SaleLineRow";
@@ -208,7 +208,7 @@ export const SaleScreenNoDeps = Html.component({
       onChange: (result) =>
         SaleScreenMessage.ChangedAddedProduct({
           result: Option.map(AsyncResult.value(result), (product) =>
-            product === null ? null : recentOf(product),
+            product === null ? null : recentProductOf(product),
           ),
         }),
     },

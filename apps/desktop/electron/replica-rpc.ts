@@ -19,6 +19,7 @@ import {
   RemoteReplicaIdentity,
   ReplicaOpenInput,
 } from "../src/host/shell-rpcs";
+import { CatalogCounts } from "../src/host/workspace-backup";
 
 export { ReplicaOpenInput };
 
@@ -36,18 +37,12 @@ export type ReplicaAuthority = (typeof ReplicaOpenInput.Type)["authority"];
 
 const FilePath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096));
 
-const ReplicaCatalogCounts = Schema.Struct({
-  products: Schema.Natural,
-  sales: Schema.Natural,
-  purchaseOrders: Schema.Natural,
-});
-
-export const catalogCountsOf = (summary: typeof ReplicaCatalogCounts.Type) =>
+export const catalogCountsOf = (summary: CatalogCounts) =>
   Struct.pick(summary, ["products", "sales", "purchaseOrders"]);
 
 export const ReplicaPublishSummary = Schema.Struct({
   importId: ImportId,
-  ...ReplicaCatalogCounts.fields,
+  ...CatalogCounts.fields,
   rows: Schema.Natural,
   outstanding: Schema.Natural,
 });
@@ -143,7 +138,7 @@ export const ReplicaWorkerRpcs = RpcGroup.make(
   }),
   Rpc.make("StageRestore", {
     payload: { sourcePath: FilePath, stagedPath: FilePath },
-    success: Schema.Struct({ current: ReplicaCatalogCounts, backup: ReplicaCatalogCounts }),
+    success: Schema.Struct({ current: CatalogCounts, backup: CatalogCounts }),
     error: FileFailure,
   }),
   Rpc.make("ReleaseForRestore", {

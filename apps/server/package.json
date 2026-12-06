@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     "./api": "./api.ts",
-    "./runtime/isolate": "./src/runtime/isolate.ts",
-    "./runtime/production-domain": "./src/runtime/production-domain.ts"
+    "./runtime/isolate": "./src/runtime/isolate.ts"
   },
   "scripts": {
     "dev": "cd ../.. && pnpm exec alchemy dev --stage dev --env-file .env.dev"

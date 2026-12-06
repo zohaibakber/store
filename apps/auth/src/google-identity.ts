@@ -1,8 +1,4 @@
-import {
-  type AuthorizationCode,
-  type BeginGoogleInput,
-  type ExchangeGoogleInput,
-} from "@store/auth";
+import { type BeginGoogleInput, type ExchangeGoogleInput } from "@store/auth";
 import { isDesktopRedirect } from "@store/auth/security";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -18,11 +14,6 @@ import * as GoogleLinking from "./google-linking";
 import type { OAuthState } from "./identifiers";
 import { AuthRepository, type UserRecord } from "./repository";
 import { Sessions } from "./session-ops";
-
-export interface GoogleCallback {
-  readonly redirectUri: string;
-  readonly code: AuthorizationCode;
-}
 
 export class GoogleIdentity extends Context.Service<GoogleIdentity>()(
   "@store/auth-worker/GoogleIdentity",

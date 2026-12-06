@@ -1,6 +1,6 @@
 export {
   INVOICE_SORT_COLUMNS,
-  MAX_LIST_SEARCH_LENGTH,
+  ListSearchText,
   PRODUCT_SORT_COLUMNS,
   PURCHASE_ORDER_SORT_COLUMNS,
   PURCHASE_ORDER_TABS,
@@ -8,7 +8,6 @@ export {
   type ProductSortColumn,
   type PurchaseOrderSortColumn,
   type PurchaseOrderTab,
-  type SortDirection,
 } from "@store/contracts/replica";
 import {
   MAX_LIST_PAGE_SIZE,
