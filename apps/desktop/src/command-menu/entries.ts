@@ -20,7 +20,7 @@ import { permits } from "@store/contracts";
 import * as Schema from "effect/Schema";
 
 import type { IconData } from "@/components/Icon";
-import { RecentProduct } from "@/domain/RecentProduct";
+import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";
 import { AppRoute } from "@/routes";
 
@@ -76,15 +76,8 @@ export type Entry =
 
 export type EntryGroup = { readonly value: string; readonly items: ReadonlyArray<Entry> };
 
-export const productTargetOf = (product: Product): RecentProduct => ({
-  id: product.id,
-  name: product.name,
-  strength: product.strength,
-  categoryName: product.category.name,
-});
-
 export const entryTarget = (entry: Entry | undefined): RecentProduct | undefined => {
-  if (entry?.kind === "product") return productTargetOf(entry.product);
+  if (entry?.kind === "product") return recentProductOf(entry.product);
   if (entry?.kind === "recent") return entry.recent;
   return undefined;
 };

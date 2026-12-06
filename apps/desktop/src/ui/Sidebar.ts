@@ -8,7 +8,6 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
 import { ScrollArea } from "@/ui/ScrollArea";
-import { Separator } from "@/ui/Separator";
 import { slot } from "@/ui/Slot";
 
 const SIDEBAR_WIDTH = "15rem";
@@ -231,12 +230,6 @@ export const SidebarHeader = <M>(h: Html.H<M>) =>
 
 export const SidebarFooter = <M>(h: Html.H<M>) =>
   slot(h.div.attr("data-sidebar", "footer"), "sidebar-footer", "flex flex-col gap-2 p-2");
-
-export const SidebarSeparator = <M>(h: Html.H<M>) =>
-  slot(
-    Separator(h, { class: "mx-2 w-auto bg-sidebar-border" }).attr("data-sidebar", "separator"),
-    "sidebar-separator",
-  );
 
 export const SidebarContent = <M, const C extends View.Children<M>>(
   h: Html.H<M>,

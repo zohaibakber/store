@@ -7,12 +7,12 @@ import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
 
-import { SHELL_PORT_CHANNEL } from "@/host/shell-port-channels";
+import { SHELL_PORT_CHANNEL, type ShellPortBridge } from "@/host/shell-port-channels";
 import { ShellRpcs } from "@/host/shell-rpcs";
 
 declare global {
   interface Window {
-    shellPort?: { readonly connect: () => void };
+    shellPort?: ShellPortBridge;
   }
 }
 

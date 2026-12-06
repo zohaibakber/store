@@ -1,17 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { MAX_LIST_SEARCH_LENGTH, type ListPage } from "@/inventory/list-request";
+import { ListSearchText, type ListPage } from "@/inventory/list-request";
 import { lenientSearchParam } from "@/lib/search-param";
 
 export const LIST_PAGE_SIZES = [25, 50, 100] as const;
 type ListPageSize = (typeof LIST_PAGE_SIZES)[number];
 
 const DEFAULT_LIST_PAGE_SIZE: ListPageSize = 50;
-
-export const listPageSizeOf = (size: number): ListPageSize =>
-  LIST_PAGE_SIZES.find((candidate) => candidate === size) ?? DEFAULT_LIST_PAGE_SIZE;
-
-export const ListSearchText = Schema.String.check(Schema.isMaxLength(MAX_LIST_SEARCH_LENGTH));
 
 type SortColumns = readonly [string, ...ReadonlyArray<string>];
 

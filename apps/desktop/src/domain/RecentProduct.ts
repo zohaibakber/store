@@ -1,4 +1,4 @@
-import { ProductId } from "@store/contracts";
+import { type Product, ProductId } from "@store/contracts";
 import * as Schema from "effect/Schema";
 
 export const RecentProduct = Schema.Struct({
@@ -8,6 +8,13 @@ export const RecentProduct = Schema.Struct({
   categoryName: Schema.String,
 });
 export type RecentProduct = typeof RecentProduct.Type;
+
+export const recentProductOf = (product: Product): RecentProduct => ({
+  id: product.id,
+  name: product.name,
+  strength: product.strength,
+  categoryName: product.category.name,
+});
 
 export const RECENT_PRODUCT_LIMIT = 8;
 

@@ -48,9 +48,6 @@ export const checkIcon: IconData = [
 
 export const popupReset = "overflow-visible bg-transparent text-inherit";
 
-export const popupSurface =
-  "relative rounded-lg border bg-popover shadow-lg/5 not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
-
 export const listItem =
   "min-h-8 cursor-default items-center rounded-sm px-2 py-1 text-base outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground sm:min-h-7 sm:text-sm data-disabled:pointer-events-none data-disabled:opacity-64";
 

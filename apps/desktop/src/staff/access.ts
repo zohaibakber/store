@@ -5,7 +5,6 @@ import {
   type StaffMember,
   type StaffPermission,
   type StaffRole,
-  type StaffState,
 } from "@store/contracts";
 
 export const staffRoleLabel = (role: StaffRole): string => {
@@ -23,9 +22,6 @@ export type LandingPath = "/" | "/invoices/new";
 
 export const landingPath = (role: StaffRole): LandingPath =>
   role === "cashier" ? "/invoices/new" : "/";
-
-export const stateLandingPath = (state: StaffState): LandingPath =>
-  state._tag === "unlocked" ? landingPath(state.actor.role) : "/";
 
 const ROUTE_PERMISSIONS: ReadonlyArray<readonly [prefix: string, permission: StaffPermission]> = [
   ["/settings", "manageShop"],

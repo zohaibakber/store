@@ -6,7 +6,6 @@ import type { Html } from "effect/ui/html";
 
 import { Input, type InputOptions } from "@/ui/Input";
 import { slot } from "@/ui/Slot";
-import { Textarea, type TextareaOptions } from "@/ui/Textarea";
 
 const inputGroupAddonVariants = cva(
   "flex h-auto cursor-text items-center justify-center gap-2 leading-none select-none [&_svg]:-mx-0.5 in-[[data-slot=input-group]:has([data-slot=input-control],[data-slot=textarea-control])]:[&_svg:not([class*='size-'])]:size-4.5 sm:in-[[data-slot=input-group]:has([data-slot=input-control],[data-slot=textarea-control])]:[&_svg:not([class*='size-'])]:size-4 not-has-[button]:**:[svg:not([class*='opacity-'])]:opacity-80 [&>kbd]:rounded-[calc(var(--radius)-5px)]",
@@ -91,7 +90,3 @@ export const InputGroupText = <M>(h: Html.H<M>) =>
 
 export const InputGroupInput = <M>(h: Html.H<M>, options: Omit<InputOptions<M>, "unstyled">) =>
   Input(h, { ...options, unstyled: true });
-
-export function InputGroupTextarea<M>(h: Html.H<M>, options?: Omit<TextareaOptions, "unstyled">) {
-  return Textarea(h, { ...options, unstyled: true });
-}

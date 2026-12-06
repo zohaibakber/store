@@ -75,6 +75,3 @@ export const PopoverTitle = <M>(h: Html.H<M>, popover: PopoverParts) =>
 
 export const PopoverDescription = <M>(h: Html.H<M>, popover: PopoverParts) =>
   popover.description(slot(h.p, "popover-description", "text-sm text-muted-foreground"));
-
-export const PopoverClose = <M>(h: Html.H<M>, popover: PopoverParts) =>
-  popover.close(slot(h.button, "popover-close"));

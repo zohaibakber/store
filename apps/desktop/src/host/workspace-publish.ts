@@ -20,6 +20,3 @@ export const PublishProgress = Schema.Struct({ sent: Schema.Natural, total: Sche
 export type PublishProgress = typeof PublishProgress.Type;
 
 export const Published = Schema.TaggedStruct("published", { counts: CatalogCounts });
-export type PublishOutcome =
-  | typeof Published.Type
-  | { readonly _tag: "failed"; readonly message: string };

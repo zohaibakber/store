@@ -12,7 +12,6 @@ import {
   AutocompleteGroupLabel,
   AutocompleteInput,
   AutocompleteList,
-  AutocompleteSeparator,
   type AutocompleteParts,
 } from "@/ui/Autocomplete";
 import type { DialogParts } from "@/ui/Dialog";
@@ -128,9 +127,6 @@ export const CommandItem = <M>(
     element: slot(h.div, "command-item", "flex select-none", listItem, "py-1.5"),
     value: options.value,
   });
-
-export const CommandSeparator = <M>(h: Html.H<M>, command: CommandParts) =>
-  AutocompleteSeparator(h, command).class("my-2").attr("data-slot", "command-separator");
 
 export const CommandShortcut = <M>(h: Html.H<M>) =>
   slot(

@@ -177,11 +177,6 @@ export type SaleDraftOwner = {
 
 export type SaleDraftMember = SaleDraftOwner & { readonly member: StaffMember };
 
-export const saleDraftOwner = (
-  workspace: string,
-  staff: StaffState | undefined,
-): SaleDraftOwner => ({ workspace, member: staff?._tag === "unlocked" ? staff.actor : null });
-
 export const otherSaleDraftOwners = (
   workspace: string,
   staff: StaffState | undefined,

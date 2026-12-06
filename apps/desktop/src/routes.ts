@@ -9,8 +9,8 @@ import { PURCHASE_ORDER_TABS } from "@store/contracts/replica";
 import * as Schema from "effect/Schema";
 import { Route } from "effect/ui";
 
+import { ListSearchText } from "@/inventory/list-request";
 import { invoiceList } from "@/invoices/list";
-import { ListSearchText } from "@/lib/list-view";
 import { lenientSearchParam } from "@/lib/search-param";
 import { productList } from "@/products/list";
 import { purchaseOrderList } from "@/purchases/order-list";

@@ -6,14 +6,7 @@ import type { Html } from "effect/ui/html";
 import { Select as KitSelect } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
-import {
-  checkIcon,
-  listGroupLabel,
-  listIcons,
-  listItem,
-  listSeparator,
-  popupReset,
-} from "@/ui/OverlayStyle";
+import { checkIcon, listIcons, listItem, popupReset } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
 export type SelectParts = Component.Headless.Parts<typeof KitSelect>;
@@ -144,22 +137,3 @@ export const SelectItem = <M, C extends View.Children<M>>(
         .itemIndicator({ element: h.span.class("col-start-2 row-start-1"), value: options.value })
         ?.children(Icon(h, checkIcon)),
     );
-
-export const SelectGroup = <M>(
-  h: Html.H<M>,
-  select: SelectParts,
-  options: { readonly group: string },
-) => select.group({ element: slot(h.div, "select-group"), group: options.group });
-
-export const SelectGroupLabel = <M>(
-  h: Html.H<M>,
-  select: SelectParts,
-  options: { readonly group: string },
-) =>
-  select.groupLabel({
-    element: slot(h.div, "select-group-label", listGroupLabel),
-    group: options.group,
-  });
-
-export const SelectSeparator = <M>(h: Html.H<M>, select: SelectParts) =>
-  select.separator(slot(h.div, "select-separator", listSeparator));
