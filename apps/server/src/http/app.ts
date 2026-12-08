@@ -1,3 +1,4 @@
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { SyncBadRequest } from "@store/contracts/sync/api";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -67,7 +68,7 @@ const recoverUnexpected = <E, R>(
           response.status < 500
             ? Effect.succeed(response)
             : Effect.logError("worker.request_failed").pipe(
-                Effect.annotateLogs({ cause: Cause.pretty(cause) }),
+                Effect.annotateLogs(causeDiagnostics(cause)),
                 Effect.as(
                   HttpServerResponse.jsonUnsafe(
                     publicError("INTERNAL_SERVER_ERROR", "Something went wrong."),

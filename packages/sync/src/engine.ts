@@ -20,6 +20,7 @@ import {
   type SyncSubmitCommandResult,
   type SyncSubscription,
 } from "@store/contracts";
+import { failureLabel } from "@store/contracts/diagnostics";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -193,7 +194,9 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const reannounce = withPermit(store.readSyncCursor).pipe(
       Effect.flatMap((cursor) => announce(cursor.replicaId)),
       Effect.tapError((error) =>
-        Effect.logWarning("sync.reannounce_failed").pipe(Effect.annotateLogs({ error })),
+        Effect.logWarning("sync.reannounce_failed").pipe(
+          Effect.annotateLogs({ reason: failureLabel(error) }),
+        ),
       ),
       Effect.ignore,
     );

@@ -1,4 +1,5 @@
 import { captureException, init } from "@sentry/electron/main";
+import * as Cause from "effect/Cause";
 
 import { sentryOptions } from "./sentry-options";
 
@@ -22,8 +23,11 @@ export const initDesktopSentry = () => {
   });
 };
 
-export const reportDesktopError = (cause: unknown, context: DesktopErrorContext) => {
-  const error = cause instanceof Error ? cause : new Error(String(cause));
-  console.error(error, context);
-  captureException(error, { tags: { op: context.op } });
+export const reportDesktopError = (cause: Cause.Cause<unknown>, context: DesktopErrorContext) => {
+  console.error(Cause.pretty(cause), context);
+  for (const reason of cause.reasons) {
+    if (Cause.isInterruptReason(reason)) continue;
+    const error = Cause.isFailReason(reason) ? reason.error : reason.defect;
+    captureException(error, { tags: { op: context.op } });
+  }
 };

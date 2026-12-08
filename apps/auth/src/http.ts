@@ -11,6 +11,7 @@ import {
   publicJwks,
   type JwtKeyRing,
 } from "@store/auth";
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,11 +28,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import {
-  causeDiagnostics,
-  unavailableOnInfrastructureFailure,
-  type InfrastructureFailure,
-} from "./errors";
+import { unavailableOnInfrastructureFailure, type InfrastructureFailure } from "./errors";
 import { authFailureWire, authHttpError, AuthRefusal } from "./failures";
 import { GoogleIdentity } from "./google-identity";
 import { OAuthState } from "./identifiers";

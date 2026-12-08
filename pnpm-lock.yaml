@@ -274,6 +274,9 @@ importers:
       '@store/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@store/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@store/db':
         specifier: workspace:*
         version: link:../../packages/db

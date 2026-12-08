@@ -1,4 +1,5 @@
 import type { SyncProtocolCode, SyncProtocolError } from "@store/contracts";
+import { failureLabel } from "@store/contracts/diagnostics";
 import {
   SyncBadRequest,
   SyncConflict,
@@ -60,8 +61,8 @@ const syncUnavailable = SyncServiceUnavailable.make(
 );
 
 const syncDatabaseFailure = (error: InventoryDatabaseError) =>
-  Effect.logError("inventory.database_failed", error.cause ?? error.message).pipe(
-    Effect.annotateLogs({ detail: error.message }),
+  Effect.logError("inventory.database_failed").pipe(
+    Effect.annotateLogs({ detail: error.message, reason: failureLabel(error.cause ?? error) }),
     Effect.andThen(Effect.fail(syncUnavailable)),
   );
 

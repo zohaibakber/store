@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./catalog-refusal": "./src/catalog/refusal.ts",
+    "./diagnostics": "./src/diagnostics.ts",
     "./entity-rows": "./src/sync/entity-rows.ts",
     "./http-errors": "./src/http-errors.ts",
     "./operation-hash": "./src/sync/operation-hash.ts",

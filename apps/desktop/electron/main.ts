@@ -97,7 +97,7 @@ if (app.requestSingleInstanceLock()) {
       Effect.tapCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
-          : Effect.sync(() => reportDesktopError(Cause.squash(cause), { op: "desktop-main" })),
+          : Effect.sync(() => reportDesktopError(cause, { op: "desktop-main" })),
       ),
     ),
     {

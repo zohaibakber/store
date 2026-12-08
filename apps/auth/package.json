@@ -9,6 +9,7 @@
   "dependencies": {
     "@effect/sql-d1": "catalog:",
     "@store/auth": "workspace:*",
+    "@store/contracts": "workspace:*",
     "@store/db": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
