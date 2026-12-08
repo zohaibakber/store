@@ -16,6 +16,7 @@ import type {
   ReplicaCommitNotice,
   ReplicaReadStamp,
 } from "@store/contracts";
+import { failureLabel } from "@store/contracts/diagnostics";
 import { commandOutbox } from "@store/db/replica.schema";
 import { inArray } from "drizzle-orm";
 import * as Clock from "effect/Clock";
@@ -185,7 +186,7 @@ const makeSqliteReplicaStoreInternals = (
     }).pipe(
       Effect.tapError((error) =>
         Effect.logWarning("replica.planner_maintenance_failed").pipe(
-          Effect.annotateLogs({ error }),
+          Effect.annotateLogs({ reason: failureLabel(error) }),
         ),
       ),
       Effect.ignore,
@@ -464,6 +465,11 @@ const makeSqliteReplicaStoreInternals = (
         }
         return applyWindow(window.prior).pipe(
           Effect.as({ holders, prior: undefined }),
+          Effect.tapError((error) =>
+            Effect.logWarning("replica.checkpoint_restore_failed").pipe(
+              Effect.annotateLogs({ reason: failureLabel(error) }),
+            ),
+          ),
           Effect.orElseSucceed(() => ({ holders, prior: window.prior })),
         );
       }).pipe(Effect.uninterruptible);
@@ -561,7 +567,9 @@ const makeSqliteReplicaStoreInternals = (
       yield* withTx("SqliteReplicaStore.refreshPlannerStats", refreshPlannerStats);
     }).pipe(
       Effect.tapError((error) =>
-        Effect.logWarning("replica.generation_cleanup_failed").pipe(Effect.annotateLogs({ error })),
+        Effect.logWarning("replica.generation_cleanup_failed").pipe(
+          Effect.annotateLogs({ reason: failureLabel(error) }),
+        ),
       ),
       Effect.ignore,
     );

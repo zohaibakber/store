@@ -7,8 +7,8 @@ const relativeUnits: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
   ["minute", 60_000],
 ];
 
-export const formatRelativeTime = (value: number) => {
-  const elapsed = value - Date.now();
+export const formatRelativeTime = (value: number, now: number) => {
+  const elapsed = value - now;
   for (const [unit, size] of relativeUnits) {
     if (Math.abs(elapsed) >= size) return relative.format(Math.round(elapsed / size), unit);
   }

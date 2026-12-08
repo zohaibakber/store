@@ -40,6 +40,7 @@ import {
   readNextInvoiceNumber,
   readNextPurchaseOrderNumber,
   readPurchasingRows,
+  type CatalogReadFailure,
   type CatalogRowsRequest,
   type PurchasingRowsRequest,
 } from "../catalog-read";
@@ -159,7 +160,7 @@ export const makeCommandHandlers = ({
     );
 
   const begin = Effect.fn("InventoryStore.begin")(function* <Tables>(
-    read: Effect.Effect<Tables, unknown>,
+    read: Effect.Effect<Tables, CatalogReadFailure>,
     givenCommandId?: string,
   ) {
     const commandId = givenCommandId ?? (yield* newId);
@@ -224,7 +225,7 @@ export const makeCommandHandlers = ({
         );
 
   const write = Effect.fn("InventoryStore.write")(function* <Tables, Row>(
-    read: Effect.Effect<Tables, unknown>,
+    read: Effect.Effect<Tables, CatalogReadFailure>,
     project: (context: BegunContext<Tables>) => Effect.Effect<Projected<Row>, CommandFailure>,
   ) {
     const staff = yield* gate.authorize(MANAGE_STOCK);

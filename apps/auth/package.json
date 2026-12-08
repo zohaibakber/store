@@ -9,7 +9,9 @@
   "dependencies": {
     "@effect/sql-d1": "catalog:",
     "@store/auth": "workspace:*",
+    "@store/contracts": "workspace:*",
     "@store/db": "workspace:*",
+    "@store/worker-runtime": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
@@ -17,7 +19,6 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@cloudflare/workers-types": "^5.20261207.1",
     "@effect/vitest": "catalog:",
-    "@store/server": "workspace:*",
     "@types/node": "^26.6.11",
     "alchemy": "catalog:",
     "typescript": "catalog:",

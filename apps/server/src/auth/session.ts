@@ -5,6 +5,7 @@ import {
   unauthenticatedWorkspace,
   WorkspaceSnapshot,
 } from "@store/contracts";
+import { failureLabel } from "@store/contracts/diagnostics";
 import * as Effect from "effect/Effect";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -16,7 +17,7 @@ export const authenticateToken = (
     ? verify(token).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("Access token verification failed").pipe(
-            Effect.annotateLogs({ cause: error.message }),
+            Effect.annotateLogs({ reason: failureLabel(error) }),
           ),
         ),
         Effect.orElseSucceed(() => null),

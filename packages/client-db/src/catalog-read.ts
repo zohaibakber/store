@@ -4,8 +4,9 @@ import * as Effect from "effect/Effect";
 
 import type { CatalogProjectionTables } from "./catalog-projection";
 import type { PurchasingProjectionTables } from "./purchasing-projection";
-import { drainSubset, type ReadSubset } from "./replica/collection-read";
+import { drainSubset, type ReadSubset, type ReadSubsetFailure } from "./replica/collection-read";
 import { decodeSourceRows } from "./replica/decode";
+import type { ReplicaRowInvalid } from "./replica/errors";
 import {
   DEFAULT_COLLECTION_MAXIMUM_ROWS,
   MAX_IN_VALUES,
@@ -13,6 +14,8 @@ import {
 } from "./replica/sources";
 import type { InventorySubsetSpec, SubsetPredicate } from "./replica/subset-spec";
 import type { CatalogRows } from "./replica/types";
+
+export type CatalogReadFailure = ReadSubsetFailure | ReplicaRowInvalid;
 
 const CONCURRENT = { concurrency: "unbounded" } as const;
 
@@ -32,7 +35,7 @@ const readFirst = <Source extends InventoryCollectionSource>(
   source: Source,
   where: SubsetPredicate,
   orderBy: InventorySubsetSpec["orderBy"],
-): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, unknown> =>
+): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> =>
   read({ source, where, orderBy, limit: 1, offset: 0 }).pipe(
     Effect.flatMap((page) => decodeSourceRows(source)(page.rows)),
   );
@@ -43,7 +46,7 @@ const readAll = <Source extends InventoryCollectionSource>(
   read: ReadSubset,
   source: Source,
   where?: SubsetPredicate,
-): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, unknown> =>
+): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> =>
   drainSubset(read, source, where, DEFAULT_COLLECTION_MAXIMUM_ROWS).pipe(
     Effect.flatMap((drained) => decodeSourceRows(source)(drained.rows)),
   );
@@ -61,7 +64,7 @@ const readWhereIn = <Source extends InventoryCollectionSource>(
   source: Source,
   column: string,
   values: Iterable<string> | undefined,
-): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, unknown> =>
+): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> =>
   Effect.forEach(
     inChunks(column, values),
     (where) => readAll(read, source, where),
@@ -83,7 +86,7 @@ const readable = <Row extends { readonly id: string }>(
 export const readCatalogRows = (
   read: ReadSubset,
   request: CatalogRowsRequest,
-): Effect.Effect<CatalogProjectionTables, unknown> =>
+): Effect.Effect<CatalogProjectionTables, CatalogReadFailure> =>
   Effect.suspend(() =>
     Effect.all(
       [
@@ -123,7 +126,7 @@ const readLatest = <Source extends "invoices" | "purchaseOrders">(
   source: Source,
   column: string,
   organizationId: string,
-): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, unknown> =>
+): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> =>
   readFirst(
     read,
     source,
@@ -134,7 +137,7 @@ const readLatest = <Source extends "invoices" | "purchaseOrders">(
 export const readNextInvoiceNumber = (
   read: ReadSubset,
   organizationId: string,
-): Effect.Effect<number, unknown> =>
+): Effect.Effect<number, CatalogReadFailure> =>
   readLatest(read, "invoices", "invoiceNumber", organizationId).pipe(
     Effect.map((latest) => nextSequenceNumber(latest.map((invoice) => invoice.invoiceNumber))),
   );
@@ -152,7 +155,7 @@ export type PurchasingRowsRequest = {
 export const readPurchasingRows = Effect.fnUntraced(function* (
   read: ReadSubset,
   request: PurchasingRowsRequest,
-): Effect.fn.Return<PurchasingProjectionTables, unknown> {
+): Effect.fn.Return<PurchasingProjectionTables, CatalogReadFailure> {
   const [allSuppliers, suppliers, orders, supplierOrders, items] = yield* Effect.all(
     [
       request.allSuppliers ? readAll(read, "suppliers") : NO_ROWS,
@@ -190,7 +193,7 @@ export const readPurchasingRows = Effect.fnUntraced(function* (
 export const readNextPurchaseOrderNumber = (
   read: ReadSubset,
   organizationId: string,
-): Effect.Effect<number, unknown> =>
+): Effect.Effect<number, CatalogReadFailure> =>
   readLatest(read, "purchaseOrders", "orderNumber", organizationId).pipe(
     Effect.map((latest) => nextSequenceNumber(latest.map((order) => order.orderNumber))),
   );

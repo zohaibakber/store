@@ -126,12 +126,14 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
       ({ command }) =>
         ({ input }) =>
           Schema.decodeUnknownEffect(ReceiveDeliveryInput)(input).pipe(
-            Effect.orDie,
             Effect.flatMap((delivery) => command((store) => store("ReceiveDelivery", delivery))),
             Effect.match({
               onFailure: (failure) =>
                 ReceiveFormMessage.FailedReceiveDelivery({
-                  message: failureSurface(failure).message,
+                  message:
+                    failure._tag === "SchemaError"
+                      ? "Check the delivery details and try again."
+                      : failureSurface(failure).message,
                 }),
               onSuccess: ({ result }) =>
                 ReceiveFormMessage.SucceededReceiveDelivery({

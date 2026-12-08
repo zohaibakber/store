@@ -24,6 +24,7 @@ import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatInvoiceTime } from "@/lib/format-date";
 import { StaffEvents } from "@/queries/StaffEvents";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { isPin, nameProblem, ownerFirst, PIN_HINT, staffRoleLabel } from "@/staff/access";
 import { PinInput, RecoveryCode, WRITTEN_DOWN } from "@/staff/StaffScreen";
 import { Alert, AlertDescription } from "@/ui/Alert";
@@ -439,6 +440,7 @@ const StaffActivityNoDeps = Html.component({
   name: "StaffActivity",
   model: Schema.Null,
   message: Schema.Never,
+  reads: { clock: ClockProvider },
   queries: { events: { query: StaffEvents, args: () => ({}) } },
   restore: false,
 }).make({
@@ -469,7 +471,7 @@ const StaffActivityNoDeps = Html.component({
                       h.span.class("min-w-0").children(eventSentence(event)),
                       h.span
                         .class("shrink-0 text-xs text-muted-foreground tabular-nums")
-                        .children(formatInvoiceTime(event.at)),
+                        .children(formatInvoiceTime(event.at, h.reads.clock.now)),
                     ),
                 ),
               );

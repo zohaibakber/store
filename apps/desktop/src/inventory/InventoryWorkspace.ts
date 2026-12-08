@@ -301,10 +301,17 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
   });
 });
 
-const openWorkspace = Effect.fn("InventoryWorkspace.open")(function* (scope: InventoryScope) {
-  const attempt = yield* Scope.fork(yield* Effect.scope);
-  return yield* openOnce(scope).pipe(
-    Scope.provide(attempt),
-    Effect.onError(() => Scope.close(attempt, Exit.void)),
-  );
-}, Effect.retry(openRetrySchedule));
+const openWorkspace = Effect.fn("InventoryWorkspace.open")(
+  function* (scope: InventoryScope) {
+    const attempt = yield* Scope.fork(yield* Effect.scope);
+    return yield* openOnce(scope).pipe(
+      Scope.provide(attempt),
+      Effect.onError(() => Scope.close(attempt, Exit.void)),
+    );
+  },
+  Effect.retry({
+    schedule: openRetrySchedule,
+    while: (failure) =>
+      failure._tag !== "CatalogOpenFailure" || failure.reason !== "engineUnavailable",
+  }),
+);

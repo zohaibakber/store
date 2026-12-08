@@ -1,7 +1,8 @@
 import type { DeviceLabel } from "@store/contracts";
 import type { OwnedLiveHost, SyncTransport } from "@store/sync";
 import { layerNodeSqliteReplica } from "@store/sync/sqlite";
-import type * as Layer from "effect/Layer";
+import * as Layer from "effect/Layer";
+import * as Socket from "effect/socket/Socket";
 
 import {
   layerSqliteReplicaLocal,
@@ -31,7 +32,9 @@ const syncInput = (input: NodeReplicaSyncInput) => ({
 });
 
 export const layerNodeReplicaSync = (input: NodeReplicaSyncInput) =>
-  layerSqliteReplicaSync(syncInput(input));
+  layerSqliteReplicaSync(syncInput(input)).pipe(
+    Layer.provide(Socket.layerWebSocketConstructorGlobal),
+  );
 
 export const layerNodeLocalReplica = (input: NodeReplicaInput) =>
   layerSqliteReplicaLocal({

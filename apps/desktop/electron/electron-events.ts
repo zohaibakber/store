@@ -27,6 +27,6 @@ export const reported =
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
-          : Effect.sync(() => reportDesktopError(Cause.squash(cause), { op })),
+          : Effect.sync(() => reportDesktopError(cause, { op })),
       ),
     );

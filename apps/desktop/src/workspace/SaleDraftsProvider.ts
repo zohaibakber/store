@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
@@ -38,6 +38,8 @@ import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 const SALE_DRAFTS_KEY = "store.sale-drafts.";
 
+const SALE_DRAFTS_STORAGE_MESSAGE = "Open sales could not be saved on this device.";
+
 export const SALE_DRAFT_LIMIT_MESSAGE = `${MAX_SALE_DRAFTS} sales are open. Complete or discard one first.`;
 
 const saleIdFrom = (random: SecureRandom.SecureRandom["Service"]) =>
@@ -59,7 +61,14 @@ export const SaleDraftsProviderMessage = UiSchema.TaggedEnum({
   RequestedTakeOverSaleDraft: { from: StaffMember, id: InvoiceId },
   RequestedDropRecordedSaleDraft: { id: InvoiceId, invoiceNumber: Schema.Number },
   RequestedReleaseSaleDrafts: {},
-  CompletedLoadSaleDrafts: { owner: Schema.String, drafts: SaleDrafts, spareId: InvoiceId },
+  CompletedLoadSaleDrafts: {
+    owner: Schema.String,
+    drafts: SaleDrafts,
+    spareId: InvoiceId,
+    unreadable: Schema.Boolean,
+  },
+  FailedSaveSaleDrafts: {},
+  FailedReleaseSaleDrafts: {},
   CompletedGenerateSaleDraftId: { spareId: InvoiceId },
   RequestedOpenSaleDraft: {},
   RequestedResumeSaleDraft: { id: InvoiceId },
@@ -77,15 +86,30 @@ const memberOf = (staff: Option.Option<StaffState>): StaffMemberType | null =>
 const ownerKeyOf = (workspace: string, member: StaffMemberType | null) =>
   saleDraftOwnerKey(workspace, member?.id ?? null);
 
+const draftsKey = (key: string) => `${SALE_DRAFTS_KEY}${key}`;
+
 const storedMemberKeys = (store: KeyValueStore.KeyValueStore, workspace: string) => {
-  const members = `${SALE_DRAFTS_KEY}${saleDraftMemberKeyPrefix(workspace)}`;
+  const members = draftsKey(saleDraftMemberKeyPrefix(workspace));
   return store.keys.pipe(
     Effect.map((keys) =>
       keys.filter((key) => key.startsWith(members)).map((key) => key.slice(SALE_DRAFTS_KEY.length)),
     ),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 };
+
+const draftsStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
+  const drafts = KeyValueStore.toSchemaStore(store, SaleDrafts);
+  return {
+    store,
+    read: (key: string) => drafts.get(draftsKey(key)).pipe(Effect.map(Option.getOrUndefined)),
+    write: (key: string, value: SaleDrafts) => drafts.set(draftsKey(key), value),
+  };
+});
+
+const logFailure =
+  (event: string) =>
+  (failure: { readonly _tag: string }): Effect.Effect<void> =>
+    Effect.logWarning(event).pipe(Effect.annotateLogs({ reason: failure._tag }));
 
 export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace/LoadSaleDrafts", {
   args: { workspace: Schema.String, member: Schema.NullOr(StaffMember) },
@@ -93,30 +117,46 @@ export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
-      const read = (key: string) =>
-        drafts.get(`${SALE_DRAFTS_KEY}${key}`).pipe(
-          Effect.map(Option.getOrUndefined),
-          Effect.orElseSucceed(() => undefined),
-        );
+      const { read, write } = yield* draftsStore;
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
       const blank = Effect.map(newSaleId, initialSaleDrafts);
+      const adopt = Effect.fnUntraced(function* (
+        owner: string,
+        workspace: string,
+        own: SaleDrafts,
+      ) {
+        const unowned = yield* read(workspace);
+        const adopted = unowned === undefined ? own : adoptSaleDrafts(own, unowned);
+        if (adopted === own) return own;
+        yield* write(owner, adopted);
+        yield* write(workspace, yield* blank);
+        return adopted;
+      });
       return ({ workspace, member }) =>
         Effect.gen(function* () {
           const owner = ownerKeyOf(workspace, member);
-          const own = (yield* read(owner)) ?? (yield* blank);
-          const loaded =
-            member?.role === "owner"
-              ? adoptSaleDrafts(own, (yield* read(workspace)) ?? (yield* blank))
+          const stored = yield* read(owner).pipe(
+            Effect.map((value) => ({ value, unreadable: false })),
+            Effect.catch((failure) =>
+              logFailure("sale_drafts.read_failed")(failure).pipe(
+                Effect.as({ value: undefined, unreadable: true }),
+              ),
+            ),
+          );
+          const own = stored.value ?? (yield* blank);
+          const drafts =
+            member?.role === "owner" && !stored.unreadable
+              ? yield* adopt(owner, workspace, own).pipe(
+                  Effect.catch((failure) =>
+                    logFailure("sale_drafts.adopt_failed")(failure).pipe(Effect.as(own)),
+                  ),
+                )
               : own;
-          if (loaded !== own) {
-            yield* Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${owner}`, loaded));
-            yield* Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${workspace}`, yield* blank));
-          }
           return SaleDraftsProviderMessage.CompletedLoadSaleDrafts({
             owner,
-            drafts: loaded,
+            drafts,
             spareId: yield* newSaleId,
+            unreadable: stored.unreadable,
           });
         });
     }),
@@ -140,12 +180,20 @@ export class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
 
 export class SaveSaleDrafts extends Command.Service<SaveSaleDrafts>()("workspace/SaveSaleDrafts", {
   args: { owner: Schema.String, drafts: SaleDrafts },
+  success: Schema.Union([SaleDraftsProviderMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
-      return ({ owner, drafts: next }) =>
-        Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${owner}`, next));
+      const { write } = yield* draftsStore;
+      return ({ owner, drafts }) =>
+        write(owner, drafts).pipe(
+          Effect.as(Component.noop),
+          Effect.catch((failure) =>
+            logFailure("sale_drafts.save_failed")(failure).pipe(
+              Effect.as(SaleDraftsProviderMessage.FailedSaveSaleDrafts()),
+            ),
+          ),
+        );
     }),
   );
 }
@@ -156,21 +204,18 @@ export class ClearSaleDrafts extends Command.Service<ClearSaleDrafts>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const store = yield* KeyValueStore.KeyValueStore;
-      const drafts = KeyValueStore.toSchemaStore(store, SaleDrafts);
+      const { store, write } = yield* draftsStore;
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
       return ({ workspace }) =>
         storedMemberKeys(store, workspace).pipe(
           Effect.flatMap((members) =>
             Effect.forEach(
               [workspace, ...members],
-              (key) =>
-                Effect.flatMap(newSaleId, (id) =>
-                  Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${key}`, initialSaleDrafts(id))),
-                ),
+              (key) => Effect.flatMap(newSaleId, (id) => write(key, initialSaleDrafts(id))),
               { discard: true },
             ),
           ),
+          Effect.catch(logFailure("sale_drafts.clear_failed")),
         );
     }),
   );
@@ -185,13 +230,16 @@ export class LoadParkedSaleDrafts extends Command.Service<LoadParkedSaleDrafts>(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
+      const { read } = yield* draftsStore;
       return ({ workspace, members }) =>
         Effect.forEach(members, (member) =>
-          drafts.get(`${SALE_DRAFTS_KEY}${saleDraftOwnerKey(workspace, member.id)}`).pipe(
-            Effect.map(Option.map(heldSaleDrafts)),
-            Effect.map(Option.getOrElse((): ReadonlyArray<SaleDraft> => [])),
-            Effect.orElseSucceed((): ReadonlyArray<SaleDraft> => []),
+          read(saleDraftOwnerKey(workspace, member.id)).pipe(
+            Effect.map((stored) => (stored === undefined ? [] : heldSaleDrafts(stored))),
+            Effect.catch((failure) =>
+              logFailure("sale_drafts.read_parked_failed")(failure).pipe(
+                Effect.as<ReadonlyArray<SaleDraft>>([]),
+              ),
+            ),
             Effect.map((held) => ({ member, drafts: held })),
           ),
         ).pipe(
@@ -215,31 +263,34 @@ export class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const inventory = yield* InventoryWorkspace;
-      const drafts = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SaleDrafts);
+      const { read, write } = yield* draftsStore;
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
+      const failed = (message: string) =>
+        SaleDraftsProviderMessage.FailedTakeOverSaleDraft({ message });
       return ({ workspace, from, id }) => {
-        const key = `${SALE_DRAFTS_KEY}${saleDraftOwnerKey(workspace, from.id)}`;
-        const parked = drafts.get(key).pipe(
-          Effect.map(Option.getOrUndefined),
-          Effect.orElseSucceed(() => undefined),
-        );
+        const key = saleDraftOwnerKey(workspace, from.id);
         return Effect.gen(function* () {
-          const source = yield* parked;
+          const source = yield* read(key);
           const draft = source && heldSaleDrafts(source).find((held) => held.id === id);
           if (source === undefined || draft === undefined) {
             return SaleDraftsProviderMessage.MissedTakeOverSaleDraft();
           }
-          yield* inventory.command((store) =>
-            store("HandOverDraft", { draftId: id, from: from.id }),
-          );
-          yield* Effect.ignore(drafts.set(key, closeSaleDraft(source, id, yield* newSaleId)));
-          return SaleDraftsProviderMessage.CompletedTakeOverSaleDraft({ from, draft });
+          yield* write(key, closeSaleDraft(source, id, yield* newSaleId));
+          return yield* inventory
+            .command((store) => store("HandOverDraft", { draftId: id, from: from.id }))
+            .pipe(
+              Effect.as(SaleDraftsProviderMessage.CompletedTakeOverSaleDraft({ from, draft })),
+              Effect.catch((failure) =>
+                write(key, source).pipe(
+                  Effect.catch(logFailure("sale_drafts.takeover_restore_failed")),
+                  Effect.as(failed(failureSurface(failure).message)),
+                ),
+              ),
+            );
         }).pipe(
           Effect.catch((failure) =>
-            Effect.succeed(
-              SaleDraftsProviderMessage.FailedTakeOverSaleDraft({
-                message: failureSurface(failure).message,
-              }),
+            logFailure("sale_drafts.takeover_failed")(failure).pipe(
+              Effect.as(failed(SALE_DRAFTS_STORAGE_MESSAGE)),
             ),
           ),
         );
@@ -254,18 +305,13 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const store = yield* KeyValueStore.KeyValueStore;
-      const drafts = KeyValueStore.toSchemaStore(store, SaleDrafts);
+      const { store, read, write } = yield* draftsStore;
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
-      const read = (key: string) =>
-        drafts.get(`${SALE_DRAFTS_KEY}${key}`).pipe(
-          Effect.map(Option.getOrUndefined),
-          Effect.orElseSucceed(() => undefined),
-        );
       return ({ workspace }) =>
         Effect.gen(function* () {
           let unowned = (yield* read(workspace)) ?? initialSaleDrafts(yield* newSaleId);
           let dropped = 0;
+          const released: Array<string> = [];
           for (const key of yield* storedMemberKeys(store, workspace)) {
             const member = yield* read(key);
             for (const draft of member === undefined ? [] : heldSaleDrafts(member)) {
@@ -273,13 +319,18 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
               if (next === unowned) dropped += 1;
               unowned = next;
             }
-            yield* Effect.ignore(
-              drafts.set(`${SALE_DRAFTS_KEY}${key}`, initialSaleDrafts(yield* newSaleId)),
-            );
+            released.push(key);
           }
-          yield* Effect.ignore(drafts.set(`${SALE_DRAFTS_KEY}${workspace}`, unowned));
+          yield* write(workspace, unowned);
+          for (const key of released) yield* write(key, initialSaleDrafts(yield* newSaleId));
           return SaleDraftsProviderMessage.CompletedReleaseSaleDrafts({ dropped });
-        });
+        }).pipe(
+          Effect.catch((failure) =>
+            logFailure("sale_drafts.release_failed")(failure).pipe(
+              Effect.as(SaleDraftsProviderMessage.FailedReleaseSaleDrafts()),
+            ),
+          ),
+        );
     }),
   );
 }
@@ -438,8 +489,35 @@ export const SaleDraftsProvider = Html.component({
               }),
             );
       },
-      CompletedLoadSaleDrafts: (loaded) =>
-        $.evolve({ owner: loaded.owner, drafts: loaded.drafts, spareId: loaded.spareId }),
+      CompletedLoadSaleDrafts: (loaded) => {
+        const step = $.evolve({
+          owner: loaded.owner,
+          drafts: loaded.drafts,
+          spareId: loaded.spareId,
+        });
+        return loaded.unreadable
+          ? step.send(
+              ToastProvider,
+              Toast.warning({
+                id: "sale-drafts-unreadable",
+                title: "Open sales saved on this device could not be read.",
+              }),
+            )
+          : step;
+      },
+      FailedSaveSaleDrafts: () =>
+        $.send(
+          ToastProvider,
+          Toast.error({ id: "sale-drafts-save-failed", title: SALE_DRAFTS_STORAGE_MESSAGE }),
+        ),
+      FailedReleaseSaleDrafts: () =>
+        $.send(
+          ToastProvider,
+          Toast.error({
+            id: "sale-drafts-release-failed",
+            title: "Held sales could not be released.",
+          }),
+        ),
       CompletedGenerateSaleDraftId: (generated) => $.evolve({ spareId: generated.spareId }),
       RequestedOpenSaleDraft: () => {
         if (drafts === null || spareId === null) return $.model;

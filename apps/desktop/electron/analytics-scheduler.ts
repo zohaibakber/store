@@ -8,7 +8,9 @@ import {
   type AnalyticsStatus,
   type InsightsContext,
 } from "@store/contracts";
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { InsightsChange } from "@store/contracts/replica";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -198,8 +200,19 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
       Effect.andThen(Queue.clear(wake)),
       Effect.andThen(prelude),
       Effect.andThen(runOnce()),
-      Effect.catchCause(() =>
-        transition((current) => ({ ...current, failure: FAILURE_MESSAGE, phase: Phase.Idle() })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning("AnalyticsScheduler.cycle_failed").pipe(
+              Effect.annotateLogs(causeDiagnostics(cause)),
+              Effect.andThen(
+                transition((current) => ({
+                  ...current,
+                  failure: FAILURE_MESSAGE,
+                  phase: Phase.Idle(),
+                })),
+              ),
+            ),
       ),
     );
 

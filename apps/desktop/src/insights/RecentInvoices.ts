@@ -12,12 +12,14 @@ import { EmptyState, End, ViewAll } from "@/insights/SectionParts";
 import { formatRelativeTime } from "@/lib/format";
 import { InvoiceHistory } from "@/queries/InvoiceHistory";
 import { AppRoute } from "@/routes";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
 export const RecentInvoicesNoDeps = Html.component({
   name: "RecentInvoices",
   model: Schema.Null,
   message: Schema.Never,
+  reads: { clock: ClockProvider },
   queries: {
     invoices: { query: InvoiceHistory, args: () => ({ pageSize: RECENT_INVOICE_LIMIT }) },
   },
@@ -86,7 +88,7 @@ export const RecentInvoicesNoDeps = Html.component({
                         TableCell(h).children(
                           h.div
                             .class("text-right text-muted-foreground tabular-nums")
-                            .children(formatRelativeTime(invoice.createdAt)),
+                            .children(formatRelativeTime(invoice.createdAt, h.reads.clock.now)),
                         ),
                         TableCell(h).children(End(h, [formatPrice(invoice.total)])),
                       ),

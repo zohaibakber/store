@@ -48,20 +48,24 @@ class UpdateOrganization extends Command.Service<UpdateOrganization>()(
             organizationId: Schema.decodeUnknownEffect(OrganizationId)(organizationId),
             name: Schema.decodeUnknownEffect(OrganizationName)(name),
           }).pipe(
-            Effect.orDie,
             Effect.flatMap((input) => shell.AuthUpdateOrganization({ input })),
             Effect.andThen(shell.AuthRenew()),
             Effect.match({
               onFailure: (failure) =>
-                failure._tag === "ServerRequestFailed"
+                failure._tag === "SchemaError"
                   ? ProfileFormMessage.FailedUpdateOrganization({
-                      message: failure.message.trim() || UNEXPECTED,
-                      quiet: failure.unreachable,
-                    })
-                  : ProfileFormMessage.FailedUpdateOrganization({
-                      message: UNEXPECTED,
+                      message: "Enter a valid organization name.",
                       quiet: false,
-                    }),
+                    })
+                  : failure._tag === "ServerRequestFailed"
+                    ? ProfileFormMessage.FailedUpdateOrganization({
+                        message: failure.message.trim() || UNEXPECTED,
+                        quiet: failure.unreachable,
+                      })
+                    : ProfileFormMessage.FailedUpdateOrganization({
+                        message: UNEXPECTED,
+                        quiet: false,
+                      }),
               onSuccess: () => ProfileFormMessage.SucceededUpdateOrganization(),
             }),
           ),

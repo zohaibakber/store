@@ -1,11 +1,9 @@
-import { generationState } from "@store/db/replica.schema";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
 
-import { makeReplicaDb } from "../sql-client/drizzle";
 import { GENERATION_TABLES } from "./generation";
 
 const ANALYSIS_LIMIT = 1_000;
@@ -28,6 +26,10 @@ const decodeNameRows = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ name: Schema.String })),
 );
 
+const decodeStandbyRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ standby: Schema.String })),
+);
+
 const decodeIndexRows = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ name: Schema.String, table: Schema.String })),
 );
@@ -40,29 +42,25 @@ export const maintainReplicaPlanner = Effect.fn("ReplicaPlanner.maintain")(funct
   sql: SqlClient,
   budgetMillis: number = PLANNER_TURN_MILLIS,
 ) {
-  const db = yield* makeReplicaDb(sql);
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const connection = yield* sql.reserve;
-      const query = (statement: string) =>
-        connection.execute(statement, [], undefined).pipe(Effect.orDie);
+      const query = (statement: string) => connection.execute(statement, [], undefined);
       const run = (statement: string) => connection.executeUnprepared(statement, [], undefined);
-      const generation = yield* db
-        .select({ standby: generationState.standby })
-        .from(generationState)
-        .get()
-        .pipe(Effect.provideService(sql.transactionService, [connection, 0]), Effect.orDie);
+      const [generation] = yield* query(
+        "select standby from generation_state where id = 'singleton'",
+      ).pipe(Effect.flatMap(decodeStandbyRows));
       if (generation?.standby !== "empty") return "deferred" satisfies PlannerMaintenance;
       const analysed = yield* query(
         "select name from sqlite_master where type = 'table' and name = 'sqlite_stat1'",
-      ).pipe(Effect.flatMap(decodeNameRows), Effect.orDie);
+      ).pipe(Effect.flatMap(decodeNameRows));
       const candidates = yield* query(
         `select name, tbl_name as "table" from sqlite_master where type = 'index' and tbl_name in (${tableList})${
           analysed.length === 0
             ? ""
             : " and name not in (select idx from sqlite_stat1 where idx is not null)"
         } order by tbl_name not in ('invoice_items', 'stock_movements'), tbl_name, name`,
-      ).pipe(Effect.flatMap(decodeIndexRows), Effect.orDie);
+      ).pipe(Effect.flatMap(decodeIndexRows));
       const occupied = yield* Effect.filter(
         [...new Set(candidates.map((candidate) => candidate.table))],
         (table) =>

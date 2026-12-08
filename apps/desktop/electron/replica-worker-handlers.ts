@@ -34,6 +34,7 @@ import {
 } from "@store/client-db/node-sqlite";
 import { layerNodeStaffGate } from "@store/client-db/node-staff";
 import { CommandAdmission, layerInventoryStore, StaffGate } from "@store/client-db/store";
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { InventoryStore } from "@store/contracts/replica";
 import { ReplicaStore, SyncScheduler } from "@store/sync";
 import * as Cause from "effect/Cause";
@@ -175,11 +176,11 @@ const linkAuthority = (config: WorkerBoot): Effect.Effect<AuthorityLink, never, 
   }
 };
 
-const openSession = (
-  session: Layer.Layer<SqliteReplicaServices, unknown, Platform>,
+const openSession = <E>(
+  session: Layer.Layer<SqliteReplicaServices, E, Platform>,
   platform: Context.Context<Platform>,
   scope: Scope.Scope,
-): Effect.Effect<Session, unknown> =>
+) =>
   Layer.buildWithScope(
     Layer.fresh(Layer.provideMerge(StaffGateLive, session)).pipe(
       Layer.provide(Layer.succeedContext(platform)),
@@ -187,7 +188,7 @@ const openSession = (
     scope,
   ).pipe(Effect.tap((built) => Context.get(built, ReplicaStore).readSyncCursor));
 
-export const makeReplicaWorkerHandlers = <R>(boot: Effect.Effect<WorkerBoot, unknown, R>) =>
+export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, E, R>) =>
   ReplicaWorkerRpcs.toLayer(
     Effect.gen(function* () {
       const config = yield* boot;
@@ -296,7 +297,12 @@ export const makeReplicaWorkerHandlers = <R>(boot: Effect.Effect<WorkerBoot, unk
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
                 ? Effect.interrupt
-                : Effect.fail(new ReplicaFileRefused({ reason: "unopenable-backup" })),
+                : Effect.logWarning("ReplicaWorker.backup_unopenable").pipe(
+                    Effect.annotateLogs(causeDiagnostics(cause)),
+                    Effect.andThen(
+                      Effect.fail(new ReplicaFileRefused({ reason: "unopenable-backup" })),
+                    ),
+                  ),
             ),
           );
           const current = yield* readReplicaFileSummary(local.databasePath);
