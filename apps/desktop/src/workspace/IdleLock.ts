@@ -40,7 +40,7 @@ export const IdleLock = Html.component({
   message: IdleLockMessage,
   reads: {
     status: {
-      owner: WorkspaceStatus,
+      provider: WorkspaceStatus,
       onChange: ({ staff }) => IdleLockMessage.ChangedStaff({ staff }),
     },
   },

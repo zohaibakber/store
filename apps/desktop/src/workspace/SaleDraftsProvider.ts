@@ -322,7 +322,7 @@ export const SaleDraftsProvider = Html.component({
   },
   reads: {
     status: {
-      owner: WorkspaceStatus,
+      provider: WorkspaceStatus,
       onChange: ({ staff }) => SaleDraftsProviderMessage.ChangedWorkspaceStatus({ staff }),
     },
   },

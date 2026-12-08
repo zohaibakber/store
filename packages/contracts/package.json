@@ -14,7 +14,7 @@
     "./sync/api": "./src/sync/api.ts"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "@store/db": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
