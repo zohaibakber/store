@@ -1,5 +1,6 @@
 import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { SyncBadRequest } from "@store/contracts/sync/api";
+import { buildOncePerIsolate, workerRuntimeServices } from "@store/worker-runtime/isolate";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -15,7 +16,6 @@ import { OrganizationAuthLive } from "../auth/organization";
 import { OrgAuthorities, OrganizationAuthority } from "../inventory/organization-authority";
 import { LiveRoutes } from "../live/route";
 import { SyncHandlers } from "../routes/sync";
-import { buildOncePerIsolate, workerRuntimeServices } from "../runtime/isolate";
 import { MalformedRequest, StoreApi } from "./api";
 import { publicError } from "./errors";
 import { AuthHandlers, SystemHandlers } from "./system";

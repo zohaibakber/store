@@ -9,7 +9,7 @@ import {
   type JwtKeyRing,
 } from "@store/auth";
 import { AuthDatabase, AuthEphemeralSecret, AuthSigningKeyPair } from "@store/db/auth/infra";
-import { buildOncePerIsolate, workerRuntimeServices } from "@store/server/runtime/isolate";
+import { buildOncePerIsolate, workerRuntimeServices } from "@store/worker-runtime/isolate";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

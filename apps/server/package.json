@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./api": "./api.ts",
-    "./runtime/isolate": "./src/runtime/isolate.ts"
+    "./api": "./api.ts"
   },
   "scripts": {
     "dev": "cd ../.. && pnpm exec alchemy dev --stage dev --env-file .env.dev"
@@ -17,6 +16,7 @@
     "@store/contracts": "workspace:*",
     "@store/db": "workspace:*",
     "@store/sync": "workspace:*",
+    "@store/worker-runtime": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },

@@ -133,7 +133,7 @@ export default defineConfig({
         files: [
           "apps/desktop/electron/auth.ts",
           "apps/server/src/auth/access-tokens.ts",
-          "apps/server/src/runtime/isolate.ts",
+          "packages/worker-runtime/src/isolate.ts",
           "packages/client-db/src/analytics/store.ts",
           "packages/client-db/src/replica/pinned-http.ts",
         ],
