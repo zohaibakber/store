@@ -3,38 +3,38 @@ packages:
   - packages/*
 
 catalog:
-  "@effect/platform-browser": 4.2.0
-  "@effect/platform-node": 4.2.0
-  "@effect/platform-cloudflare": 4.2.0
-  "@alchemy.run/cloudflare": 2.0.0-beta.87
-  "@alchemy.run/drizzle": 2.0.0-beta.87
-  "@alchemy.run/github": 2.0.0-beta.87
-  "@effect/sql-d1": 4.2.0
-  "@effect/sql-sqlite-do": 4.2.0
-  "@effect/sql-sqlite-node": 4.2.0
-  "@effect/vitest": 4.2.0
-  "@effect/ui-devtools": 4.2.0
-  alchemy: 2.0.0-beta.87
+  "@effect/platform-browser": 4.2.1
+  "@effect/platform-node": 4.2.1
+  "@effect/platform-cloudflare": 4.2.1
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/github": 2.0.0-beta.88
+  "@effect/sql-d1": 4.2.1
+  "@effect/sql-sqlite-do": 4.2.1
+  "@effect/sql-sqlite-node": 4.2.1
+  "@effect/vitest": 4.2.1
+  "@effect/ui-devtools": 4.2.1
+  alchemy: 2.0.0-beta.88
   drizzle-kit: 1.0.0-rc.6
   drizzle-orm: 1.0.0-rc.6
-  effect: 4.2.0
+  effect: 4.2.1
   typescript: 7.0.2
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-  vite-plus: 1.8.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite-plus: 1.9.0
   vitest: 5.1.2
 
 overrides:
-  "@effect/ui-devtools": 4.2.0
-  "@cloudflare/workers-types": 5.20261129.1
-  "@effect/platform-browser": 4.2.0
-  "@effect/platform-node": 4.2.0
-  "@effect/platform-node-shared": 4.2.0
-  "@effect/platform-cloudflare": 4.2.0
-  "@effect/sql-d1": 4.2.0
-  "@effect/sql-sqlite-do": 4.2.0
-  "@effect/sql-sqlite-node": 4.2.0
-  "@effect/vitest": 4.2.0
-  effect: 4.2.0
+  "@effect/ui-devtools": 4.2.1
+  "@cloudflare/workers-types": 5.20261207.1
+  "@effect/platform-browser": 4.2.1
+  "@effect/platform-node": 4.2.1
+  "@effect/platform-node-shared": 4.2.1
+  "@effect/platform-cloudflare": 4.2.1
+  "@effect/sql-d1": 4.2.1
+  "@effect/sql-sqlite-do": 4.2.1
+  "@effect/sql-sqlite-node": 4.2.1
+  "@effect/vitest": 4.2.1
+  effect: 4.2.1
   drizzle-kit: "catalog:"
   drizzle-orm: "catalog:"
   vite@*: "catalog:"
@@ -48,27 +48,39 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAgeExclude:
-  - "@cloudflare/workers-types@5.20261121.1 || 5.20261129.1"
-  - "@voidzero-dev/vite-plus-core@8.3.8000 || 8.3.8001"
-  - "@voidzero-dev/vite-plus-darwin-arm64@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-darwin-x64@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-linux-x64-musl@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.7.0 || 1.8.0"
-  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.7.0 || 1.8.0"
-  - vite-plus@1.7.0 || 1.8.0
-  - effect@4.2.0
-  - "@effect/platform-browser@4.2.0"
-  - "@effect/platform-node@4.2.0"
-  - "@effect/platform-node-shared@4.2.0"
-  - "@effect/platform-cloudflare@4.2.0"
-  - "@effect/sql-d1@4.2.0"
-  - "@effect/sql-sqlite-do@4.2.0"
-  - "@effect/sql-sqlite-node@4.2.0"
-  - "@effect/vitest@4.2.0"
-  - "@effect/ui-devtools@4.2.0"
+  - "@cloudflare/workers-types@5.20261207.1"
+  - "@voidzero-dev/vite-plus-core@8.4.0"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.9.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0"
+  - vite-plus@1.9.0
+  - effect@4.2.1
+  - "@effect/platform-browser@4.2.1"
+  - "@effect/platform-node@4.2.1"
+  - "@effect/platform-node-shared@4.2.1"
+  - "@effect/platform-cloudflare@4.2.1"
+  - "@effect/sql-d1@4.2.1"
+  - "@effect/sql-sqlite-do@4.2.1"
+  - "@effect/sql-sqlite-node@4.2.1"
+  - "@effect/vitest@4.2.1"
+  - "@effect/ui-devtools@4.2.1"
+  - "@sentry/browser-utils@11.24.0"
+  - "@sentry/browser@11.24.0"
+  - "@sentry/bundler-plugins@11.24.0"
+  - "@sentry/core@11.24.0"
+  - "@sentry/effect@11.24.0"
+  - "@sentry/feedback@11.24.0"
+  - "@sentry/node@11.24.0"
+  - "@sentry/opentelemetry@11.24.0"
+  - "@sentry/replay-canvas@11.24.0"
+  - "@sentry/replay@11.24.0"
+  - "@sentry/server-runtime-injection@11.24.0"
+  - "@sentry/server-utils@11.24.0"
 
 peerDependencyRules:
   allowAny:
@@ -81,4 +93,4 @@ peerDependencyRules:
     vitest: "*"
 
 patchedDependencies:
-  alchemy@2.0.0-beta.87: patches/alchemy@2.0.0-beta.87.patch
+  alchemy@2.0.0-beta.88: patches/alchemy@2.0.0-beta.88.patch

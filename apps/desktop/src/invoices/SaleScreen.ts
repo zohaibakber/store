@@ -15,7 +15,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlMount, HtmlSubscription } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { PageLayout } from "@/components/PageLayout";
@@ -26,7 +26,7 @@ import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { ParkedElsewhere } from "@/invoices/ParkedElsewhere";
 import { ProductPicker } from "@/invoices/ProductPicker";
-import { SaleCheckoutBar, SaleSummary, WatchSummaryEnd } from "@/invoices/SaleCheckout";
+import { SaleCheckoutBar, SaleSummary } from "@/invoices/SaleCheckout";
 import { SaleDraftTabs } from "@/invoices/SaleDraftTabs";
 import { MissingSaleLineRow, SaleLineRow } from "@/invoices/SaleLineRow";
 import { SALE_ISSUED_TOAST_PREFIX, saleOf } from "@/invoices/SaleState";
@@ -526,7 +526,7 @@ export const SaleScreenNoDeps = Html.component({
             onComplete: complete,
           }),
           h.div.onMount(
-            WatchSummaryEnd().pipe(
+            HtmlMount.OnScreen({}).pipe(
               Mount.map((visible) => SaleScreenMessage.ChangedSummaryVisibility({ visible })),
             ),
           ),
