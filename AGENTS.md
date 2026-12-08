@@ -73,6 +73,23 @@ combinator that already does it, such as `Effect.timeoutOrElse` instead of
 keep your version only when you can name why the alternative does not fit, and
 say so in the PR.
 
+## Shared engineering skills
+
+`.agents/skills/` (linked from `.claude/skills/`) also holds Daniel van der Merwe's
+engineering skills, copied from `danieljvdm/skills` at commit `1363803`:
+`library-first`, `simplify`, `testing`, `debugging`, `feedback-loops`,
+`measure-performance`, `o11y`, `cloudflare`, `alchemy`, `design-ui`, `animate`,
+`pull-requests`, `project-setup`, `show-me`, `orchestrate`, `dan-mode` and
+`effect-development`. Their `effect` skill is installed as `effect-development`
+so it does not shadow this repo's own `effect` skill; for Effect code this repo's
+`effect` skill and its profile win where the two differ. `dan-mode` and
+`simplify` run only when invoked by name.
+
+These skills say that temporary Cloudflare stacks are "pre-authorized". That is
+Dan's standing permission, not this project's: ask before creating, deploying to
+or destroying any Cloudflare resource. This file's rules (for example the Tests
+section above) win over the skills.
+
 ## Sync engine boundaries
 
 - Replicas hard-delete. A `delete` change removes the row; client schemas carry
