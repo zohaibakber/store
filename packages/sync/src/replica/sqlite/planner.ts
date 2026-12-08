@@ -44,25 +44,24 @@ export const maintainReplicaPlanner = Effect.fn("ReplicaPlanner.maintain")(funct
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const connection = yield* sql.reserve;
-      const query = (statement: string) =>
-        connection.execute(statement, [], undefined).pipe(Effect.orDie);
+      const query = (statement: string) => connection.execute(statement, [], undefined);
       const run = (statement: string) => connection.executeUnprepared(statement, [], undefined);
       const generation = yield* db
         .select({ standby: generationState.standby })
         .from(generationState)
         .get()
-        .pipe(Effect.provideService(sql.transactionService, [connection, 0]), Effect.orDie);
+        .pipe(Effect.provideService(sql.transactionService, [connection, 0]));
       if (generation?.standby !== "empty") return "deferred" satisfies PlannerMaintenance;
       const analysed = yield* query(
         "select name from sqlite_master where type = 'table' and name = 'sqlite_stat1'",
-      ).pipe(Effect.flatMap(decodeNameRows), Effect.orDie);
+      ).pipe(Effect.flatMap(decodeNameRows));
       const candidates = yield* query(
         `select name, tbl_name as "table" from sqlite_master where type = 'index' and tbl_name in (${tableList})${
           analysed.length === 0
             ? ""
             : " and name not in (select idx from sqlite_stat1 where idx is not null)"
         } order by tbl_name not in ('invoice_items', 'stock_movements'), tbl_name, name`,
-      ).pipe(Effect.flatMap(decodeIndexRows), Effect.orDie);
+      ).pipe(Effect.flatMap(decodeIndexRows));
       const occupied = yield* Effect.filter(
         [...new Set(candidates.map((candidate) => candidate.table))],
         (table) =>

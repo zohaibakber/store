@@ -42,7 +42,7 @@ export const readOutboxActivitySqlite = Effect.fn("SqliteReplicaActivity.readOut
       .where(inArray(commandOutbox.status, [...ACTIVITY_COMMAND_STATUSES]))
       .groupBy(commandOutbox.status)
       .all()
-      .pipe(Effect.flatMap(decodeStatusCountRows), Effect.orDie);
+      .pipe(Effect.flatMap(decodeStatusCountRows));
     const rejected = yield* db
       .select({
         operationId: commandOutbox.operationId,
@@ -56,7 +56,7 @@ export const readOutboxActivitySqlite = Effect.fn("SqliteReplicaActivity.readOut
       .orderBy(desc(clientSequenceLength), desc(commandOutbox.clientSequence))
       .limit(MAX_REJECTED_ACTIVITY_ROWS)
       .all()
-      .pipe(Effect.flatMap(decodeRejectedOutboxRows), Effect.orDie);
+      .pipe(Effect.flatMap(decodeRejectedOutboxRows));
     const state = yield* db
       .select({
         caughtUpAt: replicaState.caughtUpAt,
@@ -65,10 +65,7 @@ export const readOutboxActivitySqlite = Effect.fn("SqliteReplicaActivity.readOut
       .from(replicaState)
       .where(eq(replicaState.id, "singleton"))
       .all()
-      .pipe(
-        Effect.flatMap((rows) => decodeActivityStateRow(rows[0])),
-        Effect.orDie,
-      );
+      .pipe(Effect.flatMap((rows) => decodeActivityStateRow(rows[0])));
     return { statusCounts, rejected, ...state } satisfies ReplicaOutboxActivity;
   },
 );
@@ -80,7 +77,7 @@ export const readPendingRowIdsSqlite = Effect.fn("SqliteReplicaActivity.readPend
       .from(pendingRowMarks)
       .where(eq(pendingRowMarks.entity, entity))
       .all()
-      .pipe(Effect.flatMap(decodePendingRowIdRows), Effect.orDie);
+      .pipe(Effect.flatMap(decodePendingRowIdRows));
     return rows.map((row) => row.entityId);
   },
 );

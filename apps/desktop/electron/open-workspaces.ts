@@ -167,22 +167,28 @@ export type OpenWorkspaces = {
   readonly setForeground: (visible: boolean) => Effect.Effect<void>;
 };
 
-const prepareReplicaDirectory = Effect.fn("OpenWorkspaces.prepareDirectory")(function* (
-  directory: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
-  const now = yield* Clock.currentTimeMillis;
-  const names = yield* fs.readDirectory(directory).pipe(Effect.orDie);
-  yield* Effect.forEach(
-    names.filter(
-      (name) => !name.startsWith(REPLICA_STORAGE_PREFIX) || isExpiredReplicaArchive(name, now),
-    ),
-    (name) =>
-      fs.remove(path.join(directory, name), { force: true, recursive: true }).pipe(Effect.ignore),
-    { discard: true, concurrency: "unbounded" },
-  );
-});
+const prepareReplicaDirectory = Effect.fn("OpenWorkspaces.prepareDirectory")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(directory, { recursive: true });
+    const now = yield* Clock.currentTimeMillis;
+    const names = yield* fs.readDirectory(directory);
+    yield* Effect.forEach(
+      names.filter(
+        (name) => !name.startsWith(REPLICA_STORAGE_PREFIX) || isExpiredReplicaArchive(name, now),
+      ),
+      (name) =>
+        fs.remove(path.join(directory, name), { force: true, recursive: true }).pipe(Effect.ignore),
+      { discard: true, concurrency: "unbounded" },
+    );
+  },
+  Effect.mapError(
+    (error) =>
+      new ReplicaWorkerFailure({
+        message: `The workspace folder could not be prepared (${error.reason._tag}).`,
+      }),
+  ),
+);
 
 const releaseWithSender = (sender: ReplicaSender, release: () => void) =>
   Effect.acquireRelease(
