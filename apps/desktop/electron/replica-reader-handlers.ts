@@ -23,8 +23,8 @@ import {
 const readFailure = (error: { readonly message: string }) =>
   new ReplicaWorkerFailure({ message: error.message });
 
-export const makeReplicaReaderHandlers = <R>(
-  boot: Effect.Effect<typeof ReplicaReaderBoot.Type, unknown, R>,
+export const makeReplicaReaderHandlers = <E, R>(
+  boot: Effect.Effect<typeof ReplicaReaderBoot.Type, E, R>,
 ) =>
   ReplicaReaderRpcs.toLayer(
     Effect.gen(function* () {

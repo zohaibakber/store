@@ -176,11 +176,11 @@ const linkAuthority = (config: WorkerBoot): Effect.Effect<AuthorityLink, never, 
   }
 };
 
-const openSession = (
-  session: Layer.Layer<SqliteReplicaServices, unknown, Platform>,
+const openSession = <E>(
+  session: Layer.Layer<SqliteReplicaServices, E, Platform>,
   platform: Context.Context<Platform>,
   scope: Scope.Scope,
-): Effect.Effect<Session, unknown> =>
+) =>
   Layer.buildWithScope(
     Layer.fresh(Layer.provideMerge(StaffGateLive, session)).pipe(
       Layer.provide(Layer.succeedContext(platform)),
@@ -188,7 +188,7 @@ const openSession = (
     scope,
   ).pipe(Effect.tap((built) => Context.get(built, ReplicaStore).readSyncCursor));
 
-export const makeReplicaWorkerHandlers = <R>(boot: Effect.Effect<WorkerBoot, unknown, R>) =>
+export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, E, R>) =>
   ReplicaWorkerRpcs.toLayer(
     Effect.gen(function* () {
       const config = yield* boot;

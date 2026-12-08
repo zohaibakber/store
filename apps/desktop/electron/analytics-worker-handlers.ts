@@ -22,8 +22,8 @@ import { makeRendererServers, noRendererServers } from "./renderer-servers";
 const unavailable = () =>
   new AnalyticsWorkerFailure({ message: "The insights worker could not open its databases." });
 
-export const makeAnalyticsWorkerHandlers = <R>(
-  boot: Effect.Effect<typeof AnalyticsWorkerBoot.Type, unknown, R>,
+export const makeAnalyticsWorkerHandlers = <E, R>(
+  boot: Effect.Effect<typeof AnalyticsWorkerBoot.Type, E, R>,
 ) =>
   AnalyticsWorkerRpcs.toLayer(
     Effect.gen(function* () {

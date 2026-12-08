@@ -13,7 +13,7 @@ export const backupFileName = (now: Date): string =>
 
 const failure = (message: string) => new ReplicaWorkerFailure({ message });
 
-const attempt = <A, R>(work: Effect.Effect<A, unknown, R>, message: string) =>
+const attempt = <A, E, R>(work: Effect.Effect<A, E, R>, message: string) =>
   Effect.mapError(work, () => failure(message));
 
 const removeAll = Effect.fn("ReplicaRestore.removeAll")(function* (paths: ReadonlyArray<string>) {

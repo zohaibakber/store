@@ -1,11 +1,17 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import type { SqlError } from "effect/sql/SqlError";
 
+import type { ReplicaSnapshotFailure, UnsupportedSubsetQuery } from "./errors";
 import type { InventoryCollectionSource } from "./sources";
 import type { InventorySubsetSpec, SubsetPredicate } from "./subset-spec";
 import type { ReplicaQueryStamp, ReplicaRow, ReplicaSubsetRead } from "./types";
 
-export type ReadSubset = (spec: InventorySubsetSpec) => Effect.Effect<ReplicaSubsetRead, unknown>;
+export type ReadSubsetFailure = UnsupportedSubsetQuery | ReplicaSnapshotFailure | SqlError;
+
+export type ReadSubset = (
+  spec: InventorySubsetSpec,
+) => Effect.Effect<ReplicaSubsetRead, ReadSubsetFailure>;
 
 const afterKey = (where: SubsetPredicate | undefined, after: string | undefined) => {
   if (after === undefined) return where;
