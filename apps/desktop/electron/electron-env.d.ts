@@ -3,11 +3,6 @@ declare global {
   const __API_URL__: string;
   const __AUTH_URL__: string;
   const __SENTRY_DSN__: string;
-  namespace NodeJS {
-    interface ProcessEnv {
-      APP_ROOT: string;
-    }
-  }
 }
 
 export {};

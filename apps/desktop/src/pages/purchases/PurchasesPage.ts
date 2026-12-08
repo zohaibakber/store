@@ -43,6 +43,7 @@ import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import {
@@ -103,7 +104,7 @@ export const PurchasesPageNoDeps = Html.component({
   props: Schema.Struct({ route: AppRoute.subset(["Purchases"]) }),
   model: Schema.Struct({}),
   message: PurchasesPageMessage,
-  reads: { session: SessionProvider },
+  reads: { session: SessionProvider, clock: ClockProvider },
   queries: {
     suppliers: { query: Suppliers, args: () => ({}) },
     activity: { query: SyncActivity, args: () => ({}) },
@@ -315,7 +316,7 @@ export const PurchasesPageNoDeps = Html.component({
             h.span
               .attr("title", formatDateTime(order.createdAt))
               .class("text-muted-foreground tabular-nums")
-              .children(formatInvoiceTime(order.createdAt)),
+              .children(formatInvoiceTime(order.createdAt, h.reads.clock.now)),
         },
       ];
       return ListView(h, {

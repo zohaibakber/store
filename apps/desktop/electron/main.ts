@@ -20,16 +20,13 @@ import { initDesktopSentry, reportDesktopError } from "./sentry";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-process.env.APP_ROOT = path.join(__dirname, "..");
+const APP_ROOT = path.join(__dirname, "..");
 
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
-const MAIN_DIST = path.join(process.env.APP_ROOT, "dist-electron");
-const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
+const MAIN_DIST = path.join(APP_ROOT, "dist-electron");
+const RENDERER_DIST = path.join(APP_ROOT, "dist");
 
-const envFallbackFiles = [
-  path.join(process.env.APP_ROOT, ".env"),
-  path.join(process.env.APP_ROOT, "..", "..", ".env"),
-];
+const envFallbackFiles = [path.join(APP_ROOT, ".env"), path.join(APP_ROOT, "..", "..", ".env")];
 for (const file of app.isPackaged ? [] : envFallbackFiles) {
   try {
     process.loadEnvFile(file);
@@ -40,7 +37,7 @@ initDesktopSentry();
 
 const appIconPath = app.isPackaged
   ? path.join(process.resourcesPath, "logo.png")
-  : path.join(process.env.APP_ROOT, "assets", "dev", "logo-dev.png");
+  : path.join(APP_ROOT, "assets", "dev", "logo-dev.png");
 
 const EXPERIMENTAL_WAYLAND_COLOR_MANAGER = "WaylandWpColorManagerV1";
 if (process.platform === "linux" && process.env["WAYLAND_DISPLAY"]) {

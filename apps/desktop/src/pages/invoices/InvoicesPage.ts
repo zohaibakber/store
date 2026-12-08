@@ -21,6 +21,7 @@ import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
 import { InvoiceCount } from "@/queries/InvoiceCount";
 import { InvoicePage as InvoicePageQuery } from "@/queries/InvoicePage";
 import { AppRoute } from "@/routes";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 
 const InvoicesRoute = AppRoute.subset(["Invoices"]);
@@ -48,7 +49,7 @@ const sortOf = (view: InvoiceListView): SortState => ({
   direction: view.desc ? "desc" : "asc",
 });
 
-const columnsOf = (h: Html.H<InvoicesPageMessage>) => {
+const columnsOf = (h: Html.H<InvoicesPageMessage>, now: number) => {
   const columns: ReadonlyArray<DataTableColumn<InvoicesPageMessage, Invoice>> = [
     {
       key: "invoiceNumber",
@@ -68,7 +69,7 @@ const columnsOf = (h: Html.H<InvoicesPageMessage>) => {
         h.span
           .class("text-muted-foreground tabular-nums")
           .attr("title", formatDateTime(invoice.createdAt))
-          .children(formatInvoiceTime(invoice.createdAt)),
+          .children(formatInvoiceTime(invoice.createdAt, now)),
     },
     {
       key: "customer",
@@ -103,6 +104,7 @@ export const InvoicesPageNoDeps = Html.component({
   props: Schema.Struct({ route: InvoicesRoute }),
   model: Schema.Null,
   message: InvoicesPageMessage,
+  reads: { clock: ClockProvider },
   queries: {
     invoices: {
       query: InvoicePageQuery,
@@ -173,7 +175,7 @@ export const InvoicesPageNoDeps = Html.component({
       ),
       ListView(h, {
         table: {
-          columns: columnsOf(h),
+          columns: columnsOf(h, h.reads.clock.now),
           rows,
           rowKey: (invoice) => invoice.id,
           sort: sortOf(view),

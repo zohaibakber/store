@@ -19,6 +19,7 @@ import {
 import { expiryDaysLeft, expiryTone } from "@/lib/expiry";
 import { EMPTY, formatCount, formatNumber, pluralize } from "@/lib/format";
 import { AUTO_BATCH, SaleDraftLine } from "@/lib/sale-drafts";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { Button } from "@/ui/Button";
 import { NumberField } from "@/ui/NumberField";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
@@ -187,6 +188,7 @@ export const SaleLineRow = Html.component({
   model: Schema.Struct({ batchOpen: Schema.Boolean, unitOpen: Schema.Boolean }),
   message: SaleLineRowMessage,
   events: SaleLineRowEvents,
+  reads: { clock: ClockProvider },
   restore: false,
 }).make({
   init: () => ({ batchOpen: false, unitOpen: false }),
@@ -249,8 +251,8 @@ export const SaleLineRow = Html.component({
             h.span.class("truncate text-sm").children(only.batchNumber ?? EMPTY),
             expiry !== null &&
               h.span
-                .class("truncate text-xs", expiryTone(only.expiresAt))
-                .children(expiryLine(expiry, expiryDaysLeft(only.expiresAt))),
+                .class("truncate text-xs", expiryTone(only.expiresAt, h.reads.clock.now))
+                .children(expiryLine(expiry, expiryDaysLeft(only.expiresAt, h.reads.clock.now))),
           );
       }
       const items: ReadonlyArray<{ readonly label: string; readonly value: string }> = [

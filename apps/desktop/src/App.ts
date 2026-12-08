@@ -22,6 +22,7 @@ import {
   UPDATE_READY_TOAST_ID,
   UpdaterCommands,
 } from "@/shell/AppUpdater";
+import { ClockProvider } from "@/shell/ClockProvider";
 import { ThemeCommands, ThemeProvider } from "@/shell/ThemeProvider";
 import { Toasts } from "@/ui/Toast";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -207,39 +208,43 @@ export const AppNoDeps = Html.component({
             ThemeProvider(h, {
               key: "theme",
               view: () =>
-                AppUpdater(h, {
-                  key: "updater",
+                ClockProvider(h, {
+                  key: "clock",
                   view: () =>
-                    AppSession.match(model.session, {
-                      Loading: () => Loading(h),
-                      Ready: ({ snapshot, device }) => {
-                        const scope = accessOf(device).inventoryScope(snapshot);
-                        if (scope === null) {
-                          return SignInPage(h, {
-                            key: "sign-in",
-                            props: { route: AppRoute.SignIn(), standalone: true },
-                            onEmit: {
-                              RequestedSelectWorkspace: ({ active }) =>
-                                AppMessage.RequestedSelectWorkspace({ active }),
-                            },
-                          });
-                        }
-                        return SessionProvider(h, {
-                          key: "session",
-                          onEmit: {
-                            RequestedSelectWorkspace: ({ active }) =>
-                              AppMessage.RequestedSelectWorkspace({ active }),
-                            RequestedWitnessLocalCatalog: ({ state }) =>
-                              AppMessage.RequestedWitnessLocalCatalog({ state }),
+                    AppUpdater(h, {
+                      key: "updater",
+                      view: () =>
+                        AppSession.match(model.session, {
+                          Loading: () => Loading(h),
+                          Ready: ({ snapshot, device }) => {
+                            const scope = accessOf(device).inventoryScope(snapshot);
+                            if (scope === null) {
+                              return SignInPage(h, {
+                                key: "sign-in",
+                                props: { route: AppRoute.SignIn(), standalone: true },
+                                onEmit: {
+                                  RequestedSelectWorkspace: ({ active }) =>
+                                    AppMessage.RequestedSelectWorkspace({ active }),
+                                },
+                              });
+                            }
+                            return SessionProvider(h, {
+                              key: "session",
+                              onEmit: {
+                                RequestedSelectWorkspace: ({ active }) =>
+                                  AppMessage.RequestedSelectWorkspace({ active }),
+                                RequestedWitnessLocalCatalog: ({ state }) =>
+                                  AppMessage.RequestedWitnessLocalCatalog({ state }),
+                              },
+                              props: { snapshot, device },
+                              view: () =>
+                                Workspace(h, {
+                                  key: `${scope.organizationId}:${scope.userId}`,
+                                  props: { scope, route: model.route },
+                                }),
+                            });
                           },
-                          props: { snapshot, device },
-                          view: () =>
-                            Workspace(h, {
-                              key: `${scope.organizationId}:${scope.userId}`,
-                              props: { scope, route: model.route },
-                            }),
-                        });
-                      },
+                        }),
                     }),
                 }),
             }),
