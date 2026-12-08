@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import type * as Socket from "effect/socket/Socket";
 
 import { SyncEngine } from "./engine";
 import { makeLiveSocket, type LiveSocketHost } from "./live-socket";
@@ -24,7 +25,7 @@ const ownHttpSync = (
 ): Effect.Effect<
   SyncScheduler["Service"],
   ReplicaStoreError,
-  ReplicaStore | SyncEngine | SyncScheduler | Scope.Scope
+  ReplicaStore | SyncEngine | SyncScheduler | Socket.WebSocketConstructor | Scope.Scope
 > =>
   Effect.gen(function* () {
     const store = yield* ReplicaStore;
@@ -80,7 +81,7 @@ export const layerOwnedHttpSync = (
 ): Layer.Layer<
   SyncEngine | SyncScheduler,
   SyncProtocolError | ReplicaStoreError,
-  ReplicaStore | SyncTransport | SecureRandom.SecureRandom
+  ReplicaStore | SyncTransport | SecureRandom.SecureRandom | Socket.WebSocketConstructor
 > =>
   Layer.effect(SyncScheduler, ownHttpSync(options)).pipe(
     Layer.provide(SyncScheduler.layer(options.policy ?? defaultHttpPollPolicy)),

@@ -100,8 +100,9 @@ const endOf = (error: SessionFailure): SessionEnd => {
 export const makeLiveSocket = (
   host: LiveSocketHost,
   handlers: LiveSocketHandlers,
-): Effect.Effect<LiveSocket> =>
+): Effect.Effect<LiveSocket, never, Socket.WebSocketConstructor> =>
   Effect.gen(function* () {
+    const webSocketConstructor = yield* Socket.WebSocketConstructor;
     const nudges = yield* Queue.sliding<void>(1);
     const reconnect = yield* makeBackoff({
       base: Duration.millis(LIVE_SOCKET_POLICY.reconnectBaseMillis),
@@ -182,7 +183,7 @@ export const makeLiveSocket = (
         return yield* Effect.raceAllFirst([reading, keepalive, probes, renewal]);
       }).pipe(
         Effect.scoped,
-        Effect.provide(Socket.layerWebSocketConstructorGlobal),
+        Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
         Effect.ensuring(handlers.setConnected(false)),
       );
 
