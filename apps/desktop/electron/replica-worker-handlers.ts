@@ -34,6 +34,7 @@ import {
 } from "@store/client-db/node-sqlite";
 import { layerNodeStaffGate } from "@store/client-db/node-staff";
 import { CommandAdmission, layerInventoryStore, StaffGate } from "@store/client-db/store";
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { InventoryStore } from "@store/contracts/replica";
 import { ReplicaStore, SyncScheduler } from "@store/sync";
 import * as Cause from "effect/Cause";
@@ -296,7 +297,12 @@ export const makeReplicaWorkerHandlers = <R>(boot: Effect.Effect<WorkerBoot, unk
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
                 ? Effect.interrupt
-                : Effect.fail(new ReplicaFileRefused({ reason: "unopenable-backup" })),
+                : Effect.logWarning("ReplicaWorker.backup_unopenable").pipe(
+                    Effect.annotateLogs(causeDiagnostics(cause)),
+                    Effect.andThen(
+                      Effect.fail(new ReplicaFileRefused({ reason: "unopenable-backup" })),
+                    ),
+                  ),
             ),
           );
           const current = yield* readReplicaFileSummary(local.databasePath);

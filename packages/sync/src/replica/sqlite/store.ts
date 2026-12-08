@@ -465,6 +465,11 @@ const makeSqliteReplicaStoreInternals = (
         }
         return applyWindow(window.prior).pipe(
           Effect.as({ holders, prior: undefined }),
+          Effect.tapError((error) =>
+            Effect.logWarning("replica.checkpoint_restore_failed").pipe(
+              Effect.annotateLogs({ reason: failureLabel(error) }),
+            ),
+          ),
           Effect.orElseSucceed(() => ({ holders, prior: window.prior })),
         );
       }).pipe(Effect.uninterruptible);

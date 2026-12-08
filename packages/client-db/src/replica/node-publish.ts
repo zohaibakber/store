@@ -7,6 +7,7 @@ import {
   MAX_IMPORT_PARTS,
   type SyncEntity,
 } from "@store/contracts";
+import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { syncEntityRows } from "@store/contracts/entity-rows";
 import { sha256Hex } from "@store/contracts/operation-hash";
 import {
@@ -141,6 +142,14 @@ const failureOf = (cause: Cause.Cause<unknown>) =>
     onSome: asPublishFailure,
   });
 
+const failWithReport = (cause: Cause.Cause<unknown>) =>
+  Cause.hasInterruptsOnly(cause)
+    ? Effect.failCause(Cause.interrupt())
+    : Effect.logWarning("ReplicaPublish.failed").pipe(
+        Effect.annotateLogs(causeDiagnostics(cause)),
+        Effect.andThen(Effect.fail(failureOf(cause))),
+      );
+
 type CountedTable = (typeof syncEntityRows)[SyncEntity]["table"];
 
 const countRows = (handle: SqliteReplicaHandle, table: CountedTable) =>
@@ -195,10 +204,7 @@ const withReplica = <A, E, R>(
   Effect.suspend(() => {
     const replica = replicaAt(path);
     if (replica === undefined) return Effect.fail(nothingToMove());
-    return SqliteReplica.use(use).pipe(
-      Effect.provide(replica),
-      Effect.catchCause((cause) => Effect.fail(failureOf(cause))),
-    );
+    return SqliteReplica.use(use).pipe(Effect.provide(replica), Effect.catchCause(failWithReport));
   });
 
 export const readPublishSummary = (
@@ -266,7 +272,7 @@ const publishParts = (
       }),
     ).pipe(
       Stream.provide(replica),
-      Stream.catchCause((cause) => Stream.fail(failureOf(cause))),
+      Stream.catchCause((cause) => Stream.fromEffect(failWithReport(cause))),
     );
   });
 
