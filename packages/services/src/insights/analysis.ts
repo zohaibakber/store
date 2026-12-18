@@ -497,8 +497,12 @@ export const salesRhythm = (input: {
   };
 };
 
-const unitsLabel = (units: number) =>
-  `${Math.round(units).toLocaleString()} ${units === 1 ? "unit" : "units"}`;
+const unitsLabel = (units: number) => {
+  const rounded = Math.round(units);
+  return `${rounded.toLocaleString()} ${rounded === 1 ? "unit" : "units"}`;
+};
+
+const daysLabel = (days: number) => `${days} ${days === 1 ? "day" : "days"}`;
 
 const orderLabel = (order: OrderSuggestion) =>
   `${order.quantity.toLocaleString()} ${order.unit === "packs" ? (order.quantity === 1 ? "pack" : "packs") : order.quantity === 1 ? "unit" : "units"}`;
@@ -536,7 +540,7 @@ export const productAlerts = (
       push({
         kind: "runningOut",
         severity: "critical",
-        title: `${insight.name} runs out in ${Math.max(0, Math.floor(insight.daysOfCover ?? 0))} days`,
+        title: `${insight.name} runs out in ${daysLabel(Math.max(0, Math.floor(insight.daysOfCover ?? 0)))}`,
         detail: `That is before a ${policy.leadDays}-day delivery could arrive.${buy}`,
         impact:
           insight.lostRevenuePerDay * Math.max(1, policy.leadDays - (insight.daysOfCover ?? 0)),
