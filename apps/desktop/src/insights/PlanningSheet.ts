@@ -1,6 +1,7 @@
 import { ArrowReloadHorizontalIcon, Settings02Icon } from "@hugeicons/core-free-icons";
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
+import * as Num from "effect/Number";
 import * as Schema from "effect/Schema";
 import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -111,9 +112,6 @@ const closestServiceLevel = (level: number): string =>
     Math.abs(Number(option.value) - level) < Math.abs(Number(best.value) - level) ? option : best,
   ).value;
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, Math.round(value)));
-
 const PlanningMessage = UiSchema.TaggedEnum({
   UpdatedWholeField: { key: WholeKey, value: Schema.NullOr(Schema.Number) },
   PickedServiceLevel: { level: Schema.Number },
@@ -151,7 +149,10 @@ export const PlanningSheet = Html.component({
         const policy = {
           ...draft,
           ...Object.fromEntries(
-            WHOLE_FIELDS.map((entry) => [entry.key, clamp(draft[entry.key], entry.min, entry.max)]),
+            WHOLE_FIELDS.map(({ key, min, max }) => [
+              key,
+              Num.clamp(Math.round(draft[key]), { minimum: min, maximum: max }),
+            ]),
           ),
         };
         return $.send(
