@@ -121,9 +121,7 @@ export const CategoryFieldNoDeps = Html.component({
     }),
   view: (h, model) => {
     const { id, invalid, value } = h.props;
-    const categories = AsyncResult.isSuccess(h.queries.categories)
-      ? [...h.queries.categories.value].sort((a, b) => a.name.localeCompare(b.name))
-      : [];
+    const categories = AsyncResult.getOrElse(h.queries.categories, () => []);
     const selected = categories.find((category) => category.id === value) ?? null;
     const term = (model.text ?? "").trim();
     const lowered = term.toLowerCase();
