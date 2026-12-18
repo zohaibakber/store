@@ -1,5 +1,4 @@
 import * as Clock from "effect/Clock";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Subscription, UiSchema } from "effect/ui";
@@ -9,10 +8,7 @@ const TICK = "1 minute";
 
 const ClockProviderMessage = UiSchema.TaggedEnum({ Ticked: { now: Schema.Number } });
 
-const ticks = Stream.concat(
-  Stream.make(undefined),
-  Stream.fromSchedule(Schedule.spaced(TICK)),
-).pipe(
+const ticks = Stream.tick(TICK).pipe(
   Stream.mapEffect(() => Clock.currentTimeMillis),
   Stream.map((now) => ClockProviderMessage.Ticked({ now })),
 );

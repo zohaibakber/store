@@ -16,14 +16,14 @@ const NavHistoryMessage = UiSchema.TaggedEnum({
 
 const historyChanges = Stream.unwrap(
   Effect.map(Router.Router, (router) =>
-    Stream.concat(
-      Stream.make(undefined),
-      Stream.map(router.changes, () => undefined),
+    router.changes.pipe(
+      Stream.map(() => undefined),
+      Stream.prepend([undefined]),
     ),
   ),
 );
 
-export const NavHistoryNoDeps = Html.component({
+export const NavHistory = Html.component({
   name: "NavHistory",
   model: Schema.Struct({ canGoBack: Schema.Boolean, canGoForward: Schema.Boolean }),
   message: NavHistoryMessage,
@@ -64,5 +64,3 @@ export const NavHistoryNoDeps = Html.component({
           .children(Icon(h, ArrowRight02Icon)),
       ),
 });
-
-export const NavHistory = NavHistoryNoDeps;
