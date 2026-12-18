@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { Stamp } from "../replica/notices";
 import {
   CategoryRow,
   ProductRow,
@@ -63,11 +64,8 @@ export const CommandStatus = Schema.Literals([
 ]);
 export type CommandStatus = typeof CommandStatus.Type;
 
-export const ReplicaReadStamp = Schema.Struct({
-  generationId: Schema.NonEmptyString,
-  localCommitVersion: Schema.Natural,
-});
-export type ReplicaReadStamp = typeof ReplicaReadStamp.Type;
+export const ReplicaReadStamp = Stamp;
+export type ReplicaReadStamp = Stamp;
 
 export const ReplicaCommitNotice = Schema.Struct({
   databaseIdentity: Schema.NonEmptyString,

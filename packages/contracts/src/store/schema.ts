@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { PurchaseOrderQuantityType, PurchaseOrderStatus } from "../catalog/write";
+import { PurchaseOrderQuantityType, PurchaseOrderStatus } from "../catalog/purchasing";
 import {
   BatchId,
   CategoryId,
@@ -13,8 +13,7 @@ import {
 } from "../ids";
 import { PositiveInt, SyncIdentifier } from "../schema-primitives";
 import { Money } from "./pricing";
-
-const InvoiceQuantityType = Schema.Literals(["unit", "pack"]);
+import { StockQuantityType } from "./stock";
 
 const mutableEntityFields = {
   organizationId: Schema.String,
@@ -132,7 +131,7 @@ export const InvoiceItem = Schema.Struct({
   productName: Schema.String,
   batchNumber: Schema.NullOr(Schema.String),
   quantity: Schema.Number,
-  quantityType: InvoiceQuantityType,
+  quantityType: StockQuantityType,
   baseUnitQuantity: Schema.Number,
   salePrice: Money,
   ...mutableEntityFields,
@@ -153,7 +152,7 @@ export const CreateInvoiceLineInput = Schema.Struct({
   productId: ProductId,
   batchId: Schema.NullOr(BatchId),
   quantity: Schema.Number,
-  quantityType: InvoiceQuantityType,
+  quantityType: StockQuantityType,
   salePrice: Schema.Number,
 });
 export type CreateInvoiceLineInput = typeof CreateInvoiceLineInput.Type;
@@ -171,7 +170,7 @@ export const InvoiceAllocation = Schema.Struct({
   productId: ProductId,
   batchId: BatchId,
   quantity: PositiveInt,
-  quantityType: InvoiceQuantityType,
+  quantityType: StockQuantityType,
   salePrice: Money,
   packsOpened: Schema.Natural,
 });

@@ -1,8 +1,10 @@
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { CatalogRefusal } from "../catalog/refusal";
 
-export type StockQuantityType = "pack" | "unit";
+export const StockQuantityType = Schema.Literals(["unit", "pack"]);
+export type StockQuantityType = typeof StockQuantityType.Type;
 
 export type BatchStock = {
   readonly packQuantity: number;

@@ -3,7 +3,7 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { PurchaseOrderQuantityType } from "../catalog/write";
+import { PurchaseOrderQuantityType } from "../catalog/purchasing";
 import {
   CategoryId,
   InvoiceId,

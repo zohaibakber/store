@@ -13,7 +13,7 @@ import { createSelectSchema } from "drizzle-orm/effect-schema";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { PurchaseOrderQuantityType, PurchaseOrderStatus } from "../catalog/write";
+import { PurchaseOrderQuantityType, PurchaseOrderStatus } from "../catalog/purchasing";
 import {
   BatchId,
   CategoryId,

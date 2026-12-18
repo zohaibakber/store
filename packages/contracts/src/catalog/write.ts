@@ -10,7 +10,7 @@ import {
 } from "../ids";
 import { PositiveInt, SyncIdentifier } from "../schema-primitives";
 import { Money } from "../store/pricing";
-import { PURCHASE_ORDER_QUANTITY_TYPES, PURCHASE_ORDER_STATUSES } from "./purchasing";
+import { PurchaseOrderQuantityType, PurchaseOrderStatus } from "./purchasing";
 
 export const MAX_CATALOG_WRITE_ROWS = 1_000;
 
@@ -25,12 +25,6 @@ export const CatalogNote = Schema.String.check(Schema.isMaxLength(MAX_CATALOG_NO
 const CatalogRowVersion = PositiveInt;
 
 export const SupplierPhone = Schema.String.check(Schema.isPattern(/^[0-9]{1,20}$/u));
-
-export const PurchaseOrderStatus = Schema.Literals(PURCHASE_ORDER_STATUSES);
-export type PurchaseOrderStatus = typeof PurchaseOrderStatus.Type;
-
-export const PurchaseOrderQuantityType = Schema.Literals(PURCHASE_ORDER_QUANTITY_TYPES);
-export type PurchaseOrderQuantityType = typeof PurchaseOrderQuantityType.Type;
 
 const CategoryWriteFields = Schema.Struct({
   name: CatalogName,

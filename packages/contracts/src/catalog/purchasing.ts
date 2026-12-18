@@ -1,4 +1,5 @@
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { type Money, roundedMoney } from "../store/pricing";
 import { baseUnitsOf } from "../store/stock";
@@ -6,12 +7,13 @@ import type { SyncProtocolCode } from "../sync/protocol";
 import { CATALOG_REFUSALS, CatalogRefusal } from "./refusal";
 
 export const PURCHASE_ORDER_STATUSES = ["draft", "sent", "closed", "cancelled"] as const;
-type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
+export const PurchaseOrderStatus = Schema.Literals(PURCHASE_ORDER_STATUSES);
+export type PurchaseOrderStatus = typeof PurchaseOrderStatus.Type;
 
-export const PURCHASE_ORDER_QUANTITY_TYPES = ["unit", "pack"] as const;
-type PurchaseOrderQuantityType = (typeof PURCHASE_ORDER_QUANTITY_TYPES)[number];
+export const PurchaseOrderQuantityType = Schema.Literals(["unit", "pack"]);
+export type PurchaseOrderQuantityType = typeof PurchaseOrderQuantityType.Type;
 
-const PURCHASING_SCHEMA_VERSION = 2;
+export const PURCHASING_SCHEMA_VERSION = 2;
 
 export const ACTIVE_REPLICA_WINDOW_MILLIS = 14 * 24 * 60 * 60_000;
 
