@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import { AuthClientError } from "@store/auth";
 import { isWhatsAppUrl } from "@store/services/purchasing";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -106,6 +104,7 @@ export const ShellHandlersLive = ShellRpcs.toLayer(
     const updater = yield* Updater;
     const { sender } = yield* ShellConnection;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const platform = yield* Effect.context<SecureRandom.SecureRandom | Path.Path | PrivateFiles>();
     const deviceId = yield* Effect.cached(
       loadDeviceId(shell.userDataPath).pipe(Effect.provideContext(platform), Effect.orDie),
@@ -181,7 +180,11 @@ export const ShellHandlersLive = ShellRpcs.toLayer(
           ).pipe(
             Effect.flatMap((data) => fileSystem.writeFile(filePath, data)),
             Effect.as({ _tag: "saved" as const, fileName: path.basename(filePath) }),
-            Effect.catch(() => Effect.succeed({ _tag: "failed" as const, message: PDF_FAILED })),
+            Effect.catch((cause) =>
+              Effect.logWarning("share.pdf.failed", cause).pipe(
+                Effect.as({ _tag: "failed" as const, message: PDF_FAILED }),
+              ),
+            ),
           );
         }).pipe(
           Effect.catchTag("DialogFailed", () =>
