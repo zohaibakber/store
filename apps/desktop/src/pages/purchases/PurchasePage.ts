@@ -168,7 +168,7 @@ export const PurchasePageNoDeps = Html.component({
         if (order === null) {
           return DetailNotFound(h, { title: "Order not found", children: [backToPurchases(h)] });
         }
-        const suppliers = Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => []);
+        const suppliers = AsyncResult.getOrElse(h.queries.suppliers, () => []);
         const supplier = suppliers.find(({ id }) => id === order.supplierId) ?? null;
         const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
         const open = isPurchaseOrderOpen(order.status);

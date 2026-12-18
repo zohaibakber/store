@@ -1,5 +1,5 @@
 import { Add01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
-import { PurchaseOrder, PurchaseOrderId } from "@store/contracts";
+import { PurchaseOrder, PurchaseOrderId, type Supplier } from "@store/contracts";
 import { PURCHASE_ORDER_TABS, type PurchaseOrderTab } from "@store/contracts/replica";
 import { formatPrice } from "@store/services/format";
 import * as Layer from "effect/Layer";
@@ -53,6 +53,7 @@ import { Input } from "@/ui/Input";
 import { Tabs } from "@/ui/Tabs";
 
 const PurchaseOrderTabSchema = Schema.Literals(PURCHASE_ORDER_TABS);
+const isPurchaseOrderTab = Schema.is(PurchaseOrderTabSchema);
 
 const PurchasesPageMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { text: Schema.String },
@@ -91,6 +92,15 @@ type OrderRow = PurchaseOrder & { readonly supplierName: string };
 
 const tabFilter = (tab: PurchaseOrderTab) => ({ filters: { tab } });
 
+const orderFiltersOf = (
+  search: { readonly q?: string | undefined; readonly tab?: PurchaseOrderTab | undefined },
+  suppliers: ReadonlyArray<Pick<Supplier, "id" | "name">>,
+) => {
+  const tab = search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
+  const supplierIds = supplierIdsMatching(suppliers, search.q);
+  return supplierIds === undefined ? { tab } : { tab, supplierIds };
+};
+
 const orderUrl = (id: PurchaseOrderId) =>
   AppRoute.print(AppRoute.Purchase({ params: { orderId: id }, search: {} }));
 
@@ -105,28 +115,22 @@ export const PurchasesPageNoDeps = Html.component({
     activity: { query: SyncActivity, args: () => ({}) },
     orders: {
       query: PurchaseOrderPage,
-      args: ({ props, queries }) => {
-        const suppliers = AsyncResult.value(queries.suppliers);
-        if (Option.isNone(suppliers)) return undefined;
-        const { search } = props.route;
-        const supplierIds = supplierIdsMatching(suppliers.value, search.q);
-        const tab = search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
-        return {
-          filters: supplierIds === undefined ? { tab } : { tab, supplierIds },
-          ...purchaseOrderList.requestPage(purchaseOrderList.viewOf(search)),
-        };
-      },
+      args: ({ props: { route }, queries }) =>
+        Option.match(AsyncResult.value(queries.suppliers), {
+          onNone: () => undefined,
+          onSome: (suppliers) => ({
+            filters: orderFiltersOf(route.search, suppliers),
+            ...purchaseOrderList.requestPage(purchaseOrderList.viewOf(route.search)),
+          }),
+        }),
     },
     total: {
       query: PurchaseOrderCount,
-      args: ({ props, queries }) => {
-        const suppliers = AsyncResult.value(queries.suppliers);
-        if (Option.isNone(suppliers)) return undefined;
-        const { search } = props.route;
-        const supplierIds = supplierIdsMatching(suppliers.value, search.q);
-        const tab = search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
-        return { filters: supplierIds === undefined ? { tab } : { tab, supplierIds } };
-      },
+      args: ({ props: { route }, queries }) =>
+        Option.match(AsyncResult.value(queries.suppliers), {
+          onNone: () => undefined,
+          onSome: (suppliers) => ({ filters: orderFiltersOf(route.search, suppliers) }),
+        }),
     },
     openCount: { query: PurchaseOrderCount, args: () => tabFilter("open") },
     draftsCount: { query: PurchaseOrderCount, args: () => tabFilter("drafts") },
@@ -209,7 +213,7 @@ export const PurchasesPageNoDeps = Html.component({
         .children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "New order");
 
     const count = (result: AsyncResult.AsyncResult<number, unknown>) =>
-      Option.getOrElse(Option.map(AsyncResult.value(result), formatNumber), () => "");
+      Option.match(AsyncResult.value(result), { onNone: () => "", onSome: formatNumber });
 
     const counts = {
       open: count(h.queries.openCount),
@@ -362,7 +366,7 @@ export const PurchasesPageNoDeps = Html.component({
         props: { tabs: PURCHASE_ORDER_TABS.map((value) => ({ value })), value: tab },
         onEmit: {
           Selected: ({ value }) =>
-            Schema.is(PurchaseOrderTabSchema)(value)
+            isPurchaseOrderTab(value)
               ? PurchasesPageMessage.SelectedTab({ tab: value })
               : undefined,
         },

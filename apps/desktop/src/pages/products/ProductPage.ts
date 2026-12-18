@@ -130,7 +130,7 @@ export const ProductPageNoDeps = Html.component({
       query: ProductDetail,
       args: ({ props }) => ({ id: props.route.params.productId }),
       onChange: (result) =>
-        Option.match(Option.fromNullishOr(Option.getOrNull(AsyncResult.value(result))), {
+        Option.match(Option.flatMap(AsyncResult.value(result), Option.fromNullishOr), {
           onNone: noop,
           onSome: (product) =>
             ProductPageMessage.ChangedProduct({

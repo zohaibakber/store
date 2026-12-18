@@ -2,7 +2,6 @@ import { Search01Icon } from "@hugeicons/core-free-icons";
 import { formatInvoiceNumber, InvoiceId, type Invoice } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
@@ -150,10 +149,8 @@ export const InvoicesPageNoDeps = Html.component({
   head: ({ props }) => [Head.title(titleOf(props.route))],
   view: (h) => {
     const view = viewOf(h.props.route);
-    const rows = AsyncResult.value(h.queries.invoices).pipe(
-      Option.getOrElse((): ReadonlyArray<Invoice> => []),
-    );
-    const total = AsyncResult.value(h.queries.count).pipe(Option.getOrElse(() => 0));
+    const rows = AsyncResult.getOrElse(h.queries.invoices, (): ReadonlyArray<Invoice> => []);
+    const total = AsyncResult.getOrElse(h.queries.count, () => 0);
     return PageLayout(h).children(
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Invoices"),

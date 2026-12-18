@@ -319,7 +319,7 @@ export const OrderBuilderNoDeps = Html.component({
       ClickedRemoveLine: ({ productId }) =>
         $.evolve({ lines: Arr.filter((line) => line.productId !== productId) }),
       ClickedCreateOrders: () => {
-        const suppliers = Option.getOrElse(AsyncResult.value($.queries.suppliers), () => []);
+        const suppliers = AsyncResult.getOrElse($.queries.suppliers, () => []);
         const learned = learnedOf($.queries.learned);
         const drafts = groupsOf($.model.lines, suppliers, learned).flatMap((group) =>
           group.supplier === null
@@ -378,17 +378,14 @@ export const OrderBuilderNoDeps = Html.component({
     ),
   ],
   view: (h, model) => {
-    const suppliers = Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => []);
+    const suppliers = AsyncResult.getOrElse(h.queries.suppliers, () => []);
     const learned = learnedOf(h.queries.learned);
     const onOrder = productsOnOrder(
-      Option.getOrElse(AsyncResult.value(h.queries.onOrder), () => ({ orders: [], lines: [] })),
+      AsyncResult.getOrElse(h.queries.onOrder, () => ({ orders: [], lines: [] })),
     );
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
     const products = new Map(
-      Option.getOrElse(AsyncResult.value(h.queries.products), () => []).map((product) => [
-        product.id,
-        product,
-      ]),
+      AsyncResult.getOrElse(h.queries.products, () => []).map((product) => [product.id, product]),
     );
     const lines = model.lines.flatMap((line): ReadonlyArray<ResolvedLine> => {
       const product = products.get(line.productId);
@@ -426,7 +423,7 @@ export const OrderBuilderNoDeps = Html.component({
             ? "Enter a quantity of at least 1 on every line"
             : `${formatCount(model.lines.length, "line")} · est. ${formatPrice(groupTotal(lines))}`;
 
-    const found = Option.getOrElse(AsyncResult.value(h.queries.found), () => ({
+    const found = AsyncResult.getOrElse(h.queries.found, () => ({
       batches: [],
       categories: [],
       products: [],
@@ -739,7 +736,7 @@ const learnedOf = (
   >,
 ): ReadonlyMap<ProductId, SupplierId> =>
   new Map(
-    Option.getOrElse(AsyncResult.value(result), () => []).map(({ productId, supplierId }) => [
+    AsyncResult.getOrElse(result, () => []).map(({ productId, supplierId }) => [
       productId,
       supplierId,
     ]),
