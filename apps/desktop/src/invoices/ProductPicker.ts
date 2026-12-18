@@ -2,7 +2,6 @@ import { Search01Icon } from "@hugeicons/core-free-icons";
 import { type Product, productStock } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -227,6 +226,4 @@ export const ProductPickerNoDeps = Html.component({
   },
 });
 
-export const ProductPicker = ProductPickerNoDeps.pipe(
-  Component.provide(Layer.mergeAll(SearchProductStock.layer)),
-);
+export const ProductPicker = ProductPickerNoDeps.pipe(Component.provide(SearchProductStock.layer));

@@ -7,7 +7,6 @@ import { Icon } from "@/components/Icon";
 import { PageHeading, PageToolbar } from "@/components/PageLayout";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";
 import { MAX_SALE_DRAFTS } from "@/lib/sale-drafts";
-import { cn } from "@/lib/utils";
 import { Button } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
@@ -143,7 +142,7 @@ export const SaleDraftTabs = <M, const P extends View.Children<M>>(
                 .children("Press Delete to discard this sale."),
             ),
       h.div
-        .class(cn("flex shrink-0 items-center gap-2"))
+        .class("flex shrink-0 items-center gap-2")
         .children(parked, HoldSaleButton(h, { enabled: started && canOpenDraft, onHold, started })),
     );
 };
