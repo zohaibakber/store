@@ -8,6 +8,10 @@ const rupeesWithFraction = new Intl.NumberFormat("en-PK", {
   maximumFractionDigits: 2,
 });
 
+const counts = new Intl.NumberFormat("en-PK");
+
+export const formatCount = (count: number) => counts.format(count);
+
 export const formatPrice = (amount: number | null) => {
   if (amount === null) return "—";
   return (amount % 100 === 0 ? rupees : rupeesWithFraction).format(moneyToRupees(amount));

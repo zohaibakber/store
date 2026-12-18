@@ -23,7 +23,7 @@ import {
   type InsightsProductFact,
 } from "@store/contracts";
 
-import { formatPrice } from "../format";
+import { formatCount, formatPrice } from "../format";
 import { forecastDemand, type DemandTrend } from "./demand";
 import { serviceLevelFor } from "./policy";
 import { inverseNormal } from "./statistics";
@@ -499,13 +499,13 @@ export const salesRhythm = (input: {
 
 const unitsLabel = (units: number) => {
   const rounded = Math.round(units);
-  return `${rounded.toLocaleString()} ${rounded === 1 ? "unit" : "units"}`;
+  return `${formatCount(rounded)} ${rounded === 1 ? "unit" : "units"}`;
 };
 
 const daysLabel = (days: number) => `${days} ${days === 1 ? "day" : "days"}`;
 
 const orderLabel = (order: OrderSuggestion) =>
-  `${order.quantity.toLocaleString()} ${order.unit === "packs" ? (order.quantity === 1 ? "pack" : "packs") : order.quantity === 1 ? "unit" : "units"}`;
+  `${formatCount(order.quantity)} ${order.unit === "packs" ? (order.quantity === 1 ? "pack" : "packs") : order.quantity === 1 ? "unit" : "units"}`;
 
 export const productAlerts = (
   insight: ProductInsight,
