@@ -29,7 +29,7 @@ export const InsightMeter = <M>(
   return h.div.class("min-w-0", INDICATOR[options.tone ?? "chart"], options.class).children(
     Meter(h, {
       element: h.div.attr("aria-label", options.label),
-      props: { max: bound, min: 0, value: Math.min(Math.max(options.value, 0), bound) },
+      props: { max: bound, min: 0, value: options.value },
     }),
   );
 };
