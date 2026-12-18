@@ -3,6 +3,7 @@ import "@fontsource-variable/geist-mono/index.css";
 import "@/styles.css";
 import * as BrowserKeyValueStore from "@effect/platform-browser/BrowserKeyValueStore";
 import { DevTools } from "@effect/ui-devtools";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +18,12 @@ if (__SENTRY_DSN__) void import("@sentry/electron/renderer").then(({ init }) => 
 
 const root = document.getElementById("root")!;
 
-const Main = BrowserHost.mount(App, Router.props(AppRoute), root, {
+const props = Effect.zipWith(Router.props(AppRoute), Clock.currentTimeMillis, ({ route }, now) => ({
+  route,
+  now,
+}));
+
+const Main = BrowserHost.mount(App, props, root, {
   fallback: (_failure, h) =>
     h.main
       .class("p-4 text-sm")

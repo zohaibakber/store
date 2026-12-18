@@ -133,7 +133,7 @@ const deviceChanged = (session: ReadySession, change: Parameters<typeof deviceCh
 
 export const AppNoDeps = Html.component({
   name: "App",
-  props: Schema.Struct({ route: AppRoute }),
+  props: Schema.Struct({ route: AppRoute, now: Schema.Number }),
   model: Schema.Struct({ route: AppRoute, session: AppSession }),
   message: AppMessage,
 }).make({
@@ -210,6 +210,7 @@ export const AppNoDeps = Html.component({
               view: () =>
                 ClockProvider(h, {
                   key: "clock",
+                  props: { now: h.props.now },
                   view: () =>
                     AppUpdater(h, {
                       key: "updater",

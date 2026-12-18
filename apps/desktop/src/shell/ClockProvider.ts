@@ -14,12 +14,14 @@ const ticks = Stream.tick(TICK).pipe(
 );
 
 /**
- * The current time for views, read from the Effect Clock once a minute, so
- * relative dates and expiry warnings come from one source instead of each
- * render reading the wall clock.
+ * The current time for views, seeded by the `now` prop and read from the
+ * Effect Clock once a minute after that, so relative dates and expiry
+ * warnings come from one source instead of each render reading the wall
+ * clock.
  */
 export const ClockProvider = Html.component({
   name: "ClockProvider",
+  props: Schema.Struct({ now: Schema.Number }),
   model: Schema.Struct({ now: Schema.Number }),
   message: ClockProviderMessage,
   shares: {
@@ -29,9 +31,8 @@ export const ClockProvider = Html.component({
   },
   restore: false,
 }).make({
-  init: () => ({ now: 0 }),
+  init: ($) => ({ now: $.props.now }),
   update: ($, message) =>
     ClockProviderMessage.match(message, { Ticked: ({ now }) => $.evolve({ now }) }),
   subscriptions: () => [Subscription.make("clock", ticks)],
-  parts: (_, model) => ({ ready: model.now > 0 }),
 });
