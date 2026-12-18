@@ -1,7 +1,9 @@
 import { MAX_IMPORT_PART_BYTES } from "@store/contracts";
 import { SyncForbidden, SyncNotFound } from "@store/contracts/sync/api";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Result from "effect/Result";
@@ -51,13 +53,6 @@ const importPartTooLargeResponse = () =>
     { status: 413 },
   );
 
-const utf8 = new TextDecoder();
-
-const declaresOversizedBody = (request: HttpServerRequest.HttpServerRequest, maxBytes: number) => {
-  const declared = Number(request.headers["content-length"]);
-  return Number.isFinite(declared) && declared > maxBytes;
-};
-
 const unreadableBodyResponse = () =>
   HttpServerResponse.jsonUnsafe(
     publicError("INVALID_BODY", "The request body could not be read."),
@@ -69,18 +64,19 @@ const boundedBodyText = (
   maxBytes: number,
   tooLarge: () => HttpServerResponse.HttpServerResponse,
 ): Effect.Effect<Result.Result<string, HttpServerResponse.HttpServerResponse>> =>
-  declaresOversizedBody(request, maxBytes)
-    ? Effect.succeed(Result.fail(tooLarge()))
-    : request.arrayBuffer.pipe(
-        Effect.map((buffer) =>
-          buffer.byteLength > maxBytes
-            ? Result.fail(tooLarge())
-            : Result.succeed(utf8.decode(buffer)),
+  request.text.pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(maxBytes)),
+    Effect.map(Result.succeed),
+    Effect.catchTag("HttpServerError", ({ reason }) =>
+      Effect.succeed(
+        Result.fail(
+          reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
+            ? tooLarge()
+            : unreadableBodyResponse(),
         ),
-        Effect.catchTag("HttpServerError", () =>
-          Effect.succeed(Result.fail(unreadableBodyResponse())),
-        ),
-      );
+      ),
+    ),
+  );
 
 const asActor = <A, E extends InventoryError, R>(run: (actor: Actor) => Effect.Effect<A, E, R>) =>
   CurrentOrganization.pipe(Effect.flatMap(run), Effect.catch(failWithSyncHttpError));
