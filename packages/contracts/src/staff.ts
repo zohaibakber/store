@@ -41,7 +41,10 @@ export const MIN_STAFF_PIN_LENGTH = 4;
 
 export const MAX_STAFF_PIN_LENGTH = 6;
 
-export const StaffPin = Schema.String.check(Schema.isPattern(/^\d{4,6}$/u));
+export const StaffPin = Schema.String.check(
+  Schema.isPattern(/^\d*$/u),
+  Schema.isBetweenLength(MIN_STAFF_PIN_LENGTH, MAX_STAFF_PIN_LENGTH),
+);
 export type StaffPin = typeof StaffPin.Type;
 
 export const DEFAULT_AUTO_LOCK_MINUTES = 15;
@@ -109,7 +112,7 @@ export const requireActor = (
 };
 
 export const decideSetUpOwner = (hasActiveStaff: boolean): Result.Result<void, StaffRefusal> =>
-  hasActiveStaff ? refused("alreadySetUp") : Result.succeed(undefined);
+  hasActiveStaff ? refused("alreadySetUp") : Result.void;
 
 export const decideAddStaff = (
   active: ReadonlyArray<Pick<StaffMember, "name">>,
@@ -117,7 +120,7 @@ export const decideAddStaff = (
 ): Result.Result<void, StaffRefusal> => {
   if (active.length >= MAX_STAFF_MEMBERS) return refused("tooManyStaff");
   if (active.some((member) => namesMatch(member.name, name))) return refused("nameTaken");
-  return Result.succeed(undefined);
+  return Result.void;
 };
 
 export const decideUpdateStaff = (
@@ -148,9 +151,7 @@ export const decideHandOverDraft = (
   from: StaffId,
   actorId: StaffId,
 ): Result.Result<void, StaffRefusal> =>
-  rosterIds.some((id) => id === from) && from !== actorId
-    ? Result.succeed(undefined)
-    : refused("unknownStaff");
+  rosterIds.some((id) => id === from) && from !== actorId ? Result.void : refused("unknownStaff");
 
 export const StaffRefusalReason = Schema.Literals([
   "disabled",

@@ -43,9 +43,9 @@ export const ImportCatalogResult = Schema.Struct({
 });
 export type ImportCatalogResult = typeof ImportCatalogResult.Type;
 
-export const ImportStatus = Schema.Union([
-  Schema.TaggedStruct("committed", { result: ImportCatalogResult }),
-  Schema.TaggedStruct("other", { message: Schema.String }),
-  Schema.TaggedStruct("none", {}),
-]);
+export const ImportStatus = Schema.TaggedUnion({
+  committed: { result: ImportCatalogResult },
+  other: { message: Schema.String },
+  none: {},
+});
 export type ImportStatus = typeof ImportStatus.Type;

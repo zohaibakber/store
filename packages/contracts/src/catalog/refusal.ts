@@ -95,12 +95,9 @@ export const decideField = <S extends Schema.Decoder<unknown>>(
   value: S["Encoded"],
   refusal: { readonly message?: string; readonly field?: string | undefined },
 ): Result.Result<S["Type"], CatalogRefusal> =>
-  Result.mapError(
-    Schema.decodeUnknownResult(schema)(value),
-    (error) =>
-      new CatalogRefusal({
-        reason: "invalidInput",
-        message: refusal.message ?? error.message,
-        ...(refusal.field === undefined ? null : { field: refusal.field }),
-      }),
-  );
+  Result.mapError(Schema.decodeResult(schema)(value), (error) => {
+    const message = refusal.message ?? error.message;
+    return refusal.field === undefined
+      ? new CatalogRefusal({ reason: "invalidInput", message })
+      : new CatalogRefusal({ reason: "invalidInput", message, field: refusal.field });
+  });

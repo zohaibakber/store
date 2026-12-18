@@ -1,17 +1,22 @@
-type UpdateFailure = "network" | "pending-release" | "other";
+import * as Schema from "effect/Schema";
 
-export type UpdaterEvent =
-  | { type: "checking" }
-  | { type: "available"; version: string }
-  | { type: "not-available" }
-  | { type: "progress"; percent: number }
-  | { type: "downloaded"; version: string }
-  | {
-      type: "error";
-      message: string;
-      retrying: boolean;
-      failure: UpdateFailure;
-    };
+const UpdateFailure = Schema.Literals(["network", "pending-release", "other"]);
+type UpdateFailure = typeof UpdateFailure.Type;
+
+export const UpdaterEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("checking") }),
+  Schema.Struct({ type: Schema.Literal("available"), version: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("not-available") }),
+  Schema.Struct({ type: Schema.Literal("progress"), percent: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("downloaded"), version: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("error"),
+    message: Schema.String,
+    retrying: Schema.Boolean,
+    failure: UpdateFailure,
+  }),
+]);
+export type UpdaterEvent = typeof UpdaterEvent.Type;
 
 export type UpdatePhase = "idle" | "downloading" | "downloaded";
 

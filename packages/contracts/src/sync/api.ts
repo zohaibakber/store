@@ -105,9 +105,7 @@ export const syncGroup = HttpApiGroup.make("sync")
     HttpApiEndpoint.post("stageImportPart", "/api/sync/imports/:importId/parts/:partNumber", {
       params: Schema.Struct({
         importId: ImportId,
-        partNumber: Schema.NumberFromString.pipe(
-          Schema.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: MAX_IMPORT_PARTS })),
-        ),
+        partNumber: PositiveIntFromString.check(Schema.isLessThanOrEqualTo(MAX_IMPORT_PARTS)),
       }),
       payload: SnapshotPartPayload,
       success: ImportPartReceipt,

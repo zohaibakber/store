@@ -11,8 +11,9 @@ export const INT4_MAX = 2_147_483_647;
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 export const isPositiveInt = Schema.is(PositiveInt);
 
-export const PositiveIntFromString = Schema.NumberFromString.pipe(
-  Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+export const PositiveIntFromString = Schema.NumberFromString.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(1),
 );
 
 export const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
