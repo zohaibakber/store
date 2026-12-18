@@ -28,6 +28,7 @@ const shellPort = Effect.suspend(() => {
     const onMessage = (event: MessageEvent) => {
       const [port] = event.ports;
       if (event.source !== window || event.data?.type !== SHELL_PORT_CHANNEL || !port) return;
+      window.removeEventListener("message", onMessage);
       resume(Effect.succeed(port));
     };
     window.addEventListener("message", onMessage);
