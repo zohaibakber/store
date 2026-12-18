@@ -1,11 +1,13 @@
 import { Delete02Icon, PencilEdit02Icon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import {
+  AssignableStaffRole,
   DEFAULT_AUTO_LOCK_MINUTES,
   MAX_AUTO_LOCK_MINUTES,
   MAX_STAFF_NAME_LENGTH,
   StaffEvent,
   StaffId,
   StaffMember,
+  StaffRole,
 } from "@store/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -53,7 +55,7 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-const AssignableRole = Schema.Literals(["cashier", "manager"]);
+const isAssignableRole = Schema.is(AssignableStaffRole);
 
 const ASSIGNABLE_ROLES = [
   { value: "cashier", label: "Cashier" },
@@ -90,7 +92,7 @@ const StaffFormMessage = UiSchema.TaggedEnum({
   UpdatedField: { name: Schema.Literals(["name", "pin", "again"]), value: Schema.String },
   RequestedOpenRole: {},
   RequestedCloseRole: {},
-  PickedRole: { role: AssignableRole },
+  PickedRole: { role: AssignableStaffRole },
   SubmittedStaff: {},
   RequestedCloseDialog: {},
   SucceededSetUpOwner: { recoveryCode: Schema.String },
@@ -127,7 +129,7 @@ class SetUpOwner extends Command.Service<SetUpOwner>()("staff/SetUpOwner", {
 }
 
 class AddStaff extends Command.Service<AddStaff>()("staff/AddStaff", {
-  args: { name: Schema.String, role: AssignableRole, pin: Schema.Redacted(Schema.String) },
+  args: { name: Schema.String, role: AssignableStaffRole, pin: Schema.Redacted(Schema.String) },
   success: StaffFormMessage,
   invalidates: () => [StaffEventsTag],
 }) {
@@ -148,7 +150,7 @@ class UpdateStaff extends Command.Service<UpdateStaff>()("staff/UpdateStaff", {
   args: {
     id: StaffId,
     name: Schema.String,
-    role: Schema.Literals(["owner", "cashier", "manager"]),
+    role: StaffRole,
     pin: Schema.optional(Schema.Redacted(Schema.String)),
   },
   success: StaffFormMessage,
@@ -174,7 +176,7 @@ const StaffFormNoDeps = Html.component({
   props: Schema.Struct({ kind: DialogKind, member: Schema.NullOr(StaffMember) }),
   model: Schema.Struct({
     form: NewStaffValidation.State,
-    role: AssignableRole,
+    role: AssignableStaffRole,
     roleOpen: Schema.Boolean,
     busy: Schema.Boolean,
     serverError: Schema.NullOr(Schema.String),
@@ -199,8 +201,7 @@ const StaffFormNoDeps = Html.component({
           ? $.model
           : $.evolve({
               serverError: null,
-              form: (form) =>
-                validation.change(form, name, name === "name" ? value : value.replace(/\D/gu, "")),
+              form: (form) => validation.change(form, name, value),
             }),
       RequestedOpenRole: () => $.evolve({ roleOpen: true }),
       RequestedCloseRole: () => $.evolve({ roleOpen: false }),
@@ -334,7 +335,7 @@ const StaffFormNoDeps = Html.component({
                               RequestedOpen: () => StaffFormMessage.RequestedOpenRole(),
                               RequestedClose: () => StaffFormMessage.RequestedCloseRole(),
                               Picked: ({ value }) =>
-                                value === "cashier" || value === "manager"
+                                isAssignableRole(value)
                                   ? StaffFormMessage.PickedRole({ role: value })
                                   : undefined,
                               Settled: () => undefined,
@@ -448,22 +449,23 @@ const StaffActivityNoDeps = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { events } = h.queries;
-    const body = AsyncResult.isFailure(events)
-      ? h.p.class("text-sm text-destructive-foreground").children(
-          Option.match(Cause.findErrorOption(events.cause), {
+    const body = AsyncResult.match(events, {
+      onFailure: ({ cause }) =>
+        h.p.class("text-sm text-destructive-foreground").children(
+          Option.match(Cause.findErrorOption(cause), {
             onNone: () => "Something went wrong. Try again.",
             onSome: (failure) => failure.message,
           }),
-        )
-      : !AsyncResult.isSuccess(events)
-        ? h.p.class("text-sm text-muted-foreground").children("Loading…")
-        : events.value.length === 0
+        ),
+      onInitial: () => h.p.class("text-sm text-muted-foreground").children("Loading…"),
+      onSuccess: ({ value }) =>
+        value.length === 0
           ? h.p.class("text-sm text-muted-foreground").children("Nothing yet.")
           : h.ul
               .attr("data-testid", "staff-activity")
               .class("flex flex-col gap-2 text-sm")
               .children(
-                newestFirst(events.value).map((event) =>
+                newestFirst(value).map((event) =>
                   h.li
                     .key(String(event.id))
                     .class("flex items-baseline justify-between gap-4")
@@ -474,7 +476,8 @@ const StaffActivityNoDeps = Html.component({
                         .children(formatInvoiceTime(event.at, h.reads.clock.now)),
                     ),
                 ),
-              );
+              ),
+    });
     return FrameCard(h, { title: "Recent activity", children: [body] });
   },
 });

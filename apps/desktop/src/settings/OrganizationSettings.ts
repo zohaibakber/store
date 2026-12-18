@@ -1,4 +1,4 @@
-import { OrganizationId, OrganizationName } from "@store/auth";
+import { OrganizationId, OrganizationName, OrganizationRole } from "@store/auth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -78,7 +78,7 @@ const ProfileFormNoDeps = Html.component({
   props: Schema.Struct({
     organizationId: Schema.String,
     initialName: Schema.String,
-    role: Schema.String,
+    role: OrganizationRole,
   }),
   model: Schema.Struct({ form: ProfileValidation.State, saving: Schema.Boolean }),
   message: ProfileFormMessage,
