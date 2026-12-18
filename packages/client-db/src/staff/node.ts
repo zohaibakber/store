@@ -28,7 +28,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -112,9 +111,6 @@ const stateOf = (
 
 const refuse = (reason: StaffRefusalReason) => new StaffRefusal({ reason });
 
-const demand = <A>(decision: Result.Result<A, StaffRefusal>) =>
-  Result.isFailure(decision) ? Effect.fail(decision.failure) : Effect.succeed(decision.success);
-
 export const layerNodeStaffGate = (options?: {
   readonly kdfCost?: number;
 }): Layer.Layer<StaffGate, ReplicaStorageError, SqliteReplica | SecureRandom.SecureRandom> =>
@@ -192,7 +188,9 @@ export const layerNodeStaffGate = (options?: {
       });
 
       const actorAllowed = Effect.fnUntraced(function* (permission: StaffPermission) {
-        return yield* demand(requireActor(yield* SubscriptionRef.get(state), permission));
+        return yield* Effect.fromResult(
+          requireActor(yield* SubscriptionRef.get(state), permission),
+        );
       });
 
       const authorize = Effect.fn("StaffGate.authorize")(function* (permission: StaffPermission) {
@@ -249,7 +247,7 @@ export const layerNodeStaffGate = (options?: {
         readonly pin: Redacted.Redacted<string>;
       }) {
         const rows = yield* readRows;
-        yield* demand(decideSetUpOwner(rows.some((row) => row.active)));
+        yield* Effect.fromResult(decideSetUpOwner(rows.some((row) => row.active)));
         const id = yield* newStaffId;
         const pinVerifier = yield* seal(pin);
         const recovery = yield* issueRecoveryCode;
@@ -317,7 +315,7 @@ export const layerNodeStaffGate = (options?: {
       }) {
         const actor = yield* actorAllowed("manageShop");
         const active = (yield* readRows).filter((row) => row.active);
-        yield* demand(decideAddStaff(active, name));
+        yield* Effect.fromResult(decideAddStaff(active, name));
         const id = yield* newStaffId;
         const pinVerifier = yield* seal(pin);
         const now = yield* Clock.currentTimeMillis;
@@ -346,7 +344,7 @@ export const layerNodeStaffGate = (options?: {
       }) {
         const actor = yield* actorAllowed("manageShop");
         const active = (yield* readRows).filter((row) => row.active);
-        const member = yield* demand(decideUpdateStaff(active, id, name, role));
+        const member = yield* Effect.fromResult(decideUpdateStaff(active, id, name, role));
         const renamedOrMoved = member.name !== name || member.role !== role;
         const pinVerifier = pin === undefined ? undefined : yield* seal(pin);
         if (!renamedOrMoved && pinVerifier === undefined) {
@@ -377,7 +375,7 @@ export const layerNodeStaffGate = (options?: {
         readonly id: StaffId;
       }) {
         const actor = yield* actorAllowed("manageShop");
-        yield* demand(
+        yield* Effect.fromResult(
           decideRemoveStaff((yield* readRows).find((row) => row.active && row.id === id)),
         );
         const now = yield* Clock.currentTimeMillis;
@@ -524,7 +522,7 @@ export const layerNodeStaffGate = (options?: {
         readonly from: StaffId;
       }) {
         const actor = yield* actorAllowed("manageStock");
-        yield* demand(
+        yield* Effect.fromResult(
           decideHandOverDraft(
             (yield* readRows).map((row) => row.id),
             from,
