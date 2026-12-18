@@ -13,7 +13,6 @@ import {
 } from "@store/auth";
 import { causeDiagnostics } from "@store/contracts/diagnostics";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
@@ -37,14 +36,6 @@ import { Login } from "./login";
 import { googleOAuthAppResponse, oauthCallbackErrorResponse } from "./oauth-callback-page";
 import { Organizations } from "./organization-ops";
 import { Sessions } from "./session-ops";
-
-interface AuthHttpConfiguration {
-  readonly keys: JwtKeyRing;
-}
-
-class AuthHttpConfig extends Context.Service<AuthHttpConfig, AuthHttpConfiguration>()(
-  "@store/auth-worker/AuthHttpConfig",
-) {}
 
 const retryAfterRateLimit = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(
@@ -111,17 +102,15 @@ const MalformedRequestLive = HttpApiMiddleware.layerSchemaErrorTransform(
   },
 );
 
-const SystemHandlers = HttpApiBuilder.group(
-  AuthHttpApi,
-  "system",
-  Effect.fn("AuthSystemHandlers.make")(function* (handlers) {
-    const configuration = yield* AuthHttpConfig;
-    return handlers
+const systemHandlers = (keys: JwtKeyRing) => {
+  const jwks = publicJwks(keys);
+  return HttpApiBuilder.group(AuthHttpApi, "system", (handlers) =>
+    handlers
       .handle("landing", () => Effect.succeed({ ok: true as const }))
       .handle("health", () => Effect.succeed({ ok: true as const }))
-      .handle("jwks", () => Effect.succeed(publicJwks(configuration.keys)));
-  }),
-);
+      .handle("jwks", () => Effect.succeed(jwks)),
+  );
+};
 
 const SessionHandlers = HttpApiBuilder.group(
   AuthHttpApi,
@@ -276,15 +265,15 @@ const NoStoreOnPost = HttpRouter.middleware(
   { global: true },
 );
 
-export const authRoutes = (configuration: AuthHttpConfiguration) => {
-  const ConfigLive = Layer.succeed(AuthHttpConfig, configuration);
+export const authRoutes = (configuration: { readonly keys: JwtKeyRing }) => {
   const ApiRoutes = HttpApiBuilder.layer(AuthHttpApi).pipe(
     Layer.provide(
-      Layer.mergeAll(SystemHandlers, SessionHandlers, OrganizationHandlers).pipe(
-        Layer.provide([AuthorizationLive, MalformedRequestLive]),
-      ),
+      Layer.mergeAll(
+        systemHandlers(configuration.keys),
+        SessionHandlers,
+        OrganizationHandlers,
+      ).pipe(Layer.provide([AuthorizationLive, MalformedRequestLive])),
     ),
-    Layer.provide(ConfigLive),
   );
   return Layer.mergeAll(ApiRoutes, GoogleCallbackRoutes, NoStoreOnPost);
 };
