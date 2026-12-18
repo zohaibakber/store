@@ -1,4 +1,4 @@
-import { EmailAddress, LoginRoute, normalizeEmail } from "@store/auth";
+import { EmailAddress, LoginRoute, normalizeEmail, OtpCode, PasswordPolicy } from "@store/auth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
@@ -16,13 +16,14 @@ import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { Separator } from "@/ui/Separator";
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
-const OTP_PATTERN = /^\d{6}$/u;
+const isEmailAddress = Schema.is(EmailAddress);
+const isOtpCode = Schema.is(OtpCode);
+const isPasswordPolicy = Schema.is(PasswordPolicy);
 
 const EmailValidation = Validation.make({
   email: {
     required: "Enter your email.",
-    rules: [[(email) => EMAIL_PATTERN.test(email.trim()), "Enter a valid email address."]],
+    rules: [[(email) => isEmailAddress(normalizeEmail(email)), "Enter a valid email address."]],
   },
 });
 
@@ -33,7 +34,7 @@ const PasswordValidation = Validation.make({
 const OtpValidation = Validation.make({
   code: {
     required: "Enter the 6-digit code.",
-    rules: [[(code) => OTP_PATTERN.test(code.trim()), "Enter the 6-digit code."]],
+    rules: [[(code) => isOtpCode(code.trim()), "Enter the 6-digit code."]],
   },
 });
 
@@ -44,13 +45,7 @@ const RegistrationValidation = Validation.make({
   },
   password: {
     required: "Choose a password.",
-    rules: [
-      [
-        (password) =>
-          password.length >= 10 && password.length <= 100 && password === password.trim(),
-        "Use 10 to 100 characters. No leading or trailing spaces.",
-      ],
-    ],
+    rules: [[isPasswordPolicy, "Use 10 to 100 characters. No leading or trailing spaces."]],
   },
 });
 
