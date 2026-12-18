@@ -1,23 +1,36 @@
 # Desktop app
 
-The Electron app for Tabaaq. This workspace owns the renderer in `src`, the
-host contract in `src/host`, the React bindings over the replica in
-`src/inventory`, the main process, the preload bridge, the replica
-and analytics workers, the updater, their tests, and packaging.
+The Electron app for Tabaaq. This workspace owns the Effect UI renderer in
+`src`, the host contract in `src/host`, the renderer's replica clients in
+`src/inventory`, the main process and preload script in `electron`, the
+replica and analytics workers, the updater, their tests, and packaging.
 
-The renderer uses hash history. Auth, invoice analysis, native integrations,
-and authenticated sync HTTP go through preload IPC. Live inventory reads the
-local replica: a main-owned Node worker on `@effect/sql-sqlite-node` over
-`node:sqlite`, with no native addon to rebuild at packaging time.
+The renderer uses hash history. Live inventory reads the local replica: a
+main-owned Node worker on `@effect/sql-sqlite-node` over `node:sqlite`, with
+no native addon to rebuild at packaging time.
 
-The preload bridge carries domain commands, bounded reads, and change notices.
-Command state never crosses IPC as SQL, and the renderer cannot name a file
+The renderer talks to the main process over Effect RPC on MessagePorts, not
+over named IPC channels. Preload exposes one thing, `window.shellPort`, whose
+`connect()` asks main for a shell port (`src/host/shell-port-channels.ts`
+names the request and reply). Main answers only the trusted main frame, once
+per document (`electron/shell-port.ts`), and serves `ShellRpcs` on that port
+(`electron/shell-server.ts`, handlers in `electron/shell-handlers.ts`). The
+`ShellRpcs` group in `src/host/shell-rpcs.ts` is the whole contract: auth,
+sign-in, organization changes, opening and closing workspaces, backup,
+restore, publish, printing and sharing, updates, and the workspace state
+stream. The renderer's `ShellClient` (`src/platform/ShellClient.ts`) is the
+typed client over it. To add a shell command, add an `Rpc` to `ShellRpcs` and
+its handler in `electron/shell-handlers.ts`.
+
+Main also forwards the replica workers' ports to the renderer
+(`electron/renderer-ports.ts`, received in `src/inventory/replica-ports.ts`).
+Over them the renderer calls `InventoryReads` (named bounded reads),
+`InventoryStore` (domain commands, commit and health streams) and
+`InventoryInsights`, all defined in `@store/contracts/replica`. Command state
+never crosses a process boundary as SQL, and the renderer cannot name a file
 path or a table. Sales and catalog edits are the same two sync commands
 (`issueInvoice`, `catalogWrite`): they commit locally, show as pending rows,
 and settle when the authority's decision arrives through the pull.
-
-Channel names live in `electron/ipc-channels.ts`. The bridge types they carry
-come from `src/host`.
 
 Sentry reports errors only, and only from release builds, which bake in the
 DSN from `infra/deployment.ts`. Each
