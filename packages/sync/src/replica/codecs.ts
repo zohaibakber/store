@@ -15,10 +15,7 @@ import { ReplicaStorageError } from "./errors";
 
 const EnvelopeJson = Schema.fromJsonString(SyncCommandEnvelope);
 
-const decodeEnvelopeJson = <E>(json: string, onError: (message: string) => E) =>
-  Schema.decodeUnknownEffect(EnvelopeJson)(json).pipe(
-    Effect.mapError((error) => onError(error.message)),
-  );
+const decodeEnvelopeJson = Schema.decodeUnknownEffect(EnvelopeJson);
 
 type StoredOutboxRow = {
   readonly operationId: string;
@@ -26,16 +23,13 @@ type StoredOutboxRow = {
   readonly envelopeJson: string;
 };
 
-const decodeOutboxEnvelope = <E>(
+export const decodeStoredEnvelope = (
   row: StoredOutboxRow,
-  onError: (message: string) => E,
-): Effect.Effect<SyncCommandEnvelope, E | SyncProtocolError> =>
-  decodeEnvelopeJson(row.envelopeJson, onError).pipe(
+): Effect.Effect<SyncCommandEnvelope, ReplicaStorageError | SyncProtocolError> =>
+  decodeEnvelopeJson(row.envelopeJson).pipe(
+    Effect.mapError((error) => new ReplicaStorageError({ message: error.message })),
     Effect.flatMap((envelope) => Effect.fromResult(checkStoredEnvelope(row, envelope))),
   );
-
-export const decodeStoredEnvelope = (row: StoredOutboxRow) =>
-  decodeOutboxEnvelope(row, (message) => new ReplicaStorageError({ message }));
 
 export const encodeEnvelopeJson = Schema.encodeSync(EnvelopeJson);
 
