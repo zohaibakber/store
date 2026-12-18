@@ -27,8 +27,10 @@ export class AuthCrypto extends Context.Service<AuthCrypto>()("@store/auth-worke
     const sha256 = (value: string) =>
       digest.digest(Digest.sha256, textEncoder.encode(value)).pipe(Effect.map(Base64Url.encode));
 
-    const peppered = (pepper: Pepper, value: string) =>
-      sha256(`${Redacted.value(pepper)}:${value}`);
+    const hmacSha256 = (pepper: Pepper, message: string) =>
+      Effect.flatMap(Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))), (key) =>
+        mac.sign(key, textEncoder.encode(message)),
+      ).pipe(Effect.map(Base64Url.encode));
 
     const randomToken = Effect.fn("AuthCrypto.randomToken")((bytes: number) =>
       Effect.map(random.randomBytes(bytes), Base64Url.encode),
@@ -49,14 +51,11 @@ export class AuthCrypto extends Context.Service<AuthCrypto>()("@store/auth-worke
         sha256(`refresh:${Redacted.value(secret)}`),
       ),
       recordKey: Effect.fn("AuthCrypto.recordKey")((pepper: Pepper, kind: string, id: string) =>
-        peppered(pepper, `${kind}:${id}`),
+        hmacSha256(pepper, `record:${kind}:${id}`).pipe(failed("recordKey")),
       ),
       otpVerifier: Effect.fn("AuthCrypto.otpVerifier")(
         (pepper: Pepper, challengeId: OtpChallengeId, code: OtpCode) =>
-          Effect.flatMap(
-            Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))),
-            (key) => mac.sign(key, textEncoder.encode(`otp:${challengeId}:${code}`)),
-          ).pipe(failed("otpVerifier"), Effect.map(Base64Url.encode)),
+          hmacSha256(pepper, `otp:${challengeId}:${code}`).pipe(failed("otpVerifier")),
       ),
       matches: (left: string, right: string) =>
         Mac.timingSafeEqual(textEncoder.encode(left), textEncoder.encode(right)),

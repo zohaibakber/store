@@ -145,7 +145,7 @@ export class EphemeralStore extends Context.Service<
         const recordKey = (kind: EphemeralKind, id: string) =>
           crypto
             .recordKey(pepper, kind, id)
-            .pipe(Effect.mapError((cause) => error("digest", cause)));
+            .pipe(Effect.mapError((cause) => error("recordKey", cause)));
 
         const otpVerifier = (challengeId: OtpChallengeIdType, code: OtpCode) =>
           crypto
