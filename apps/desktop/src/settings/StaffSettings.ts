@@ -8,6 +8,7 @@ import {
   StaffId,
   StaffMember,
   StaffRole,
+  type StaffState,
 } from "@store/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -501,16 +502,24 @@ const StaffActivityNoDeps = Html.component({
 
 const StaffActivity = StaffActivityNoDeps.pipe(Component.provide(StaffEvents.layer));
 
-const Target = Schema.Struct({ kind: DialogKind, member: Schema.NullOr(StaffMember) });
+const Target = Schema.Struct({ kind: DialogKind, memberId: Schema.NullOr(StaffId) });
+
+const rosterOf = (staff: Option.Option<StaffState>): ReadonlyArray<StaffMember> => {
+  const state = Option.getOrNull(staff);
+  return state?._tag === "unlocked" ? state.staff : [];
+};
+
+const memberOf = (roster: ReadonlyArray<StaffMember>, id: StaffId | null) =>
+  id === null ? null : (roster.find((member) => member.id === id) ?? null);
 
 const StaffSettingsMessage = UiSchema.TaggedEnum({
   RequestedOwnerSetup: {},
   RequestedAddStaff: {},
-  RequestedEditStaff: { member: StaffMember },
+  RequestedEditStaff: { id: StaffId },
   RequestedCloseDialog: {},
   ReceivedRecoveryCode: { recoveryCode: Secret },
   ClickedWrittenDown: {},
-  ClickedRemove: { member: StaffMember },
+  ClickedRemove: { id: StaffId },
   RequestedCloseRemove: {},
   ConfirmedRemove: {},
   UpdatedAutoLock: { value: Schema.String },
@@ -657,7 +666,7 @@ export const StaffSettingsNoDeps = Html.component({
   model: Schema.Struct({
     recoveryCode: Schema.NullOr(Secret),
     dialog: Schema.NullOr(Target),
-    removing: Schema.NullOr(StaffMember),
+    removing: Schema.NullOr(StaffId),
     renewing: Schema.Boolean,
     turningOff: Schema.Boolean,
     busy: Schema.Literals(["idle", "renew", "turnOff", "lock"]),
@@ -683,20 +692,22 @@ export const StaffSettingsNoDeps = Html.component({
       return staff?._tag === "unlocked" ? staff.autoLockMinutes : DEFAULT_AUTO_LOCK_MINUTES;
     })();
     return StaffSettingsMessage.match(message, {
-      RequestedOwnerSetup: () => $.evolve({ dialog: { kind: "owner", member: null } }),
-      RequestedAddStaff: () => $.evolve({ dialog: { kind: "add", member: null } }),
-      RequestedEditStaff: ({ member }) => $.evolve({ dialog: { kind: "edit", member } }),
+      RequestedOwnerSetup: () => $.evolve({ dialog: { kind: "owner", memberId: null } }),
+      RequestedAddStaff: () => $.evolve({ dialog: { kind: "add", memberId: null } }),
+      RequestedEditStaff: ({ id }) => $.evolve({ dialog: { kind: "edit", memberId: id } }),
       RequestedCloseDialog: () => $.evolve({ dialog: null }),
       ReceivedRecoveryCode: ({ recoveryCode }) => $.evolve({ dialog: null, recoveryCode }),
       ClickedWrittenDown: () => $.evolve({ recoveryCode: null }),
-      ClickedRemove: ({ member }) => $.evolve({ removing: member }),
+      ClickedRemove: ({ id }) => $.evolve({ removing: id }),
       RequestedCloseRemove: () => $.evolve({ removing: null }),
-      ConfirmedRemove: () =>
-        $.model.removing === null
-          ? $.model
+      ConfirmedRemove: () => {
+        const member = memberOf(rosterOf($.reads.status.staff), $.model.removing);
+        return member === null
+          ? $.evolve({ removing: null })
           : $.evolve({ removing: null }).run(
-              RemoveStaff.make({ id: $.model.removing.id, name: $.model.removing.name }),
-            ),
+              RemoveStaff.make({ id: member.id, name: member.name }),
+            );
+      },
       UpdatedAutoLock: ({ value }) => $.evolve({ draft: value }),
       SubmittedAutoLock: () => {
         const next = lockMinutes($.model.draft ?? String(minutes));
@@ -733,12 +744,14 @@ export const StaffSettingsNoDeps = Html.component({
   },
   view: (h, model) => {
     const staff = Option.getOrNull(h.reads.status.staff);
+    const roster = rosterOf(h.reads.status.staff);
+    const editing = model.dialog === null ? null : memberOf(roster, model.dialog.memberId);
     const dialog =
-      model.dialog === null
+      model.dialog === null || (model.dialog.kind === "edit" && editing === null)
         ? null
         : StaffForm(h, {
-            key: `form-${model.dialog.kind}-${model.dialog.member?.id ?? "new"}`,
-            props: model.dialog,
+            key: `form-${model.dialog.kind}-${model.dialog.memberId ?? "new"}`,
+            props: { kind: model.dialog.kind, member: editing },
             onEmit: {
               RequestedClose: () => StaffSettingsMessage.RequestedCloseDialog(),
               IssuedRecoveryCode: ({ recoveryCode }) =>
@@ -808,7 +821,7 @@ export const StaffSettingsNoDeps = Html.component({
     const shownMinutes = model.draft ?? String(staff.autoLockMinutes);
     const next = lockMinutes(shownMinutes);
     const lockValid = validMinutes(next);
-    const removing = model.removing;
+    const removing = memberOf(roster, model.removing);
     return h.div.class("contents").children(
       FrameCard(h, {
         title: "Staff",
@@ -838,12 +851,12 @@ export const StaffSettingsNoDeps = Html.component({
                     }).children(staffRoleLabel(member.role)),
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Edit ${member.name}`)
-                      .on("click", StaffSettingsMessage.RequestedEditStaff({ member }))
+                      .on("click", StaffSettingsMessage.RequestedEditStaff({ id: member.id }))
                       .children(Icon(h, PencilEdit02Icon).attr("aria-hidden", "true")),
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Remove ${member.name}`)
                       .disabled(member.role === "owner")
-                      .on("click", StaffSettingsMessage.ClickedRemove({ member }))
+                      .on("click", StaffSettingsMessage.ClickedRemove({ id: member.id }))
                       .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
                   ),
               ),
