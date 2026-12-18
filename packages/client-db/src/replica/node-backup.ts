@@ -1,4 +1,3 @@
-import { closeSync, copyFileSync, openSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { invoices, products, purchaseOrders, replicaState } from "@store/db/replica.schema";
@@ -11,8 +10,11 @@ import {
 import { count, eq, getTableName, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import * as ByteSize from "effect/ByteSize";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { SQLITE_BUSY_TIMEOUT_MILLIS } from "./node-statements";
@@ -80,24 +82,25 @@ const withDatabase = <A, E>(
   );
 
 const removeFiles = (path: string, suffixes: ReadonlyArray<string> = FILE_SUFFIXES) =>
-  Effect.forEach(
-    suffixes,
-    (suffix) => Effect.try(() => rmSync(`${path}${suffix}`, { force: true })).pipe(Effect.ignore),
-    { discard: true },
+  FileSystem.FileSystem.use((fs) =>
+    Effect.forEach(
+      suffixes,
+      (suffix) => fs.remove(`${path}${suffix}`, { force: true }).pipe(Effect.ignore),
+      { discard: true },
+    ),
   );
 
-const hasSqliteHeader = (path: string): boolean => {
-  const file = openSync(path, "r");
-  try {
-    const header = Buffer.alloc(SQLITE_MAGIC.length);
-    return (
-      readSync(file, header, 0, header.length, 0) === header.length &&
-      header.toString("latin1") === SQLITE_MAGIC
-    );
-  } finally {
-    closeSync(file);
-  }
-};
+const hasSqliteHeader = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* fs.open(path, { flag: "r" });
+  const header = yield* file.readAlloc(SQLITE_MAGIC.length, { position: 0n });
+  return Option.exists(
+    header,
+    (bytes) =>
+      bytes.length === SQLITE_MAGIC.length &&
+      Buffer.from(bytes).toString("latin1") === SQLITE_MAGIC,
+  );
+}, Effect.scoped);
 
 const decodeTables = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ name: Schema.String })));
 const decodeLedger = Schema.decodeUnknownSync(
@@ -231,6 +234,7 @@ export const backUpReplicaFile = Effect.fn("ReplicaBackup.backUp")(function* (in
   readonly databasePath: string;
   readonly destinationPath: string;
 }) {
+  const fs = yield* FileSystem.FileSystem;
   const partial = `${input.destinationPath}.${yield* (yield* SecureRandom.SecureRandom).uuidV4()}.partial`;
   return yield* Effect.gen(function* () {
     yield* withDatabase(input.databasePath, "read", (db) =>
@@ -242,13 +246,9 @@ export const backUpReplicaFile = Effect.fn("ReplicaBackup.backUp")(function* (in
       }),
     );
     yield* withDatabase(partial, "write", useRollbackJournal);
-    return yield* Effect.try({
-      try: () => {
-        renameSync(partial, input.destinationPath);
-        return { bytes: statSync(input.destinationPath).size };
-      },
-      catch: storageFailure,
-    });
+    yield* fs.rename(partial, input.destinationPath).pipe(Effect.mapError(storageFailure));
+    const written = yield* fs.stat(input.destinationPath).pipe(Effect.mapError(storageFailure));
+    return { bytes: Number(ByteSize.toBigInt(written.size)) };
   }).pipe(Effect.onError(() => removeFiles(partial)));
 });
 
@@ -256,21 +256,19 @@ export const stageReplicaBackup = Effect.fn("ReplicaBackup.stage")(function* (in
   readonly sourcePath: string;
   readonly stagedPath: string;
 }) {
-  const recognised = yield* Effect.try({
-    try: () => hasSqliteHeader(input.sourcePath),
-    catch: storageFailure,
-  });
+  const fs = yield* FileSystem.FileSystem;
+  const recognised = yield* hasSqliteHeader(input.sourcePath).pipe(Effect.mapError(storageFailure));
   if (!recognised) return yield* notBackup();
-  return yield* Effect.try({
-    try: () => copyFileSync(input.sourcePath, input.stagedPath),
-    catch: storageFailure,
-  }).pipe(
+  return yield* fs.copyFile(input.sourcePath, input.stagedPath).pipe(
+    Effect.mapError(storageFailure),
     Effect.andThen(inspect(input.stagedPath)),
     Effect.onError(() => removeFiles(input.stagedPath)),
   );
 });
 
-export const discardReplicaFile = (path: string): Effect.Effect<void> => removeFiles(path);
+export const discardReplicaFile = (
+  path: string,
+): Effect.Effect<void, never, FileSystem.FileSystem> => removeFiles(path);
 
 export const settleReplicaFile = Effect.fn("ReplicaBackup.settle")(function* (path: string) {
   const busy = yield* withDatabase(path, "write", (db) =>

@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-
 import {
   ImportCatalogRequest,
   ImportId,
@@ -29,6 +27,7 @@ import { count, eq, inArray } from "drizzle-orm";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Number from "effect/Number";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -195,21 +194,31 @@ const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: Sqlit
   };
 });
 
-const replicaAt = (path: string) => (existsSync(path) ? layerNodeSqliteReplica(path) : undefined);
+const replicaAt = (path: string) =>
+  FileSystem.FileSystem.use((fs) => fs.exists(path)).pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.flatMap((exists) =>
+      exists ? Effect.succeed(layerNodeSqliteReplica(path)) : Effect.fail(nothingToMove()),
+    ),
+  );
 
 const withReplica = <A, E, R>(
   path: string,
   use: (handle: SqliteReplicaHandle) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, ReplicaPublishFailure, Exclude<R, SqliteReplica>> =>
-  Effect.suspend(() => {
-    const replica = replicaAt(path);
-    if (replica === undefined) return Effect.fail(nothingToMove());
-    return SqliteReplica.use(use).pipe(Effect.provide(replica), Effect.catchCause(failWithReport));
-  });
+): Effect.Effect<A, ReplicaPublishFailure, Exclude<R, SqliteReplica> | FileSystem.FileSystem> =>
+  replicaAt(path).pipe(
+    Effect.flatMap((replica) =>
+      SqliteReplica.use(use).pipe(Effect.provide(replica), Effect.catchCause(failWithReport)),
+    ),
+  );
 
 export const readPublishSummary = (
   path: string,
-): Effect.Effect<ReplicaPublishSummary, ReplicaPublishFailure, Digest.Digest> =>
+): Effect.Effect<
+  ReplicaPublishSummary,
+  ReplicaPublishFailure,
+  Digest.Digest | FileSystem.FileSystem
+> =>
   withReplica(path, summarize).pipe(
     Effect.map((summary) => Struct.omit(summary, ["organizationId"])),
   );
@@ -242,39 +251,46 @@ const seal = Effect.fn("ReplicaPublish.seal")(function* (
   } satisfies ReplicaPublishChunk;
 });
 
+const openParts = (importId: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const handle = yield* SqliteReplica;
+      const opening = yield* summarize(handle);
+      if (opening.importId !== importId) return yield* changed();
+      if (opening.outstanding > 0) return yield* saving(opening.outstanding);
+      const partCount = yield* Ref.make(0);
+      return sqliteCatalogParts(handle.db, {
+        partId: importId,
+        organizationId: opening.organizationId,
+      }).pipe(
+        Stream.mapEffect((part) =>
+          Effect.tap(admitPart(part), () => Ref.set(partCount, part.partNumber)),
+        ),
+        Stream.concat(
+          Stream.fromEffect(
+            Effect.flatMap(Ref.get(partCount), (count) => seal(handle, importId, count)),
+          ),
+        ),
+      );
+    }),
+  );
+
 const publishParts = (
   path: string,
   importId: string,
-): Stream.Stream<ReplicaPublishChunk, ReplicaPublishFailure, Digest.Digest> =>
-  Stream.suspend(() => {
-    const replica = replicaAt(path);
-    if (replica === undefined) return Stream.fail(nothingToMove());
-    return Stream.unwrap(
-      Effect.gen(function* () {
-        const handle = yield* SqliteReplica;
-        const opening = yield* summarize(handle);
-        if (opening.importId !== importId) return yield* changed();
-        if (opening.outstanding > 0) return yield* saving(opening.outstanding);
-        const partCount = yield* Ref.make(0);
-        return sqliteCatalogParts(handle.db, {
-          partId: importId,
-          organizationId: opening.organizationId,
-        }).pipe(
-          Stream.mapEffect((part) =>
-            Effect.tap(admitPart(part), () => Ref.set(partCount, part.partNumber)),
-          ),
-          Stream.concat(
-            Stream.fromEffect(
-              Effect.flatMap(Ref.get(partCount), (count) => seal(handle, importId, count)),
-            ),
-          ),
-        );
-      }),
-    ).pipe(
-      Stream.provide(replica),
-      Stream.catchCause((cause) => Stream.fromEffect(failWithReport(cause))),
-    );
-  });
+): Stream.Stream<
+  ReplicaPublishChunk,
+  ReplicaPublishFailure,
+  Digest.Digest | FileSystem.FileSystem
+> =>
+  Stream.unwrap(
+    Effect.map(replicaAt(path), (replica) =>
+      openParts(importId).pipe(
+        Stream.provide(replica),
+        Stream.catchCause((cause) => Stream.fromEffect(failWithReport(cause))),
+      ),
+    ),
+  );
 
 const STAGING_CONCURRENCY = 2;
 
@@ -316,7 +332,11 @@ export const stagePublish = (input: {
   readonly path: string;
   readonly importId: string;
   readonly client: ImportClient;
-}): Stream.Stream<ReplicaPublishProgress, ReplicaPublishFailure, Digest.Digest> =>
+}): Stream.Stream<
+  ReplicaPublishProgress,
+  ReplicaPublishFailure,
+  Digest.Digest | FileSystem.FileSystem
+> =>
   publishParts(input.path, input.importId).pipe(
     Stream.mapEffect((chunk) => stage(input.client, input.importId, chunk), {
       concurrency: STAGING_CONCURRENCY,

@@ -117,11 +117,7 @@ export default defineConfig({
         },
       },
       {
-        files: [
-          "packages/client-db/src/analytics/database.ts",
-          "packages/client-db/src/replica/node-backup.ts",
-          "packages/client-db/src/replica/node-publish.ts",
-        ],
+        files: ["packages/client-db/src/analytics/database.ts"],
         rules: {
           "anti-slop/no-node-fs-in-effect": "off",
         },
