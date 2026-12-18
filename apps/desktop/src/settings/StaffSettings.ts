@@ -321,15 +321,16 @@ const StaffFormNoDeps = Html.component({
                     FormField(h, {
                       id: "staff-name",
                       label: "Name",
-                      control: [
+                      control: ({ control }) => [
                         Input(h, {
-                          element: h.input.attrs({
-                            id: "staff-name",
-                            autocomplete: "off",
-                            autofocus: "",
-                            maxlength: String(MAX_STAFF_NAME_LENGTH),
-                            name: "name",
-                          }),
+                          element: control(
+                            h.input.attrs({
+                              autocomplete: "off",
+                              autofocus: "",
+                              maxlength: String(MAX_STAFF_NAME_LENGTH),
+                              name: "name",
+                            }),
+                          ),
                           props: { disabled: model.busy, value: model.form.values.name },
                           onUpdate: ({ value }) => StaffFormMessage.UpdatedName({ name: value }),
                         }),
@@ -342,10 +343,11 @@ const StaffFormNoDeps = Html.component({
                         label: "Role",
                         description:
                           "A cashier sells. A manager also manages stock and sees reports.",
-                        control: [
+                        control: ({ control }) => [
                           Select(h, {
                             key: "role",
                             props: {
+                              id: "staff-role",
                               open: model.roleOpen,
                               value: model.role,
                               items: ASSIGNABLE_ROLES,
@@ -361,7 +363,7 @@ const StaffFormNoDeps = Html.component({
                             },
                             view: (select) =>
                               h.div(
-                                SelectTrigger(h, select).attr("id", "staff-role"),
+                                control(SelectTrigger(h, select)),
                                 SelectPopup(h, select, {
                                   children: ASSIGNABLE_ROLES.map((option) =>
                                     SelectItem(h, select, {
@@ -378,9 +380,9 @@ const StaffFormNoDeps = Html.component({
                       id: "staff-pin",
                       label: pinLabel,
                       description: pinHint,
-                      control: [
+                      control: ({ control }) => [
                         PinInput(h, {
-                          id: "staff-pin",
+                          element: control(h.input),
                           name: "pin",
                           value: model.form.values.pin,
                           disabled: model.busy,
@@ -391,9 +393,9 @@ const StaffFormNoDeps = Html.component({
                     FormField(h, {
                       id: "staff-pin-again",
                       label: `${pinLabel} again`,
-                      control: [
+                      control: ({ control }) => [
                         PinInput(h, {
-                          id: "staff-pin-again",
+                          element: control(h.input),
                           name: "pinAgain",
                           value: model.form.values.again,
                           disabled: model.busy,

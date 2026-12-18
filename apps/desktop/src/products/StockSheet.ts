@@ -228,16 +228,16 @@ export const StockSheetNoDeps = Html.component({
         id: `stock-${name}`,
         label,
         error: errorOf(fields[name]),
-        control: [
+        control: ({ control }) => [
           NumberField(h, {
             key: name,
-            input: h.input
-              .attrs({
-                id: `stock-${name}`,
-                autofocus: autoFocus ? "" : undefined,
-                "aria-invalid": fields[name]._tag === "Invalid" ? "true" : undefined,
-              })
-              .class("text-start"),
+            input: control(
+              h.input
+                .attrs({
+                  autofocus: autoFocus ? "" : undefined,
+                })
+                .class("text-start"),
+            ),
             props: {
               value: values[name],
               min: 0,
@@ -258,7 +258,7 @@ export const StockSheetNoDeps = Html.component({
       id: "stock-expiresAt",
       label: "Expiry date",
       description: "Month and year, or pick an exact day.",
-      control: [
+      control: ({ describedBy }) => [
         ExpiryPicker(h, {
           key: "expiry",
           props: {
@@ -267,6 +267,7 @@ export const StockSheetNoDeps = Html.component({
             today,
             disabled: model.saving,
             invalid: fields.expiresAt._tag === "Invalid",
+            describedBy,
           },
           onEmit: {
             ChangedExpiry: ({ date }) => StockSheetMessage.ChangedExpiry({ date }),
@@ -280,14 +281,14 @@ export const StockSheetNoDeps = Html.component({
       id: "stock-batchNumber",
       label: "Batch number",
       error: errorOf(fields.batchNumber),
-      control: [
+      control: ({ control }) => [
         Input(h, {
-          element: h.input.attrs({
-            id: "stock-batchNumber",
-            placeholder: "Optional",
-            autofocus: "",
-            "aria-invalid": fields.batchNumber._tag === "Invalid" ? "true" : undefined,
-          }),
+          element: control(
+            h.input.attrs({
+              placeholder: "Optional",
+              autofocus: "",
+            }),
+          ),
           props: { disabled: model.saving, value: values.batchNumber },
           onUpdate: ({ value }) => StockSheetMessage.UpdatedBatchNumber({ value }),
         }),

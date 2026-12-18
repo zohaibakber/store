@@ -62,13 +62,15 @@ export const SaleSummary = <M>(
           FormField(h, {
             id: "customer-name",
             label: "Customer",
-            control: [
+            control: ({ control }) => [
               Input(h, {
                 props: { value: options.customerName },
                 onUpdate: ({ value }) => options.onCustomer(value),
-                element: h.input
-                  .attr("placeholder", "Walk-in customer")
-                  .attr("maxlength", String(MAX_CATALOG_NAME_LENGTH)),
+                element: control(
+                  h.input
+                    .attr("placeholder", "Walk-in customer")
+                    .attr("maxlength", String(MAX_CATALOG_NAME_LENGTH)),
+                ),
               }),
             ],
           }),
@@ -77,11 +79,11 @@ export const SaleSummary = <M>(
             label: "Bulk discount",
             invalid: !options.validBulkDiscount,
             error: options.validBulkDiscount ? undefined : "Enter a discount between 0% and 100%.",
-            control: [
+            control: ({ control }) => [
               NumberControl(h, {
                 key: "bulk-discount",
                 props: { value: options.bulkDiscount, min: 0, max: 100 },
-                input: h.input.attr("aria-label", "Bulk discount percentage"),
+                input: control(h.input.attr("aria-label", "Bulk discount percentage")),
                 onEmit: (event) =>
                   event._tag === "Updated" ? options.onDiscount(event.value) : undefined,
                 addon: "%",

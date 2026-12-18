@@ -136,15 +136,15 @@ const ProfileFormNoDeps = Html.component({
               id: "organization-name",
               label: "Name",
               error: field._tag === "Invalid" ? field.errors[0] : undefined,
-              control: [
+              control: ({ control }) => [
                 Input(h, {
                   props: { value: model.form.values.name },
                   onUpdate: ({ value }) => ProfileFormMessage.UpdatedName({ name: value }),
-                  element: h.input.attrs({
-                    "aria-invalid": field._tag === "Invalid" ? "true" : undefined,
-                    id: "organization-name",
-                    placeholder: "e.g. Ali's Pharmacy",
-                  }),
+                  element: control(
+                    h.input.attrs({
+                      placeholder: "e.g. Ali's Pharmacy",
+                    }),
+                  ),
                 }),
               ],
             }),

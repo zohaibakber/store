@@ -116,18 +116,18 @@ const IdentifierStep = Html.component({
             id: "auth-email",
             label: "Email",
             error,
-            control: [
+            control: ({ control }) => [
               Input(h, {
                 props: { value: model.values.email, disabled: emailBusy },
                 onUpdate: ({ value }) => IdentifierMessage.UpdatedEmail({ email: value }),
-                element: h.input.attrs({
-                  id: "auth-email",
-                  autocomplete: "email",
-                  autofocus: "",
-                  placeholder: "m@example.com",
-                  type: "email",
-                  "aria-invalid": error === undefined ? undefined : "true",
-                }),
+                element: control(
+                  h.input.attrs({
+                    autocomplete: "email",
+                    autofocus: "",
+                    placeholder: "m@example.com",
+                    type: "email",
+                  }),
+                ),
               }),
             ],
           }),
@@ -216,13 +216,12 @@ const PasswordStep = Html.component({
           id: "auth-password",
           label: "Password",
           error,
-          control: [
+          control: ({ control }) => [
             PasswordInput(h, {
-              id: "auth-password",
+              element: control(h.input),
               autocomplete: "current-password",
               value: model.form.values.password,
               visible: model.visible,
-              invalid: error !== undefined,
               disabled: busy,
               onUpdate: (password) => PasswordStepMessage.UpdatedPassword({ password }),
               onToggle: PasswordStepMessage.ToggledVisible(),
@@ -291,18 +290,18 @@ const OtpStep = Html.component({
           id: "auth-code",
           label: "One-time code",
           error,
-          control: [
+          control: ({ control }) => [
             Input(h, {
               props: { value: model.values.code, disabled: busy },
               onUpdate: ({ value }) => OtpStepMessage.UpdatedCode({ code: value }),
-              element: h.input.attrs({
-                id: "auth-code",
-                autocomplete: "one-time-code",
-                autofocus: "",
-                inputmode: "numeric",
-                maxlength: "6",
-                "aria-invalid": error === undefined ? undefined : "true",
-              }),
+              element: control(
+                h.input.attrs({
+                  autocomplete: "one-time-code",
+                  autofocus: "",
+                  inputmode: "numeric",
+                  maxlength: "6",
+                }),
+              ),
             }),
           ],
         }),
@@ -374,16 +373,16 @@ const RegistrationStep = Html.component({
           id: "auth-name",
           label: "Name",
           error: nameError,
-          control: [
+          control: ({ control }) => [
             Input(h, {
               props: { value: model.form.values.name, disabled: busy },
               onUpdate: ({ value }) => RegistrationMessage.UpdatedField({ name: "name", value }),
-              element: h.input.attrs({
-                id: "auth-name",
-                autocomplete: "name",
-                autofocus: "",
-                "aria-invalid": nameError === undefined ? undefined : "true",
-              }),
+              element: control(
+                h.input.attrs({
+                  autocomplete: "name",
+                  autofocus: "",
+                }),
+              ),
             }),
           ],
         }),
@@ -395,13 +394,12 @@ const RegistrationStep = Html.component({
               ? "Use 10 to 100 characters. No leading or trailing spaces."
               : undefined,
           error: passwordError,
-          control: [
+          control: ({ control }) => [
             PasswordInput(h, {
-              id: "auth-new-password",
+              element: control(h.input),
               autocomplete: "new-password",
               value: model.form.values.password,
               visible: model.visible,
-              invalid: passwordError !== undefined,
               disabled: busy,
               onUpdate: (value) => RegistrationMessage.UpdatedField({ name: "password", value }),
               onToggle: RegistrationMessage.ToggledVisible(),

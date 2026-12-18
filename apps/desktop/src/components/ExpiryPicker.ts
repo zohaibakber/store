@@ -69,6 +69,7 @@ export const ExpiryPicker = Html.component({
     placeholder: Schema.optional(Schema.String),
     disabled: Schema.optional(Schema.Boolean),
     invalid: Schema.optional(Schema.Boolean),
+    describedBy: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -110,7 +111,16 @@ export const ExpiryPicker = Html.component({
         }),
     }),
   view: (h, model) => {
-    const { disabled, id, invalid, name, placeholder = "MM/YY", today, value } = h.props;
+    const {
+      describedBy,
+      disabled,
+      id,
+      invalid,
+      name,
+      placeholder = "MM/YY",
+      today,
+      value,
+    } = h.props;
     const triggerId = `${id ?? "expiry"}-calendar-trigger`;
     const shownYear = DateTime.getPartUtc(model.month, "year");
     const todayYear = DateTime.getPartUtc(today, "year");
@@ -134,6 +144,7 @@ export const ExpiryPicker = Html.component({
               element: h.input
                 .attrs({
                   autocomplete: "off",
+                  "aria-describedby": describedBy,
                   "aria-invalid": invalid === true ? "true" : undefined,
                   id,
                   inputmode: "numeric",

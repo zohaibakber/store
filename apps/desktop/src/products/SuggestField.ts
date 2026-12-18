@@ -35,6 +35,7 @@ export const SuggestField = Html.component({
     placeholder: Schema.optional(Schema.String),
     invalid: Schema.optional(Schema.Boolean),
     autoFocus: Schema.optional(Schema.Boolean),
+    describedBy: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({ open: Schema.Boolean }),
   message: SuggestFieldMessage,
@@ -49,7 +50,8 @@ export const SuggestField = Html.component({
       BlurredSuggestionInput: () => $.emit(SuggestFieldEvents.Blurred()),
     }),
   view: (h, model) => {
-    const { autoFocus, emptyMessage, id, invalid, placeholder, suggestions, value } = h.props;
+    const { autoFocus, describedBy, emptyMessage, id, invalid, placeholder, suggestions, value } =
+      h.props;
     const typed = value.trim();
     return Autocomplete(h, {
       key: "autocomplete",
@@ -76,6 +78,7 @@ export const SuggestField = Html.component({
                 id,
                 autocomplete: "off",
                 "aria-invalid": invalid === true ? "true" : undefined,
+                "aria-describedby": describedBy,
                 autofocus: autoFocus === true ? "" : undefined,
               })
               .on("blur", SuggestFieldMessage.BlurredSuggestionInput()),

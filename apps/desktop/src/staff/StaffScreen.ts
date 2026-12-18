@@ -52,22 +52,18 @@ export const StaffScreenHeader = <M>(
 export const PinInput = <M>(
   h: Html.H<M>,
   options: {
-    readonly id: string;
     readonly name: string;
     readonly value: Secret;
     readonly onUpdate: (pin: Secret) => NoInfer<M>;
     readonly disabled?: boolean;
-    readonly invalid?: boolean;
-    readonly element?: InputElement<M>;
+    readonly element: InputElement<M>;
   },
 ) =>
   Input(h, {
     props: { value: Redacted.value(options.value), disabled: options.disabled === true },
     onUpdate: ({ value }) => options.onUpdate(Redacted.make(pinDigits(value))),
-    element: (options.element ?? h.input).attrs({
+    element: options.element.attrs({
       autocomplete: "off",
-      "aria-invalid": options.invalid === true ? "true" : undefined,
-      id: options.id,
       inputmode: "numeric",
       maxlength: String(MAX_STAFF_PIN_LENGTH),
       name: options.name,

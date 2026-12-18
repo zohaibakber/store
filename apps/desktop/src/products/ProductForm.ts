@@ -355,7 +355,7 @@ export const ProductFormNoDeps = Html.component({
           id: `product-${name}`,
           label: options.label,
           error: errorOf(fields[name]),
-          control: [
+          control: ({ describedBy }) => [
             SuggestField(h, {
               key: name,
               props: {
@@ -366,6 +366,7 @@ export const ProductFormNoDeps = Html.component({
                 placeholder: options.placeholder,
                 invalid: fields[name]._tag === "Invalid",
                 autoFocus: options.autoFocus === true,
+                describedBy,
               },
               onEmit: {
                 Changed: ({ value }) => ProductFormMessage.UpdatedTextField({ name, value }),
@@ -392,16 +393,11 @@ export const ProductFormNoDeps = Html.component({
           label: options.label,
           description: options.description,
           error: errorOf(fields[name]),
-          control: [
+          control: ({ control }) => [
             NumberControl(h, {
               key: name,
               addon: "PKR",
-              input: h.input
-                .attrs({
-                  id: `product-${name}`,
-                  "aria-invalid": fields[name]._tag === "Invalid" ? "true" : undefined,
-                })
-                .class("text-start"),
+              input: control(h.input.class("text-start")),
               props: {
                 value: numberOf(values[name]),
                 min: 0,
@@ -477,13 +473,14 @@ export const ProductFormNoDeps = Html.component({
               id: "product-categoryId",
               label: "Category",
               error: errorOf(fields.categoryId),
-              control: [
+              control: ({ describedBy }) => [
                 CategoryField(h, {
                   key: "category",
                   props: {
                     id: "product-categoryId",
                     value: values.categoryId,
                     invalid: fields.categoryId._tag === "Invalid",
+                    describedBy,
                   },
                   onEmit: {
                     Changed: ({ categoryId }) => ProductFormMessage.PickedCategory({ categoryId }),
@@ -504,17 +501,17 @@ export const ProductFormNoDeps = Html.component({
               id: "product-strength",
               label: "Strength",
               error: errorOf(fields.strength),
-              control: [
+              control: ({ control }) => [
                 NumberControl(h, {
                   key: "strength",
                   addon: [strengthUnit],
-                  input: h.input
-                    .attrs({
-                      id: "product-strength",
-                      placeholder: "e.g. 500",
-                      "aria-invalid": fields.strength._tag === "Invalid" ? "true" : undefined,
-                    })
-                    .class("text-start"),
+                  input: control(
+                    h.input
+                      .attrs({
+                        placeholder: "e.g. 500",
+                      })
+                      .class("text-start"),
+                  ),
                   props: {
                     value: numberOf(values.strength),
                     min: 0,
@@ -538,17 +535,16 @@ export const ProductFormNoDeps = Html.component({
                     id: "product-unitsPerPack",
                     label: "Units per pack",
                     error: errorOf(fields.unitsPerPack),
-                    control: [
+                    control: ({ control }) => [
                       NumberField(h, {
                         key: "unitsPerPack",
-                        input: h.input
-                          .attrs({
-                            id: "product-unitsPerPack",
-                            placeholder: "1",
-                            "aria-invalid":
-                              fields.unitsPerPack._tag === "Invalid" ? "true" : undefined,
-                          })
-                          .class("text-start"),
+                        input: control(
+                          h.input
+                            .attrs({
+                              placeholder: "1",
+                            })
+                            .class("text-start"),
+                        ),
                         props: {
                           value: numberOf(values.unitsPerPack),
                           min: 1,

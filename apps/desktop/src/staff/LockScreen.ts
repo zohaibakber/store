@@ -160,14 +160,12 @@ const PinEntryNoDeps = Html.component({
           id: "lock-pin",
           label: "PIN",
           error: message ?? undefined,
-          control: [
+          control: ({ control }) => [
             PinInput(h, {
-              id: "lock-pin",
               name: "pin",
               value: model.pin,
               disabled: blocked,
-              invalid: message !== null,
-              element: h.input.ref(PinField).attr("autofocus", ""),
+              element: control(h.input.ref(PinField).attr("autofocus", "")),
               onUpdate: (pin) => PinEntryMessage.UpdatedPin({ pin }),
             }),
           ],
@@ -313,21 +311,21 @@ const OwnerRecoveryNoDeps = Html.component({
           id: "recover-code",
           label: "Recovery code",
           error: message ?? undefined,
-          control: [
+          control: ({ control }) => [
             Input(h, {
               props: { value: Redacted.value(model.code), disabled: blocked },
               onUpdate: ({ value }) =>
                 OwnerRecoveryMessage.UpdatedCode({ code: Redacted.make(value) }),
-              element: h.input.attrs({
-                "aria-invalid": message !== null ? "true" : undefined,
-                autocapitalize: "characters",
-                autocomplete: "off",
-                autofocus: "",
-                id: "recover-code",
-                name: "recoveryCode",
-                spellcheck: "false",
-                type: "text",
-              }),
+              element: control(
+                h.input.attrs({
+                  autocapitalize: "characters",
+                  autocomplete: "off",
+                  autofocus: "",
+                  name: "recoveryCode",
+                  spellcheck: "false",
+                  type: "text",
+                }),
+              ),
             }),
           ],
         }),
@@ -336,13 +334,12 @@ const OwnerRecoveryNoDeps = Html.component({
           label: "New owner PIN",
           description: PIN_HINT,
           invalid: model.pinError !== null,
-          control: [
+          control: ({ control }) => [
             PinInput(h, {
-              id: "recover-pin",
+              element: control(h.input),
               name: "pin",
               value: model.pin,
               disabled: blocked,
-              invalid: model.pinError !== null,
               onUpdate: (pin) => OwnerRecoveryMessage.UpdatedPin({ pin }),
             }),
           ],
@@ -351,13 +348,12 @@ const OwnerRecoveryNoDeps = Html.component({
           id: "recover-pin-again",
           label: "New owner PIN again",
           error: model.pinError ?? undefined,
-          control: [
+          control: ({ control }) => [
             PinInput(h, {
-              id: "recover-pin-again",
+              element: control(h.input),
               name: "pinAgain",
               value: model.again,
               disabled: blocked,
-              invalid: model.pinError !== null,
               onUpdate: (again) => OwnerRecoveryMessage.UpdatedAgain({ again }),
             }),
           ],

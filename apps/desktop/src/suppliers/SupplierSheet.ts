@@ -204,12 +204,13 @@ export const SupplierSheetNoDeps = Html.component({
                       id: "supplier-name",
                       label: "Name",
                       error: nameError,
-                      control: [
+                      control: ({ control }) => [
                         Input(h, {
-                          element: h.input.attrs({
-                            id: "supplier-name",
-                            maxlength: String(MAX_NAME),
-                          }),
+                          element: control(
+                            h.input.attrs({
+                              maxlength: String(MAX_NAME),
+                            }),
+                          ),
                           props: { disabled: model.saving, value: model.form.values.name },
                           onUpdate: ({ value }) =>
                             SupplierSheetMessage.UpdatedField({ name: "name", value }),
@@ -221,13 +222,14 @@ export const SupplierSheetNoDeps = Html.component({
                       label: "WhatsApp number",
                       description:
                         "Digits only, starting with the country code. Used to send orders on WhatsApp.",
-                      control: [
+                      control: ({ control }) => [
                         Input(h, {
-                          element: h.input.attrs({
-                            id: "supplier-phone",
-                            inputmode: "numeric",
-                            placeholder: "923001234567",
-                          }),
+                          element: control(
+                            h.input.attrs({
+                              inputmode: "numeric",
+                              placeholder: "923001234567",
+                            }),
+                          ),
                           props: { disabled: model.saving, value: model.form.values.phone },
                           onUpdate: ({ value }) =>
                             SupplierSheetMessage.UpdatedField({ name: "phone", value }),
@@ -237,20 +239,21 @@ export const SupplierSheetNoDeps = Html.component({
                     FormField(h, {
                       id: "supplier-note",
                       label: "Note",
-                      control: [
+                      control: ({ control }) => [
                         Textarea(h, {
-                          element: h.textarea
-                            .attrs({
-                              id: "supplier-note",
-                              maxlength: String(MAX_NOTE),
-                              placeholder: "Delivery days, payment terms, contact person",
-                              rows: "3",
-                            })
-                            .value(model.form.values.note)
-                            .disabled(model.saving)
-                            .on("input", ({ value }) =>
-                              SupplierSheetMessage.UpdatedField({ name: "note", value }),
-                            ),
+                          element: control(
+                            h.textarea
+                              .attrs({
+                                maxlength: String(MAX_NOTE),
+                                placeholder: "Delivery days, payment terms, contact person",
+                                rows: "3",
+                              })
+                              .value(model.form.values.note)
+                              .disabled(model.saving)
+                              .on("input", ({ value }) =>
+                                SupplierSheetMessage.UpdatedField({ name: "note", value }),
+                              ),
+                          ),
                         }),
                       ],
                     }),

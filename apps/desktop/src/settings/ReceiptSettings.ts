@@ -93,15 +93,16 @@ export const ReceiptSettings = Html.component({
           name === "storeName" && organizationName !== null
             ? "Leave blank to print the organization name."
             : undefined,
-        control: [
+        control: ({ control }) => [
           Input(h, {
             props: { value: format[name] },
             onUpdate: ({ value }) => ReceiptSettingsMessage.UpdatedText({ name, value }),
-            element: h.input.attrs({
-              id: `receipt-${name}`,
-              maxlength: String(RECEIPT_TEXT_LIMITS[name]),
-              placeholder: name === "storeName" ? (organizationName ?? placeholder) : placeholder,
-            }),
+            element: control(
+              h.input.attrs({
+                maxlength: String(RECEIPT_TEXT_LIMITS[name]),
+                placeholder: name === "storeName" ? (organizationName ?? placeholder) : placeholder,
+              }),
+            ),
           }),
         ],
       });
@@ -114,16 +115,17 @@ export const ReceiptSettings = Html.component({
       FormField(h, {
         id: `receipt-${name}`,
         label,
-        control: [
+        control: ({ control }) => [
           Textarea(h, {
-            element: h.textarea
-              .attrs({
-                id: `receipt-${name}`,
-                maxlength: String(RECEIPT_TEXT_LIMITS[name]),
-                placeholder,
-              })
-              .value(format[name])
-              .on("input", ({ value }) => ReceiptSettingsMessage.UpdatedText({ name, value })),
+            element: control(
+              h.textarea
+                .attrs({
+                  maxlength: String(RECEIPT_TEXT_LIMITS[name]),
+                  placeholder,
+                })
+                .value(format[name])
+                .on("input", ({ value }) => ReceiptSettingsMessage.UpdatedText({ name, value })),
+            ),
           }),
         ],
       });

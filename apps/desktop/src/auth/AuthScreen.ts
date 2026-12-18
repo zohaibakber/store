@@ -1,6 +1,7 @@
 import { EyeClosedIcon, EyeIcon } from "@hugeicons/core-free-icons";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import type { InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { Brand } from "@/components/Loading";
@@ -55,11 +56,10 @@ export const UseAnotherEmail = <M>(
 export const PasswordInput = <M>(
   h: Html.H<M>,
   options: {
-    readonly id: string;
+    readonly element: InputElement<M>;
     readonly autocomplete: string;
     readonly value: string;
     readonly visible: boolean;
-    readonly invalid: boolean;
     readonly disabled: boolean;
     readonly onUpdate: (value: string) => NoInfer<M>;
     readonly onToggle: NoInfer<M>;
@@ -69,10 +69,8 @@ export const PasswordInput = <M>(
     InputGroupInput(h, {
       props: { value: options.value, disabled: options.disabled },
       onUpdate: ({ value }) => options.onUpdate(value),
-      element: h.input.attrs({
-        id: options.id,
+      element: options.element.attrs({
         autocomplete: options.autocomplete,
-        "aria-invalid": options.invalid ? "true" : undefined,
         type: options.visible ? "text" : "password",
       }),
     }),

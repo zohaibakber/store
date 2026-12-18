@@ -78,6 +78,7 @@ export const CategoryFieldNoDeps = Html.component({
     id: Schema.String,
     value: Schema.String,
     invalid: Schema.optional(Schema.Boolean),
+    describedBy: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -120,7 +121,7 @@ export const CategoryFieldNoDeps = Html.component({
         ),
     }),
   view: (h, model) => {
-    const { id, invalid, value } = h.props;
+    const { describedBy, id, invalid, value } = h.props;
     const categories = AsyncResult.getOrElse(h.queries.categories, () => []);
     const selected = categories.find((category) => category.id === value) ?? null;
     const term = (model.text ?? "").trim();
@@ -160,7 +161,10 @@ export const CategoryFieldNoDeps = Html.component({
       view: (combobox) =>
         h.div.class("w-full").children(
           ComboboxInput(h, combobox, {
-            element: h.input.attrs({ "aria-invalid": invalid === true ? "true" : undefined }),
+            element: h.input.attrs({
+              "aria-describedby": describedBy,
+              "aria-invalid": invalid === true ? "true" : undefined,
+            }),
             placeholder: "Search or add a category…",
           }),
           ComboboxPopup(h, combobox, {
