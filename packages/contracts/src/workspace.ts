@@ -76,13 +76,9 @@ export const unauthenticatedWorkspace = (input: {
 export const withWorkspaceOnline = (
   snapshot: WorkspaceSnapshot,
   isOnline: boolean,
-): WorkspaceSnapshot =>
-  snapshot.status === "authenticated" ? { ...snapshot, isOnline } : { ...snapshot, isOnline };
+): WorkspaceSnapshot => ({ ...snapshot, isOnline });
 
 export const withWorkspaceError = (
   snapshot: WorkspaceSnapshot,
   workspaceError: string | null,
-): WorkspaceSnapshot =>
-  snapshot.status === "authenticated"
-    ? { ...snapshot, workspaceError }
-    : { ...snapshot, workspaceError };
+): WorkspaceSnapshot => ({ ...snapshot, workspaceError });

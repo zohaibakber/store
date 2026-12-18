@@ -9,8 +9,6 @@ const utf8 = new TextEncoder();
 export const sha256Hex = (text: string) =>
   Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, utf8.encode(text)));
 
-const compareCodeUnits = Order.String;
-
 type JsonValue = typeof Schema.Json.Type;
 
 const isJsonObject = Schema.is(Schema.JsonObject);
@@ -22,7 +20,7 @@ const canonicalizeJson = (value: JsonValue): JsonValue => {
   if (!isJsonObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .sort(([left], [right]) => compareCodeUnits(left, right))
+      .sort(([left], [right]) => Order.String(left, right))
       .map(([key, nested]) => [key, canonicalizeJson(nested)]),
   );
 };

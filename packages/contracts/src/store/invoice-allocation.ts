@@ -1,3 +1,5 @@
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 
 import { CatalogRefusal } from "../catalog/refusal";
@@ -27,22 +29,13 @@ type InvoiceLineTake = {
   readonly nextUnitQuantity: number;
 };
 
-export const nextSequenceNumber = (replicaNumbers: Iterable<number>): number => {
-  let last = 0;
-  for (const number of replicaNumbers) {
-    if (number > last) last = number;
-  }
-  return last + 1;
-};
+export const nextSequenceNumber = (replicaNumbers: Iterable<number>): number =>
+  Arr.reduce(replicaNumbers, 0, (last, number) => Math.max(last, number)) + 1;
 
-const compareBatchesFefo = (left: AllocatableBatch, right: AllocatableBatch) => {
-  if (left.expiresAt === null && right.expiresAt !== null) return 1;
-  if (left.expiresAt !== null && right.expiresAt === null) return -1;
-  if (left.expiresAt !== null && right.expiresAt !== null && left.expiresAt !== right.expiresAt) {
-    return left.expiresAt - right.expiresAt;
-  }
-  return left.createdAt - right.createdAt;
-};
+const byFirstExpiry = Order.combine(
+  Order.mapInput(Order.Number, (batch: AllocatableBatch) => batch.expiresAt ?? Infinity),
+  Order.mapInput(Order.Number, (batch: AllocatableBatch) => batch.createdAt),
+);
 
 export const allocateInvoiceLine = (
   line: CreateInvoiceLineInput,
@@ -64,7 +57,7 @@ export const allocateInvoiceLine = (
       );
     }
 
-    const sorted = [...batches].sort(compareBatchesFefo);
+    const sorted = Arr.sort(batches, byFirstExpiry);
     const candidates = line.batchId
       ? sorted.filter((batch) => batch.id === line.batchId)
       : sorted.filter((batch) => availableFor(batch, product.unitsPerPack, line.quantityType) > 0);

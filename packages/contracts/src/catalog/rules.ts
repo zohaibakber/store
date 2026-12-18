@@ -1,3 +1,4 @@
+import * as Iter from "effect/Iterable";
 import * as Result from "effect/Result";
 
 import { CATALOG_REFUSALS, CatalogRefusal } from "../catalog/refusal";
@@ -18,12 +19,12 @@ const batchHasRemainingStock = (batch: {
 }) => batch.packQuantity > 0 || batch.unitQuantity > 0;
 
 const productHasRemainingStock = (batches: Iterable<CatalogStockBatch>, productId: string) =>
-  [...batches].some((batch) => batch.productId === productId && batchHasRemainingStock(batch));
+  Iter.some(batches, (batch) => batch.productId === productId && batchHasRemainingStock(batch));
 
 const categoryHasActiveProducts = (
   products: Iterable<CatalogCategoryProduct>,
   categoryId: string,
-) => [...products].some((product) => product.categoryId === categoryId);
+) => Iter.some(products, (product) => product.categoryId === categoryId);
 
 export const checkCanDeleteCategory = (
   products: Iterable<CatalogCategoryProduct>,
