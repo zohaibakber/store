@@ -79,7 +79,10 @@ export const constraintViolationOf = (cause: unknown): ConstraintViolation | und
   const matched = (pattern: RegExp) =>
     someInCauseChain(cause, (link) => link.message !== undefined && pattern.test(link.message));
   if (matched(VALUE_CONSTRAINT_PATTERN)) return "value";
-  if (matched(UNIQUE_CONSTRAINT_PATTERN) || hasSqlReason(cause, ["ConstraintError"])) {
+  if (
+    matched(UNIQUE_CONSTRAINT_PATTERN) ||
+    hasSqlReason(cause, ["UniqueViolation", "ConstraintError"])
+  ) {
     return "duplicate";
   }
   return undefined;
