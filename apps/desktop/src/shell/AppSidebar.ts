@@ -21,7 +21,7 @@ import { restockActionCount } from "@/insights/presentation";
 import { formatCount, pluralize } from "@/lib/format";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
-import { AppRoute, appPathOf } from "@/routes";
+import { AppRoute } from "@/routes";
 import { NavMain } from "@/shell/NavMain";
 import { NavUser } from "@/shell/NavUser";
 import { WorkspaceLogo } from "@/shell/WorkspaceLogo";
@@ -100,9 +100,7 @@ export const AppSidebar = <M>(
     readonly onNavigate: M;
   },
 ) => {
-  const items = NAV_ITEMS.filter((item) =>
-    permits(options.staff, routePermission(appPathOf(item.route))),
-  );
+  const items = NAV_ITEMS.filter((item) => permits(options.staff, routePermission(item.route)));
   return Sidebar(h, {
     children: [
       SidebarHeader(h)

@@ -11,6 +11,8 @@ import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import type { AppRoute } from "@/routes";
+
 export const staffRoleLabel = (role: StaffRole): string => {
   switch (role) {
     case "owner":
@@ -27,32 +29,28 @@ export type LandingPath = "/" | "/invoices/new";
 export const landingPath = (role: StaffRole): LandingPath =>
   role === "cashier" ? "/invoices/new" : "/";
 
-const ROUTE_PERMISSIONS: ReadonlyArray<readonly [prefix: string, permission: StaffPermission]> = [
-  ["/settings", "manageShop"],
-  ["/products/new", "manageStock"],
-  ["/products", "sell"],
-  ["/invoices", "sell"],
-  ["/categories", "manageStock"],
-  ["/purchases", "manageStock"],
-  ["/suppliers", "manageStock"],
-  ["/restock", "manageStock"],
-  ["/", "viewReports"],
-];
+const ROUTE_PERMISSIONS = {
+  Home: "viewReports",
+  SignIn: "sell",
+  Categories: "manageStock",
+  Suppliers: "manageStock",
+  Restock: "manageStock",
+  Products: "sell",
+  NewProduct: "manageStock",
+  Product: "sell",
+  EditProduct: "manageStock",
+  Invoices: "sell",
+  NewInvoice: "sell",
+  Invoice: "sell",
+  Purchases: "manageStock",
+  Purchase: "manageStock",
+  Settings: "manageShop",
+  SettingsSection: "manageShop",
+  KitGallery: "sell",
+  NotFound: "sell",
+} satisfies Record<AppRoute["_tag"], StaffPermission>;
 
-const EDIT_SUFFIX = "/edit";
-
-const isWithin = (pathname: string, prefix: string) =>
-  prefix === "/" ? pathname === "/" : pathname === prefix || pathname.startsWith(`${prefix}/`);
-
-const withoutTrailingSlash = (pathname: string) =>
-  pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-
-export const routePermission = (location: string): StaffPermission => {
-  const pathname = withoutTrailingSlash(location);
-  return pathname.endsWith(EDIT_SUFFIX)
-    ? "manageStock"
-    : (ROUTE_PERMISSIONS.find(([prefix]) => isWithin(pathname, prefix))?.[1] ?? "sell");
-};
+export const routePermission = (route: AppRoute): StaffPermission => ROUTE_PERMISSIONS[route._tag];
 
 export const ownerFirst = (staff: ReadonlyArray<StaffMember>): ReadonlyArray<StaffMember> => [
   ...staff.filter((member) => member.role === "owner"),
