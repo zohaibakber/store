@@ -77,23 +77,20 @@ const NAME_RULES = [
 
 const isBlank = (secret: Secret) => Redacted.value(secret) === "";
 
+const PIN_MISMATCH = "The two PINs do not match.";
+
 const staffValidation = (keepsPinWhenEmpty: boolean) =>
   Validation.make({
     name: { required: "Enter a name.", rules: NAME_RULES },
     pin: {
       value: Secret,
-      rules: [[(pin) => (keepsPinWhenEmpty && isBlank(pin)) || isPin(pin), PIN_HINT]],
+      required: keepsPinWhenEmpty ? undefined : PIN_HINT,
+      rules: [[isPin, PIN_HINT]],
     },
     again: {
       value: Secret,
-      rules: [
-        [
-          (again, values) =>
-            (keepsPinWhenEmpty && isBlank(values.pin) && isBlank(again)) ||
-            Equal.equals(again, values.pin),
-          "The two PINs do not match.",
-        ],
-      ],
+      required: (values) => !isBlank(values.pin) && PIN_MISMATCH,
+      rules: [[(again, values) => Equal.equals(again, values.pin), PIN_MISMATCH]],
     },
   });
 
