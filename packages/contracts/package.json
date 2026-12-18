@@ -15,14 +15,14 @@
     "./sync/api": "./src/sync/api.ts"
   },
   "dependencies": {
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@store/db": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
