@@ -13,7 +13,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { ShortcutButton } from "@/components/ShortcutButton";
-import type { ReceiptPaper } from "@/lib/receipt-format";
+import { ReceiptPaper } from "@/lib/receipt-format";
 import { PrintReceipt, ReceiptOutput } from "@/receipts/PrintReceipt";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
@@ -27,7 +27,7 @@ const PRINT_HINT = {
 } as const satisfies Record<ReceiptPaper, string>;
 
 const PrintJob = Schema.Struct({
-  paper: Schema.Literals(["a4", "thermal"]),
+  paper: ReceiptPaper,
   output: ReceiptOutput,
 });
 

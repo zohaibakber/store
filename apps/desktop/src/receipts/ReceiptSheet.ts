@@ -86,9 +86,8 @@ const A4Invoice = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutOption
         ),
       ),
     ),
-    h
-      .el("dl")
-      .attr("class", "flex w-64 break-inside-avoid flex-col gap-1 self-end")
+    h.dl
+      .class("flex w-64 break-inside-avoid flex-col gap-1 self-end")
       .children(
         Amounts(h, receipt),
         h.div.class("text-base").children(AmountRow(h, "Total", receipt.total, true)),
@@ -139,9 +138,8 @@ const ThermalReceipt = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutO
       ),
     ),
     Rule(h),
-    h
-      .el("dl")
-      .attr("class", "flex flex-col gap-0.5")
+    h.dl
+      .class("flex flex-col gap-0.5")
       .children(
         Amounts(h, receipt),
         h.div.class("text-sm").children(AmountRow(h, "Total", receipt.total, true)),

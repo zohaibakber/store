@@ -1,6 +1,7 @@
 import { InvoiceId } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Number from "effect/Number";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
@@ -21,16 +22,10 @@ export type ReceiptOutput = typeof ReceiptOutput.Type;
 
 const MM_PER_PX = 25.4 / 96;
 const ROLL_SLACK_MM = 2;
-const ROLL_HEIGHT_MM = { minimum: 20, maximum: 5000 } as const;
+const rollHeight = Number.clamp({ minimum: 20, maximum: 5000 });
 
 const rollHeightMm = (sheet: HTMLElement) =>
-  Math.min(
-    ROLL_HEIGHT_MM.maximum,
-    Math.max(
-      ROLL_HEIGHT_MM.minimum,
-      Math.ceil(sheet.getBoundingClientRect().height * MM_PER_PX) + ROLL_SLACK_MM,
-    ),
-  );
+  rollHeight(Math.ceil(sheet.getBoundingClientRect().height * MM_PER_PX) + ROLL_SLACK_MM);
 
 export const MeasureReceiptSheet = Mount.make(
   "MeasureReceiptSheet",
@@ -101,17 +96,21 @@ export const PrintReceiptNoDeps = Html.component({
         $.run(DeliverReceipt.make({ output: $.props.output, page, fileStem })),
       SucceededDeliverReceipt: ({ outcome }) => {
         const done = $.emit(PrintReceiptEvents.Finished());
-        return outcome._tag === "saved"
-          ? done.send(
+        switch (outcome._tag) {
+          case "saved":
+            return done.send(
               ToastProvider,
               Toast.success({ id: "receipt-saved", title: `Saved ${outcome.fileName}` }),
-            )
-          : outcome._tag === "failed"
-            ? done.send(
-                ToastProvider,
-                Toast.error({ id: "receipt-failed", title: outcome.message }),
-              )
-            : done;
+            );
+          case "failed":
+            return done.send(
+              ToastProvider,
+              Toast.error({ id: "receipt-failed", title: outcome.message }),
+            );
+          case "printed":
+          case "cancelled":
+            return done;
+        }
       },
       FailedDeliverReceipt: ({ message: title }) =>
         $.emit(PrintReceiptEvents.Finished()).send(
