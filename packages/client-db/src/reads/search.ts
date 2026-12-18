@@ -18,8 +18,10 @@ export const searchTokens = (query: string) => {
 const startsAnyWord = (text: string, token: string) =>
   text.startsWith(token) || text.includes(` ${token}`);
 
-const productSearchRank = (product: SearchableProduct, query: string): number | null => {
-  const tokens = searchTokens(query);
+const productSearchRank = (
+  product: SearchableProduct,
+  tokens: ReadonlyArray<string>,
+): number | null => {
   if (tokens.length === 0) return 0;
   const name = normalizeSearchText(product.name);
   const details = `${normalizeSearchText(product.composition)} ${normalizeSearchText(product.strength)}`;
@@ -43,9 +45,10 @@ export const matchCatalogProducts = <Product extends SearchableProduct>(
   query: string,
   limit: number,
 ): ReadonlyArray<Product> => {
+  const tokens = searchTokens(query);
   const ranked: Array<{ readonly product: Product; readonly rank: number }> = [];
   for (const product of products) {
-    const rank = productSearchRank(product, query);
+    const rank = productSearchRank(product, tokens);
     if (rank !== null) ranked.push({ product, rank });
   }
   return ranked
