@@ -111,20 +111,22 @@ export class UpdateBatch extends Command.Service<UpdateBatch>()("products/Update
   );
 }
 
-const expiryDateOf = (timestamp: number | null) => {
-  if (timestamp === null) return null;
-  const local = new Date(timestamp);
-  return DateTime.makeUnsafe(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate()));
-};
+const expiryDateOf = (timestamp: number | null) =>
+  timestamp === null
+    ? null
+    : DateTime.removeTime(
+        DateTime.makeZonedUnsafe(timestamp, { timeZone: DateTime.zoneMakeLocal() }),
+      );
 
 const expiryTimestampOf = (date: DateTime.Utc | null) =>
   date === null
     ? null
-    : new Date(
-        DateTime.getPartUtc(date, "year"),
-        DateTime.getPartUtc(date, "month") - 1,
-        DateTime.getPartUtc(date, "day"),
-      ).getTime();
+    : DateTime.toEpochMillis(
+        DateTime.makeZonedUnsafe(date, {
+          timeZone: DateTime.zoneMakeLocal(),
+          adjustForTimeZone: true,
+        }),
+      );
 
 const FORM_ID = "stock-form";
 
