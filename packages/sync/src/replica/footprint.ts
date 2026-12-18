@@ -47,8 +47,6 @@ const NO_RULE_DEPENDENCIES: RuleDependencies = {
   itemReferenceLimit: 0,
 };
 
-const unique = <Value>(values: Iterable<Value>): ReadonlyArray<Value> => Array.dedupe(values);
-
 const catalogWritesOf = (command: SyncCommand): ReadonlyArray<CatalogRowWrite> => {
   switch (command._tag) {
     case "issueInvoice":
@@ -107,8 +105,8 @@ const commandFootprint = (command: SyncCommand): CommandFootprint => {
     case "issueInvoice":
       return {
         ...EMPTY_FOOTPRINT,
-        product: unique(command.payload.allocations.map((take) => take.productId)),
-        batch: unique(command.payload.allocations.map((take) => take.batchId)),
+        product: Array.dedupe(command.payload.allocations.map((take) => take.productId)),
+        batch: Array.dedupe(command.payload.allocations.map((take) => take.batchId)),
       };
     case "catalogWrite":
       return catalogFootprint(command.payload.writes);
@@ -234,7 +232,7 @@ const loadRows = <E, R>(command: SyncCommand, reads: CatalogReads<E, R>) =>
   Effect.gen(function* () {
     const direct = yield* reads.rowsOf(commandFootprint(command));
     const loaded = new Set(direct.purchaseOrder.map((order) => order.id));
-    const lineOrders = unique(
+    const lineOrders = Array.dedupe(
       direct.purchaseOrderItem
         .map((line) => line.purchaseOrderId)
         .filter((purchaseOrderId) => !loaded.has(purchaseOrderId)),
