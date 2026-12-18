@@ -151,7 +151,7 @@ export const ExpiryPicker = Html.component({
                     .attrs({ "aria-label": "Pick an expiry date", id: triggerId })
                     .disabled(disabled === true),
                 })
-                .children(Icon(h, Calendar03Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, Calendar03Icon)),
             ),
           ),
           PopoverPopup(h, popover, {

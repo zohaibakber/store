@@ -127,7 +127,7 @@ const FORM_ID = "planning-form";
 export const PlanningButton = <M>(h: Html.H<M>, onClick: M) =>
   Button(h, { size: "sm", variant: "outline" })
     .on("click", onClick)
-    .children(Icon(h, Settings02Icon).attr("aria-hidden", "true"), "Planning");
+    .children(Icon(h, Settings02Icon), "Planning");
 
 export const PlanningSheet = Html.component({
   name: "PlanningSheet",
@@ -289,7 +289,7 @@ export const PlanningSheet = Html.component({
                 .attrs({ "aria-label": "Reset to defaults", title: "Reset to defaults" })
                 .class("absolute end-2 top-2")
                 .on("click", PlanningMessage.ClickedResetPlanning())
-                .children(Icon(h, ArrowReloadHorizontalIcon).attr("aria-hidden", "true")),
+                .children(Icon(h, ArrowReloadHorizontalIcon)),
             ],
           }),
         ),

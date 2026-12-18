@@ -63,7 +63,7 @@ export const ParkedElsewhere = Html.component({
           popover
             .trigger({ element: Button(h, { size: "sm", variant: "outline" }) })
             .children(
-              Icon(h, UserMultipleIcon).attr("aria-hidden", "true"),
+              Icon(h, UserMultipleIcon),
               h.span.class("max-w-48 truncate").children(summary(parked)),
             ),
           PopoverPopup(h, popover, {

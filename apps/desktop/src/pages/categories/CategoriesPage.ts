@@ -342,11 +342,11 @@ export const CategoriesPageNoDeps = Html.component({
               Button(h, { size: "icon-xs", variant: "ghost" })
                 .attrs({ "aria-label": `Rename ${category.name}`, title: "Rename" })
                 .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
-                .children(Icon(h, PencilEdit02Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, PencilEdit02Icon)),
               Button(h, { size: "icon-xs", variant: "ghost" })
                 .attr("aria-label", `Delete ${category.name}`)
                 .on("click", CategoriesPageMessage.ClickedDelete({ id: category.id }))
-                .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, Delete02Icon)),
             ),
           ),
         );
@@ -419,12 +419,7 @@ export const CategoriesPageNoDeps = Html.component({
                                 "About selling in packs",
                               ),
                             )
-                            .children(
-                              Icon(h, InformationCircleIcon, { class: "size-3.5" }).attr(
-                                "aria-hidden",
-                                "true",
-                              ),
-                            ),
+                            .children(Icon(h, InformationCircleIcon, { class: "size-3.5" })),
                           TooltipPopup(h, tooltip, {
                             children: [h.div.class("max-w-72").children(PACKS_HINT)],
                           }),

@@ -304,7 +304,7 @@ export const SendOrderActionNoDeps = Html.component({
       Group(h).children(
         ShortcutButton(h, {
           children: [
-            Icon(h, primary === "whatsapp" ? WhatsappIcon : Copy01Icon).attr("aria-hidden", "true"),
+            Icon(h, primary === "whatsapp" ? WhatsappIcon : Copy01Icon),
             primary === "whatsapp" ? "Send" : "Copy order",
           ],
           disabled: !canDeliver,
@@ -336,22 +336,22 @@ export const SendOrderActionNoDeps = Html.component({
                     .attr("aria-label", "More ways to send")
                     .disabled(!canShare),
                 })
-                .children(Icon(h, ArrowDown01Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, ArrowDown01Icon)),
               MenuPopup(h, menu, {
                 children: [
                   MenuGroup(h, menu, { group: "deliver" }).children(
                     unavailable !== null &&
                       MenuGroupLabel(h, menu, { group: "deliver" }).children(unavailable),
                     MenuItem(h, menu, { value: "whatsapp" }).children(
-                      Icon(h, WhatsappIcon).attr("aria-hidden", "true"),
+                      Icon(h, WhatsappIcon),
                       MENU_ITEM_LABEL.whatsapp,
                     ),
                     MenuItem(h, menu, { value: "copy" }).children(
-                      Icon(h, Copy01Icon).attr("aria-hidden", "true"),
+                      Icon(h, Copy01Icon),
                       MENU_ITEM_LABEL.copy,
                     ),
                     MenuItem(h, menu, { value: "pdf" }).children(
-                      Icon(h, Pdf01Icon).attr("aria-hidden", "true"),
+                      Icon(h, Pdf01Icon),
                       MENU_ITEM_LABEL.pdf,
                     ),
                   ),
@@ -359,7 +359,7 @@ export const SendOrderActionNoDeps = Html.component({
                     ? [
                         MenuSeparator(h, menu),
                         MenuItem(h, menu, { value: "mark-sent" }).children(
-                          Icon(h, SentIcon).attr("aria-hidden", "true"),
+                          Icon(h, SentIcon),
                           MENU_ITEM_LABEL["mark-sent"],
                         ),
                       ]

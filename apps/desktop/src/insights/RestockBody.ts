@@ -507,15 +507,13 @@ export const RestockBodyNoDeps = Html.component({
             })
             .on("keydown", ({ key }) => RestockBodyMessage.PressedSearchKey({ key })),
         }),
-        InputGroupAddon(h, { align: "inline-start" }).children(
-          Icon(h, Search01Icon).attr("aria-hidden", "true"),
-        ),
+        InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
         InputGroupAddon(h, { align: "inline-end" }).children(
           model.search !== ""
             ? Button(h, { size: "icon-xs", variant: "ghost" })
                 .attr("aria-label", "Clear search")
                 .on("click", RestockBodyMessage.ClickedClearSearch())
-                .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"))
+                .children(Icon(h, Cancel01Icon))
             : Kbd(h).children("/"),
         ),
       );
@@ -577,7 +575,7 @@ export const RestockBodyNoDeps = Html.component({
                 "How suggestions work",
               ),
             )
-            .children(Icon(h, InformationCircleIcon).attr("aria-hidden", "true")),
+            .children(Icon(h, InformationCircleIcon)),
           TooltipPopup(h, tooltip, {
             children: [
               h.div
@@ -599,18 +597,18 @@ export const RestockBodyNoDeps = Html.component({
         Button(h, { size: "sm", variant: "outline" })
           .disabled(model.exporting || summary.inventory.reorderCount === 0)
           .on("click", RestockBodyMessage.ClickedExport())
-          .children(Icon(h, Download01Icon).attr("aria-hidden", "true"), "Export"),
+          .children(Icon(h, Download01Icon), "Export"),
         PlanningButton(h, RestockBodyMessage.RequestedOpenPlanning()),
         model.selected.length > 0 &&
           Button(h, { size: "icon-sm", variant: "ghost" })
             .attr("aria-label", "Clear selection")
             .on("click", RestockBodyMessage.ClickedClearSelection())
-            .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true")),
+            .children(Icon(h, Cancel01Icon)),
         Button(h, { size: "sm" })
           .disabled(gate.blocked || model.selected.length === 0)
           .on("click", RestockBodyMessage.ClickedOrderSelected())
           .children(
-            Icon(h, ShoppingBasket01Icon).attr("aria-hidden", "true"),
+            Icon(h, ShoppingBasket01Icon),
             "Order selected",
             model.selected.length > 0 &&
               Badge(h, { variant: "secondary" }).children(

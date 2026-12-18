@@ -87,10 +87,7 @@ export const WorkspaceLogo = Html.component({
             })
             .children(
               mark,
-              Icon(h, UnfoldMoreIcon, { class: "group-data-[collapsible=icon]:hidden" }).attr(
-                "aria-hidden",
-                "true",
-              ),
+              Icon(h, UnfoldMoreIcon, { class: "group-data-[collapsible=icon]:hidden" }),
             ),
           MenuPopup(h, menu, {
             children: [
@@ -103,7 +100,7 @@ export const WorkspaceLogo = Html.component({
                         h.span
                           .class("flex min-w-0 items-center gap-2")
                           .children(
-                            Icon(h, workspaceIcon(open)).attr("aria-hidden", "true"),
+                            Icon(h, workspaceIcon(open)),
                             h.span.class("truncate").children(workspaceName(open)),
                           ),
                       ],

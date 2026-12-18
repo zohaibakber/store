@@ -14,7 +14,7 @@ export const DetailLoadError = <M, const C extends View.Children<M> = never>(
   options: { readonly error: unknown; readonly subject: string; readonly children?: C },
 ) => {
   const alert = Alert(h, { variant: "error" }).children(
-    Icon(h, Alert02Icon).attr("aria-hidden", "true"),
+    Icon(h, Alert02Icon),
     AlertTitle(h).children(`Could not load ${options.subject}`),
     AlertDescription(h).children(
       hasMessage(options.error)

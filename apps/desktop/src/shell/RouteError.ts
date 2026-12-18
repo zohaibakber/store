@@ -16,7 +16,7 @@ export const RouteError = <M>(
     .class("mx-auto w-full max-w-5xl p-4")
     .children(
       Alert(h, { variant: "error" }).children(
-        Icon(h, Alert02Icon).attr("aria-hidden", "true"),
+        Icon(h, Alert02Icon),
         AlertTitle(h).children("This page could not load"),
         AlertDescription(h).children(
           hasMessage(options.error) ? options.error.message : "Something went wrong.",
@@ -24,7 +24,7 @@ export const RouteError = <M>(
         AlertAction(h).children(
           Button(h, { size: "sm", variant: "outline" })
             .on("click", options.onRetry)
-            .children(Icon(h, RefreshIcon).attr("aria-hidden", "true"), "Try again"),
+            .children(Icon(h, RefreshIcon), "Try again"),
         ),
       ),
     );

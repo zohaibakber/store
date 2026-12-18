@@ -452,7 +452,7 @@ export const OrderBuilderNoDeps = Html.component({
           AutocompleteInput(h, autocomplete, {
             placeholder: "Search products to add…",
             showClear: true,
-            startAddon: Icon(h, Search01Icon).attr("aria-hidden", "true"),
+            startAddon: Icon(h, Search01Icon),
           }),
           AutocompletePopup(h, autocomplete, {
             children: [
@@ -625,7 +625,7 @@ export const OrderBuilderNoDeps = Html.component({
               Button(h, { size: "icon-xs", variant: "ghost" })
                 .attr("aria-label", `Remove ${line.name}`)
                 .on("click", OrderBuilderMessage.ClickedRemoveLine({ productId: line.productId }))
-                .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, Cancel01Icon)),
             ),
           ),
         );
@@ -688,7 +688,7 @@ export const OrderBuilderNoDeps = Html.component({
                       ? Empty(h).children(
                           EmptyHeader(h).children(
                             EmptyMedia(h, { variant: "icon" }).children(
-                              Icon(h, ShoppingBasket01Icon).attr("aria-hidden", "true"),
+                              Icon(h, ShoppingBasket01Icon),
                             ),
                             EmptyTitle(h).children("No products yet"),
                             EmptyDescription(h).children(

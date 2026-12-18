@@ -827,7 +827,7 @@ export const StaffSettingsNoDeps = Html.component({
         action: [
           Button(h, { size: "sm" })
             .on("click", StaffSettingsMessage.RequestedAddStaff())
-            .children(Icon(h, UserAdd01Icon).attr("aria-hidden", "true"), "Add staff"),
+            .children(Icon(h, UserAdd01Icon), "Add staff"),
         ],
         children: [
           h.ul
@@ -850,12 +850,12 @@ export const StaffSettingsNoDeps = Html.component({
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Edit ${member.name}`)
                       .on("click", StaffSettingsMessage.RequestedEditStaff({ id: member.id }))
-                      .children(Icon(h, PencilEdit02Icon).attr("aria-hidden", "true")),
+                      .children(Icon(h, PencilEdit02Icon)),
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Remove ${member.name}`)
                       .disabled(member.role === "owner")
                       .on("click", StaffSettingsMessage.ClickedRemove({ id: member.id }))
-                      .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
+                      .children(Icon(h, Delete02Icon)),
                   ),
               ),
             ),

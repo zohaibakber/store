@@ -185,7 +185,7 @@ const PinEntryNoDeps = Html.component({
                 .attr("type", "button")
                 .class("w-full")
                 .on("click", PinEntryMessage.ClickedBack())
-                .children(Icon(h, ArrowLeft01Icon).attr("aria-hidden", "true"), "Someone else"),
+                .children(Icon(h, ArrowLeft01Icon), "Someone else"),
           ),
       );
   },
@@ -374,7 +374,7 @@ const OwnerRecoveryNoDeps = Html.component({
               .attr("type", "button")
               .class("w-full")
               .on("click", OwnerRecoveryMessage.ClickedBack())
-              .children(Icon(h, ArrowLeft01Icon).attr("aria-hidden", "true"), "Back"),
+              .children(Icon(h, ArrowLeft01Icon), "Back"),
           ),
       );
   },

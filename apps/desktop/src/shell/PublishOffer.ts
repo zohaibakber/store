@@ -96,7 +96,7 @@ export const PublishOfferNoDeps = Html.component({
         Alert(h, { variant: "info" })
           .attr("aria-busy", "true")
           .children(
-            Icon(h, CloudUploadIcon).attr("aria-hidden", "true"),
+            Icon(h, CloudUploadIcon),
             AlertTitle(h).children(`Moving this device’s data to ${name}`),
             AlertDescription(h).children(PublishProgressBar(h, phase.progress)),
           ),
@@ -105,7 +105,7 @@ export const PublishOfferNoDeps = Html.component({
     if (phase._tag === "Failed") {
       return wrap().children(
         Alert(h, { variant: "error" }).children(
-          Icon(h, Alert02Icon).attr("aria-hidden", "true"),
+          Icon(h, Alert02Icon),
           AlertTitle(h).children(`The move to ${name} did not finish`),
           AlertDescription(h).children(phase.message),
           AlertAction(h).children(
@@ -128,7 +128,7 @@ export const PublishOfferNoDeps = Html.component({
       }
       return wrap().children(
         Alert(h, { variant: "info" }).children(
-          Icon(h, CloudUploadIcon).attr("aria-hidden", "true"),
+          Icon(h, CloudUploadIcon),
           AlertTitle(h).children(`Move this device’s data to ${name}?`),
           AlertDescription(h).children(
             `The ${catalogContents(offer.counts)} saved on this device move into ${name} and sync from there. A copy stays on this device for 30 days.`,
@@ -152,7 +152,7 @@ export const PublishOfferNoDeps = Html.component({
         : "another organization";
     return wrap().children(
       Alert(h, { variant: "warning" }).children(
-        Icon(h, Alert02Icon).attr("aria-hidden", "true"),
+        Icon(h, Alert02Icon),
         AlertTitle(h).children(`This device’s data is waiting to move to ${destination}`),
         AlertDescription(h).children(
           `Open ${destination} to finish that move, or cancel it to move the ${catalogContents(offer.counts)} here instead. If that move already finished, the data stays there too.`,

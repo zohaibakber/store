@@ -351,15 +351,13 @@ export const ProductsPageNoDeps = Html.component({
             })
             .on("keydown", ({ key }) => ProductsPageMessage.PressedSearchKey({ key })),
         }),
-        InputGroupAddon(h, { align: "inline-start" }).children(
-          Icon(h, Search01Icon).attr("aria-hidden", "true"),
-        ),
+        InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
         InputGroupAddon(h, { align: "inline-end" }).children(
           view.q
             ? Button(h, { size: "icon-xs", variant: "ghost" })
                 .attr("aria-label", "Clear search")
                 .on("click", ProductsPageMessage.ClickedClearSearch())
-                .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"))
+                .children(Icon(h, Cancel01Icon))
             : Kbd(h).children("/"),
         ),
       );
@@ -381,7 +379,7 @@ export const ProductsPageNoDeps = Html.component({
                 .class("relative"),
             })
             .children(
-              Icon(h, FilterIcon).attr("aria-hidden", "true"),
+              Icon(h, FilterIcon),
               filtered &&
                 h.span
                   .attr("aria-hidden", "true")
@@ -411,7 +409,7 @@ export const ProductsPageNoDeps = Html.component({
                   .class("self-end")
                   .disabled(!filtered)
                   .on("click", ProductsPageMessage.ClickedClearFilters())
-                  .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"), "Clear filters"),
+                  .children(Icon(h, Cancel01Icon), "Clear filters"),
               ),
             ],
           }),
@@ -443,7 +441,7 @@ export const ProductsPageNoDeps = Html.component({
                 "Toggle columns",
               ),
             })
-            .children(Icon(h, ColumnsThreeCogIcon).attr("aria-hidden", "true")),
+            .children(Icon(h, ColumnsThreeCogIcon)),
           MenuPopup(h, menu, {
             children: [
               MenuGroup(h, menu, { group: "columns" }).children(
@@ -471,7 +469,7 @@ export const ProductsPageNoDeps = Html.component({
           Button(h, {
             element: h.a.attr("href", AppRoute.print(AppRoute.NewProduct())),
             size: "sm",
-          }).children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "Add product"),
+          }).children(Icon(h, Add01Icon), "Add product"),
       ),
       viewReports && StockTiles(h, { props: { context } }),
       ListView(h, {

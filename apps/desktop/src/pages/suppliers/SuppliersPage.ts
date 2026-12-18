@@ -133,7 +133,7 @@ export const SuppliersPageNoDeps = Html.component({
           Button(h, { size: "sm" })
             .disabled(gate.blocked)
             .on("click", SuppliersPageMessage.ClickedAddSupplier())
-            .children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "Add supplier");
+            .children(Icon(h, Add01Icon), "Add supplier");
         return PageLayout(h).children(
           PageToolbar(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
@@ -146,9 +146,7 @@ export const SuppliersPageNoDeps = Html.component({
               suppliers.length === 0
                 ? Empty(h).children(
                     EmptyHeader(h).children(
-                      EmptyMedia(h, { variant: "icon" }).children(
-                        Icon(h, UserMultipleIcon).attr("aria-hidden", "true"),
-                      ),
+                      EmptyMedia(h, { variant: "icon" }).children(Icon(h, UserMultipleIcon)),
                       EmptyTitle(h).children("No suppliers yet"),
                       EmptyDescription(h).children(
                         "Add the wholesalers and distributors you buy from, then send them purchase orders.",
@@ -218,9 +216,7 @@ export const SuppliersPageNoDeps = Html.component({
                                                 }),
                                               ),
                                           )
-                                          .children(
-                                            Icon(h, PencilEdit02Icon).attr("aria-hidden", "true"),
-                                          ),
+                                          .children(Icon(h, PencilEdit02Icon)),
                                         TooltipPopup(h, tooltip, { children: ["Edit"] }),
                                       ),
                                   }),
@@ -233,7 +229,7 @@ export const SuppliersPageNoDeps = Html.component({
                                         id: supplier.id,
                                       }),
                                     )
-                                    .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
+                                    .children(Icon(h, Delete02Icon)),
                                 ),
                               ),
                             ),

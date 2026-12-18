@@ -35,14 +35,12 @@ const navigation = <M>(h: Html.H<M>, calendar: KitCalendarParts) =>
         calendar.previous(h.button.attr("aria-label", "Previous month")),
         "calendar-previous",
         navButton,
-      ).children(Icon(h, ArrowLeft01Icon, { class: "rtl:rotate-180" }).attr("aria-hidden", "true")),
+      ).children(Icon(h, ArrowLeft01Icon, { class: "rtl:rotate-180" })),
       slot(
         calendar.next(h.button.attr("aria-label", "Next month")),
         "calendar-next",
         navButton,
-      ).children(
-        Icon(h, ArrowRight01Icon, { class: "rtl:rotate-180" }).attr("aria-hidden", "true"),
-      ),
+      ).children(Icon(h, ArrowRight01Icon, { class: "rtl:rotate-180" })),
     );
 
 const monthView = <M>(

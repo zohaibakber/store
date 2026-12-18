@@ -31,7 +31,7 @@ export const Welcome = <M>(
 ) =>
   Empty(h).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(Icon(h, PackageIcon).attr("aria-hidden", "true")),
+      EmptyMedia(h, { variant: "icon" }).children(Icon(h, PackageIcon)),
       EmptyTitle(h).children("Add your first product"),
       EmptyDescription(h).children(
         `Enter products one at a time. ${savedWhere(options.workspace)}`,
@@ -42,7 +42,7 @@ export const Welcome = <M>(
         Button(h, {
           element: h.a.attr("href", AppRoute.print(AppRoute.NewProduct())),
           size: "sm",
-        }).children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "Add a product"),
+        }).children(Icon(h, Add01Icon), "Add a product"),
       ),
       options.signedIn
         ? null
@@ -54,7 +54,7 @@ export const Welcome = <M>(
               element: h.a.attr("href", AppRoute.print(AppRoute.SignIn())),
               size: "sm",
               variant: "ghost",
-            }).children(Icon(h, Login01Icon).attr("aria-hidden", "true"), "Sign in"),
+            }).children(Icon(h, Login01Icon), "Sign in"),
           ),
     ),
   );

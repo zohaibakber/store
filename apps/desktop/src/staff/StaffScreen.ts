@@ -135,7 +135,7 @@ export const RecoveryCodeNoDeps = Html.component({
           .children(Redacted.value(h.props.code)),
         Button(h, { size: "sm", variant: "outline" })
           .on("click", RecoveryCodeMessage.ClickedCopyCode())
-          .children(Icon(h, Copy01Icon).attr("aria-hidden", "true"), "Copy code"),
+          .children(Icon(h, Copy01Icon), "Copy code"),
         h.p
           .class("text-center text-sm text-muted-foreground")
           .children(

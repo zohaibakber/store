@@ -497,11 +497,11 @@ const ReceiveDeliveryForm = Html.component({
                   ? Button(h, { size: "icon-xs", variant: "ghost" })
                       .attr("aria-label", `Remove this batch of ${item.productName}`)
                       .on("click", ReceiveFormMessage.ClickedRemoveRow({ key: row.key }))
-                      .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true"))
+                      .children(Icon(h, Cancel01Icon))
                   : Button(h, { size: "icon-xs", variant: "ghost" })
                       .attr("aria-label", `Add another batch of ${item.productName}`)
                       .on("click", ReceiveFormMessage.ClickedSplitRow({ key: row.key }))
-                      .children(Icon(h, Add01Icon).attr("aria-hidden", "true")),
+                      .children(Icon(h, Add01Icon)),
               ),
             ),
           ),

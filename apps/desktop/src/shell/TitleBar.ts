@@ -45,7 +45,7 @@ export const TitleBarSearch = Html.component({
       .class("w-48 justify-start lg:w-72 xl:w-96")
       .on("click", TitleBarSearchMessage.ClickedSearch())
       .children(
-        Icon(h, Search01Icon).attr("aria-hidden", "true"),
+        Icon(h, Search01Icon),
         h.span.class("text-muted-foreground").children("Search"),
         Kbd(h).class("ms-auto max-lg:hidden").children("Ctrl+K"),
       ),

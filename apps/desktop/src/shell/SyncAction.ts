@@ -61,7 +61,7 @@ export const SyncActionNoDeps = Html.component({
         .children(
           Icon(h, retryable || status._tag === "rejected" ? issue.icon : RefreshCwIcon, {
             class: issue.tone,
-          }).attr("aria-hidden", "true"),
+          }),
         ),
     );
   },

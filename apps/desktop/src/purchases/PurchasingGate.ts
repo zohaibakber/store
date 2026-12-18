@@ -34,7 +34,7 @@ export const purchasingGateOf = <E>(
 export const PurchasingGateNotice = <M>(h: Html.H<M>, gate: PurchasingGate) =>
   gate.blocked
     ? Alert(h, { variant: "warning" }).children(
-        Icon(h, Alert02Icon).attr("aria-hidden", "true"),
+        Icon(h, Alert02Icon),
         AlertDescription(h).children(gate.message),
       )
     : null;

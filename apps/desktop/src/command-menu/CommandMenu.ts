@@ -208,9 +208,7 @@ const EntryRow = <M>(h: Html.H<M>, entry: Entry) => {
       return h.span
         .class("flex min-w-0 flex-1 items-center gap-2.5")
         .children(
-          Icon(h, entry.icon)
-            .attr("aria-hidden", "true")
-            .class("size-4 shrink-0 text-muted-foreground"),
+          Icon(h, entry.icon).class("size-4 shrink-0 text-muted-foreground"),
           h.span.class("min-w-0 flex-1 truncate").children(entry.label),
           entry.shortcut !== undefined && CommandShortcut(h).children(entry.shortcut),
         );
@@ -222,16 +220,15 @@ const Hint = <M, const K extends View.Children<M>>(h: Html.H<M>, keys: K, label:
     .class("flex items-center gap-1.5 whitespace-nowrap")
     .children(keys, h.span.children(label));
 
-const enterKey = <M>(h: Html.H<M>) =>
-  Kbd(h).children(Icon(h, CornerDownLeftIcon).attr("aria-hidden", "true"));
+const enterKey = <M>(h: Html.H<M>) => Kbd(h).children(Icon(h, CornerDownLeftIcon));
 
 const FooterHints = <M>(h: Html.H<M>, entry: Entry | undefined, inPage: boolean) => {
   const navigate = Hint(
     h,
     [
       KbdGroup(h).children(
-        Kbd(h).children(Icon(h, ArrowUp01Icon).attr("aria-hidden", "true")),
-        Kbd(h).children(Icon(h, ArrowDown01Icon).attr("aria-hidden", "true")),
+        Kbd(h).children(Icon(h, ArrowUp01Icon)),
+        Kbd(h).children(Icon(h, ArrowDown01Icon)),
       ),
     ],
     "Navigate",
@@ -561,7 +558,7 @@ export const CommandMenuNoDeps = Html.component({
                                   .attr("aria-label", "Back to results")
                                   .attr("tabindex", "-1")
                                   .on("click", CommandMenuMessage.ClickedBackToResults())
-                                  .children(Icon(h, ArrowLeft01Icon).attr("aria-hidden", "true")),
+                                  .children(Icon(h, ArrowLeft01Icon)),
                                 Badge(h, { variant: "outline" }).children(
                                   h.span
                                     .class("max-w-80 truncate")

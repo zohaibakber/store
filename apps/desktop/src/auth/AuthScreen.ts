@@ -83,6 +83,6 @@ export const PasswordInput = <M>(
           "aria-pressed": options.visible ? "true" : "false",
         })
         .on("click", options.onToggle)
-        .children(Icon(h, options.visible ? EyeClosedIcon : EyeIcon).attr("aria-hidden", "true")),
+        .children(Icon(h, options.visible ? EyeClosedIcon : EyeIcon)),
     ),
   );

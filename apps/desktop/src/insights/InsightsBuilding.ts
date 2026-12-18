@@ -12,9 +12,7 @@ export const InsightsBuilding = <M>(h: Html.H<M>, status: AnalyticsStatus) => {
   const value = progressPercent(progress);
   return Empty(h).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(
-        Icon(h, ChartLineData02Icon).attr("aria-hidden", "true"),
-      ),
+      EmptyMedia(h, { variant: "icon" }).children(Icon(h, ChartLineData02Icon)),
       EmptyTitle(h).children(failure === null ? "Building your insights" : "Insights unavailable"),
       EmptyDescription(h).children(
         failure === null

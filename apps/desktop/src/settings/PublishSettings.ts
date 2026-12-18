@@ -107,7 +107,7 @@ export const PublishSettingsNoDeps = Html.component({
             .disabled(occupied || phase._tag === "Moving")
             .on("click", PublishSettingsMessage.ClickedMoveData())
             .children(
-              Icon(h, CloudUploadIcon).attr("aria-hidden", "true"),
+              Icon(h, CloudUploadIcon),
               phase._tag === "Failed" ? "Try again" : "Move data",
             ),
     );

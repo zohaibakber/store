@@ -156,10 +156,7 @@ export const GeneralSettings = Html.component({
                     Button(h, { size: "sm", variant: "outline" })
                       .class("shrink-0")
                       .on("click", GeneralSettingsMessage.ClickedCheckForUpdates())
-                      .children(
-                        Icon(h, ReloadIcon).attr("aria-hidden", "true"),
-                        "Check for updates",
-                      ),
+                      .children(Icon(h, ReloadIcon), "Check for updates"),
                   ),
             ),
         ],

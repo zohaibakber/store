@@ -47,9 +47,7 @@ export const FirstSyncGateNoDeps = Html.component({
       .attr("aria-busy", "true")
       .children(
         EmptyHeader(h).children(
-          EmptyMedia(h, { variant: "icon" }).children(
-            Icon(h, CloudDownloadIcon).attr("aria-hidden", "true"),
-          ),
+          EmptyMedia(h, { variant: "icon" }).children(Icon(h, CloudDownloadIcon)),
           EmptyTitle(h).children("Downloading your inventory"),
           EmptyDescription(h).children(
             "Products, stock and sales are saved on this device so the app keeps working offline.",

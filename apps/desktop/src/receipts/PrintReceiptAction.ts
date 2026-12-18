@@ -90,7 +90,7 @@ export const PrintReceiptAction = Html.component({
           shortcut: "P",
           variant: "outline",
           onClick: PrintReceiptActionMessage.ClickedPrint(),
-          children: [Icon(h, PrinterIcon).attr("aria-hidden", "true"), "Print"],
+          children: [Icon(h, PrinterIcon), "Print"],
         }),
         GroupSeparator(h),
         Menu(h, {
@@ -121,22 +121,19 @@ export const PrintReceiptAction = Html.component({
                     .attr("aria-label", "More ways to print")
                     .disabled(printing),
                 })
-                .children(Icon(h, ArrowDown01Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, ArrowDown01Icon)),
               MenuPopup(h, menu, {
                 children: [
                   MenuGroup(h, menu, { group: "print" }).children(
                     MenuItem(h, menu, { value: "a4" }).children(
-                      Icon(h, Invoice01Icon).attr("aria-hidden", "true"),
+                      Icon(h, Invoice01Icon),
                       "A4 invoice",
                     ),
                     MenuItem(h, menu, { value: "thermal" }).children(
-                      Icon(h, ReceiptTextIcon).attr("aria-hidden", "true"),
+                      Icon(h, ReceiptTextIcon),
                       "Thermal receipt",
                     ),
-                    MenuItem(h, menu, { value: "pdf" }).children(
-                      Icon(h, Pdf01Icon).attr("aria-hidden", "true"),
-                      "Save as PDF",
-                    ),
+                    MenuItem(h, menu, { value: "pdf" }).children(Icon(h, Pdf01Icon), "Save as PDF"),
                   ),
                   MenuSeparator(h, menu),
                   MenuLinkItem(h, menu, {
@@ -144,10 +141,7 @@ export const PrintReceiptAction = Html.component({
                       AppRoute.SettingsSection({ params: { section: "receipts" } }),
                     ),
                     value: "settings",
-                  }).children(
-                    Icon(h, Settings01Icon).attr("aria-hidden", "true"),
-                    "Receipt settings",
-                  ),
+                  }).children(Icon(h, Settings01Icon), "Receipt settings"),
                 ],
               }),
             ),

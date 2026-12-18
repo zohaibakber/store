@@ -357,7 +357,7 @@ export const ProductPageNoDeps = Html.component({
                 Button(h, { size: "icon-sm", variant: "ghost" })
                   .attr("aria-label", tracksPacks ? "Edit batch" : "Edit stock")
                   .on("click", ProductPageMessage.ClickedEditBatch({ id: batch.id }))
-                  .children(Icon(h, PencilEdit02Icon).attr("aria-hidden", "true")),
+                  .children(Icon(h, PencilEdit02Icon)),
               ),
             ),
         );
@@ -372,9 +372,7 @@ export const ProductPageNoDeps = Html.component({
           ? [
               Empty(h).children(
                 EmptyHeader(h).children(
-                  EmptyMedia(h, { variant: "icon" }).children(
-                    Icon(h, PackageIcon).attr("aria-hidden", "true"),
-                  ),
+                  EmptyMedia(h, { variant: "icon" }).children(Icon(h, PackageIcon)),
                   EmptyTitle(h).children("Nothing in stock yet"),
                   EmptyDescription(h).children(
                     canManage ? ["Press ", Kbd(h).children("A"), " to add stock. "] : [],
@@ -423,11 +421,11 @@ export const ProductPageNoDeps = Html.component({
                 "More actions",
               ),
             })
-            .children(Icon(h, MoreHorizontalIcon).attr("aria-hidden", "true")),
+            .children(Icon(h, MoreHorizontalIcon)),
           MenuPopup(h, menu, {
             children: [
               MenuItem(h, menu, { value: "delete", variant: "destructive" }).children(
-                Icon(h, Delete02Icon).attr("aria-hidden", "true"),
+                Icon(h, Delete02Icon),
                 "Delete product",
               ),
             ],
@@ -454,14 +452,14 @@ export const ProductPageNoDeps = Html.component({
               shortcut: "E",
               variant: "outline",
               onClick: ProductPageMessage.ClickedEdit(),
-              children: [Icon(h, PencilEdit02Icon).attr("aria-hidden", "true"), "Edit"],
+              children: [Icon(h, PencilEdit02Icon), "Edit"],
             }),
             ShortcutButton(h, {
               key: "add-stock",
               label: "Add stock",
               shortcut: "A",
               onClick: ProductPageMessage.ClickedAddStock(),
-              children: [Icon(h, Add01Icon).attr("aria-hidden", "true"), "Add stock"],
+              children: [Icon(h, Add01Icon), "Add stock"],
             }),
             actions,
           ),

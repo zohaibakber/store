@@ -14,9 +14,7 @@ export const EmptyState = <M>(
 ) =>
   Empty(h).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(
-        Icon(h, options.icon).attr("aria-hidden", "true"),
-      ),
+      EmptyMedia(h, { variant: "icon" }).children(Icon(h, options.icon)),
       EmptyTitle(h).children(options.title),
       EmptyDescription(h).children(options.description),
     ),
@@ -28,7 +26,7 @@ export const ViewAll = <M>(
 ) =>
   Button(h, { element: h.a.attr("href", options.href), size: "xs", variant: "ghost" }).children(
     options.label,
-    Icon(h, ArrowRight01Icon).attr("aria-hidden", "true"),
+    Icon(h, ArrowRight01Icon),
   );
 
 export const End = <M, const C extends View.Children<M, never>>(h: Html.H<M>, children: C) =>

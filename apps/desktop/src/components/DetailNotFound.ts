@@ -20,9 +20,7 @@ export const DetailNotFound = <M, const C extends View.Children<M> = never>(
   PageLayout(h, { width: "narrow" }).children(
     Empty(h).children(
       EmptyHeader(h).children(
-        EmptyMedia(h, { variant: "icon" }).children(
-          Icon(h, RouteBlockIcon).attr("aria-hidden", "true"),
-        ),
+        EmptyMedia(h, { variant: "icon" }).children(Icon(h, RouteBlockIcon)),
         EmptyTitle(h).children(options.title),
         EmptyDescription(h).children("It may have been deleted, or the link is out of date."),
       ),

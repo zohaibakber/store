@@ -22,9 +22,7 @@ export const RouteForbidden = <M>(h: Html.H<M>, role: StaffRole | null) => {
     .class("min-h-[calc(100svh-4rem)]")
     .children(
       EmptyHeader(h).children(
-        EmptyMedia(h, { variant: "icon" }).children(
-          Icon(h, SquareLock02Icon).attr("aria-hidden", "true"),
-        ),
+        EmptyMedia(h, { variant: "icon" }).children(Icon(h, SquareLock02Icon)),
         EmptyTitle(h).children("Your role does not allow this"),
         EmptyDescription(h).children("Ask the owner or a manager."),
       ),

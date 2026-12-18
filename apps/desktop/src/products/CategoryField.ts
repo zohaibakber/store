@@ -176,10 +176,7 @@ export const CategoryFieldNoDeps = Html.component({
                             h.span
                               .class("flex min-w-0 items-center gap-2")
                               .children(
-                                Icon(h, PlusSignCircleIcon, { class: "size-4 shrink-0" }).attr(
-                                  "aria-hidden",
-                                  "true",
-                                ),
+                                Icon(h, PlusSignCircleIcon, { class: "size-4 shrink-0" }),
                                 h.span.class("truncate").children(item.label),
                               ),
                           ],

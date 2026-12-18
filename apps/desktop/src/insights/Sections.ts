@@ -70,9 +70,7 @@ export const AttentionClear = <M>(h: Html.H<M>) =>
   h.div
     .class("flex h-12 items-center gap-3 rounded-xl border bg-card px-4 text-sm")
     .children(
-      Icon(h, CheckmarkCircle02Icon)
-        .attr("aria-hidden", "true")
-        .class("size-4 shrink-0 text-success"),
+      Icon(h, CheckmarkCircle02Icon).class("size-4 shrink-0 text-success"),
       h.p
         .class("min-w-0 truncate")
         .children(
@@ -167,7 +165,7 @@ export const AttentionFeed = <M>(
                               "aria-label": `Add stock to ${insight.name}`,
                               title: "Add stock",
                             })
-                            .children(Icon(h, PackageAdd01Icon).attr("aria-hidden", "true")),
+                            .children(Icon(h, PackageAdd01Icon)),
                         ),
                       ),
                     ),
@@ -290,14 +288,14 @@ export const RevenueTrend = <M>(
 
 const TrendIcon = <M>(h: Html.H<M>, trend: TopProduct["trend"]) => {
   if (trend === "rising") {
-    return Icon(h, ArrowUp01Icon)
-      .attr("aria-label", "Selling faster")
-      .class("size-3.5 shrink-0 text-success-foreground");
+    return Icon(h, ArrowUp01Icon, { label: "Selling faster" }).class(
+      "size-3.5 shrink-0 text-success-foreground",
+    );
   }
   if (trend === "falling") {
-    return Icon(h, ArrowDown01Icon)
-      .attr("aria-label", "Selling slower")
-      .class("size-3.5 shrink-0 text-destructive-foreground");
+    return Icon(h, ArrowDown01Icon, { label: "Selling slower" }).class(
+      "size-3.5 shrink-0 text-destructive-foreground",
+    );
   }
   return null;
 };

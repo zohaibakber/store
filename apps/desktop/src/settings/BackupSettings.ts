@@ -279,7 +279,7 @@ export const BackupSettingsNoDeps = Html.component({
             .class("shrink-0")
             .disabled(!offer.canBackUp || busy)
             .on("click", BackupSettingsMessage.ClickedBackUp())
-            .children(Icon(h, DatabaseExportIcon).attr("aria-hidden", "true"), "Back up"),
+            .children(Icon(h, DatabaseExportIcon), "Back up"),
         ),
         h.div.class("flex items-center justify-between gap-4 pt-3").children(
           h.div
@@ -296,7 +296,7 @@ export const BackupSettingsNoDeps = Html.component({
             .class("shrink-0")
             .disabled(!offer.canRestore || busy)
             .on("click", BackupSettingsMessage.ClickedRestore())
-            .children(Icon(h, DatabaseRestoreIcon).attr("aria-hidden", "true"), "Restore"),
+            .children(Icon(h, DatabaseRestoreIcon), "Restore"),
         ),
       ),
       AlertDialog(h, {

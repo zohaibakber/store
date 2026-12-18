@@ -214,7 +214,7 @@ export const NavUserNoDeps = Html.component({
                           MenuItem(h, menu, { value: "lock" })
                             .attr("aria-keyshortcuts", "Control+L")
                             .children(
-                              Icon(h, LockIcon).attr("aria-hidden", "true"),
+                              Icon(h, LockIcon),
                               "Lock",
                               MenuShortcut(h).children("Ctrl+L"),
                             ),
@@ -230,17 +230,11 @@ export const NavUserNoDeps = Html.component({
                                   AppRoute.SettingsSection({ params: { section: "account" } }),
                                 ),
                                 value: "account-settings",
-                              }).children(
-                                Icon(h, SettingsIcon).attr("aria-hidden", "true"),
-                                "Account settings",
-                              )
+                              }).children(Icon(h, SettingsIcon), "Account settings")
                             : MenuLinkItem(h, menu, {
                                 href: AppRoute.print(AppRoute.SignIn()),
                                 value: "sign-in",
-                              }).children(
-                                Icon(h, Login01Icon).attr("aria-hidden", "true"),
-                                "Sign in to sync",
-                              ),
+                              }).children(Icon(h, Login01Icon), "Sign in to sync"),
                         ),
                       ]
                     : []),
@@ -253,10 +247,7 @@ export const NavUserNoDeps = Html.component({
                           children: [
                             h.span
                               .class("flex min-w-0 items-center gap-2")
-                              .children(
-                                Icon(h, option.icon).attr("aria-hidden", "true"),
-                                option.label,
-                              ),
+                              .children(Icon(h, option.icon), option.label),
                           ],
                           value: option.value,
                         }),
@@ -268,7 +259,7 @@ export const NavUserNoDeps = Html.component({
                         MenuSeparator(h, menu),
                         MenuGroup(h, menu, { group: "session" }).children(
                           MenuItem(h, menu, { value: "sign-out", variant: "destructive" }).children(
-                            Icon(h, LogoutIcon).attr("aria-hidden", "true"),
+                            Icon(h, LogoutIcon),
                             "Log out",
                           ),
                         ),

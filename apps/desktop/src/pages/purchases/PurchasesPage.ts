@@ -210,7 +210,7 @@ export const PurchasesPageNoDeps = Html.component({
       Button(h, { size: "sm", variant })
         .disabled(gate.blocked)
         .on("click", PurchasesPageMessage.ClickedNewOrder())
-        .children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "New order");
+        .children(Icon(h, Add01Icon), "New order");
 
     const count = (result: AsyncResult.AsyncResult<number, unknown>) =>
       Option.match(AsyncResult.value(result), { onNone: () => "", onSome: formatNumber });
@@ -235,9 +235,7 @@ export const PurchasesPageNoDeps = Html.component({
           children: [
             Empty(h).children(
               EmptyHeader(h).children(
-                EmptyMedia(h, { variant: "icon" }).children(
-                  Icon(h, ShoppingBasket01Icon).attr("aria-hidden", "true"),
-                ),
+                EmptyMedia(h, { variant: "icon" }).children(Icon(h, ShoppingBasket01Icon)),
                 EmptyTitle(h).children(empty.title),
                 EmptyDescription(h).children(empty.description),
               ),

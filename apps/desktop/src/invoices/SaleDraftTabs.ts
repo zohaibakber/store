@@ -58,7 +58,7 @@ const DraftButton = <M>(
           active ? "text-primary-foreground" : "text-secondary-foreground",
         )
         .on("click", onDiscard)
-        .children(Icon(h, Cancel01Icon).attr("aria-hidden", "true").attr("class", "size-3.5")),
+        .children(Icon(h, Cancel01Icon).attr("class", "size-3.5")),
     );
 };
 
@@ -80,7 +80,7 @@ const HoldSaleButton = <M>(
               .attr("aria-disabled", enabled ? undefined : "true")
               .on("click", enabled ? onHold : () => undefined),
           )
-          .children(Icon(h, PauseIcon).attr("aria-hidden", "true"), "Hold sale"),
+          .children(Icon(h, PauseIcon), "Hold sale"),
         TooltipPopup(h, tooltip, {
           children: [
             enabled

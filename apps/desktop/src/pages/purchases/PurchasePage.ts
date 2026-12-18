@@ -222,7 +222,7 @@ export const PurchasePageNoDeps = Html.component({
                   .on("click", PurchasePageMessage.ClickedClose())
                   .children("Close"),
                 ShortcutButton(h, {
-                  children: [Icon(h, PackageReceiveIcon).attr("aria-hidden", "true"), "Receive"],
+                  children: [Icon(h, PackageReceiveIcon), "Receive"],
                   disabled: !canReceive,
                   key: "receive",
                   label: "Receive delivery",

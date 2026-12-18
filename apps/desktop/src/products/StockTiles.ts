@@ -108,12 +108,7 @@ export const StockTilesNoDeps = Html.component({
                     title: actionLabel,
                   })
                   .on("click", StockTilesMessage.ClickedToggleStockValue())
-                  .children(
-                    Icon(h, model.valueVisible ? EyeClosedIcon : EyeIcon).attr(
-                      "aria-hidden",
-                      "true",
-                    ),
-                  ),
+                  .children(Icon(h, model.valueVisible ? EyeClosedIcon : EyeIcon)),
               ),
           ),
       );

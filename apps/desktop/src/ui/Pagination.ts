@@ -62,7 +62,7 @@ const previousOf = <M, R, E, N, Tag extends string>(
     "pagination-link",
     "max-sm:aspect-square max-sm:p-0",
   ).children(
-    Icon(h, ArrowLeft01Icon, { class: "sm:-ms-1" }).attr("aria-hidden", "true"),
+    Icon(h, ArrowLeft01Icon, { class: "sm:-ms-1" }),
     h.span.class("max-sm:hidden").children("Previous"),
   );
 
@@ -76,7 +76,7 @@ const nextOf = <M, R, E, N, Tag extends string>(
     "max-sm:aspect-square max-sm:p-0",
   ).children(
     h.span.class("max-sm:hidden").children("Next"),
-    Icon(h, ArrowRight01Icon, { class: "sm:-me-1" }).attr("aria-hidden", "true"),
+    Icon(h, ArrowRight01Icon, { class: "sm:-me-1" }),
   );
 
 export function PaginationPrevious<M>(

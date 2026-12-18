@@ -161,7 +161,7 @@ export const MissingSaleLineRow = <M>(
                 .attr("aria-label", "Remove line")
                 .attr("tabindex", "-1")
                 .on("click", onRemove)
-                .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
+                .children(Icon(h, Delete02Icon)),
             ),
         ),
     );
@@ -413,7 +413,7 @@ export const SaleLineRow = Html.component({
                   .attr("aria-label", `Remove ${product.name}`)
                   .attr("tabindex", "-1")
                   .on("click", SaleLineRowMessage.ClickedRemoveLine())
-                  .children(Icon(h, Delete02Icon).attr("aria-hidden", "true")),
+                  .children(Icon(h, Delete02Icon)),
               ),
           ),
       );

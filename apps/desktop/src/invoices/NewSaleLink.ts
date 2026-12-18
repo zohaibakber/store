@@ -9,7 +9,7 @@ export const NewSaleLink = <M>(h: Html.H<M>) =>
   Button(h, {
     element: h.a.attr("href", AppRoute.print(AppRoute.NewInvoice())),
     size: "sm",
-  }).children(Icon(h, Add01Icon).attr("aria-hidden", "true"), "New sale");
+  }).children(Icon(h, Add01Icon), "New sale");
 
 export const BackToInvoicesLink = <M>(h: Html.H<M>) =>
   Button(h, {

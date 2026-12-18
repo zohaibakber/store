@@ -156,9 +156,7 @@ export const InvoicesPageNoDeps = Html.component({
         PageHeading(h).class("me-2 shrink-0").children("Invoices"),
         h.div.class("me-auto w-72 max-w-full").children(
           InputGroup(h).children(
-            InputGroupAddon(h, { align: "inline-start" }).children(
-              Icon(h, Search01Icon).attr("aria-hidden", "true"),
-            ),
+            InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
             InputGroupInput(h, {
               props: { value: view.q ?? "" },
               onUpdate: ({ value }) => InvoicesPageMessage.UpdatedInvoiceSearch({ text: value }),

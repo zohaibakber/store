@@ -47,7 +47,7 @@ export const AccountSettingsNoDeps = Html.component({
               size: "sm",
             })
               .class("shrink-0")
-              .children(Icon(h, Login01Icon).attr("aria-hidden", "true"), "Sign in to sync"),
+              .children(Icon(h, Login01Icon), "Sign in to sync"),
           ),
         ],
       });
@@ -76,7 +76,7 @@ export const AccountSettingsNoDeps = Html.component({
             .attr("title", "Local data stays on this device until another account signs in.")
             .class("shrink-0")
             .on("click", AccountSettingsMessage.ClickedLogOut())
-            .children(Icon(h, LogoutIcon).attr("aria-hidden", "true"), "Log out"),
+            .children(Icon(h, LogoutIcon), "Log out"),
         ),
       ],
     });

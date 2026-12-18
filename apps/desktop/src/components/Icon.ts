@@ -11,12 +11,16 @@ export const Icon = <M>(
     readonly class?: string;
     readonly size?: number;
     readonly strokeWidth?: number;
+    readonly label?: string;
   } = {},
 ) => {
-  const { size = 24, strokeWidth } = options;
+  const { label, size = 24, strokeWidth } = options;
   return h.svg
     .class(options.class)
     .attrs({
+      role: label === undefined ? undefined : "img",
+      "aria-label": label,
+      "aria-hidden": label === undefined ? "true" : undefined,
       xmlns: "http://www.w3.org/2000/svg",
       width: String(size),
       height: String(size),
