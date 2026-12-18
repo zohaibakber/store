@@ -102,7 +102,6 @@ export default defineConfig({
         files: [
           "apps/desktop/electron/replica-worker-handlers.ts",
           "packages/client-db/src/replica/node-backup.ts",
-          "packages/client-db/src/replica/node-readonly.ts",
           "packages/sync/src/replica/errors.ts",
           "apps/desktop/electron/workspace/session-http.ts",
         ],

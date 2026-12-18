@@ -2,12 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import type { SqlError } from "effect/sql/SqlError";
 
-import type { ReplicaSnapshotFailure, UnsupportedSubsetQuery } from "./errors";
+import type { UnsupportedSubsetQuery } from "./errors";
 import type { InventoryCollectionSource } from "./sources";
 import type { InventorySubsetSpec, SubsetPredicate } from "./subset-spec";
 import type { ReplicaQueryStamp, ReplicaRow, ReplicaSubsetRead } from "./types";
 
-export type ReadSubsetFailure = UnsupportedSubsetQuery | ReplicaSnapshotFailure | SqlError;
+export type ReadSubsetFailure = UnsupportedSubsetQuery | SqlError;
 
 export type ReadSubset = (
   spec: InventorySubsetSpec,

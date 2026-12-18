@@ -1,11 +1,13 @@
 import {
   layerNodeSqliteReadonlyReplica,
-  openReadonlySnapshotRunner,
-  type NodeSqliteRow,
   readSnapshotSummary,
+  type ReplicaRow,
   type ReplicaSnapshotRunner,
+  snapshotRunnerFromHandle,
 } from "@store/client-db/node-sqlite";
 import { layerInventoryReads } from "@store/client-db/reads";
+import { SqliteReplica } from "@store/sync/sql-client";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -29,23 +31,22 @@ export const makeReplicaReaderHandlers = <E, R>(
   ReplicaReaderRpcs.toLayer(
     Effect.gen(function* () {
       const config = yield* boot;
-      const booted = yield* Effect.all({
-        snapshot: openReadonlySnapshotRunner(config.databasePath),
-        reads: Layer.build(
-          layerInventoryReads.pipe(
-            Layer.provide(layerNodeSqliteReadonlyReplica(config.databasePath)),
-          ),
+      const booted = yield* Layer.build(
+        layerInventoryReads.pipe(
+          Layer.provideMerge(layerNodeSqliteReadonlyReplica(config.databasePath)),
         ),
-      }).pipe(
+      ).pipe(
         Effect.tapError((cause) => Effect.logError("ReplicaReader.open_failed", cause)),
         Effect.option,
       );
-      const opened = Option.map(booted, (reader) => reader.snapshot);
+      const opened = Option.map(booted, (reader) =>
+        snapshotRunnerFromHandle(Context.get(reader, SqliteReplica)),
+      );
       const renderers = Option.isNone(booted)
         ? noRendererServers
         : yield* makeRendererServers((protocol) =>
             RpcServer.layer(TimedInventoryReads).pipe(
-              Layer.provide(Layer.succeedContext(booted.value.reads)),
+              Layer.provide(Layer.succeedContext(booted.value)),
               Layer.provide(Layer.succeed(ReadDeadline, readDeadline)),
               Layer.provide(protocol),
             ),
@@ -53,7 +54,7 @@ export const makeReplicaReaderHandlers = <E, R>(
 
       const withSnapshot = <A, E extends { readonly message: string }>(
         use: (
-          snapshot: ReplicaSnapshotRunner<NodeSqliteRow>,
+          snapshot: ReplicaSnapshotRunner<ReplicaRow>,
           workspaceToken: string,
         ) => Effect.Effect<A, E>,
       ): Effect.Effect<A, ReplicaWorkerFailure> =>

@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { lowerSqliteSubset, lowerSqliteSummary, toStatement } from "./compile";
-import type { ReplicaSnapshotFailure } from "./errors";
 import { replicaStampQuery } from "./replica-queries";
 import { decodeReplicaStampRow } from "./sqlite-row";
 import type { InventorySubsetSpec, InventorySubsetSummarySpec } from "./subset-spec";
@@ -17,16 +16,14 @@ import type {
   SqliteResultRow,
 } from "./types";
 
-type SnapshotFailure = SqlError | ReplicaSnapshotFailure;
-
 export type SnapshotQuery<Row extends ReplicaRow = SqliteResultRow> = (
   sql: string,
   parameters: ReadonlyArray<SqliteParameter>,
-) => Effect.Effect<ReadonlyArray<Row>, SnapshotFailure>;
+) => Effect.Effect<ReadonlyArray<Row>, SqlError>;
 
 export type ReplicaSnapshotRunner<Row extends ReplicaRow = SqliteResultRow> = <A, E>(
   work: (query: SnapshotQuery<Row>) => Effect.Effect<A, E>,
-) => Effect.Effect<A, E | SnapshotFailure>;
+) => Effect.Effect<A, E | SqlError>;
 
 const stampStatement = toStatement(replicaStampQuery);
 
@@ -40,7 +37,7 @@ export const snapshotRunnerFromHandle =
 const readSnapshotStamp = (
   query: SnapshotQuery<ReplicaRow>,
   workspaceToken: string,
-): Effect.Effect<ReplicaQueryStamp, SnapshotFailure> =>
+): Effect.Effect<ReplicaQueryStamp, SqlError> =>
   query(stampStatement.sql, stampStatement.parameters).pipe(
     Effect.map((rows) => {
       const decoded = decodeReplicaStampRow(rows[0]);
