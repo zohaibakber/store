@@ -7,8 +7,8 @@ import { Html } from "effect/ui/html";
 
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";
+import { suggestionsFrom } from "@/inventory/product-list";
 import { ProductForm } from "@/products/ProductForm";
-import { suggestionsFrom } from "@/products/ProductFormLoader";
 import { Categories } from "@/queries/Categories";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";

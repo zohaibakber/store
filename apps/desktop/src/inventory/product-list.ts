@@ -1,4 +1,4 @@
-import { CategoryId } from "@store/contracts";
+import { CategoryId, type ProductSuggestions } from "@store/contracts";
 import type {
   ProductFacet,
   ProductFacetColumn,
@@ -55,4 +55,11 @@ export const facetsFrom = (summary: { readonly distinct: ReadonlyArray<ProductFa
     composition: valuesOf("composition"),
     strength: valuesOf("strength"),
   } satisfies ProductFacets;
+};
+
+export const suggestionsFrom = (summary: {
+  readonly distinct: ReadonlyArray<ProductFacet>;
+}): ProductSuggestions => {
+  const facets = facetsFrom(summary);
+  return { names: facets.name, aisles: facets.aisle, compositions: facets.composition };
 };
