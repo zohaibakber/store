@@ -34,7 +34,6 @@ import {
   eq,
   inArray,
   isNotNull,
-  like,
   lt,
   or,
   sql,
@@ -234,11 +233,21 @@ const SEARCH_INDEX_COLUMNS = "{name composition strength}";
 
 const MIN_TRIGRAM_CHARACTERS = 3;
 
-const WILDCARD = /[%_]/u;
+const LIKE_ESCAPE = "\\";
+
+const LIKE_WILDCARDS = /[%_\\]/gu;
+
+const escapeLike = (value: string) =>
+  value.replace(LIKE_WILDCARDS, (wildcard) => `${LIKE_ESCAPE}${wildcard}`);
+
+const likeEscaped = (column: SQLiteColumn, pattern: string) =>
+  sql`${column} like ${pattern} escape ${LIKE_ESCAPE}`;
 
 const containsToken = (token: string): SQL | undefined => {
-  const anywhere = or(...SEARCH_COLUMNS.map((column) => like(column, `%${token}%`)));
-  if (WILDCARD.test(token) || Array.from(token).length < MIN_TRIGRAM_CHARACTERS) return anywhere;
+  const anywhere = or(
+    ...SEARCH_COLUMNS.map((column) => likeEscaped(column, `%${escapeLike(token)}%`)),
+  );
+  if (Array.from(token).length < MIN_TRIGRAM_CHARACTERS) return anywhere;
   const match = `${SEARCH_INDEX_COLUMNS} : "${token.replaceAll('"', '""')}"`;
   return sql`(${products}.rowid in (select rowid from ${SEARCH_INDEX} where ${SEARCH_INDEX} match ${match}) and ${anywhere})`;
 };
@@ -246,26 +255,23 @@ const containsToken = (token: string): SQL | undefined => {
 export const containsEvery = (tokens: ReadonlyArray<string>) => and(...tokens.map(containsToken));
 
 export const nameStartsWith = (tokens: ReadonlyArray<string>) =>
-  like(products.name, `${tokens.join(" ")}%`);
+  likeEscaped(products.name, `${escapeLike(tokens.join(" "))}%`);
 
 export const productWhere = (filters: ProductListFilters) =>
   and(
     containsEvery(searchTokens(filters.search ?? "")),
     filters.categoryId ? eq(products.categoryId, filters.categoryId) : undefined,
-    filters.aisle ? like(products.aisle, filters.aisle) : undefined,
-    filters.composition ? like(products.composition, filters.composition) : undefined,
-    filters.strength ? like(products.strength, filters.strength) : undefined,
+    filters.aisle ? likeEscaped(products.aisle, escapeLike(filters.aisle)) : undefined,
+    filters.composition
+      ? likeEscaped(products.composition, escapeLike(filters.composition))
+      : undefined,
+    filters.strength ? likeEscaped(products.strength, escapeLike(filters.strength)) : undefined,
   );
-
-const LIKE_ESCAPE = "\\";
-
-const LIKE_WILDCARDS = /[%_\\]/gu;
 
 export const invoiceWhere = (filters: InvoiceListFilters) => {
   const customer = (filters.customer ?? "").trim();
   if (customer === "") return undefined;
-  const pattern = `%${customer.replace(LIKE_WILDCARDS, (wildcard) => `${LIKE_ESCAPE}${wildcard}`)}%`;
-  return sql`${invoices.customerName} like ${pattern} escape ${LIKE_ESCAPE}`;
+  return likeEscaped(invoices.customerName, `%${escapeLike(customer)}%`);
 };
 
 const TAB_STATUSES = {
