@@ -62,36 +62,34 @@ export const DataTable = <M, Row, R = never>(
     sort,
   } = options;
   const header = (column: DataTableColumn<M, Row, R>) => {
-    const title =
-      column.sortable === true && onSort !== undefined
-        ? h.div
-            .attrs({
-              "aria-sort":
-                sort?.key !== column.key
-                  ? "none"
-                  : sort.direction === "asc"
-                    ? "ascending"
-                    : "descending",
-              role: "button",
-              tabindex: "0",
-            })
-            .attr("class", "flex h-full cursor-pointer items-center gap-2 select-none")
-            .on("click", onSort(column.key))
-            .on("keydown", (event) =>
-              event.key === "Enter" || event.key === " " ? onSort(column.key) : undefined,
-            )
-            .children(
-              column.title,
-              Icon(h, sortIcon(sort, column.key), {
-                class: cn(
-                  "size-4 shrink-0 opacity-80",
-                  sort?.key !== column.key && "text-muted-foreground",
-                ),
-              }),
-            )
-        : h.div.children(column.head ?? column.title);
+    const sortable = column.sortable === true && onSort !== undefined;
+    const title = sortable
+      ? h.button
+          .attr("type", "button")
+          .attr("class", "flex h-full cursor-pointer items-center gap-2 select-none")
+          .on("click", onSort(column.key))
+          .children(
+            column.title,
+            Icon(h, sortIcon(sort, column.key), {
+              class: cn(
+                "size-4 shrink-0 opacity-80",
+                sort?.key !== column.key && "text-muted-foreground",
+              ),
+            }),
+          )
+      : h.div.children(column.head ?? column.title);
     return TableHead(h)
       .attr("class", "h-8")
+      .attr(
+        "aria-sort",
+        !sortable
+          ? undefined
+          : sort?.key !== column.key
+            ? "none"
+            : sort.direction === "asc"
+              ? "ascending"
+              : "descending",
+      )
       .children(
         column.align === "end"
           ? h.div.attr("class", "flex justify-end text-end").children(title)
@@ -166,11 +164,11 @@ export const DataTablePagination = <M>(h: Html.H<M>, options: DataTablePaginatio
     rowCount > pageSize &&
       h.div.attr("class", "flex items-center gap-2").children(
         Button(h, { size: "sm", variant: "outline" })
-          .attr("disabled", page === 0 ? "" : undefined)
+          .disabled(page === 0)
           .on("click", onPrevious)
           .children("Previous"),
         Button(h, { size: "sm", variant: "outline" })
-          .attr("disabled", last >= rowCount ? "" : undefined)
+          .disabled(last >= rowCount)
           .on("click", onNext)
           .children("Next"),
       ),

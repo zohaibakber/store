@@ -80,7 +80,7 @@ export const WorkspaceLogo = Html.component({
             .trigger({
               element: Button(h, { size: "sm", variant: "ghost" })
                 .attr("aria-label", `Workspace: ${name}. Switch workspace`)
-                .attr("disabled", moving ? "" : undefined)
+                .disabled(moving)
                 .class(
                   "-ms-2 min-w-0 shrink justify-start group-data-[collapsible=icon]:ms-0 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center",
                 ),
