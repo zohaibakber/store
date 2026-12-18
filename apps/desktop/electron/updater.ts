@@ -8,6 +8,7 @@ import {
   type UpdaterEvent,
   type UpdatePhase,
 } from "@store/contracts";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
@@ -21,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SemVer from "effect/SemVer";
 import * as Stream from "effect/Stream";
 import { app } from "electron";
@@ -30,9 +32,9 @@ import { ShellEvents } from "./shell-events";
 
 const { autoUpdater } = electronUpdater;
 
-const CHECK_INTERVAL_MS = 15 * 60 * 1000;
-const RETRY_CHECK_DELAY_MS = 30_000;
-const INITIAL_CHECK_DELAY_MS = 5_000;
+const CHECK_INTERVAL = "15 minutes";
+const RETRY_CHECK_DELAY = "30 seconds";
+const INITIAL_CHECK_DELAY = "5 seconds";
 const PROGRESS_EVENT_INTERVAL = "250 millis";
 
 type AutoUpdaterEvent =
@@ -45,7 +47,6 @@ type AutoUpdaterEvent =
 
 interface WorkflowState {
   readonly phase: UpdatePhase;
-  readonly checkInFlight: boolean;
   readonly version: string | null;
 }
 
@@ -66,14 +67,13 @@ const versionFromPendingFileName = (fileName: string) => {
   return match?.[1];
 };
 
-const updaterCacheRoot = (path: Path.Path) =>
-  process.env["XDG_CACHE_HOME"] || path.join(homedir(), ".cache");
-
 const clearStalePendingUpdate = Effect.fn("Updater.clearStalePendingUpdate")(
   function* (currentVersion: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const pendingDirectory = path.join(updaterCacheRoot(path), "@storedesktop-updater", "pending");
+    const cacheHome = yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(""));
+    const cacheRoot = cacheHome || path.join(homedir(), ".cache");
+    const pendingDirectory = path.join(cacheRoot, "@storedesktop-updater", "pending");
     const text = yield* fs.readFileString(path.join(pendingDirectory, "update-info.json"));
     const info = decodePendingUpdateInfo(text);
     if (Option.isNone(info) || !info.value.fileName) return;
@@ -150,13 +150,10 @@ const checkForUpdates = Effect.tryPromise({
   catch: (cause) => new UpdaterCheckFailed({ cause }),
 });
 
-const makeUpdaterWorkflow = (publish: (event: UpdaterEvent) => void) =>
+const makeUpdaterWorkflow = (publish: (event: UpdaterEvent) => Effect.Effect<void>) =>
   Effect.gen(function* () {
-    const state = yield* Ref.make<WorkflowState>({
-      phase: "idle",
-      checkInFlight: false,
-      version: null,
-    });
+    const state = yield* Ref.make<WorkflowState>({ phase: "idle", version: null });
+    const checkPermit = yield* Semaphore.make(1);
     const pendingReleaseRetry = yield* FiberHandle.make<void>();
 
     const transition = (event: UpdaterEvent) =>
@@ -175,28 +172,23 @@ const makeUpdaterWorkflow = (publish: (event: UpdaterEvent) => void) =>
             },
           ] as const,
       ).pipe(
-        Effect.tap((shouldPublish) =>
-          shouldPublish ? Effect.sync(() => publish(event)) : Effect.void,
-        ),
+        Effect.tap((shouldPublish) => (shouldPublish ? publish(event) : Effect.void)),
         Effect.asVoid,
       );
 
     const check = Effect.gen(function* () {
-      const claimed = yield* Ref.modify(state, (current) =>
-        current.phase !== "idle" || current.checkInFlight
-          ? ([false, current] as const)
-          : ([true, { ...current, checkInFlight: true }] as const),
-      );
-      if (!claimed) return;
-      yield* checkForUpdates.pipe(
-        Effect.ignore,
-        Effect.ensuring(Ref.update(state, (current) => ({ ...current, checkInFlight: false }))),
-      );
-    }).pipe(Effect.withSpan("UpdaterWorkflow.check"));
+      const { phase } = yield* Ref.get(state);
+      if (phase !== "idle") return;
+      yield* checkForUpdates.pipe(Effect.ignore);
+    }).pipe(
+      checkPermit.withPermitsIfAvailable(1),
+      Effect.asVoid,
+      Effect.withSpan("UpdaterWorkflow.check"),
+    );
 
     const schedulePendingReleaseRetry = FiberHandle.run(
       pendingReleaseRetry,
-      Effect.sleep(RETRY_CHECK_DELAY_MS).pipe(Effect.andThen(check)),
+      Effect.sleep(RETRY_CHECK_DELAY).pipe(Effect.andThen(check)),
       { onlyIfMissing: true },
     );
 
@@ -218,15 +210,15 @@ const makeUpdaterWorkflow = (publish: (event: UpdaterEvent) => void) =>
     yield* updaterEvents.pipe(Stream.runForEach(handleUpdaterEvent), Effect.forkScoped);
 
     yield* clearStalePendingUpdate(app.getVersion()).pipe(
-      Effect.andThen(check.pipe(Effect.repeat(Schedule.spaced(CHECK_INTERVAL_MS)))),
-      Effect.delay(INITIAL_CHECK_DELAY_MS),
+      Effect.andThen(check.pipe(Effect.repeat(Schedule.spaced(CHECK_INTERVAL)))),
+      Effect.delay(INITIAL_CHECK_DELAY),
       Effect.forkScoped,
     );
 
     const checkNow = Effect.gen(function* () {
       const { phase, version } = yield* Ref.get(state);
       if (phase === "idle" || version === null) return yield* check;
-      publish(
+      yield* publish(
         phase === "downloaded" ? { type: "downloaded", version } : { type: "available", version },
       );
     }).pipe(Effect.withSpan("UpdaterWorkflow.checkNow"));
@@ -258,9 +250,9 @@ export class Updater extends Context.Service<
         owner: "zohaibakber",
         repo: "store",
       });
-      const workflow = yield* makeUpdaterWorkflow((event) => {
-        PubSub.publishUnsafe(events.updater, event);
-      });
+      const workflow = yield* makeUpdaterWorkflow((event) =>
+        PubSub.publish(events.updater, event).pipe(Effect.asVoid),
+      );
       return Updater.of({
         checkNow: workflow.checkNow,
         install: Effect.sync(() => autoUpdater.quitAndInstall()),
