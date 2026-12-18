@@ -17,6 +17,7 @@ import { Html } from "effect/ui/html";
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureSurface } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { formatCount } from "@/lib/format";
 import {
   adoptSaleDrafts,
   canOpenSaleDraft,
@@ -485,7 +486,7 @@ export const SaleDraftsProvider = Html.component({
               ToastProvider,
               Toast.warning({
                 id: "sale-drafts-released",
-                title: `${dropped} held ${dropped === 1 ? "sale" : "sales"} could not be kept.`,
+                title: `${formatCount(dropped, "held sale")} could not be kept.`,
               }),
             );
       },

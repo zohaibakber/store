@@ -18,6 +18,7 @@ import { Html } from "effect/ui/html";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { isHalted, syncIssueOf } from "@/domain/SyncStatus";
 import { restockActionCount } from "@/insights/presentation";
+import { formatCount, pluralize } from "@/lib/format";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute, appPathOf } from "@/routes";
@@ -65,7 +66,10 @@ export const RestockBadgeNoDeps = Html.component({
     });
     if (count === 0) return h.span.class("hidden");
     return SidebarMenuBadge(h)
-      .attr("aria-label", `${count} products need restocking`)
+      .attr(
+        "aria-label",
+        `${formatCount(count, "product")} ${pluralize(count, "needs", "need")} restocking`,
+      )
       .children(h.span.class("tabular-nums").children(count > 99 ? "99+" : String(count)));
   },
 });
