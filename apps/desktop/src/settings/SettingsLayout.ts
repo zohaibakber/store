@@ -44,7 +44,7 @@ export const SettingsLayout = <M, R>(
     readonly children: View.Children<M, R>;
   },
 ) =>
-  PageLayout(h).children(
+  PageLayout(h, { width: "wide" }).children(
     PageToolbar(h).children(PageHeading(h).class("me-auto").children("Settings")),
     h.div.class("@container w-full").children(
       h.div.class("flex flex-col @min-[55rem]:flex-row").children(

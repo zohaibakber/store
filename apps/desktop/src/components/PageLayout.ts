@@ -2,14 +2,15 @@ import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
-export type PageWidth = "full" | "narrow";
+export type PageWidth = "full" | "wide" | "narrow";
 
 export const PageLayout = <M>(h: Html.H<M>, options: { readonly width?: PageWidth } = {}) =>
   slot(
     h.div,
     "page-layout-content",
     "flex w-full flex-col gap-4",
-    options.width === "narrow" && "max-w-3xl",
+    options.width === "wide" && "mx-auto max-w-5xl",
+    options.width === "narrow" && "mx-auto max-w-3xl",
   ).forward((content) => slot(h.div, "page-layout", "p-4").children(content));
 
 export const PageToolbar = <M>(h: Html.H<M>) =>
