@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
+import * as Redacted from "effect/Redacted";
 
 import { AccessTokens } from "../auth/access-tokens";
-import { authenticateRequest, workspaceSnapshotOf } from "../auth/session";
+import { authenticateToken, workspaceSnapshotOf } from "../auth/session";
 import { StoreApi } from "./api";
 
 export const SystemHandlers = HttpApiBuilder.group(StoreApi, "system", (handlers) =>
@@ -16,8 +17,8 @@ export const AuthHandlers = HttpApiBuilder.group(
   Effect.fn("AuthHandlers.make")(function* (handlers) {
     const { verify } = yield* AccessTokens;
     const session = Effect.fn("AuthHandlers.session")(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      return workspaceSnapshotOf(yield* authenticateRequest(verify, request));
+      const credential = yield* HttpApiBuilder.securityDecode(HttpApiSecurity.bearer);
+      return workspaceSnapshotOf(yield* authenticateToken(verify, Redacted.value(credential)));
     });
     return handlers.handle("session", session);
   }),

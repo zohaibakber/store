@@ -1,4 +1,4 @@
-import { bearerTokenFromHeaders, type AccessClaims, type AccessTokenVerifier } from "@store/auth";
+import type { AccessClaims, AccessTokenVerifier } from "@store/auth";
 import {
   decodeOrganizationId,
   decodeUserId,
@@ -7,7 +7,6 @@ import {
 } from "@store/contracts";
 import { failureLabel } from "@store/contracts/diagnostics";
 import * as Effect from "effect/Effect";
-import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 export const authenticateToken = (
   verify: AccessTokenVerifier,
@@ -23,11 +22,6 @@ export const authenticateToken = (
         Effect.orElseSucceed(() => null),
       )
     : Effect.succeed(null);
-
-export const authenticateRequest = (
-  verify: AccessTokenVerifier,
-  request: HttpServerRequest.HttpServerRequest,
-) => authenticateToken(verify, bearerTokenFromHeaders(new Headers(request.headers)));
 
 export const workspaceSnapshotOf = (claims: AccessClaims | null): WorkspaceSnapshot => {
   if (claims === null) return unauthenticatedWorkspace({ isOnline: true });
