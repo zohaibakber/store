@@ -9,7 +9,7 @@ export const expiryTone = (expiresAt: number | null, now: number) => {
   if (expiresAt == null) return "text-muted-foreground";
   const days = (expiresAt - now) / DAY_MS;
   if (days <= 30) return "text-destructive-foreground";
-  if (days <= 90) return "text-warning";
+  if (days <= 90) return "text-warning-foreground";
   return "text-muted-foreground";
 };
 
