@@ -37,6 +37,7 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 const STRENGTH_UNITS = ["mg", "mcg", "g", "ml", "l"] as const;
 const StrengthUnit = Schema.Literals(STRENGTH_UNITS);
 type StrengthUnit = typeof StrengthUnit.Type;
+const decodeStrengthUnit = Schema.decodeUnknownOption(StrengthUnit);
 
 const DEFAULT_UNIT: StrengthUnit = "mg";
 const MAX_PRICE = INT4_MAX / 100;
@@ -167,18 +168,7 @@ export class UpdateProduct extends Command.Service<UpdateProduct>()("products/Up
   );
 }
 
-const EditableProduct = Schema.Struct({
-  id: ProductId,
-  name: Schema.String,
-  categoryId: Schema.String,
-  aisle: Schema.NullOr(Schema.String),
-  composition: Schema.NullOr(Schema.String),
-  strength: Schema.NullOr(Schema.String),
-  unitsPerPack: Schema.Number,
-  purchasePrice: Schema.NullOr(Money),
-  retailPrice: Schema.NullOr(Money),
-  unitPrice: Schema.NullOr(Money),
-});
+const EditableProduct = Schema.Struct({ id: ProductId, ...ProductFields });
 type EditableProduct = typeof EditableProduct.Type;
 
 const STRENGTH_WITH_UNIT = /^([\d.]+)\s*(mg|mcg|g|ml|l)$/i;
@@ -186,7 +176,7 @@ const STRENGTH_WITH_UNIT = /^([\d.]+)\s*(mg|mcg|g|ml|l)$/i;
 const parseStrength = (value: string | null) => {
   const match = value?.match(STRENGTH_WITH_UNIT);
   if (!match) return { strength: value ?? "", strengthUnit: DEFAULT_UNIT };
-  const unit = Schema.decodeUnknownOption(StrengthUnit)(match[2]?.toLowerCase());
+  const unit = decodeStrengthUnit(match[2]?.toLowerCase());
   return { strength: match[1] ?? "", strengthUnit: Option.getOrElse(unit, () => DEFAULT_UNIT) };
 };
 
@@ -281,7 +271,7 @@ export const ProductFormNoDeps = Html.component({
       RequestedOpenStrengthUnit: () => $.evolve({ strengthUnitOpen: true }),
       RequestedCloseStrengthUnit: () => $.evolve({ strengthUnitOpen: false }),
       PickedStrengthUnit: ({ unit }) =>
-        Option.match(Schema.decodeUnknownOption(StrengthUnit)(unit), {
+        Option.match(decodeStrengthUnit(unit), {
           onNone: () => $.evolve({ strengthUnitOpen: false }),
           onSome: (strengthUnit) =>
             $.evolve({

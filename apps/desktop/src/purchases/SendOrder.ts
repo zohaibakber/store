@@ -41,6 +41,7 @@ const Delivery = Schema.Literals(["whatsapp", "copy"]);
 type Delivery = typeof Delivery.Type;
 
 const MenuValue = Schema.Literals(["whatsapp", "copy", "pdf", "mark-sent"]);
+const isMenuValue = Schema.is(MenuValue);
 
 const SendOrderMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
@@ -322,7 +323,7 @@ export const SendOrderActionNoDeps = Html.component({
             RequestedOpen: () => SendOrderMessage.RequestedOpenMenu(),
             RequestedClose: () => SendOrderMessage.RequestedCloseMenu(),
             Picked: ({ value }) =>
-              Schema.is(MenuValue)(value) ? SendOrderMessage.PickedMenuItem({ value }) : undefined,
+              isMenuValue(value) ? SendOrderMessage.PickedMenuItem({ value }) : undefined,
             Highlighted: () => undefined,
             RequestedQuery: () => undefined,
             Settled: () => undefined,
