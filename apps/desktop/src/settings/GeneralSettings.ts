@@ -16,7 +16,7 @@ const GeneralSettingsMessage = UiSchema.TaggedEnum({
   ClickedCheckForUpdates: {},
 });
 
-const decodeThemePreference = Schema.decodeUnknownOption(ThemePreference);
+const isThemePreference = Schema.is(ThemePreference);
 
 const thumbnail = <M>(h: Html.H<M>, preference: ThemePreference) =>
   h.svg
@@ -97,11 +97,9 @@ export const GeneralSettings = Html.component({
               },
               onEmit: {
                 Picked: ({ value }) =>
-                  decodeThemePreference(value).pipe((decoded) =>
-                    decoded._tag === "Some"
-                      ? GeneralSettingsMessage.PickedTheme({ preference: decoded.value })
-                      : undefined,
-                  ),
+                  isThemePreference(value)
+                    ? GeneralSettingsMessage.PickedTheme({ preference: value })
+                    : undefined,
               },
               view: (group) =>
                 group

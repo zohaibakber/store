@@ -1,4 +1,5 @@
 import type { StaffState } from "@store/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const settingsSections = [
@@ -35,8 +36,10 @@ export const settingsSectionTitle = (section: SettingsSection): string => {
 };
 
 export const settingsBreadcrumb = (section: string | undefined): string => {
-  const decoded = decodeSettingsSection(section);
-  return decoded._tag === "Some" ? settingsSectionTitle(decoded.value) : "Settings";
+  return Option.match(decodeSettingsSection(section), {
+    onNone: () => "Settings",
+    onSome: settingsSectionTitle,
+  });
 };
 
 export type StaffSectionPlace = "hidden" | "first" | "last";

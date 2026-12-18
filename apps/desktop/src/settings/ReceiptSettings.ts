@@ -49,11 +49,6 @@ const ReceiptSettingsMessage = UiSchema.TaggedEnum({
   PickedPreviewPaper: { paper: ReceiptPaper },
 });
 
-const change = (changes: Partial<ReceiptFormat>) => (format: ReceiptFormat) => ({
-  ...format,
-  ...changes,
-});
-
 export const ReceiptSettings = Html.component({
   name: "ReceiptSettings",
   model: Schema.Struct({ preview: Schema.NullOr(ReceiptPaper) }),
@@ -65,7 +60,7 @@ export const ReceiptSettings = Html.component({
   update: ($, message) => {
     const edit = (changes: Partial<ReceiptFormat>) =>
       ReceiptFormatProviderMessage.RequestedReceiptFormat({
-        format: change(changes)($.reads.format),
+        format: { ...$.reads.format, ...changes },
       });
     return ReceiptSettingsMessage.match(message, {
       UpdatedText: ({ name, value }) => $.send(ReceiptFormatProvider, edit({ [name]: value })),

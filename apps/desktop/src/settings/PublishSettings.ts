@@ -47,10 +47,8 @@ export const PublishSettingsNoDeps = Html.component({
     const { name } = organization;
     const { offer, phase } = h.reads.publish;
     const emptyHere =
-      Option.getOrElse(
-        Option.map(AsyncResult.value(h.queries.products), (read) => read.count),
-        () => 1,
-      ) === 0 && Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => 1) === 0;
+      Option.exists(AsyncResult.value(h.queries.products), (read) => read.count === 0) &&
+      Option.exists(AsyncResult.value(h.queries.suppliers), (count) => count === 0);
     const { snapshot } = h.reads.session;
     const destination = (organizationId: string) =>
       snapshot.status === "authenticated"

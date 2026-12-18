@@ -23,11 +23,24 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 import { ClearSaleDrafts } from "@/workspace/SaleDraftsProvider";
 
 const KILOBYTE = 1024;
+const MEGABYTE = KILOBYTE * KILOBYTE;
+
+const kilobytes = new Intl.NumberFormat(undefined, {
+  style: "unit",
+  unit: "kilobyte",
+  maximumFractionDigits: 0,
+});
+const megabytes = new Intl.NumberFormat(undefined, {
+  style: "unit",
+  unit: "megabyte",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 const fileSize = (bytes: number) =>
-  bytes < KILOBYTE * KILOBYTE
-    ? `${Math.max(1, Math.round(bytes / KILOBYTE))} KB`
-    : `${(bytes / (KILOBYTE * KILOBYTE)).toFixed(1)} MB`;
+  bytes < MEGABYTE
+    ? kilobytes.format(Math.max(1, bytes / KILOBYTE))
+    : megabytes.format(bytes / MEGABYTE);
 
 const BACKUP_FAILED = "Backup not saved";
 const RESTORE_REFUSED = "This file cannot be restored";
