@@ -11,14 +11,7 @@ export {
 } from "../shared/store.schema";
 
 import { sql } from "drizzle-orm";
-import {
-  index,
-  integer,
-  primaryKey,
-  sqliteTable,
-  text,
-  uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const replicaState = sqliteTable("replica_state", {
   id: text().primaryKey().notNull(),
@@ -116,7 +109,6 @@ export const stockOverlays = sqliteTable(
       name: "stock_overlays_command_id_batch_id_pk",
       columns: [table.commandId, table.batchId],
     }),
-    uniqueIndex("stock_overlays_command_id_batch_id_uidx").on(table.commandId, table.batchId),
     index("stock_overlays_batch_id_idx").on(table.batchId),
   ],
 );
