@@ -18,13 +18,11 @@ export const noDateNowInEffectRule = defineRule({
     },
   },
   createOnce(context) {
-    let usesEffect = false;
     return {
-      Program(node) {
-        usesEffect = importsEffect(node);
+      before() {
+        return importsEffect(context.sourceCode.ast);
       },
       CallExpression(node) {
-        if (!usesEffect) return;
         const { callee } = node;
         if (
           isNamespaceMember(callee, "Date", (name) => name === "now") &&
@@ -51,7 +49,6 @@ export const noDateNowInEffectRule = defineRule({
         }
       },
       NewExpression(node) {
-        if (!usesEffect) return;
         if (
           node.arguments.length === 0 &&
           node.callee.type === "Identifier" &&

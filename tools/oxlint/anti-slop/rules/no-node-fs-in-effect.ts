@@ -17,13 +17,11 @@ export const noNodeFsInEffectRule = defineRule({
     },
   },
   createOnce(context) {
-    let usesEffect = false;
     return {
-      Program(node) {
-        usesEffect = importsEffect(node);
+      before() {
+        return importsEffect(context.sourceCode.ast);
       },
       ImportDeclaration(node) {
-        if (!usesEffect) return;
         const source = node.source.value;
         if (typeof source === "string" && fsModules.has(source)) {
           context.report({ node, messageId: "fs", data: { module: source } });

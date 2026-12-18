@@ -24,25 +24,21 @@ export const noPlainErrorInEffectRule = defineRule({
     },
   },
   createOnce(context) {
-    let usesEffect = false;
     const checkClass = (node: ESTree.Class) => {
-      if (!usesEffect) return;
       if (node.superClass?.type === "Identifier" && node.superClass.name === "Error") {
         context.report({ node, messageId: "subclass" });
       }
     };
     return {
-      Program(node) {
-        usesEffect = importsEffect(node);
+      before() {
+        return importsEffect(context.sourceCode.ast);
       },
       NewExpression(node) {
-        if (!usesEffect) return;
         if (node.callee.type === "Identifier" && plainErrors.has(node.callee.name)) {
           context.report({ node, messageId: "plain" });
         }
       },
       CallExpression(node) {
-        if (!usesEffect) return;
         const argument = node.arguments[0];
         if (isEffectCall(node, (name) => name === "fail") && argument?.type === "ObjectExpression") {
           context.report({ node, messageId: "literal" });

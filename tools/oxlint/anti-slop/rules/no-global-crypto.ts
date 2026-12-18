@@ -2,27 +2,25 @@ import { defineRule } from "vite-plus/lint/plugins";
 
 import { importsEffect, isGlobalName, staticPropertyName } from "../shared/effect-source.ts";
 
-/** Ban the global crypto object in Effect files; the Crypto service is the seam. */
+/** Ban the global crypto object in Effect files; the effect/crypto services are the seam. */
 export const noGlobalCryptoRule = defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow the global crypto object in files that import effect; use the Crypto service so tests can replace it.",
+        "Disallow the global crypto object in files that import effect; use the effect/crypto services so tests can replace them.",
     },
     messages: {
       crypto:
-        "Use `yield* Crypto.Crypto` (or a service that wraps it) instead of the global `crypto`, so randomness and hashing stay replaceable.",
+        "Use the effect/crypto services (`SecureRandom`, `Digest`, `Mac`, `Aead`, `Kdf`) instead of the global `crypto`, so randomness and hashing stay replaceable.",
     },
   },
   createOnce(context) {
-    let usesEffect = false;
     return {
-      Program(node) {
-        usesEffect = importsEffect(node);
+      before() {
+        return importsEffect(context.sourceCode.ast);
       },
       MemberExpression(node) {
-        if (!usesEffect) return;
         if (isGlobalName(context.sourceCode, node.object, "crypto")) {
           context.report({ node, messageId: "crypto" });
           return;
