@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { ListNavigation, Typeahead } from "effect/ui/kit";
 
 import { FormField } from "@/components/FormField";
 import { Icon } from "@/components/Icon";
@@ -46,23 +47,20 @@ const memberAfterKey = (
   from: StaffId,
   key: string,
 ): StaffId | undefined => {
-  const current = members.findIndex((member) => member.id === from);
-  const wrap = (index: number) => members[(index + members.length) % members.length]?.id;
-  switch (key) {
-    case "ArrowDown":
-      return wrap(current + 1);
-    case "ArrowUp":
-      return wrap(current - 1);
-    case "Home":
-      return wrap(0);
-    case "End":
-      return wrap(members.length - 1);
-  }
-  const letter = key.toLowerCase();
-  return members
-    .map((_, offset) => members[(current + 1 + offset) % members.length])
-    .find((member) => member?.name.toLowerCase().startsWith(letter))?.id;
+  const at = members.findIndex((member) => member.id === from);
+  const index =
+    ListNavigation.target(key, { at, last: members.length - 1 }) ??
+    Typeahead.step(
+      Typeahead.initial,
+      key,
+      members.map((member) => ({ label: member.name })),
+      at,
+    ).index;
+  return members[index]?.id;
 };
+
+const isMemberKey = (event: Html.KeyPayload) =>
+  ListNavigation.isKey(event) || (Typeahead.isPrintable(event) && event.key !== " ");
 
 const throttle = <Msg>(refusal: Refusal, changed: (now: number) => Msg) =>
   isThrottled(refusal) && Subscription.make("throttle", throttleTicks.pipe(Stream.map(changed)));
@@ -486,13 +484,12 @@ export const LockScreen = Html.component({
                               })
                               .on(
                                 "keydown",
-                                ({ alt, ctrl, key, meta }) =>
-                                  !alt &&
-                                  !ctrl &&
-                                  !meta &&
-                                  (["ArrowDown", "ArrowUp", "Home", "End"].includes(key) ||
-                                    (key.length === 1 && key !== " "))
-                                    ? LockScreenMessage.PressedMemberKey({ id: member.id, key })
+                                (event) =>
+                                  isMemberKey(event)
+                                    ? LockScreenMessage.PressedMemberKey({
+                                        id: member.id,
+                                        key: event.key,
+                                      })
                                     : undefined,
                                 { preventDefault: true },
                               )
