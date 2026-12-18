@@ -2,7 +2,7 @@ import { defineRule } from "vite-plus/lint/plugins";
 
 import { isEffectCall, isNamespaceMember } from "../shared/effect-source.ts";
 
-const runnerPattern = /^run(Sync|SyncExit|Promise|PromiseExit|Fork|Callback|PromiseWith|ForkWith)$/;
+const runnerPattern = /^run(Sync|SyncExit|Promise|PromiseExit|Fork|Callback)(With)?$/;
 
 /** Ban running effects anywhere except a process edge. */
 export const noEffectRunOutsideEdgeRule = defineRule({
