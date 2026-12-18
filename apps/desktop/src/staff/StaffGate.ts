@@ -6,7 +6,7 @@ import { Command, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "@/routes";
-import { landingPath } from "@/staff/access";
+import { landingPath, Secret } from "@/staff/access";
 import { LockScreen } from "@/staff/LockScreen";
 import {
   RecoveryCode,
@@ -22,7 +22,7 @@ import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 const StaffGateMessage = UiSchema.TaggedEnum({
   ChangedStaff: { staff: StaffState },
   CompletedArrival: { id: StaffId },
-  RecoveredOwner: { recoveryCode: Schema.String },
+  RecoveredOwner: { recoveryCode: Secret },
   ClickedWrittenDown: {},
 });
 
@@ -31,7 +31,7 @@ const staffChanges = fromWorkspace((workspace) => workspace.staffState);
 export const StaffGate = Html.component({
   name: "StaffGate",
   model: Schema.Struct({
-    recoveryCode: Schema.NullOr(Schema.String),
+    recoveryCode: Schema.NullOr(Secret),
     settled: Schema.NullOr(StaffId),
     viaLock: Schema.Boolean,
     arriving: Schema.NullOr(StaffId),

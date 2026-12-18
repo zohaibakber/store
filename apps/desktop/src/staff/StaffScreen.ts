@@ -1,6 +1,7 @@
 import { Copy01Icon } from "@hugeicons/core-free-icons";
 import { MAX_STAFF_PIN_LENGTH } from "@store/contracts";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -10,7 +11,7 @@ import { Icon } from "@/components/Icon";
 import { Brand, PageLoading } from "@/components/Loading";
 import { ShellClient } from "@/platform/ShellClient";
 import { TitleBar, TitleBarEnd, TitleBarStart } from "@/shell/TitleBar";
-import { pinDigits } from "@/staff/access";
+import { pinDigits, Secret } from "@/staff/access";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { Toast, ToastProvider } from "@/ui/Toast";
@@ -53,16 +54,16 @@ export const PinInput = <M>(
   options: {
     readonly id: string;
     readonly name: string;
-    readonly value: string;
-    readonly onUpdate: (pin: string) => NoInfer<M>;
+    readonly value: Secret;
+    readonly onUpdate: (pin: Secret) => NoInfer<M>;
     readonly disabled?: boolean;
     readonly invalid?: boolean;
     readonly element?: InputElement<M>;
   },
 ) =>
   Input(h, {
-    props: { value: options.value, disabled: options.disabled === true },
-    onUpdate: ({ value }) => options.onUpdate(pinDigits(value)),
+    props: { value: Redacted.value(options.value), disabled: options.disabled === true },
+    onUpdate: ({ value }) => options.onUpdate(Redacted.make(pinDigits(value))),
     element: (options.element ?? h.input).attrs({
       autocomplete: "off",
       "aria-invalid": options.invalid === true ? "true" : undefined,
@@ -81,7 +82,7 @@ const RecoveryCodeMessage = UiSchema.TaggedEnum({
 });
 
 class CopyRecoveryCode extends Command.Service<CopyRecoveryCode>()("staff/CopyRecoveryCode", {
-  args: { code: Schema.String },
+  args: { code: Secret },
   success: RecoveryCodeMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -89,7 +90,7 @@ class CopyRecoveryCode extends Command.Service<CopyRecoveryCode>()("staff/CopyRe
       ShellClient,
       (shell) =>
         ({ code }) =>
-          shell.ShareCopyText({ text: code }).pipe(
+          shell.ShareCopyText({ text: Redacted.value(code) }).pipe(
             Effect.match({
               onFailure: () => RecoveryCodeMessage.FailedCopyCode(),
               onSuccess: () => RecoveryCodeMessage.SucceededCopyCode(),
@@ -101,7 +102,7 @@ class CopyRecoveryCode extends Command.Service<CopyRecoveryCode>()("staff/CopyRe
 
 export const RecoveryCodeNoDeps = Html.component({
   name: "RecoveryCode",
-  props: Schema.Struct({ code: Schema.String }),
+  props: Schema.Struct({ code: Secret }),
   model: Schema.Null,
   message: RecoveryCodeMessage,
   restore: false,
@@ -131,7 +132,7 @@ export const RecoveryCodeNoDeps = Html.component({
         h.output
           .attrs({ "aria-label": "Recovery code", "data-testid": "recovery-code" })
           .class("text-center text-2xl font-medium tracking-widest break-all select-all")
-          .children(h.props.code),
+          .children(Redacted.value(h.props.code)),
         Button(h, { size: "sm", variant: "outline" })
           .on("click", RecoveryCodeMessage.ClickedCopyCode())
           .children(Icon(h, Copy01Icon).attr("aria-hidden", "true"), "Copy code"),

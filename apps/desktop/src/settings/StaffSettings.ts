@@ -11,6 +11,7 @@ import {
 } from "@store/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Redacted from "effect/Redacted";
@@ -27,7 +28,15 @@ import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatInvoiceTime } from "@/lib/format-date";
 import { StaffEvents } from "@/queries/StaffEvents";
 import { ClockProvider } from "@/shell/ClockProvider";
-import { isPin, nameProblem, ownerFirst, PIN_HINT, staffRoleLabel } from "@/staff/access";
+import {
+  EMPTY_SECRET,
+  isPin,
+  nameProblem,
+  ownerFirst,
+  PIN_HINT,
+  Secret,
+  staffRoleLabel,
+} from "@/staff/access";
 import { PinInput, RecoveryCode, WRITTEN_DOWN } from "@/staff/StaffScreen";
 import { Alert, AlertDescription } from "@/ui/Alert";
 import {
@@ -66,17 +75,22 @@ const NAME_RULES = [
   [(name: string) => nameProblem(name) === null, (name: string) => nameProblem(name) ?? ""],
 ] as const;
 
+const isBlank = (secret: Secret) => Redacted.value(secret) === "";
+
 const staffValidation = (keepsPinWhenEmpty: boolean) =>
   Validation.make({
     name: { required: "Enter a name.", rules: NAME_RULES },
     pin: {
-      rules: [[(pin) => (keepsPinWhenEmpty && pin === "") || isPin(pin), PIN_HINT]],
+      value: Secret,
+      rules: [[(pin) => (keepsPinWhenEmpty && isBlank(pin)) || isPin(pin), PIN_HINT]],
     },
     again: {
+      value: Secret,
       rules: [
         [
           (again, values) =>
-            (keepsPinWhenEmpty && values.pin === "" && again === "") || again === values.pin,
+            (keepsPinWhenEmpty && isBlank(values.pin) && isBlank(again)) ||
+            Equal.equals(again, values.pin),
           "The two PINs do not match.",
         ],
       ],
@@ -89,27 +103,28 @@ const EditStaffValidation = staffValidation(true);
 const DialogKind = Schema.Literals(["owner", "add", "edit"]);
 
 const StaffFormMessage = UiSchema.TaggedEnum({
-  UpdatedField: { name: Schema.Literals(["name", "pin", "again"]), value: Schema.String },
+  UpdatedName: { name: Schema.String },
+  UpdatedPin: { name: Schema.Literals(["pin", "again"]), value: Secret },
   RequestedOpenRole: {},
   RequestedCloseRole: {},
   PickedRole: { role: AssignableStaffRole },
   SubmittedStaff: {},
   RequestedCloseDialog: {},
-  SucceededSetUpOwner: { recoveryCode: Schema.String },
+  SucceededSetUpOwner: { recoveryCode: Secret },
   SucceededSaveMember: { name: Schema.String },
   FailedSaveMember: { message: Schema.String },
 });
 
 const StaffFormEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
-  IssuedRecoveryCode: { recoveryCode: Schema.String },
+  IssuedRecoveryCode: { recoveryCode: Secret },
 });
 
 const failed = (failure: Parameters<typeof failureSurface>[0]) =>
   Effect.succeed(StaffFormMessage.FailedSaveMember({ message: failureSurface(failure).message }));
 
 class SetUpOwner extends Command.Service<SetUpOwner>()("staff/SetUpOwner", {
-  args: { name: Schema.String, pin: Schema.Redacted(Schema.String) },
+  args: { name: Schema.String, pin: Secret },
   success: StaffFormMessage,
   invalidates: () => [StaffEventsTag],
 }) {
@@ -120,7 +135,7 @@ class SetUpOwner extends Command.Service<SetUpOwner>()("staff/SetUpOwner", {
         (input) =>
           command((store) => store("SetUpOwner", input)).pipe(
             Effect.map(({ recoveryCode }) =>
-              StaffFormMessage.SucceededSetUpOwner({ recoveryCode }),
+              StaffFormMessage.SucceededSetUpOwner({ recoveryCode: Redacted.make(recoveryCode) }),
             ),
             Effect.catch(failed),
           ),
@@ -129,7 +144,7 @@ class SetUpOwner extends Command.Service<SetUpOwner>()("staff/SetUpOwner", {
 }
 
 class AddStaff extends Command.Service<AddStaff>()("staff/AddStaff", {
-  args: { name: Schema.String, role: AssignableStaffRole, pin: Schema.Redacted(Schema.String) },
+  args: { name: Schema.String, role: AssignableStaffRole, pin: Secret },
   success: StaffFormMessage,
   invalidates: () => [StaffEventsTag],
 }) {
@@ -151,7 +166,7 @@ class UpdateStaff extends Command.Service<UpdateStaff>()("staff/UpdateStaff", {
     id: StaffId,
     name: Schema.String,
     role: StaffRole,
-    pin: Schema.optional(Schema.Redacted(Schema.String)),
+    pin: Schema.optional(Secret),
   },
   success: StaffFormMessage,
   invalidates: () => [StaffEventsTag],
@@ -186,7 +201,11 @@ const StaffFormNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => ({
-    form: NewStaffValidation.init({ name: $.props.member?.name ?? "", pin: "", again: "" }),
+    form: NewStaffValidation.init({
+      name: $.props.member?.name ?? "",
+      pin: EMPTY_SECRET,
+      again: EMPTY_SECRET,
+    }),
     role:
       $.props.member === null || $.props.member.role === "owner" ? "cashier" : $.props.member.role,
     roleOpen: false,
@@ -196,7 +215,14 @@ const StaffFormNoDeps = Html.component({
   update: ($, message) => {
     const validation = $.props.kind === "edit" ? EditStaffValidation : NewStaffValidation;
     return StaffFormMessage.match(message, {
-      UpdatedField: ({ name, value }) =>
+      UpdatedName: ({ name }) =>
+        $.model.busy
+          ? $.model
+          : $.evolve({
+              serverError: null,
+              form: (form) => validation.change(form, "name", name),
+            }),
+      UpdatedPin: ({ name, value }) =>
         $.model.busy
           ? $.model
           : $.evolve({
@@ -214,21 +240,17 @@ const StaffFormNoDeps = Html.component({
         const member = $.props.member;
         const next = $.evolve({ form, busy: true, serverError: null });
         if ($.props.kind === "owner") {
-          return next.run(SetUpOwner.make({ name: name.trim(), pin: Redacted.make(pin) }));
+          return next.run(SetUpOwner.make({ name: name.trim(), pin }));
         }
         if (member === null) {
-          return next.run(
-            AddStaff.make({ name: name.trim(), role: $.model.role, pin: Redacted.make(pin) }),
-          );
+          return next.run(AddStaff.make({ name: name.trim(), role: $.model.role, pin }));
         }
         const change = {
           id: member.id,
           name: name.trim(),
           role: member.role === "owner" ? member.role : $.model.role,
         };
-        return next.run(
-          UpdateStaff.make(pin === "" ? change : { ...change, pin: Redacted.make(pin) }),
-        );
+        return next.run(UpdateStaff.make(isBlank(pin) ? change : { ...change, pin }));
       },
       RequestedCloseDialog: () => $.emit(StaffFormEvents.RequestedClose()),
       SucceededSetUpOwner: ({ recoveryCode }) =>
@@ -311,8 +333,7 @@ const StaffFormNoDeps = Html.component({
                             name: "name",
                           }),
                           props: { disabled: model.busy, value: model.form.values.name },
-                          onUpdate: ({ value }) =>
-                            StaffFormMessage.UpdatedField({ name: "name", value }),
+                          onUpdate: ({ value }) => StaffFormMessage.UpdatedName({ name: value }),
                         }),
                       ],
                     }),
@@ -365,8 +386,7 @@ const StaffFormNoDeps = Html.component({
                           name: "pin",
                           value: model.form.values.pin,
                           disabled: model.busy,
-                          onUpdate: (value) =>
-                            StaffFormMessage.UpdatedField({ name: "pin", value }),
+                          onUpdate: (value) => StaffFormMessage.UpdatedPin({ name: "pin", value }),
                         }),
                       ],
                     }),
@@ -380,7 +400,7 @@ const StaffFormNoDeps = Html.component({
                           value: model.form.values.again,
                           disabled: model.busy,
                           onUpdate: (value) =>
-                            StaffFormMessage.UpdatedField({ name: "again", value }),
+                            StaffFormMessage.UpdatedPin({ name: "again", value }),
                         }),
                       ],
                     }),
@@ -491,7 +511,7 @@ const StaffSettingsMessage = UiSchema.TaggedEnum({
   RequestedAddStaff: {},
   RequestedEditStaff: { member: StaffMember },
   RequestedCloseDialog: {},
-  ReceivedRecoveryCode: { recoveryCode: Schema.String },
+  ReceivedRecoveryCode: { recoveryCode: Secret },
   ClickedWrittenDown: {},
   ClickedRemove: { member: StaffMember },
   RequestedCloseRemove: {},
@@ -506,7 +526,7 @@ const StaffSettingsMessage = UiSchema.TaggedEnum({
   ConfirmedTurnOff: {},
   SucceededRemoveStaff: { name: Schema.String },
   SucceededSetAutoLock: { minutes: Schema.Natural },
-  SucceededRenewRecoveryCode: { recoveryCode: Schema.String },
+  SucceededRenewRecoveryCode: { recoveryCode: Secret },
   SucceededTurnOffStaff: {},
   FailedStaffCommand: { message: Schema.String },
 });
@@ -563,7 +583,9 @@ class RenewRecoveryCode extends Command.Service<RenewRecoveryCode>()("staff/Rene
         () =>
           command((store) => store("RenewRecoveryCode", undefined)).pipe(
             Effect.map(({ recoveryCode }) =>
-              StaffSettingsMessage.SucceededRenewRecoveryCode({ recoveryCode }),
+              StaffSettingsMessage.SucceededRenewRecoveryCode({
+                recoveryCode: Redacted.make(recoveryCode),
+              }),
             ),
             Effect.catch(failedCommand),
           ),
@@ -636,7 +658,7 @@ const validMinutes = (minutes: number) =>
 export const StaffSettingsNoDeps = Html.component({
   name: "StaffSettings",
   model: Schema.Struct({
-    recoveryCode: Schema.NullOr(Schema.String),
+    recoveryCode: Schema.NullOr(Secret),
     dialog: Schema.NullOr(Target),
     removing: Schema.NullOr(StaffMember),
     renewing: Schema.Boolean,

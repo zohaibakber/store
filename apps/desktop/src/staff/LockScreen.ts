@@ -12,7 +12,15 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { FormField } from "@/components/FormField";
 import { Icon } from "@/components/Icon";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { isPin, newPinProblem, ownerFirst, PIN_HINT, staffRoleLabel } from "@/staff/access";
+import {
+  EMPTY_SECRET,
+  isPin,
+  newPinProblem,
+  ownerFirst,
+  PIN_HINT,
+  Secret,
+  staffRoleLabel,
+} from "@/staff/access";
 import {
   asRefusal,
   isThrottled,
@@ -60,7 +68,7 @@ const throttle = <Msg>(refusal: Refusal, changed: (now: number) => Msg) =>
   isThrottled(refusal) && Subscription.make("throttle", throttleTicks.pipe(Stream.map(changed)));
 
 const PinEntryMessage = UiSchema.TaggedEnum({
-  UpdatedPin: { pin: Schema.String },
+  UpdatedPin: { pin: Secret },
   SubmittedPin: {},
   PressedFormKey: { key: Schema.String },
   ClickedBack: {},
@@ -72,7 +80,7 @@ const PinEntryMessage = UiSchema.TaggedEnum({
 const PinEntryEvents = UiSchema.TaggedEnum({ RequestedBack: {} });
 
 class Unlock extends Command.Service<Unlock>()("staff/Unlock", {
-  args: { staffId: StaffId, pin: Schema.Redacted(Schema.String) },
+  args: { staffId: StaffId, pin: Secret },
   success: PinEntryMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -93,13 +101,13 @@ class Unlock extends Command.Service<Unlock>()("staff/Unlock", {
 const PinEntryNoDeps = Html.component({
   name: "PinEntry",
   props: Schema.Struct({ member: StaffMember, canGoBack: Schema.Boolean }),
-  model: Schema.Struct({ pin: Schema.String, busy: Schema.Boolean, refusal: Refusal }),
+  model: Schema.Struct({ pin: Secret, busy: Schema.Boolean, refusal: Refusal }),
   message: PinEntryMessage,
   events: PinEntryEvents,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ pin: "", busy: false, refusal: NO_REFUSAL }).run(
+    $.set({ pin: EMPTY_SECRET, busy: false, refusal: NO_REFUSAL }).run(
       HtmlCommand.focus(PinField, () => undefined).pipe(Command.asNoop),
     ),
   update: ($, message) =>
@@ -109,10 +117,10 @@ const PinEntryNoDeps = Html.component({
         $.model.busy || isThrottled($.model.refusal) || !isPin($.model.pin)
           ? $.model
           : $.evolve({
-              pin: "",
+              pin: EMPTY_SECRET,
               busy: true,
               refusal: (refusal) => ({ ...refusal, error: null }),
-            }).run(Unlock.make({ staffId: $.props.member.id, pin: Redacted.make($.model.pin) })),
+            }).run(Unlock.make({ staffId: $.props.member.id, pin: $.model.pin })),
       PressedFormKey: ({ key }) =>
         key === "Escape" && $.props.canGoBack ? $.emit(PinEntryEvents.RequestedBack()) : $.model,
       ClickedBack: () => $.emit(PinEntryEvents.RequestedBack()),
@@ -188,24 +196,24 @@ const PinEntryNoDeps = Html.component({
 const PinEntry = PinEntryNoDeps.pipe(Component.provide(Unlock.layer));
 
 const OwnerRecoveryMessage = UiSchema.TaggedEnum({
-  UpdatedCode: { code: Schema.String },
-  UpdatedPin: { pin: Schema.String },
-  UpdatedAgain: { again: Schema.String },
+  UpdatedCode: { code: Secret },
+  UpdatedPin: { pin: Secret },
+  UpdatedAgain: { again: Secret },
   SubmittedRecovery: {},
   PressedFormKey: { key: Schema.String },
   ClickedBack: {},
   ChangedNow: { now: Schema.Number },
-  SucceededRecoverOwner: { recoveryCode: Schema.String },
+  SucceededRecoverOwner: { recoveryCode: Secret },
   FailedRecoverOwner: RefusalFailure.fields,
 });
 
 const OwnerRecoveryEvents = UiSchema.TaggedEnum({
   RequestedBack: {},
-  Recovered: { recoveryCode: Schema.String },
+  Recovered: { recoveryCode: Secret },
 });
 
 class RecoverOwner extends Command.Service<RecoverOwner>()("staff/RecoverOwner", {
-  args: { recoveryCode: Schema.Redacted(Schema.String), pin: Schema.Redacted(Schema.String) },
+  args: { recoveryCode: Secret, pin: Secret },
   success: OwnerRecoveryMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -215,7 +223,9 @@ class RecoverOwner extends Command.Service<RecoverOwner>()("staff/RecoverOwner",
         (input) =>
           command((store) => store("RecoverOwner", input)).pipe(
             Effect.map(({ recoveryCode }) =>
-              OwnerRecoveryMessage.SucceededRecoverOwner({ recoveryCode }),
+              OwnerRecoveryMessage.SucceededRecoverOwner({
+                recoveryCode: Redacted.make(recoveryCode),
+              }),
             ),
             Effect.catch((failure) =>
               Effect.map(refusalOf(failure), (refusal) =>
@@ -230,9 +240,9 @@ class RecoverOwner extends Command.Service<RecoverOwner>()("staff/RecoverOwner",
 const OwnerRecoveryNoDeps = Html.component({
   name: "OwnerRecovery",
   model: Schema.Struct({
-    code: Schema.String,
-    pin: Schema.String,
-    again: Schema.String,
+    code: Secret,
+    pin: Secret,
+    again: Secret,
     pinError: Schema.NullOr(Schema.String),
     busy: Schema.Boolean,
     refusal: Refusal,
@@ -242,9 +252,9 @@ const OwnerRecoveryNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => ({
-    code: "",
-    pin: "",
-    again: "",
+    code: EMPTY_SECRET,
+    pin: EMPTY_SECRET,
+    again: EMPTY_SECRET,
     pinError: null,
     busy: false,
     refusal: NO_REFUSAL,
@@ -255,7 +265,11 @@ const OwnerRecoveryNoDeps = Html.component({
       UpdatedPin: ({ pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
       UpdatedAgain: ({ again }) => ($.model.busy ? $.model : $.evolve({ again })),
       SubmittedRecovery: () => {
-        if ($.model.busy || isThrottled($.model.refusal) || !Str.hasNonWhitespace($.model.code)) {
+        if (
+          $.model.busy ||
+          isThrottled($.model.refusal) ||
+          !Str.hasNonWhitespace(Redacted.value($.model.code))
+        ) {
           return $.model;
         }
         const problem = newPinProblem($.model.pin, $.model.again);
@@ -267,8 +281,8 @@ const OwnerRecoveryNoDeps = Html.component({
               refusal: (refusal) => ({ ...refusal, error: null }),
             }).run(
               RecoverOwner.make({
-                recoveryCode: Redacted.make($.model.code.trim()),
-                pin: Redacted.make($.model.pin),
+                recoveryCode: Redacted.make(Redacted.value($.model.code).trim()),
+                pin: $.model.pin,
               }),
             );
       },
@@ -303,8 +317,9 @@ const OwnerRecoveryNoDeps = Html.component({
           error: message ?? undefined,
           control: [
             Input(h, {
-              props: { value: model.code, disabled: blocked },
-              onUpdate: ({ value }) => OwnerRecoveryMessage.UpdatedCode({ code: value }),
+              props: { value: Redacted.value(model.code), disabled: blocked },
+              onUpdate: ({ value }) =>
+                OwnerRecoveryMessage.UpdatedCode({ code: Redacted.make(value) }),
               element: h.input.attrs({
                 "aria-invalid": message !== null ? "true" : undefined,
                 autocapitalize: "characters",
@@ -380,11 +395,11 @@ const LockScreenMessage = UiSchema.TaggedEnum({
   PressedMemberKey: { id: StaffId, key: Schema.String },
   ReturnedToList: {},
   ClickedForgotPin: {},
-  RecoveredOwner: { recoveryCode: Schema.String },
+  RecoveredOwner: { recoveryCode: Secret },
 });
 
 export const LockScreenEvents = UiSchema.TaggedEnum({
-  Recovered: { recoveryCode: Schema.String },
+  Recovered: { recoveryCode: Secret },
 });
 
 export const LockScreen = Html.component({

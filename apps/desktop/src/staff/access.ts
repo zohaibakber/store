@@ -6,6 +6,9 @@ import {
   type StaffPermission,
   type StaffRole,
 } from "@store/contracts";
+import * as Equal from "effect/Equal";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 export const staffRoleLabel = (role: StaffRole): string => {
   switch (role) {
@@ -55,6 +58,11 @@ export const ownerFirst = (staff: ReadonlyArray<StaffMember>): ReadonlyArray<Sta
   ...staff.filter((member) => member.role !== "owner"),
 ];
 
+export const Secret = Schema.Redacted(Schema.String);
+export type Secret = typeof Secret.Type;
+
+export const EMPTY_SECRET = Redacted.make("");
+
 const PIN_PATTERN = new RegExp(`^\\d{${MIN_STAFF_PIN_LENGTH},${MAX_STAFF_PIN_LENGTH}}$`, "u");
 
 export const PIN_HINT = `Use ${MIN_STAFF_PIN_LENGTH} to ${MAX_STAFF_PIN_LENGTH} digits.`;
@@ -62,10 +70,10 @@ export const PIN_HINT = `Use ${MIN_STAFF_PIN_LENGTH} to ${MAX_STAFF_PIN_LENGTH} 
 export const pinDigits = (value: string): string =>
   value.replace(/\D/gu, "").slice(0, MAX_STAFF_PIN_LENGTH);
 
-export const isPin = (value: string): boolean => PIN_PATTERN.test(value);
+export const isPin = (pin: Secret): boolean => PIN_PATTERN.test(Redacted.value(pin));
 
-export const newPinProblem = (pin: string, again: string): string | null =>
-  !isPin(pin) ? PIN_HINT : pin !== again ? "The two PINs do not match." : null;
+export const newPinProblem = (pin: Secret, again: Secret): string | null =>
+  !isPin(pin) ? PIN_HINT : !Equal.equals(pin, again) ? "The two PINs do not match." : null;
 
 export const nameProblem = (name: string): string | null => {
   const trimmed = name.trim();
