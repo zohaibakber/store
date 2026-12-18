@@ -2,7 +2,6 @@ import { formatInvoiceNumber, type Invoice, type InvoiceItem } from "@store/cont
 import { formatPrice } from "@store/services/format";
 import { format } from "date-fns";
 import * as Cause from "effect/Cause";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -188,5 +187,5 @@ export const InvoicePageNoDeps = Html.component({
 });
 
 export const InvoicePage = InvoicePageNoDeps.pipe(
-  Component.provide(InvoiceDetail.layer.pipe(Layer.merge(InvoiceStaff.layer))),
+  Component.provide([InvoiceDetail.layer, InvoiceStaff.layer]),
 );

@@ -18,7 +18,7 @@ import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 const decodeSection = Schema.decodeUnknownOption(SettingsSection);
 
-export const SettingsSectionPageNoDeps = Html.component({
+export const SettingsSectionPage = Html.component({
   name: "SettingsSectionPage",
   props: Schema.Struct({ route: AppRoute.subset(["SettingsSection"]) }),
   model: Schema.Null,
@@ -61,5 +61,3 @@ export const SettingsSectionPageNoDeps = Html.component({
     }
   },
 });
-
-export const SettingsSectionPage = SettingsSectionPageNoDeps;

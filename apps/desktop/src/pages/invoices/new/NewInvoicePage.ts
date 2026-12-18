@@ -10,7 +10,7 @@ import { AppRoute } from "@/routes";
 import { RecentProductsProvider } from "@/workspace/RecentProductsProvider";
 import { SaleDraftsProvider } from "@/workspace/SaleDraftsProvider";
 
-export const NewInvoicePageNoDeps = Html.component({
+export const NewInvoicePage = Html.component({
   name: "NewInvoicePage",
   props: Schema.Struct({ route: AppRoute.subset(["NewInvoice"]) }),
   model: Schema.Null,
@@ -35,5 +35,3 @@ export const NewInvoicePageNoDeps = Html.component({
     });
   },
 });
-
-export const NewInvoicePage = NewInvoicePageNoDeps;
