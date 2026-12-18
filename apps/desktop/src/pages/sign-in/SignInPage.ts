@@ -38,11 +38,8 @@ class CompleteGoogle extends Command.Service<CompleteGoogle>()("auth/CompleteGoo
       (shell) =>
         ({ callbackUrl }) =>
           shell.AuthCompleteGoogle({ callbackUrl }).pipe(
-            Effect.map((snapshot) =>
-              SignInPageMessage.CompletedGoogleSignIn({ completed: snapshot !== null }),
-            ),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 SignInPageMessage.FailedGoogleSignIn({
                   message:
                     failure._tag === "SignInFailed"
@@ -51,8 +48,9 @@ class CompleteGoogle extends Command.Service<CompleteGoogle>()("auth/CompleteGoo
                         : failure.message.trim() || "Google sign-in could not be completed."
                       : "Google sign-in could not be completed.",
                 }),
-              ),
-            ),
+              onSuccess: (snapshot) =>
+                SignInPageMessage.CompletedGoogleSignIn({ completed: snapshot !== null }),
+            }),
           ),
     ),
   );

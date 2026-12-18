@@ -39,14 +39,12 @@ export class SetProductVisibility extends Command.Service<SetProductVisibility>(
       ({ command }) =>
         (input) =>
           command((store) => store("UpdateProduct", input)).pipe(
-            Effect.map(() =>
-              VisibilitySelectMessage.SucceededSetVisibility({ visible: input.visible }),
-            ),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 VisibilitySelectMessage.FailedSetVisibility({ message: failureCopy(failure) }),
-              ),
-            ),
+              onSuccess: () =>
+                VisibilitySelectMessage.SucceededSetVisibility({ visible: input.visible }),
+            }),
           ),
     ),
   );

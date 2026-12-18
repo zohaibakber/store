@@ -52,19 +52,17 @@ export class CreateProductCategory extends Command.Service<CreateProductCategory
       ({ command }) =>
         ({ name }) =>
           command((store) => store("CreateCategory", { name })).pipe(
-            Effect.map(({ result }) =>
-              CategoryFieldMessage.SucceededCreateProductCategory({
-                id: result.id,
-                name: result.name,
-              }),
-            ),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 CategoryFieldMessage.FailedCreateProductCategory({
                   message: failureCopy(failure),
                 }),
-              ),
-            ),
+              onSuccess: ({ result }) =>
+                CategoryFieldMessage.SucceededCreateProductCategory({
+                  id: result.id,
+                  name: result.name,
+                }),
+            }),
           ),
     ),
   );

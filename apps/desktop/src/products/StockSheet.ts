@@ -80,10 +80,11 @@ export class CreateBatch extends Command.Service<CreateBatch>()("products/Create
       ({ command }) =>
         (input) =>
           command((store) => store("CreateBatch", input)).pipe(
-            Effect.map(() => StockSheetMessage.SucceededSaveStock()),
-            Effect.catch((failure) =>
-              Effect.succeed(StockSheetMessage.FailedSaveStock({ message: failureCopy(failure) })),
-            ),
+            Effect.match({
+              onFailure: (failure) =>
+                StockSheetMessage.FailedSaveStock({ message: failureCopy(failure) }),
+              onSuccess: () => StockSheetMessage.SucceededSaveStock(),
+            }),
           ),
     ),
   );
@@ -100,10 +101,11 @@ export class UpdateBatch extends Command.Service<UpdateBatch>()("products/Update
       ({ command }) =>
         (input) =>
           command((store) => store("UpdateBatch", input)).pipe(
-            Effect.map(() => StockSheetMessage.SucceededSaveStock()),
-            Effect.catch((failure) =>
-              Effect.succeed(StockSheetMessage.FailedSaveStock({ message: failureCopy(failure) })),
-            ),
+            Effect.match({
+              onFailure: (failure) =>
+                StockSheetMessage.FailedSaveStock({ message: failureCopy(failure) }),
+              onSuccess: () => StockSheetMessage.SucceededSaveStock(),
+            }),
           ),
     ),
   );

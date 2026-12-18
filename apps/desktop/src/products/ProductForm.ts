@@ -136,12 +136,11 @@ export class CreateProduct extends Command.Service<CreateProduct>()("products/Cr
       ({ command }) =>
         (input) =>
           command((store) => store("CreateProduct", input)).pipe(
-            Effect.map(({ result }) => ProductFormMessage.SucceededSaveProduct({ id: result.id })),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 ProductFormMessage.FailedSaveProduct({ message: failureCopy(failure) }),
-              ),
-            ),
+              onSuccess: ({ result }) => ProductFormMessage.SucceededSaveProduct({ id: result.id }),
+            }),
           ),
     ),
   );
@@ -158,12 +157,11 @@ export class UpdateProduct extends Command.Service<UpdateProduct>()("products/Up
       ({ command }) =>
         (input) =>
           command((store) => store("UpdateProduct", input)).pipe(
-            Effect.map(({ result }) => ProductFormMessage.SucceededSaveProduct({ id: result.id })),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 ProductFormMessage.FailedSaveProduct({ message: failureCopy(failure) }),
-              ),
-            ),
+              onSuccess: ({ result }) => ProductFormMessage.SucceededSaveProduct({ id: result.id }),
+            }),
           ),
     ),
   );

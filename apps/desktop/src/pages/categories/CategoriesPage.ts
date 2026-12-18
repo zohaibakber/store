@@ -14,7 +14,7 @@ import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
-import { failureCopy } from "@/inventory/errors";
+import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { Categories } from "@/queries/Categories";
@@ -64,10 +64,8 @@ const CategoriesPageMessage = UiSchema.TaggedEnum({
   FailedCategoryCommand: { message: Schema.String },
 });
 
-const succeed = (message: typeof CategoriesPageMessage.Type) => Effect.succeed(message);
-
-const fail = (failure: Parameters<typeof failureCopy>[0]) =>
-  Effect.succeed(CategoriesPageMessage.FailedCategoryCommand({ message: failureCopy(failure) }));
+const failed = (failure: InventoryFailure) =>
+  CategoriesPageMessage.FailedCategoryCommand({ message: failureCopy(failure) });
 
 export class CreateCategory extends Command.Service<CreateCategory>()("products/CreateCategory", {
   args: { name: Schema.String, tracksPacks: Schema.Boolean },
@@ -80,10 +78,11 @@ export class CreateCategory extends Command.Service<CreateCategory>()("products/
       ({ command }) =>
         (input) =>
           command((store) => store("CreateCategory", input)).pipe(
-            Effect.flatMap(({ result }) =>
-              succeed(CategoriesPageMessage.SucceededCreateCategory({ name: result.name })),
-            ),
-            Effect.catch(fail),
+            Effect.match({
+              onFailure: failed,
+              onSuccess: ({ result }) =>
+                CategoriesPageMessage.SucceededCreateCategory({ name: result.name }),
+            }),
           ),
     ),
   );
@@ -105,14 +104,13 @@ export class UpdateCategory extends Command.Service<UpdateCategory>()("products/
       ({ command }) =>
         ({ renamed, ...input }) =>
           command((store) => store("UpdateCategory", input)).pipe(
-            Effect.flatMap(() =>
-              succeed(
+            Effect.match({
+              onFailure: failed,
+              onSuccess: () =>
                 renamed
                   ? CategoriesPageMessage.SucceededRenameCategory()
                   : CategoriesPageMessage.SucceededChangeSoldAs(),
-              ),
-            ),
-            Effect.catch(fail),
+            }),
           ),
     ),
   );
@@ -129,8 +127,10 @@ export class DeleteCategory extends Command.Service<DeleteCategory>()("products/
       ({ command }) =>
         ({ id, name }) =>
           command((store) => store("DeleteCategory", { id })).pipe(
-            Effect.flatMap(() => succeed(CategoriesPageMessage.SucceededDeleteCategory({ name }))),
-            Effect.catch(fail),
+            Effect.match({
+              onFailure: failed,
+              onSuccess: () => CategoriesPageMessage.SucceededDeleteCategory({ name }),
+            }),
           ),
     ),
   );

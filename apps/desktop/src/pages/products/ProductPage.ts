@@ -97,12 +97,11 @@ export class DeleteProduct extends Command.Service<DeleteProduct>()("products/De
       ({ command }) =>
         ({ id, name }) =>
           command((store) => store("DeleteProduct", { id })).pipe(
-            Effect.map(() => ProductPageMessage.SucceededDeleteProduct({ name })),
-            Effect.catch((failure) =>
-              Effect.succeed(
+            Effect.match({
+              onFailure: (failure) =>
                 ProductPageMessage.FailedDeleteProduct({ message: failureCopy(failure) }),
-              ),
-            ),
+              onSuccess: () => ProductPageMessage.SucceededDeleteProduct({ name }),
+            }),
           ),
     ),
   );
