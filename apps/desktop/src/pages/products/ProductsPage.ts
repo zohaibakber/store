@@ -71,11 +71,10 @@ const ProductsPageMessage = UiSchema.TaggedEnum({
   PickedColumn: { column: Schema.String, shown: Schema.Boolean },
   ClickedProductRow: { id: ProductId },
   ChangedProductTotal: { count: Schema.Option(Schema.Number) },
+  ChangedNarrowWindow: { narrow: Schema.Boolean },
 });
 
 const noop = () => undefined;
-
-const narrowWindow = () => globalThis.matchMedia?.("(max-width: 1023px)").matches ?? false;
 
 const COLUMN_LABELS = [
   ["category", "Category"],
@@ -104,6 +103,7 @@ export const ProductsPageNoDeps = Html.component({
     filtersOpen: Schema.Boolean,
     columnsOpen: Schema.Boolean,
     shown: Schema.Record(Schema.String, Schema.Boolean),
+    narrow: Schema.Boolean,
   }),
   message: ProductsPageMessage,
   reads: { stockPolicy: StockPolicyProvider, status: WorkspaceStatus },
@@ -132,7 +132,7 @@ export const ProductsPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ filtersOpen: false, columnsOpen: false, shown: {} }),
+  init: () => ({ filtersOpen: false, columnsOpen: false, shown: {}, narrow: false }),
   update: ($, message) => {
     const view = viewOf($.props.route.search);
     const categories = AsyncResult.isSuccess($.queries.categories)
@@ -191,6 +191,7 @@ export const ProductsPageNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
+      ChangedNarrowWindow: ({ narrow }) => $.evolve({ narrow }),
       ChangedProductTotal: ({ count }) =>
         Option.match(count, {
           onNone: () => $.model,
@@ -203,6 +204,9 @@ export const ProductsPageNoDeps = Html.component({
   },
   subscriptions: () => [
     HtmlSubscription.shortcuts([{ key: "/", message: ProductsPageMessage.PressedSlash() }]),
+    HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
+      ProductsPageMessage.ChangedNarrowWindow({ narrow }),
+    ),
   ],
   head: () => [Head.title(titleOf(AppRoute.Products()))],
   view: (h, model) => {
@@ -229,9 +233,9 @@ export const ProductsPageNoDeps = Html.component({
     const visible = (column: string) =>
       model.shown[column] ??
       (column === "aisle"
-        ? hasAisles && !narrowWindow()
+        ? hasAisles && !model.narrow
         : column === "composition"
-          ? !narrowWindow()
+          ? !model.narrow
           : !OFF_BY_DEFAULT.has(column));
 
     type Row = (typeof rows)[number];
