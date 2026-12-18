@@ -1,5 +1,3 @@
-import { mkdirSync, rmSync } from "node:fs";
-import path from "node:path";
 import {
   DatabaseSync,
   type SQLInputValue,
@@ -12,6 +10,8 @@ import type { Query } from "drizzle-orm";
 import { drizzle, type NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -67,9 +67,14 @@ const wrap = (db: DatabaseSync): AnalyticsDatabase => {
   };
 };
 
-const removeFiles = (file: string) => {
-  for (const suffix of ["", "-wal", "-shm"]) rmSync(`${file}${suffix}`, { force: true });
-};
+const removeFiles = (file: string) =>
+  FileSystem.FileSystem.use((fs) =>
+    Effect.forEach(
+      ["", "-wal", "-shm"],
+      (suffix) => fs.remove(`${file}${suffix}`, { force: true }),
+      { discard: true },
+    ),
+  ).pipe(Effect.mapError(analyticsFailure));
 
 const UserVersionRow = Schema.Struct({ user_version: Schema.Number });
 const decodeUserVersion = Schema.decodeUnknownSync(UserVersionRow);
@@ -109,7 +114,7 @@ const openConfigured = Effect.fnUntraced(function* (file: string) {
   return db;
 });
 
-const attempt = <A>(open: Effect.Effect<A, AnalyticsFailure, Scope.Scope>) =>
+const attempt = <A, R>(open: Effect.Effect<A, AnalyticsFailure, R>) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* open.pipe(
@@ -133,7 +138,7 @@ const openCurrent = (file: string) =>
 const openFresh = (file: string) =>
   attempt(
     Effect.gen(function* () {
-      yield* Effect.try({ try: () => removeFiles(file), catch: analyticsFailure });
+      yield* removeFiles(file);
       const db = yield* openConfigured(file);
       yield* Effect.try({ try: () => initialise(db), catch: analyticsFailure });
       return db;
@@ -146,10 +151,11 @@ export const analyticsDatabasePath = (replicaDatabasePath: string): string =>
     : `${replicaDatabasePath}.analytics.sqlite`;
 
 export const openAnalyticsDatabase = Effect.fn("openAnalyticsDatabase")(function* (file: string) {
-  yield* Effect.try({
-    try: () => mkdirSync(path.dirname(file), { recursive: true }),
-    catch: analyticsFailure,
-  });
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs
+    .makeDirectory(path.dirname(file), { recursive: true })
+    .pipe(Effect.mapError(analyticsFailure));
   const db = yield* openCurrent(file).pipe(
     Effect.catch(() => openFresh(file).pipe(Effect.retry({ times: 1 }))),
   );

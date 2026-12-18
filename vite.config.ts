@@ -117,12 +117,6 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/client-db/src/analytics/database.ts"],
-        rules: {
-          "anti-slop/no-node-fs-in-effect": "off",
-        },
-      },
-      {
         files: [
           "apps/desktop/electron/auth.ts",
           "apps/server/src/auth/access-tokens.ts",
