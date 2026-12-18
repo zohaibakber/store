@@ -1,5 +1,7 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { typeReferenceName } from "./ast.ts";
+
 const BUILT_INS = new Set([
 	"Record",
 	"Readonly",
@@ -93,10 +95,6 @@ export function createTypeEnvironment(program: ESTree.Program): TypeEnvironment 
 	}
 
 	return { aliases, interfaces, shadowedBuiltIns };
-}
-
-function typeReferenceName(type: ESTree.TSTypeReference): string | null {
-	return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
 function isBuiltIn(name: string, environment: TypeEnvironment): boolean {
@@ -462,19 +460,6 @@ function classifyAliasBroadTarget(
 		nextSubstitutions,
 		nextResolving,
 	);
-}
-
-export function isPopulatedObjectExpression(expression: ESTree.Expression): boolean {
-	let current = expression;
-	while (
-		current.type === "ParenthesizedExpression" ||
-		current.type === "TSAsExpression" ||
-		current.type === "TSTypeAssertion" ||
-		current.type === "TSNonNullExpression"
-	) {
-		current = current.expression;
-	}
-	return current.type === "ObjectExpression" && current.properties.length > 0;
 }
 
 export function isKnownEvidenceExpression(expression: ESTree.Expression): boolean {

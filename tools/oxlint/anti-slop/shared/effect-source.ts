@@ -1,17 +1,6 @@
-import type { ESTree, Scope, SourceCode, Variable } from "vite-plus/lint/plugins";
+import type { ESTree, SourceCode } from "vite-plus/lint/plugins";
 
-function resolveVariable(
-  sourceCode: SourceCode,
-  identifier: ESTree.IdentifierReference,
-): Variable | null {
-  let scope: Scope | null = sourceCode.getScope(identifier);
-  while (scope !== null) {
-    const variable = scope.set.get(identifier.name);
-    if (variable !== undefined) return variable;
-    scope = scope.upper;
-  }
-  return null;
-}
+import { resolveVariable } from "./ast.ts";
 
 /** Reports whether an identifier with the given name refers to the global binding. */
 export function isGlobalName(

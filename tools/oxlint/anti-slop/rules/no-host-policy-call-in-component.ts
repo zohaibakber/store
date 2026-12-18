@@ -7,10 +7,7 @@ import { staticPropertyName } from "../shared/effect-source.ts";
 const policyMethods = new Set(["workspace", "workspaces", "admit", "inventoryScope"]);
 const policyReceivers = new Set(["access", "hostAccess"]);
 
-type FunctionNode =
-  | ESTree.ArrowFunctionExpression
-  | ESTree.FunctionDeclaration
-  | ESTree.FunctionExpression;
+type FunctionNode = ESTree.ArrowFunctionExpression | ESTree.Function;
 
 function isPolicyReceiver(node: ESTree.Node): boolean {
   if (node.type === "Identifier") return policyReceivers.has(node.name);
