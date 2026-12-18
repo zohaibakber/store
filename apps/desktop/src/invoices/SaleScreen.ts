@@ -31,6 +31,7 @@ import { SaleDraftTabs } from "@/invoices/SaleDraftTabs";
 import { MissingSaleLineRow, SaleLineRow } from "@/invoices/SaleLineRow";
 import { SALE_ISSUED_TOAST_PREFIX, saleOf } from "@/invoices/SaleState";
 import { formatCount } from "@/lib/format";
+import { ReceiptPaper } from "@/lib/receipt-format";
 import { saleDraftShortcut, type ShortcutFocus } from "@/lib/sale-draft-shortcut";
 import { isBlankDraft } from "@/lib/sale-drafts";
 import { IssuedInvoices } from "@/queries/IssuedInvoices";
@@ -58,7 +59,7 @@ import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleD
 
 const PrintJob = Schema.Struct({
   invoiceId: InvoiceId,
-  paper: Schema.Literals(["a4", "thermal"]),
+  paper: ReceiptPaper,
   thenView: Schema.Boolean,
 });
 
@@ -125,9 +126,6 @@ class IssueInvoice extends Command.Service<IssueInvoice>()("invoices/IssueInvoic
   );
 }
 
-const codeOf = (key: string) =>
-  /^\d$/.test(key) ? `Digit${key}` : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key;
-
 const focusOf = (event: {
   readonly editable: boolean;
   readonly selectionStart: number | null;
@@ -147,7 +145,7 @@ const keyMessage = (event: Html.KeyPayload & { readonly defaultPrevented: boolea
   const shortcut = saleDraftShortcut(
     {
       altKey: event.alt,
-      code: codeOf(event.key),
+      code: event.code,
       ctrlKey: event.ctrl,
       key: event.key,
       metaKey: event.meta,
@@ -168,17 +166,15 @@ const keyMessage = (event: Html.KeyPayload & { readonly defaultPrevented: boolea
 
 const noop = () => undefined;
 
-class FocusSaleLine extends Command.Service<FocusSaleLine>()("invoices/FocusSaleLine", {
-  args: { key: Schema.Int },
-}) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(({ key }) => {
-      return Effect.sync(() =>
-        document.querySelector<HTMLElement>(`[data-sale-line-key="${key}"]`)?.focus(),
-      );
+const FocusSaleLine = Command.make(
+  "invoices/FocusSaleLine",
+  { args: { key: Schema.Int } },
+  ({ key }) =>
+    Effect.sync(() => {
+      document.querySelector<HTMLElement>(`[data-sale-line-key="${key}"]`)?.focus();
+      return Component.noop;
     }),
-  );
-}
+);
 
 export const SaleScreenNoDeps = Html.component({
   name: "SaleScreen",
@@ -648,7 +644,6 @@ export const SaleScreen = SaleScreenNoDeps.pipe(
       ProductDetail.layer,
       IssuedInvoices.layer,
       IssueInvoice.layer,
-      FocusSaleLine.layer,
     ),
   ),
 );
