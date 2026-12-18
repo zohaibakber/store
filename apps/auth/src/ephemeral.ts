@@ -188,54 +188,52 @@ export class EphemeralStore extends Context.Service<
           return { payload: row.payload, issuance };
         });
 
-        const putRecord = <A>(
+        const putRecord = Effect.fnUntraced(function* <A>(
           operation: string,
           kind: EphemeralKind,
           id: string,
           codec: JsonCodec<A>,
           payload: A,
           expiresAt: number,
-        ) =>
-          Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            const key = yield* recordKey(kind, id);
-            const encoded = yield* codec
-              .encode(payload)
-              .pipe(Effect.mapError((cause) => error(`${operation}.encode`, cause)));
-            yield* runD1Batch(database, [
-              sweepExpired(now),
-              database
-                .insert(ephemeralRecord)
-                .values({ key, kind, payload: encoded, expiresAt, createdAt: now }),
-            ]).pipe(Effect.mapError((cause) => error(`${operation}.insert`, cause)));
-          });
+        ) {
+          const now = yield* Clock.currentTimeMillis;
+          const key = yield* recordKey(kind, id);
+          const encoded = yield* codec
+            .encode(payload)
+            .pipe(Effect.mapError((cause) => error(`${operation}.encode`, cause)));
+          yield* runD1Batch(database, [
+            sweepExpired(now),
+            database
+              .insert(ephemeralRecord)
+              .values({ key, kind, payload: encoded, expiresAt, createdAt: now }),
+          ]).pipe(Effect.mapError((cause) => error(`${operation}.insert`, cause)));
+        });
 
-        const takeRecord = <A>(
+        const takeRecord = Effect.fnUntraced(function* <A>(
           operation: string,
           kind: EphemeralKind,
           id: string,
           codec: JsonCodec<A>,
-        ) =>
-          Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            const key = yield* recordKey(kind, id);
-            const [row] = yield* database
-              .delete(ephemeralRecord)
-              .where(
-                and(
-                  eq(ephemeralRecord.key, key),
-                  eq(ephemeralRecord.kind, kind),
-                  gt(ephemeralRecord.expiresAt, now),
-                ),
-              )
-              .returning({ payload: ephemeralRecord.payload, expiresAt: ephemeralRecord.expiresAt })
-              .pipe(Effect.mapError((cause) => error(`${operation}.take`, cause)));
-            if (!row) return null;
-            const payload = yield* codec
-              .decode(row.payload)
-              .pipe(Effect.mapError((cause) => error(`${operation}.decode`, cause)));
-            return { payload, expiresAt: row.expiresAt };
-          });
+        ) {
+          const now = yield* Clock.currentTimeMillis;
+          const key = yield* recordKey(kind, id);
+          const [row] = yield* database
+            .delete(ephemeralRecord)
+            .where(
+              and(
+                eq(ephemeralRecord.key, key),
+                eq(ephemeralRecord.kind, kind),
+                gt(ephemeralRecord.expiresAt, now),
+              ),
+            )
+            .returning({ payload: ephemeralRecord.payload, expiresAt: ephemeralRecord.expiresAt })
+            .pipe(Effect.mapError((cause) => error(`${operation}.take`, cause)));
+          if (!row) return null;
+          const payload = yield* codec
+            .decode(row.payload)
+            .pipe(Effect.mapError((cause) => error(`${operation}.decode`, cause)));
+          return { payload, expiresAt: row.expiresAt };
+        });
 
         return EphemeralStore.of({
           issueOtp: Effect.fn("EphemeralStore.issueOtp")(function* (input) {
