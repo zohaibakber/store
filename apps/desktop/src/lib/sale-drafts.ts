@@ -10,6 +10,8 @@ import {
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { canonicalIds } from "@/domain/ReplicaRead";
+
 export const MAX_SALE_DRAFTS = 9;
 export const SALE_SEARCH_LIMIT = 20;
 export const AUTO_BATCH = "auto";
@@ -270,7 +272,7 @@ export const setSaleDiscount = (state: SaleDrafts, id: InvoiceId, bulkDiscount: 
   mapDraft(state, id, (draft) => ({ ...draft, bulkDiscount }));
 
 export const saleProductIds = (state: SaleDrafts): ReadonlyArray<ProductId> =>
-  [...new Set(state.drafts.flatMap((draft) => draft.lines.map((line) => line.productId)))].sort();
+  canonicalIds(state.drafts.flatMap((draft) => draft.lines.map((line) => line.productId)));
 
 export type QuantityElsewhere = {
   readonly unit: number;

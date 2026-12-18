@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -63,7 +64,7 @@ export const RejectionAcknowledgements = Html.component({
   update: ($, message) =>
     RejectionAcknowledgementsMessage.match(message, {
       CompletedLoadAcknowledged: ({ keys }) =>
-        $.evolve({ keys: (current) => [...new Set([...keys, ...current])] }),
+        $.evolve({ keys: (current) => Arr.union(keys, current) }),
       RequestedAcknowledgeRejection: ({ key }) => {
         if ($.model.keys.includes(key)) return $.model;
         const keys = [...$.model.keys, key].slice(-MAX_ACKNOWLEDGED);
