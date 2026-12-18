@@ -81,7 +81,7 @@ export const makeReplicaCommitHub = (): Effect.Effect<ReplicaCommitHub> =>
     return {
       publish: (notice) =>
         notice
-          ? publishing.withPermits(1)(
+          ? publishing.withPermit(
               Ref.updateAndGet(sequence, (last) => last + 1).pipe(
                 Effect.flatMap((next) => PubSub.publish(hub, { sequence: next, notice })),
               ),
@@ -89,7 +89,7 @@ export const makeReplicaCommitHub = (): Effect.Effect<ReplicaCommitHub> =>
           : Effect.void,
       commits: Stream.unwrap(
         Effect.gen(function* () {
-          const { subscription, baseline } = yield* publishing.withPermits(1)(
+          const { subscription, baseline } = yield* publishing.withPermit(
             Effect.all({ subscription: PubSub.subscribe(hub), baseline: Ref.get(sequence) }),
           );
           return withoutGaps(subscription, baseline);

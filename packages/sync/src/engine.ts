@@ -139,7 +139,6 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const uploadReachedHorizon = yield* Ref.make<string | undefined>(undefined);
     const caughtUpRecordedAt = yield* Ref.make<number | undefined>(undefined);
     const state = yield* SyncStateRef;
-    const withPermit = <A, E>(effect: Effect.Effect<A, E>) => mutex.withPermits(1)(effect);
 
     const setCursor = (cursor: SyncCursor) =>
       SubscriptionRef.update(state, (current) => withCursor(current, cursor));
@@ -154,7 +153,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
         (previous) =>
           SubscriptionRef.update(state, (current) => withRecoveryEnded(current, previous)),
       ).pipe(
-        Effect.andThen(withPermit(store.readSyncCursor)),
+        Effect.andThen(mutex.withPermit(store.readSyncCursor)),
         Effect.flatMap((cursor) =>
           setCursor({
             epoch: cursor.epoch,
@@ -173,7 +172,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
         ...(options.deviceLabel === undefined ? undefined : { deviceLabel: options.deviceLabel }),
       });
       const registeredAt = yield* Clock.currentTimeMillis;
-      const outcome = yield* withPermit(store.adoptRegistration(authority, registeredAt));
+      const outcome = yield* mutex.withPermit(store.adoptRegistration(authority, registeredAt));
       if (outcome._tag === "refused") {
         return yield* new SyncRecoveryRequired({ code: outcome.code, message: outcome.message });
       }
@@ -186,12 +185,12 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const ensureRegistered = Effect.gen(function* () {
       const reannouncing = yield* Deferred.isDone(registered);
       if (reannouncing && !(yield* Ref.get(heldBack))) return;
-      const cursor = yield* withPermit(store.readSyncCursor);
+      const cursor = yield* mutex.withPermit(store.readSyncCursor);
       if (reannouncing || shouldAnnounce(cursor)) yield* announce(cursor.replicaId);
       yield* Deferred.succeed(registered, undefined);
     }).pipe(Effect.withSpan("SyncEngine.ensureRegistered"));
 
-    const reannounce = withPermit(store.readSyncCursor).pipe(
+    const reannounce = mutex.withPermit(store.readSyncCursor).pipe(
       Effect.flatMap((cursor) => announce(cursor.replicaId)),
       Effect.tapError((error) =>
         Effect.logWarning("sync.reannounce_failed").pipe(
@@ -208,56 +207,54 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
           )
         : Effect.void;
 
-    const uploadOnce = Effect.gen(function* () {
-      return yield* Effect.acquireUseRelease(
-        Effect.gen(function* () {
-          const claimedAt = yield* Clock.currentTimeMillis;
-          const claimId = yield* makeClaimId;
-          const firstAt = yield* Ref.modify(firstClaimAt, (at) => {
-            const first = at ?? claimedAt;
-            return [first, first] as const;
-          });
-          const claimed = yield* withPermit(
-            store.claimNextUpload({
-              claimId,
-              claimedAt,
-              staleBefore: Math.max(firstAt - 1, claimedAt - STALE_CLAIM_MILLIS),
-            }),
-          );
-          return claimed.value;
-        }),
-        (activeClaim) =>
-          Effect.gen(function* () {
-            if (!activeClaim) return undefined;
-            yield* Ref.set(uploadReachedHorizon, undefined);
-            if (activeClaim.outcomeUncertain) {
-              const existing = yield* transport.getReceipt(activeClaim.envelope.operationId);
-              if (existing) {
-                yield* withPermit(store.settleUploadClaim(activeClaim.claimId, existing));
-                yield* noteReceipt(existing);
-                return existing;
-              }
-            }
-            const submitted = yield* transport.submitCommand(
-              yield* submitRequestFor(activeClaim.envelope),
-            );
-            const receipt = yield* settleSubmitted(activeClaim.claimId, submitted);
-            yield* noteReceipt(receipt);
-            return receipt;
+    const uploadOnce = Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        const claimedAt = yield* Clock.currentTimeMillis;
+        const claimId = yield* makeClaimId;
+        const firstAt = yield* Ref.modify(firstClaimAt, (at) => {
+          const first = at ?? claimedAt;
+          return [first, first] as const;
+        });
+        const claimed = yield* mutex.withPermit(
+          store.claimNextUpload({
+            claimId,
+            claimedAt,
+            staleBefore: Math.max(firstAt - 1, claimedAt - STALE_CLAIM_MILLIS),
           }),
-        (activeClaim) =>
-          activeClaim
-            ? withPermit(store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId))
-            : Effect.void,
-      );
-    }).pipe(Effect.withSpan("SyncEngine.uploadOnce"));
+        );
+        return claimed.value;
+      }),
+      (activeClaim) =>
+        Effect.gen(function* () {
+          if (!activeClaim) return undefined;
+          yield* Ref.set(uploadReachedHorizon, undefined);
+          if (activeClaim.outcomeUncertain) {
+            const existing = yield* transport.getReceipt(activeClaim.envelope.operationId);
+            if (existing) {
+              yield* mutex.withPermit(store.settleUploadClaim(activeClaim.claimId, existing));
+              yield* noteReceipt(existing);
+              return existing;
+            }
+          }
+          const submitted = yield* transport.submitCommand(
+            yield* submitRequestFor(activeClaim.envelope),
+          );
+          const receipt = yield* settleSubmitted(activeClaim.claimId, submitted);
+          yield* noteReceipt(receipt);
+          return receipt;
+        }),
+      (activeClaim) =>
+        activeClaim
+          ? mutex.withPermit(store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId))
+          : Effect.void,
+    ).pipe(Effect.withSpan("SyncEngine.uploadOnce"));
 
     const digestDue = Effect.fn("SyncEngine.digestDue")(function* (
       subscription: SyncSubscription,
       now: number,
     ) {
       if (digestIntervalMillis === "never") return false;
-      const lastVerifiedAt = yield* withPermit(store.readDigestVerification(subscription));
+      const lastVerifiedAt = yield* mutex.withPermit(store.readDigestVerification(subscription));
       return (
         (yield* Ref.get(believesCaughtUp)) && dueSince(lastVerifiedAt, now, digestIntervalMillis)
       );
@@ -269,7 +266,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
       pulledAt: number,
     ) {
       if (applied.repairRequired) {
-        yield* withPermit(store.markCoverageRepair(pulled.subscription));
+        yield* mutex.withPermit(store.markCoverageRepair(pulled.subscription));
         return yield* new ReplicaCoverageRepairRequired({ subscription: pulled.subscription });
       }
       const cursor: SyncCursor = {
@@ -281,13 +278,13 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
       const following = restingPhase(cursor) === "following";
       yield* Ref.set(believesCaughtUp, following);
       if (pulled.digest !== undefined && applied.digestVerified !== false) {
-        yield* withPermit(store.recordDigestVerification(pulled.subscription, pulledAt));
+        yield* mutex.withPermit(store.recordDigestVerification(pulled.subscription, pulledAt));
       }
       if (following) {
         const caughtUpAt = yield* Clock.currentTimeMillis;
         const lastCaughtUpAt = yield* Ref.get(caughtUpRecordedAt);
         if (dueSince(lastCaughtUpAt, caughtUpAt, CAUGHT_UP_RECORD_INTERVAL_MILLIS)) {
-          yield* withPermit(store.recordCaughtUp(caughtUpAt));
+          yield* mutex.withPermit(store.recordCaughtUp(caughtUpAt));
           yield* Ref.set(caughtUpRecordedAt, caughtUpAt);
         }
       }
@@ -297,7 +294,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const submitRequestFor = Effect.fn("SyncEngine.submitRequestFor")(function* (
       envelope: SyncCommandEnvelope,
     ) {
-      const cursor = yield* withPermit(store.readSyncCursor);
+      const cursor = yield* mutex.withPermit(store.readSyncCursor);
       const request: SyncSubmitCommandRequest = {
         ...envelope,
         afterCommitSequence: cursor.appliedCommitSequence,
@@ -311,11 +308,11 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     ) {
       const { page, ...receipt } = submitted;
       if (page === undefined) {
-        yield* withPermit(store.settleUploadClaim(claimId, receipt));
+        yield* mutex.withPermit(store.settleUploadClaim(claimId, receipt));
         return receipt;
       }
       const pulledAt = yield* Clock.currentTimeMillis;
-      const committed = yield* withPermit(
+      const committed = yield* mutex.withPermit(
         store.integrateAuthority({
           payload: { _tag: "submitPage", page },
           receipt: { claimId, receipt },
@@ -338,13 +335,13 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
       const pulled = yield* transport.pull(pullRequest).pipe(
         Effect.catchIf(isSnapshotRequired, () =>
           Effect.gen(function* () {
-            const cursor = yield* withPermit(store.readSyncCursor);
+            const cursor = yield* mutex.withPermit(store.readSyncCursor);
             yield* recoverSnapshot({
               epoch: request.epoch,
               subscription: request.subscription,
               replicaId: cursor.replicaId,
             });
-            const recovered = yield* withPermit(pullRequestFromStore(store));
+            const recovered = yield* mutex.withPermit(pullRequestFromStore(store));
             return yield* transport.pull(
               withMaxBytes(
                 includeDigest
@@ -363,7 +360,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
       pulled: SyncPullResult,
       pulledAt: number,
     ) {
-      const committed = yield* withPermit(
+      const committed = yield* mutex.withPermit(
         store.integrateAuthority({ payload: { _tag: "pullPage", page: pulled } }),
       );
       const integrated = yield* admitted(committed.value);
@@ -401,14 +398,14 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const uploadLeftReplicaCaughtUp = Effect.gen(function* () {
       const horizon = yield* Ref.getAndSet(uploadReachedHorizon, undefined);
       if (horizon === undefined) return false;
-      const cursor = yield* withPermit(store.readSyncCursor);
+      const cursor = yield* mutex.withPermit(store.readSyncCursor);
       if (compareDecimalSequence(cursor.appliedCommitSequence, horizon) < 0) return false;
       const now = yield* Clock.currentTimeMillis;
       return !(yield* digestDue(OPERATIONAL_SUBSCRIPTION, now));
     }).pipe(Effect.withSpan("SyncEngine.uploadLeftReplicaCaughtUp"));
 
     const bootstrapFromSnapshot = Effect.gen(function* () {
-      const cursor = yield* withPermit(store.readSyncCursor);
+      const cursor = yield* mutex.withPermit(store.readSyncCursor);
       if (cursor.bootstrapped || cursor.appliedCommitSequence !== "0") return;
       yield* recoverSnapshot({
         epoch: cursor.epoch,
@@ -421,7 +418,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const recover = Effect.fn("SyncEngine.recover")(function* (code: RecoverableCode) {
       switch (code) {
         case "SNAPSHOT_REQUIRED": {
-          const cursor = yield* withPermit(store.readSyncCursor);
+          const cursor = yield* mutex.withPermit(store.readSyncCursor);
           return yield* recoverSnapshot({
             epoch: cursor.epoch,
             subscription: OPERATIONAL_SUBSCRIPTION,
@@ -446,7 +443,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
           | { readonly from: string; readonly fiber: Fiber.Fiber<PulledPage, SyncEngineError> }
           | undefined;
         while (true) {
-          const request = yield* withPermit(pullRequestFromStore(store));
+          const request = yield* mutex.withPermit(pullRequestFromStore(store));
           const page =
             ahead !== undefined && ahead.from === request.afterCommitSequence
               ? yield* Fiber.join(ahead.fiber).pipe(Effect.catch(() => pullPage(request)))
@@ -470,7 +467,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     }).pipe(Effect.withSpan("SyncEngine.catchUp"));
 
     const hintApplied = Effect.fn("SyncEngine.hintApplied")(function* (hint: SyncLiveWakeHint) {
-      const cursor = yield* withPermit(store.readSyncCursor);
+      const cursor = yield* mutex.withPermit(store.readSyncCursor);
       return (
         cursor.epoch === hint.epoch &&
         compareDecimalSequence(hint.horizon, cursor.appliedCommitSequence) <= 0
@@ -480,7 +477,7 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
     const applyTransactionsFrame = Effect.fn("SyncEngine.applyTransactionsFrame")(function* (
       frame: TransactionsFrame,
     ) {
-      const committed = yield* withPermit(
+      const committed = yield* mutex.withPermit(
         store.integrateAuthority({ payload: { _tag: "liveFrame", frame } }),
       );
       const integrated = yield* admitted(committed.value);
