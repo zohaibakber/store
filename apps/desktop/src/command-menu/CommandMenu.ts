@@ -9,8 +9,7 @@ import { formatPrice } from "@store/services/format";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Router, UiSchema, type View } from "effect/ui";
-import { Component } from "effect/ui";
+import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { AutocompleteChangeReason } from "effect/ui/kit";
 
@@ -40,7 +39,7 @@ import {
   type EntryGroup,
 } from "@/command-menu/entries";
 import { Icon } from "@/components/Icon";
-import { RecentProduct } from "@/domain/RecentProduct";
+import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { invoicePagePayload } from "@/inventory/invoice-list";
 import { productsWithStock } from "@/invoices/SaleProducts";
 import { EMPTY, formatCount } from "@/lib/format";
@@ -348,12 +347,7 @@ export const CommandMenuNoDeps = Html.component({
       switch (entry.kind) {
         case "product":
           return visit(
-            entryTarget(entry) ?? {
-              id: entry.product.id,
-              name: "",
-              strength: null,
-              categoryName: "",
-            },
+            recentProductOf(entry.product),
             AppRoute.Product({ params: { productId: entry.product.id } }),
           );
         case "recent":

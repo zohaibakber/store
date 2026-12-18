@@ -109,7 +109,6 @@ const OverlayMessage = UiSchema.TaggedEnum({
   RequestedCloseCommandDialog: {},
   UpdatedCommandQuery: { query: Schema.String },
   ClickedToast: { kind: Schema.Literals(["success", "error", "info", "warning", "loading"]) },
-  ClickedToastUndo: {},
 });
 
 const OverlayModel = Schema.Struct({
@@ -260,7 +259,6 @@ const OverlayGalleryBody = Html.component({
           description: kind === "loading" ? undefined : "Sent from an update, in one line.",
         }),
       ),
-    ClickedToastUndo: ($) => $.send(ToastProvider, Toast.info({ id: "undone", title: "Undone" })),
   },
   view: (h, model) =>
     h.div.class("flex flex-col gap-8").children(

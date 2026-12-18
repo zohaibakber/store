@@ -118,12 +118,12 @@ export const PublishOfferNoDeps = Html.component({
     }
     if (offer._tag === "none") return h.div.class("contents");
     const holdsNothing =
-      AsyncResult.value(h.queries.products)
-        .pipe(Option.map((read) => read.count))
-        .pipe(Option.getOrElse(() => 1)) === 0 &&
-      Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => 1) === 0;
+      AsyncResult.value(h.queries.products).pipe(
+        Option.map((read) => read.count),
+        Option.getOrElse(() => 1),
+      ) === 0 && Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => 1) === 0;
     if (offer._tag === "available") {
-      if ((!holdsNothing && !offer.resuming) || offer.resuming || dismissed) {
+      if (!holdsNothing || offer.resuming || dismissed) {
         return h.div.class("contents");
       }
       return wrap().children(

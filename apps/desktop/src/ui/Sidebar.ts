@@ -61,7 +61,7 @@ export const SidebarProvider = Html.component({
   init: () => ({ mobile: false }),
   update: ($, message) =>
     SidebarProviderMessage.match(message, {
-      ChangedMobile: ({ mobile }) => ({ mobile }),
+      ChangedMobile: ({ mobile }) => $.evolve({ mobile }),
       RequestedToggleSidebar: () =>
         $.emit(SidebarProviderEvents.RequestedOpen({ open: !$.props.open })),
     }),

@@ -31,7 +31,6 @@ export const LocalCatalogWitness = Html.component({
   name: "LocalCatalogWitness",
   model: Schema.Null,
   message: LocalCatalogWitnessMessage,
-  reads: { session: SessionProvider },
 }).make({
   init: ($) => $.set(null).run(ReadLocalCatalog.make()),
   update: ($, { report }) =>
