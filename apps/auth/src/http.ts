@@ -169,12 +169,14 @@ const SessionHandlers = HttpApiBuilder.group(
       .handle(
         "refresh",
         Effect.fn("AuthSessionHandlers.refresh")(function* ({ payload }) {
+          yield* admitCaller;
           return yield* fromAuth(sessions.refresh(Redacted.make(payload.refreshToken)));
         }),
       )
       .handle(
         "logout",
         Effect.fn("AuthSessionHandlers.logout")(function* ({ payload }) {
+          yield* admitCaller;
           yield* fromAuth(sessions.signOut(Redacted.make(payload.refreshToken)));
           return { ok: true as const };
         }),
