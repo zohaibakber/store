@@ -21,8 +21,9 @@ export class Authorization extends HttpApiMiddleware.Service<
   error: AuthUnauthenticated,
 }) {}
 
-export const presentedCredential = (credential: Redacted.Redacted<string>) =>
-  Redacted.value(credential).length > 0 ? Option.some(credential) : Option.none();
+export const presentedCredential = Option.liftPredicate(
+  (credential: Redacted.Redacted<string>) => Redacted.value(credential).length > 0,
+);
 
 export const bearerTokenFromHeaders = (headers: Headers) => {
   const [scheme, token] = (headers.get("authorization") ?? "").split(" ");

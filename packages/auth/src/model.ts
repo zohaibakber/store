@@ -68,10 +68,8 @@ export const AuthClientKind = Schema.TaggedStruct("Native", {
 });
 export type AuthClientKind = typeof AuthClientKind.Type;
 
-export const nativeClient = (deviceName: string): AuthClientKind => ({
-  _tag: "Native",
-  deviceName,
-});
+export const nativeClient = (deviceName: string): AuthClientKind =>
+  AuthClientKind.make({ deviceName });
 
 export const IdentifyInput = Schema.Struct({
   email: EmailAddress,
