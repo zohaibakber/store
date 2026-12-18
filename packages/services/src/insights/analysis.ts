@@ -54,7 +54,7 @@ const STATUS_WEIGHT = {
 } satisfies Record<StockStatus, number>;
 const ABC_WEIGHT = { A: 3, B: 2, C: 1 } satisfies Record<AbcClass, number>;
 export const MAX_ALERTS = 60;
-const ALERT_SEVERITY_RANK = {
+export const ALERT_SEVERITY_RANK = {
   critical: 0,
   warning: 1,
   positive: 2,

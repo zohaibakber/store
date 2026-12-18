@@ -1,5 +1,6 @@
 export {
   addSaleToLedger,
+  ALERT_SEVERITY_RANK,
   analyzeProduct,
   assembleSalesPeriod,
   classifyRevenueRanking,

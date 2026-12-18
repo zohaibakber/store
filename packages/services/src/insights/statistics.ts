@@ -1,5 +1,7 @@
+import * as Number from "effect/Number";
+
 export const inverseNormal = (probability: number): number => {
-  const p = Math.min(1 - 1e-12, Math.max(1e-12, probability));
+  const p = Number.clamp(probability, { minimum: 1e-12, maximum: 1 - 1e-12 });
   const a = [
     -39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472,
     2.50662827745924,

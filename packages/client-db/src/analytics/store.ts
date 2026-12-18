@@ -29,7 +29,11 @@ import {
   workProduct,
   workSales,
 } from "@store/db/analytics.schema";
-import type { ProductAnalysis, SummaryReader } from "@store/services/insights";
+import {
+  ALERT_SEVERITY_RANK,
+  type ProductAnalysis,
+  type SummaryReader,
+} from "@store/services/insights";
 import {
   and,
   count,
@@ -63,7 +67,6 @@ import * as Schema from "effect/Schema";
 import type { AnalyticsDatabase } from "./database";
 import { guardAll } from "./errors";
 
-const SEVERITY_RANK = { critical: 0, warning: 1, positive: 2, info: 3 } as const;
 const ALERT_TIE_CAP = 2_000;
 
 const productJson = Schema.fromJsonString(ProductInsight);
@@ -459,7 +462,7 @@ export const makeAnalyticsStore = (db: AnalyticsDatabase) => {
         runId,
         productId: insight.productId,
         kind: alert.kind,
-        severityRank: SEVERITY_RANK[alert.severity],
+        severityRank: ALERT_SEVERITY_RANK[alert.severity],
         impact: alert.impact,
         alertJson: encodeAlert(alert),
       });
