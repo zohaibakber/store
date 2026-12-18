@@ -21,7 +21,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { ShortcutButton } from "@/components/ShortcutButton";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatDate } from "@/lib/format-date";
@@ -32,6 +32,7 @@ import {
   formatOrderNumber,
   UNKNOWN_SUPPLIER,
 } from "@/purchases/presentation";
+import { PurchaseOrderDetail } from "@/queries/PurchaseOrderDetail";
 import { Button } from "@/ui/Button";
 import { Group, GroupSeparator } from "@/ui/Group";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator } from "@/ui/Menu";
@@ -142,7 +143,10 @@ export class SendOrder extends Command.Service<SendOrder>()("purchases/SendOrder
     description: Schema.optional(Schema.String),
   },
   success: SendOrderMessage,
-  invalidates: () => replicaTags(entityKey("purchaseOrder")),
+  invalidates: ({ id }) => [
+    ...invalidationTags(entityKey("purchaseOrder")),
+    PurchaseOrderDetail.entry({ id }),
+  ],
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

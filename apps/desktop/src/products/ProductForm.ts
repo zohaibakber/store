@@ -21,12 +21,13 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";
 import { PageAction, PageHeader, PageHeading, PageLayout } from "@/components/PageLayout";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatNumber } from "@/lib/format";
 import { CategoryField } from "@/products/CategoryField";
 import { SuggestField } from "@/products/SuggestField";
+import { ProductDetail } from "@/queries/ProductDetail";
 import { Button } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";
 import { NumberField } from "@/ui/NumberField";
@@ -129,7 +130,7 @@ export const ProductFields = {
 export class CreateProduct extends Command.Service<CreateProduct>()("products/CreateProduct", {
   args: ProductFields,
   success: ProductFormMessage,
-  invalidates: () => replicaTags(entityKey("product")),
+  invalidates: () => invalidationTags(entityKey("product")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -150,7 +151,7 @@ export class CreateProduct extends Command.Service<CreateProduct>()("products/Cr
 export class UpdateProduct extends Command.Service<UpdateProduct>()("products/UpdateProduct", {
   args: { id: ProductId, ...ProductFields },
   success: ProductFormMessage,
-  invalidates: () => replicaTags(entityKey("product")),
+  invalidates: ({ id }) => [...invalidationTags(entityKey("product")), ProductDetail.entry({ id })],
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

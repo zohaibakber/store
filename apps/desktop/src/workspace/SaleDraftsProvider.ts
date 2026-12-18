@@ -341,6 +341,7 @@ export const SaleDraftsProvider = Html.component({
   props: Schema.Struct({ workspace: Schema.String }),
   model: Schema.Struct({
     owner: Schema.NullOr(Schema.String),
+    staffSignature: Schema.NullOr(Schema.String),
     drafts: Schema.NullOr(SaleDrafts),
     spareId: Schema.NullOr(InvoiceId),
     searchFocus: Schema.Natural,
@@ -381,7 +382,15 @@ export const SaleDraftsProvider = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ owner: null, drafts: null, spareId: null, searchFocus: 0, parked: [], taking: null }),
+    $.set({
+      owner: null,
+      staffSignature: null,
+      drafts: null,
+      spareId: null,
+      searchFocus: 0,
+      parked: [],
+      taking: null,
+    }),
   update: ($, message) => {
     const { drafts, owner, spareId } = $.model;
     const refocus = (focus: boolean) => $.model.searchFocus + (focus ? 1 : 0);
@@ -402,10 +411,15 @@ export const SaleDraftsProvider = Html.component({
         const members = otherSaleDraftOwners($.props.workspace, Option.getOrUndefined(staff)).map(
           (other) => other.member,
         );
+        const nextOwner = ownerKeyOf($.props.workspace, member);
+        const memberKeys = members.map((other) => ownerKeyOf($.props.workspace, other));
+        const signature = `${nextOwner}\0${memberKeys.join("\0")}`;
+        if (signature === $.model.staffSignature) return $.model;
         const parked = LoadParkedSaleDrafts.make({ workspace: $.props.workspace, members });
-        return ownerKeyOf($.props.workspace, member) === owner
-          ? $.run(parked)
-          : $.run(LoadSaleDrafts.make({ workspace: $.props.workspace, member }), parked);
+        const step = $.evolve({ staffSignature: signature });
+        return nextOwner === owner
+          ? step.run(parked)
+          : step.run(LoadSaleDrafts.make({ workspace: $.props.workspace, member }), parked);
       },
       CompletedLoadParkedSaleDrafts: ({ parked }) => $.evolve({ parked }),
       RequestedTakeOverSaleDraft: ({ from, id }) => {

@@ -1,4 +1,4 @@
-import { formatInvoiceNumber, InvoiceId, Product, StockMovement } from "@store/contracts";
+import { formatInvoiceNumber, type InvoiceId, Product, StockMovement } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Component, UiSchema } from "effect/ui";
@@ -6,14 +6,16 @@ import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
 import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";
+import { canonicalIds } from "@/domain/ReplicaRead";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
 import { formatDelta } from "@/products/stock";
-import { InvoiceDetail } from "@/queries/InvoiceDetail";
+import { IssuedInvoices } from "@/queries/IssuedInvoices";
 import { StockMovementHistory } from "@/queries/StockMovementHistory";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
+import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
 const MOVEMENT_LABEL = {
@@ -25,32 +27,21 @@ const MOVEMENT_LABEL = {
 
 const MOVEMENT_PREVIEW = 10;
 
-const MovementInvoiceLinkNoDeps = Html.component({
-  name: "MovementInvoiceLink",
-  props: Schema.Struct({ invoiceId: InvoiceId }),
-  model: Schema.Null,
-  message: Schema.Never,
-  queries: { invoice: { query: InvoiceDetail, args: ({ props }) => ({ id: props.invoiceId }) } },
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => {
-    const invoice = AsyncResult.isSuccess(h.queries.invoice) ? h.queries.invoice.value : null;
-    return h.a
-      .attr("href", AppRoute.print(AppRoute.Invoice({ params: { invoiceId: h.props.invoiceId } })))
-      .class("hover:underline")
-      .children(
-        invoice === null ? "Invoice" : `Invoice #${formatInvoiceNumber(invoice.invoiceNumber)}`,
-      );
-  },
-});
-
-const MovementInvoiceLink = MovementInvoiceLinkNoDeps.pipe(Component.provide(InvoiceDetail.layer));
-
 const MovementsCardMessage = UiSchema.TaggedEnum({
   ClickedToggleMovements: {},
   ClickedLoadOlderMovements: {},
 });
+
+const visibleInvoiceIds = (
+  result: AsyncResult.AsyncResult<{ readonly items: ReadonlyArray<StockMovement> }, unknown>,
+  expanded: boolean,
+): ReadonlyArray<InvoiceId> => {
+  if (!AsyncResult.isSuccess(result)) return [];
+  const shown = expanded ? result.value.items : result.value.items.slice(0, MOVEMENT_PREVIEW);
+  return canonicalIds(
+    shown.flatMap((movement) => (movement.invoiceId === null ? [] : [movement.invoiceId])),
+  );
+};
 
 export const MovementsCardNoDeps = Html.component({
   name: "MovementsCard",
@@ -61,6 +52,13 @@ export const MovementsCardNoDeps = Html.component({
     movements: {
       query: StockMovementHistory,
       args: ({ props }) => ({ productId: props.product.id, pageSize: HISTORY_PAGE_SIZE }),
+    },
+    invoices: {
+      query: IssuedInvoices,
+      args: ({ model, queries }) => {
+        const ids = visibleInvoiceIds(queries.movements, model.expanded);
+        return ids.length === 0 ? undefined : { ids };
+      },
     },
   },
 }).make({
@@ -73,19 +71,34 @@ export const MovementsCardNoDeps = Html.component({
   view: (h, model) => {
     const { product } = h.props;
     const result = h.queries.movements;
-    const movements = AsyncResult.isSuccess(result) ? result.value.items : [];
-    const hasMore = AsyncResult.isSuccess(result) && result.value.more._tag !== "End";
-    const loadingMore = AsyncResult.isSuccess(result) && result.value.more._tag === "Loading";
+    const movementsReady = AsyncResult.isSuccess(result);
+    const movements = movementsReady ? result.value.items : [];
+    const hasMore = movementsReady && result.value.more._tag !== "End";
+    const loadingMore = movementsReady && result.value.more._tag === "Loading";
     const batchNumbers = new Map(product.batches.map((batch) => [batch.id, batch.batchNumber]));
+    const invoiceNumbers = new Map(
+      (AsyncResult.isSuccess(h.queries.invoices) ? h.queries.invoices.value : []).map((invoice) => [
+        invoice.id,
+        invoice.invoiceNumber,
+      ]),
+    );
     const shown = model.expanded ? movements : movements.slice(0, MOVEMENT_PREVIEW);
     const muted = () => h.span.class("text-muted-foreground").children(EMPTY);
 
     const reference = (movement: StockMovement) => {
       if (movement.invoiceId !== null) {
-        return MovementInvoiceLink(h, {
-          key: movement.id,
-          props: { invoiceId: movement.invoiceId },
-        });
+        const invoiceNumber = invoiceNumbers.get(movement.invoiceId);
+        return h.a
+          .attr(
+            "href",
+            AppRoute.print(AppRoute.Invoice({ params: { invoiceId: movement.invoiceId } })),
+          )
+          .class("tabular-nums hover:underline")
+          .children(
+            invoiceNumber === undefined
+              ? "Invoice"
+              : `Invoice #${formatInvoiceNumber(invoiceNumber)}`,
+          );
       }
       const batchNumber = batchNumbers.get(movement.batchId);
       const text = movement.note || (batchNumber ? `Batch ${batchNumber}` : null);
@@ -94,9 +107,10 @@ export const MovementsCardNoDeps = Html.component({
         : muted();
     };
 
+    const showTable = !movementsReady || movements.length > 0;
     return FrameCard(h, {
       title: "Recent movements",
-      table: movements.length > 0,
+      table: showTable,
       action:
         movements.length > MOVEMENT_PREVIEW || hasMore
           ? [
@@ -111,66 +125,79 @@ export const MovementsCardNoDeps = Html.component({
                 ),
             ]
           : undefined,
-      children:
-        movements.length === 0
-          ? [
-              Empty(h).children(
-                EmptyHeader(h).children(
-                  EmptyTitle(h).children("No movements yet"),
-                  EmptyDescription(h).children("Receipts and sales show up here."),
+      children: !showTable
+        ? [
+            Empty(h).children(
+              EmptyHeader(h).children(
+                EmptyTitle(h).children("No movements yet"),
+                EmptyDescription(h).children("Receipts and sales show up here."),
+              ),
+            ),
+          ]
+        : [
+            Table(h).children(
+              TableHeader(h).children(
+                TableRow(h).children(
+                  TableHead(h).children("Date"),
+                  TableHead(h).children("Type"),
+                  TableHead(h).children(h.div.class("text-end").children("Quantity")),
+                  TableHead(h).children("Reference"),
                 ),
               ),
-            ]
-          : [
-              Table(h).children(
-                TableHeader(h).children(
-                  TableRow(h).children(
-                    TableHead(h).children("Date"),
-                    TableHead(h).children("Type"),
-                    TableHead(h).children(h.div.class("text-end").children("Quantity")),
-                    TableHead(h).children("Reference"),
-                  ),
-                ),
-                TableBody(h).children(
-                  shown.map((movement) => {
-                    const net = movement.packDelta * product.unitsPerPack + movement.unitDelta;
-                    return TableRow(h)
-                      .key(movement.id)
-                      .children(
-                        TableCell(h).children(
-                          h.span
-                            .class("text-muted-foreground tabular-nums")
-                            .children(formatDate(movement.createdAt)),
+              TableBody(h).children(
+                !movementsReady
+                  ? Array.from({ length: 5 }, (_, index) =>
+                      TableRow(h)
+                        .key(`skeleton-${index}`)
+                        .attr("aria-hidden", "true")
+                        .children(
+                          TableCell(h).children(Skeleton(h).class("h-4 w-20")),
+                          TableCell(h).children(Skeleton(h).class("h-4 w-14")),
+                          TableCell(h).children(
+                            h.div.class("flex justify-end").children(Skeleton(h).class("h-4 w-12")),
+                          ),
+                          TableCell(h).children(Skeleton(h).class("h-4 w-24")),
                         ),
-                        TableCell(h).children(MOVEMENT_LABEL[movement.type]),
-                        TableCell(h).children(
-                          h.div
-                            .class(
-                              "text-end tabular-nums",
-                              net > 0 && "text-success-foreground",
-                              net === 0 && "text-muted-foreground",
-                            )
-                            .children(formatDelta(movement.packDelta, movement.unitDelta)),
-                        ),
-                        TableCell(h).children(reference(movement)),
-                      );
-                  }),
-                ),
+                    )
+                  : shown.map((movement) => {
+                      const net = movement.packDelta * product.unitsPerPack + movement.unitDelta;
+                      return TableRow(h)
+                        .key(movement.id)
+                        .children(
+                          TableCell(h).children(
+                            h.span
+                              .class("text-muted-foreground tabular-nums")
+                              .children(formatDate(movement.createdAt)),
+                          ),
+                          TableCell(h).children(MOVEMENT_LABEL[movement.type]),
+                          TableCell(h).children(
+                            h.div
+                              .class(
+                                "text-end tabular-nums",
+                                net > 0 && "text-success-foreground",
+                                net === 0 && "text-muted-foreground",
+                              )
+                              .children(formatDelta(movement.packDelta, movement.unitDelta)),
+                          ),
+                          TableCell(h).children(reference(movement)),
+                        );
+                    }),
               ),
-              model.expanded &&
-                hasMore &&
-                h.div
-                  .class("flex justify-center border-t p-2")
-                  .children(
-                    Button(h, { size: "xs", variant: "ghost", loading: loadingMore })
-                      .on("click", MovementsCardMessage.ClickedLoadOlderMovements())
-                      .children("Load older movements"),
-                  ),
-            ],
+            ),
+            model.expanded &&
+              hasMore &&
+              h.div
+                .class("flex justify-center border-t p-2")
+                .children(
+                  Button(h, { size: "xs", variant: "ghost", loading: loadingMore })
+                    .on("click", MovementsCardMessage.ClickedLoadOlderMovements())
+                    .children("Load older movements"),
+                ),
+          ],
     });
   },
 });
 
 export const MovementsCard = MovementsCardNoDeps.pipe(
-  Component.provide(StockMovementHistory.layer),
+  Component.provide([StockMovementHistory.layer, IssuedInvoices.layer]),
 );

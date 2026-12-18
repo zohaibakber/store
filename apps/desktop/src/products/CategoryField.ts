@@ -9,7 +9,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { Categories } from "@/queries/Categories";
@@ -43,7 +43,7 @@ export class CreateProductCategory extends Command.Service<CreateProductCategory
   {
     args: { name: Schema.String },
     success: CategoryFieldMessage,
-    invalidates: () => replicaTags(entityKey("category")),
+    invalidates: () => invalidationTags(entityKey("category")),
   },
 ) {
   static readonly layer = this.toLayer(

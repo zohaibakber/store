@@ -19,7 +19,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { ExpiryPicker } from "@/components/ExpiryPicker";
 import { Icon } from "@/components/Icon";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { expiryDateOf, expiryTimestampOf } from "@/lib/expiry";
@@ -113,7 +113,7 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
   args: { input: Schema.toEncoded(ReceiveDeliveryInput) },
   success: ReceiveFormMessage,
   invalidates: () =>
-    replicaTags(
+    invalidationTags(
       entityKey("purchaseOrder"),
       entityKey("purchaseOrderItem"),
       entityKey("batch"),

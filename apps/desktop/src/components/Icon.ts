@@ -4,6 +4,25 @@ export type IconData = ReadonlyArray<readonly [string, Readonly<Record<string, s
 
 const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
+type PreparedElement = readonly [tag: string, attrs: Readonly<Record<string, string>>];
+
+const preparedIcons = new WeakMap<IconData, ReadonlyArray<PreparedElement>>();
+
+const prepareIcon = (icon: IconData): ReadonlyArray<PreparedElement> => {
+  const cached = preparedIcons.get(icon);
+  if (cached !== undefined) return cached;
+  const prepared: ReadonlyArray<PreparedElement> = icon.map(
+    ([tag, { key: _key, ...attributes }]) => [
+      tag,
+      Object.fromEntries(
+        Object.entries(attributes).map(([name, value]) => [kebab(name), String(value)]),
+      ),
+    ],
+  );
+  preparedIcons.set(icon, prepared);
+  return prepared;
+};
+
 export const Icon = <M>(
   h: Html.H<M>,
   icon: IconData,
@@ -30,15 +49,5 @@ export const Icon = <M>(
       "stroke-width": strokeWidth === undefined ? undefined : String(strokeWidth),
       stroke: strokeWidth === undefined ? undefined : "currentColor",
     })
-    .children(
-      icon.map(([tag, { key: _key, ...attributes }]) =>
-        h
-          .el(tag)
-          .attrs(
-            Object.fromEntries(
-              Object.entries(attributes).map(([name, value]) => [kebab(name), String(value)]),
-            ),
-          ),
-      ),
-    );
+    .children(prepareIcon(icon).map(([tag, attrs]) => h.el(tag).attrs(attrs)));
 };

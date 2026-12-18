@@ -8,6 +8,12 @@ import { ReadError } from "./ReadError";
 export const replicaRead = {
   error: ReadError,
   staleTime: "Infinity",
+  idleTimeToLive: "5 minutes",
+} as const;
+
+export const ephemeralReplicaRead = {
+  error: ReadError,
+  staleTime: "Infinity",
   idleTimeToLive: "30 seconds",
 } as const;
 

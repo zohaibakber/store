@@ -1,5 +1,4 @@
 import { ProductId } from "@store/contracts";
-import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
@@ -9,7 +8,7 @@ import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";
-import { suggestionsFrom } from "@/inventory/product-list";
+import { PRODUCT_FORM_FACETS, suggestionsFrom } from "@/inventory/product-list";
 import { ProductForm } from "@/products/ProductForm";
 import { Categories } from "@/queries/Categories";
 import { ProductDetail } from "@/queries/ProductDetail";
@@ -32,7 +31,7 @@ export const EditProductPageNoDeps = Html.component({
     categories: { query: Categories, args: () => ({}) },
     facets: {
       query: ProductSummary,
-      args: () => ({ filters: {}, distinct: PRODUCT_FACET_COLUMNS }),
+      args: () => ({ filters: {}, distinct: PRODUCT_FORM_FACETS }),
     },
   },
 }).make({
@@ -53,11 +52,10 @@ export const EditProductPageNoDeps = Html.component({
     if (AsyncResult.isFailure(product)) {
       return DetailLoadError(h, { error: product.cause, subject: "product" });
     }
-    if (
-      !AsyncResult.isSuccess(product) ||
-      !AsyncResult.isSuccess(categories) ||
-      !AsyncResult.isSuccess(facets)
-    ) {
+    if (AsyncResult.isFailure(categories)) {
+      return DetailLoadError(h, { error: categories.cause, subject: "categories" });
+    }
+    if (!AsyncResult.isSuccess(product) || !AsyncResult.isSuccess(categories)) {
       return PageLoading(h);
     }
     if (product.value === null) {
@@ -72,12 +70,15 @@ export const EditProductPageNoDeps = Html.component({
         ],
       });
     }
+    const suggestions = AsyncResult.isSuccess(facets)
+      ? suggestionsFrom(facets.value)
+      : { names: [], aisles: [], compositions: [] };
     return ProductForm(h, {
       key: product.value.id,
       props: {
         product: product.value,
         categories: categories.value,
-        suggestions: suggestionsFrom(facets.value),
+        suggestions,
       },
       onEmit: {
         Saved: ({ id }) => EditProductPageMessage.SavedProduct({ id }),

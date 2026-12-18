@@ -12,6 +12,18 @@ import { boundedPage, boundedText, type ListPage, type ProductSortColumn } from 
 
 export { PRODUCT_FACET_COLUMNS, type ProductFacetColumn } from "@store/contracts/replica";
 
+export const PRODUCT_LIST_FACETS: ReadonlyArray<ProductFacetColumn> = [
+  "aisle",
+  "composition",
+  "strength",
+];
+
+export const PRODUCT_FORM_FACETS: ReadonlyArray<ProductFacetColumn> = [
+  "name",
+  "aisle",
+  "composition",
+];
+
 const decodeCategory = Schema.decodeUnknownOption(CategoryId);
 
 export type ProductListFilters = {

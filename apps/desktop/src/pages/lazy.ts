@@ -1,5 +1,7 @@
 import { Component } from "effect/ui";
 
+import { AppRoute } from "@/routes";
+
 export const HomePage = Component.lazy("HomePage", () =>
   import("@/pages/HomePage").then((module) => module.HomePage),
 );
@@ -56,3 +58,25 @@ export const KitGalleryPage = Component.lazy("KitGalleryPage", () =>
     ? import("@/pages/dev/kit/KitGalleryPage").then((module) => module.KitGalleryPage)
     : import("@/pages/dev/kit/KitGalleryClosed").then((module) => module.KitGalleryPage),
 );
+
+export const preloadRoute = (route: AppRoute): Promise<void> =>
+  AppRoute.match(route, {
+    Home: () => HomePage.preload(),
+    SignIn: () => SignInPage.preload(),
+    Categories: () => CategoriesPage.preload(),
+    Suppliers: () => SuppliersPage.preload(),
+    Restock: () => RestockPage.preload(),
+    Products: () => ProductsPage.preload(),
+    NewProduct: () => NewProductPage.preload(),
+    Product: () => ProductPage.preload(),
+    EditProduct: () => EditProductPage.preload(),
+    Invoices: () => InvoicesPage.preload(),
+    NewInvoice: () => NewInvoicePage.preload(),
+    Invoice: () => InvoicePage.preload(),
+    Purchases: () => PurchasesPage.preload(),
+    Purchase: () => PurchasePage.preload(),
+    Settings: () => SettingsPage.preload(),
+    SettingsSection: () => SettingsSectionPage.preload(),
+    KitGallery: () => KitGalleryPage.preload(),
+    NotFound: () => NotFoundPage.preload(),
+  });

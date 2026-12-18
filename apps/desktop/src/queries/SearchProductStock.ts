@@ -4,14 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Query } from "effect/ui";
 
-import { replicaRead } from "@/domain/ReplicaRead";
+import { ephemeralReplicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
 export class SearchProductStock extends Query.Service<SearchProductStock>()(
   "inventory/SearchProductStock",
   {
-    ...replicaRead,
+    ...ephemeralReplicaRead,
     args: { query: SearchQuery, limit: SearchLimit },
     success: Schema.Struct({
       products: Schema.Array(ProductRow),

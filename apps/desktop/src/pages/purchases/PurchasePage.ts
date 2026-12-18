@@ -26,7 +26,7 @@ import {
 } from "@/components/PageLayout";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { ToneBadge } from "@/components/StatusBadge";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -75,7 +75,10 @@ const PurchasePageMessage = UiSchema.TaggedEnum({
 class FinishOrder extends Command.Service<FinishOrder>()("purchases/FinishOrder", {
   args: { id: PurchaseOrderId, closing: Closing, number: Schema.String },
   success: PurchasePageMessage,
-  invalidates: () => replicaTags(entityKey("purchaseOrder")),
+  invalidates: ({ id }) => [
+    ...invalidationTags(entityKey("purchaseOrder")),
+    PurchaseOrderDetail.entry({ id }),
+  ],
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

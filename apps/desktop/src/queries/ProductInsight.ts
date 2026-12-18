@@ -19,8 +19,6 @@ import { replicaRead } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
-const BATCH_DELAY = "15 millis";
-
 class ProductInsightRequest extends Request.Class<
   { readonly productId: ProductId; readonly context: InsightsContext },
   ProductInsightRecord | null,
@@ -53,10 +51,7 @@ export class ProductInsight extends Query.Service<ProductInsight>()("inventory/P
               }
             }),
           ),
-      }).pipe(
-        RequestResolver.setDelay(BATCH_DELAY),
-        RequestResolver.batchN(MAX_PRODUCT_INSIGHT_IDS),
-      );
+      }).pipe(RequestResolver.batchN(MAX_PRODUCT_INSIGHT_IDS));
       return ({ productId, context }) =>
         Effect.request(new ProductInsightRequest({ productId, context }), resolver);
     }),

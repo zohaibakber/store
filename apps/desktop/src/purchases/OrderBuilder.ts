@@ -23,7 +23,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { canonicalIds } from "@/domain/ReplicaRead";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { productsOnOrder } from "@/inventory/purchasing";
@@ -123,7 +123,7 @@ export class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()(
   {
     args: { drafts: Schema.Array(Draft) },
     success: OrderBuilderMessage,
-    invalidates: () => replicaTags(entityKey("purchaseOrder"), entityKey("purchaseOrderItem")),
+    invalidates: () => invalidationTags(entityKey("purchaseOrder"), entityKey("purchaseOrderItem")),
   },
 ) {
   static readonly layer = this.toLayer(

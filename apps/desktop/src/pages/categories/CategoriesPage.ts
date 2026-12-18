@@ -2,7 +2,6 @@ import { Delete02Icon, InformationCircleIcon, PencilEdit02Icon } from "@hugeicon
 import { Category, CategoryId, MAX_CATALOG_NAME_LENGTH } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -12,13 +11,13 @@ import { Html } from "effect/ui/html";
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { Categories } from "@/queries/Categories";
-import { ProductSummary } from "@/queries/ProductSummary";
+import { CategoryProductCounts } from "@/queries/CategoryProductCounts";
 import { AppRoute } from "@/routes";
 import {
   AlertDialog,
@@ -31,6 +30,7 @@ import {
 import { Button } from "@/ui/Button";
 import { Frame } from "@/ui/Frame";
 import { Input } from "@/ui/Input";
+import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
@@ -71,7 +71,7 @@ const failed = (failure: InventoryFailure) =>
 export class CreateCategory extends Command.Service<CreateCategory>()("products/CreateCategory", {
   args: { name: Schema.String, tracksPacks: Schema.Boolean },
   success: CategoriesPageMessage,
-  invalidates: () => replicaTags(entityKey("category")),
+  invalidates: () => invalidationTags(entityKey("category")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -97,7 +97,12 @@ export class UpdateCategory extends Command.Service<UpdateCategory>()("products/
     renamed: Schema.Boolean,
   },
   success: CategoriesPageMessage,
-  invalidates: () => replicaTags(entityKey("category"), entityKey("product")),
+  optimistic: ({ id, name, tracksPacks }) => [
+    Categories.patch({}, (list) =>
+      list.map((category) => (category.id === id ? { ...category, name, tracksPacks } : category)),
+    ),
+  ],
+  invalidates: () => invalidationTags(entityKey("category"), entityKey("product")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -120,7 +125,10 @@ export class UpdateCategory extends Command.Service<UpdateCategory>()("products/
 export class DeleteCategory extends Command.Service<DeleteCategory>()("products/DeleteCategory", {
   args: { id: CategoryId, name: Schema.String },
   success: CategoriesPageMessage,
-  invalidates: () => replicaTags(entityKey("category")),
+  optimistic: ({ id }) => [
+    Categories.patch({}, (list) => list.filter((category) => category.id !== id)),
+  ],
+  invalidates: () => invalidationTags(entityKey("category")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -153,16 +161,7 @@ export const CategoriesPageNoDeps = Html.component({
   message: CategoriesPageMessage,
   queries: {
     categories: { query: Categories, args: () => ({}) },
-    counts: {
-      queryMany: ProductSummary,
-      args: ({ queries }) =>
-        AsyncResult.isSuccess(queries.categories)
-          ? queries.categories.value.map(({ id }) => ({
-              filters: { categoryId: id },
-              distinct: [],
-            }))
-          : [],
-    },
+    counts: { query: CategoryProductCounts, args: () => ({}) },
   },
 }).make({
   init: () => ({
@@ -265,9 +264,11 @@ export const CategoriesPageNoDeps = Html.component({
   },
   head: () => [Head.title(titleOf(AppRoute.Categories()))],
   view: (h, model) => {
-    const categories = AsyncResult.isSuccess(h.queries.categories)
-      ? h.queries.categories.value
-      : [];
+    const categoriesReady = AsyncResult.isSuccess(h.queries.categories);
+    const categories = categoriesReady ? h.queries.categories.value : [];
+    const countsByCategory = AsyncResult.isSuccess(h.queries.counts)
+      ? new Map(h.queries.counts.value.map(({ categoryId, count }) => [categoryId, count]))
+      : null;
     const taken = new Set(categories.map(({ name }) => normalized(name)));
     const duplicate = taken.has(normalized(model.newName));
     const canSave =
@@ -292,13 +293,9 @@ export const CategoriesPageNoDeps = Html.component({
       });
 
     const count = (category: Category) =>
-      h.queries.counts.get({ filters: { categoryId: category.id }, distinct: [] }).pipe(
-        Option.flatMap((entry) => AsyncResult.value(entry.result)),
-        Option.match({
-          onNone: () => h.span.class("text-muted-foreground").children(EMPTY),
-          onSome: ({ count }) => h.span.children(formatNumber(count)),
-        }),
-      );
+      countsByCategory === null
+        ? h.span.class("text-muted-foreground").children(EMPTY)
+        : h.span.children(formatNumber(countsByCategory.get(category.id) ?? 0));
 
     const nameCell = (category: Category) =>
       model.editing === category.id
@@ -395,7 +392,9 @@ export const CategoriesPageNoDeps = Html.component({
         PageHeading(h).class("me-auto").children("Categories"),
         h.span
           .class("text-sm text-muted-foreground tabular-nums")
-          .children(formatCount(categories.length, "category", "categories")),
+          .children(
+            categoriesReady ? formatCount(categories.length, "category", "categories") : EMPTY,
+          ),
       ),
       Frame(h)
         .class("w-full")
@@ -431,7 +430,26 @@ export const CategoriesPageNoDeps = Html.component({
                 TableHead(h).children(h.span.class("sr-only").children("Actions")),
               ),
             ),
-            TableBody(h).children(newRow, categories.map(row)),
+            TableBody(h).children(
+              newRow,
+              categoriesReady
+                ? categories.map(row)
+                : Array.from({ length: 6 }, (_, index) =>
+                    TableRow(h)
+                      .key(`skeleton-${index}`)
+                      .attr("aria-hidden", "true")
+                      .children(
+                        TableCell(h).children(Skeleton(h).class("h-4 w-40")),
+                        TableCell(h).children(Skeleton(h).class("h-6 w-24")),
+                        TableCell(h).children(
+                          h.div.class("flex justify-end").children(Skeleton(h).class("h-4 w-8")),
+                        ),
+                        TableCell(h).children(
+                          h.div.class("flex justify-end").children(Skeleton(h).class("h-6 w-12")),
+                        ),
+                      ),
+                  ),
+            ),
           ),
         ),
       AlertDialog(h, {
@@ -471,7 +489,7 @@ export const CategoriesPageNoDeps = Html.component({
 export const CategoriesPage = CategoriesPageNoDeps.pipe(
   Component.provide([
     Categories.layer,
-    ProductSummary.layer,
+    CategoryProductCounts.layer,
     CreateCategory.layer,
     UpdateCategory.layer,
     DeleteCategory.layer,

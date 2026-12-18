@@ -90,6 +90,7 @@ const DEFAULT_VIEW: RestockView = "action";
 
 const RestockBodyMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { text: Schema.String },
+  CommittedSearch: { text: Schema.String },
   PressedSearchKey: { key: Schema.String },
   ClickedClearSearch: {},
   PressedSlash: {},
@@ -111,6 +112,13 @@ const RestockBodyMessage = UiSchema.TaggedEnum({
   RequestedOpenPlanning: {},
   RequestedClosePlanning: {},
 });
+
+const DebounceRestockSearch = Command.make(
+  "DebounceRestockSearch",
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
+    Effect.sleep("100 millis").pipe(Effect.as(RestockBodyMessage.CommittedSearch({ text }))),
+);
 
 const EXPORT_STALE_COPY = "The insights were recalculated. Try again in a moment.";
 
@@ -213,6 +221,7 @@ export const RestockBodyNoDeps = Html.component({
   }),
   model: Schema.Struct({
     search: Schema.String,
+    appliedSearch: Schema.String,
     cursors: Schema.Array(Schema.NullOr(RestockCursor)),
     selected: Schema.Array(BuilderLine),
     viewSelectOpen: Schema.Boolean,
@@ -227,9 +236,8 @@ export const RestockBodyNoDeps = Html.component({
     activity: { query: SyncActivity, args: () => ({}) },
     page: {
       query: RestockPage,
-      debounce: "200 millis",
       args: ({ model, props }) =>
-        pageArgs(props, model.search, model.cursors[model.cursors.length - 1] ?? null),
+        pageArgs(props, model.appliedSearch, model.cursors[model.cursors.length - 1] ?? null),
       onChange: (result) =>
         RestockBodyMessage.ChangedRestockPage({
           expired: AsyncResult.isSuccess(result) && result.value.cursorExpired,
@@ -237,13 +245,13 @@ export const RestockBodyNoDeps = Html.component({
     },
     first: {
       query: RestockPage,
-      debounce: "200 millis",
-      args: ({ model, props }) => pageArgs(props, model.search, null),
+      args: ({ model, props }) => pageArgs(props, model.appliedSearch, null),
     },
   },
 }).make({
   init: () => ({
     search: "",
+    appliedSearch: "",
     cursors: [null],
     selected: [],
     viewSelectOpen: false,
@@ -256,12 +264,15 @@ export const RestockBodyNoDeps = Html.component({
     const isSelected = (productId: ProductId) =>
       $.model.selected.some((line) => line.productId === productId);
     return RestockBodyMessage.match(message, {
-      UpdatedSearch: ({ text }) => $.evolve({ search: text, cursors: [null] }),
+      UpdatedSearch: ({ text }) =>
+        $.evolve({ search: text }).run(DebounceRestockSearch.make({ text })),
+      CommittedSearch: ({ text }) =>
+        $.model.search !== text ? $.model : $.evolve({ appliedSearch: text, cursors: [null] }),
       PressedSearchKey: ({ key }) =>
         key === "Escape" && $.model.search !== ""
-          ? $.evolve({ search: "", cursors: [null] })
+          ? $.evolve({ search: "", appliedSearch: "", cursors: [null] })
           : $.model,
-      ClickedClearSearch: () => $.evolve({ search: "", cursors: [null] }),
+      ClickedClearSearch: () => $.evolve({ search: "", appliedSearch: "", cursors: [null] }),
       PressedSlash: () =>
         $.run(HtmlCommand.focus(SearchInput, () => undefined).pipe(Command.asNoop)),
       PickedView: ({ value }) => {
@@ -380,7 +391,8 @@ export const RestockBodyNoDeps = Html.component({
     const pageResult = h.queries.page;
     const rows = AsyncResult.isSuccess(pageResult) ? pageResult.value.rows : [];
     const total = AsyncResult.isSuccess(h.queries.first) ? (h.queries.first.value.total ?? 0) : 0;
-    const loading = !AsyncResult.isSuccess(pageResult) || AsyncResult.isWaiting(pageResult);
+    const initial = !AsyncResult.isSuccess(pageResult);
+    const loading = AsyncResult.isWaiting(pageResult);
     const pageIndex = model.cursors.length - 1;
     const selectedIds = new Set(model.selected.map((line) => line.productId));
     const allSelected = rows.length > 0 && rows.every((row) => selectedIds.has(row.productId));
@@ -619,6 +631,7 @@ export const RestockBodyNoDeps = Html.component({
       PurchasingGateNotice(h, gate),
       h.div.class("flex items-center gap-2").children(tabs, viewSelect, policyInfo),
       ListView(h, {
+        initial,
         loading,
         page: pageIndex,
         pageSize: RESTOCK_PAGE_SIZE,

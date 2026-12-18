@@ -7,6 +7,7 @@ import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/Button";
 import { Frame } from "@/ui/Frame";
+import { Skeleton } from "@/ui/Skeleton";
 import { slot } from "@/ui/Slot";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
@@ -41,6 +42,8 @@ export interface DataTableOptions<M, Row, R = never> {
   readonly onSort?: (key: string) => M;
   readonly onRowClick?: (row: Row) => M;
   readonly empty?: string;
+  readonly loading?: boolean;
+  readonly skeletonRows?: number;
   readonly footer?: View.Content<M>;
 }
 
@@ -55,10 +58,12 @@ export const DataTable = <M, Row, R = never>(
     columns,
     empty = "No results.",
     footer,
+    loading = false,
     onRowClick,
     onSort,
     rowKey,
     rows,
+    skeletonRows = 8,
     sort,
   } = options;
   const header = (column: DataTableColumn<M, Row, R>) => {
@@ -104,14 +109,34 @@ export const DataTable = <M, Row, R = never>(
     );
   const body =
     rows.length === 0
-      ? [
-          TableRow(h).children(
-            TableCell(h)
-              .attrs({ colspan: String(columns.length) })
-              .attr("class", "h-32 whitespace-normal")
-              .children(h.div.attr("class", "text-center text-muted-foreground").children(empty)),
-          ),
-        ]
+      ? loading
+        ? Array.from({ length: skeletonRows }, (_, rowIndex) =>
+            TableRow(h)
+              .key(`skeleton-${rowIndex}`)
+              .attr("aria-hidden", "true")
+              .children(
+                columns.map((column, colIndex) =>
+                  TableCell(h).children(
+                    h.div
+                      .class(column.align === "end" ? "flex justify-end" : undefined)
+                      .children(
+                        Skeleton(h).class(
+                          "h-4",
+                          colIndex === 0 ? "w-36" : column.align === "end" ? "w-14" : "w-20",
+                        ),
+                      ),
+                  ),
+                ),
+              ),
+          )
+        : [
+            TableRow(h).children(
+              TableCell(h)
+                .attrs({ colspan: String(columns.length) })
+                .attr("class", "h-32 whitespace-normal")
+                .children(h.div.attr("class", "text-center text-muted-foreground").children(empty)),
+            ),
+          ]
       : rows.map((row) => {
           const tableRow = TableRow(h).key(rowKey(row));
           return (

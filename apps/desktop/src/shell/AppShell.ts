@@ -8,6 +8,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { CommandMenu } from "@/command-menu/CommandMenu";
 import { CommandMenuProvider } from "@/command-menu/CommandMenuProvider";
+import { Loading } from "@/components/Loading";
 import { parkedSaleCount } from "@/lib/sale-drafts";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
@@ -77,7 +78,12 @@ const newSaleRequests = Stream.unwrap(
 export const AppShellNoDeps = Html.component({
   name: "AppShell",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({ open: Schema.Boolean, narrow: Schema.Boolean, animate: Schema.Boolean }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    ready: Schema.Boolean,
+    narrow: Schema.Boolean,
+    animate: Schema.Boolean,
+  }),
   message: AppShellMessage,
   slots: ["content"],
   reads: {
@@ -87,10 +93,12 @@ export const AppShellNoDeps = Html.component({
     status: WorkspaceStatus,
   },
 }).make({
-  init: ($) => $.set({ open: false, narrow: false, animate: false }).run(LoadSidebarOpen.make()),
+  init: ($) =>
+    $.set({ open: false, ready: false, narrow: false, animate: false }).run(LoadSidebarOpen.make()),
   update: ($, message) =>
     AppShellMessage.match(message, {
-      CompletedLoadSidebarOpen: ({ open }) => $.evolve({ open: $.model.narrow ? false : open }),
+      CompletedLoadSidebarOpen: ({ open }) =>
+        $.evolve({ ready: true, open: $.model.narrow ? false : open }),
       ChangedSidebarOpen: ({ open }) =>
         $.evolve({ open, animate: true }).run(SaveSidebarOpen.make({ open })),
       ChangedNarrowWindow: ({ narrow }) =>
@@ -120,6 +128,7 @@ export const AppShellNoDeps = Html.component({
     ),
   ],
   view: (h, model) => {
+    if (!model.ready) return Loading(h);
     const { route } = h.props;
     const staff = Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const);
     const parked =

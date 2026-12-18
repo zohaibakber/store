@@ -8,7 +8,7 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { Button } from "@/ui/Button";
@@ -70,7 +70,7 @@ export class SaveSupplier extends Command.Service<SaveSupplier>()("suppliers/Sav
     note: Schema.String,
   },
   success: SupplierSheetMessage,
-  invalidates: () => replicaTags(entityKey("supplier")),
+  invalidates: () => invalidationTags(entityKey("supplier")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

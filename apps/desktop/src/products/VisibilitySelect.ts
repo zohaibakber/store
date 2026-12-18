@@ -5,10 +5,11 @@ import * as Schema from "effect/Schema";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { ProductFields } from "@/products/ProductForm";
+import { ProductDetail } from "@/queries/ProductDetail";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
 import { Toast, ToastProvider } from "@/ui/Toast";
 
@@ -30,7 +31,13 @@ export class SetProductVisibility extends Command.Service<SetProductVisibility>(
   {
     args: { id: ProductId, ...ProductFields, visible: Schema.Boolean },
     success: VisibilitySelectMessage,
-    invalidates: () => replicaTags(entityKey("product")),
+    optimistic: ({ id, visible }) => [
+      ProductDetail.patch({ id }, (product) => (product === null ? null : { ...product, visible })),
+    ],
+    invalidates: ({ id }) => [
+      ...invalidationTags(entityKey("product")),
+      ProductDetail.entry({ id }),
+    ],
   },
 ) {
   static readonly layer = this.toLayer(

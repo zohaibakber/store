@@ -5,6 +5,7 @@ import {
   InventoryStore,
   ReplicaStorageError,
   ReplicaUnavailable,
+  type InsightsChange,
   type ReplicaKey,
   type ReplicaPortRole,
   type ReplicaUnavailableReason,
@@ -82,7 +83,7 @@ export class InventoryWorkspace extends Context.Service<
       send: (store: StoreClient) => Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | ReplicaUnavailable>;
     readonly commits: Stream.Stream<TouchedKeys>;
-    readonly insightChanges: Stream.Stream<void>;
+    readonly insightChanges: Stream.Stream<InsightsChange>;
     readonly health: Stream.Stream<SyncHealth>;
     readonly staffState: Stream.Stream<StaffState>;
     readonly unavailable: Stream.Stream<Option.Option<ReplicaUnavailableReason>>;
@@ -264,13 +265,25 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
       ),
     );
 
-  const insightChanges = whileHeld(({ insights: client }) =>
-    client("Changes", undefined).pipe(Stream.map((): void => undefined)),
+  const shared = <A>(source: Stream.Stream<A>) =>
+    Effect.gen(function* () {
+      const latest = yield* SubscriptionRef.make(Option.none<A>());
+      yield* source.pipe(
+        Stream.runForEach((value) => SubscriptionRef.set(latest, Option.some(value))),
+        Effect.forkScoped,
+      );
+      return SubscriptionRef.changes(latest).pipe(
+        Stream.filterMap(Filter.fromPredicateOption((value: Option.Option<A>) => value)),
+      );
+    });
+
+  const insightChanges = whileHeld(({ insights: client }) => client("Changes", undefined));
+
+  const health = yield* shared(whileHeld(({ store: client }) => client("Health", undefined)));
+
+  const staffState = yield* shared(
+    whileHeld(({ store: client }) => client("StaffState", undefined)),
   );
-
-  const health = whileHeld(({ store: client }) => client("Health", undefined));
-
-  const staffState = whileHeld(({ store: client }) => client("StaffState", undefined));
 
   const unavailable = Stream.zipLatestWith(
     generation,

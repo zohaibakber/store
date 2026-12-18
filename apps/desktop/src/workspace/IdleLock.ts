@@ -29,6 +29,7 @@ const idleAfter = (minutes: number) =>
     ),
     { concurrency: "unbounded" },
   ).pipe(
+    Stream.throttle({ cost: () => 1, duration: "1 second", units: 1, strategy: "enforce" }),
     Stream.prepend([undefined]),
     Stream.debounce(Duration.minutes(minutes)),
     Stream.map(() => IdleLockMessage.ElapsedIdle()),

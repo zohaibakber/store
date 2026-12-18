@@ -30,7 +30,7 @@ const Main = BrowserHost.mount(App, props, root, {
       .children(h.p("Tabaaq could not start. Reopen the app to try again.")),
 }).pipe(
   Layer.provide([
-    BrowserRouter.layerHash({ routes: AppRoute }),
+    BrowserRouter.layerHash({ routes: AppRoute, warnOnUnload: false }),
     Query.layer(),
     ShellClient.layer,
     SecureRandom.layerWebCrypto,

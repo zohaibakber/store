@@ -1,5 +1,10 @@
 import type { Category } from "@store/contracts";
-import { InventoryReads, IssuedInvoice, LearnedSupplier } from "@store/contracts/replica";
+import {
+  CategoryProductCount,
+  InventoryReads,
+  IssuedInvoice,
+  LearnedSupplier,
+} from "@store/contracts/replica";
 import {
   categories,
   invoiceItems,
@@ -22,6 +27,7 @@ import type { InvoiceRow, ProductRow, PurchaseOrderRow } from "../rows";
 import { matchCatalogProducts, searchTokens, uniqueById } from "./search";
 import {
   among,
+  categoryProductCountsOf,
   containsEvery,
   invoiceOrder,
   invoiceSellerOf,
@@ -84,6 +90,7 @@ const historyWindow = <Row extends { readonly createdAt: number; readonly id: st
 export const layerInventoryReads = InventoryReads.toLayer(
   Effect.gen(function* () {
     const { snapshot, rows, decoded, counted, facetValues } = makeReplicaReads(yield* SqlClient);
+    const categoryProductCounts = decoded(CategoryProductCount);
     const issuedInvoices = decoded(IssuedInvoice);
     const learnedSuppliers = decoded(LearnedSupplier);
     const staffNames = decoded(StaffNameRow);
@@ -174,6 +181,10 @@ export const layerInventoryReads = InventoryReads.toLayer(
 
       Categories: Effect.fn("InventoryReads.Categories")(function* () {
         return { categories: yield* rows("categories", undefined, [asc(categories.id)]) };
+      }, snapshot),
+
+      CategoryProductCounts: Effect.fn("InventoryReads.CategoryProductCounts")(function* () {
+        return { counts: yield* categoryProductCounts(categoryProductCountsOf) };
       }, snapshot),
 
       StockMovementHistory: Effect.fn("InventoryReads.StockMovementHistory")(function* ({

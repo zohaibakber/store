@@ -8,7 +8,7 @@ import { Html } from "effect/ui/html";
 
 import { ExpiryPicker } from "@/components/ExpiryPicker";
 import { FormField } from "@/components/FormField";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { expiryDateOf, expiryTimestampOf } from "@/lib/expiry";
@@ -72,7 +72,7 @@ const StockFields = {
 export class CreateBatch extends Command.Service<CreateBatch>()("products/CreateBatch", {
   args: { productId: ProductId, ...StockFields },
   success: StockSheetMessage,
-  invalidates: () => replicaTags(entityKey("batch"), entityKey("stockMovement")),
+  invalidates: () => invalidationTags(entityKey("batch"), entityKey("stockMovement")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -93,7 +93,7 @@ export class CreateBatch extends Command.Service<CreateBatch>()("products/Create
 export class UpdateBatch extends Command.Service<UpdateBatch>()("products/UpdateBatch", {
   args: { id: BatchId, ...StockFields },
   success: StockSheetMessage,
-  invalidates: () => replicaTags(entityKey("batch"), entityKey("stockMovement")),
+  invalidates: () => invalidationTags(entityKey("batch"), entityKey("stockMovement")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

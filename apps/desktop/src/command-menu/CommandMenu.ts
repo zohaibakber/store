@@ -471,25 +471,29 @@ export const CommandMenuNoDeps = Html.component({
       ),
   ],
   view: (h, model) => {
-    const staff = Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const);
-    const groups = groupsOf({
-      found: AsyncResult.value(h.queries.found),
-      invoices: AsyncResult.value(h.queries.invoices),
-      model,
-      recents: h.reads.recents,
-      staff,
-      theme: h.reads.theme.resolved,
-    });
-    const index = entryIndex(groups);
-    const trimmed = model.query.trim();
-    const items = groups.flatMap((group) =>
-      group.items.map((entry) => ({
-        group: group.value,
-        label: entryLabel(entry),
-        value: entry.id,
-      })),
-    );
-    const highlighted = highlightedOf(model.highlighted, groups);
+    const groups = h.props.open
+      ? groupsOf({
+          found: AsyncResult.value(h.queries.found),
+          invoices: AsyncResult.value(h.queries.invoices),
+          model,
+          recents: h.reads.recents,
+          staff: Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const),
+          theme: h.reads.theme.resolved,
+        })
+      : [];
+    const index = groups.length === 0 ? new Map<string, Entry>() : entryIndex(groups);
+    const trimmed = h.props.open ? model.query.trim() : "";
+    const items =
+      groups.length === 0
+        ? []
+        : groups.flatMap((group) =>
+            group.items.map((entry) => ({
+              group: group.value,
+              label: entryLabel(entry),
+              value: entry.id,
+            })),
+          );
+    const highlighted = groups.length === 0 ? undefined : highlightedOf(model.highlighted, groups);
     return CommandDialog(h, {
       key: "dialog",
       props: { open: h.props.open },

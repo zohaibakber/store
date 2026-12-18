@@ -16,7 +16,7 @@ import { Html } from "effect/ui/html";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -45,6 +45,7 @@ import {
   EmptyTitle,
 } from "@/ui/Empty";
 import { Frame } from "@/ui/Frame";
+import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
@@ -64,7 +65,10 @@ const SuppliersPageMessage = UiSchema.TaggedEnum({
 class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/DeleteSupplier", {
   args: { id: SupplierId, name: Schema.String },
   success: SuppliersPageMessage,
-  invalidates: () => replicaTags(entityKey("supplier")),
+  optimistic: ({ id }) => [
+    Suppliers.patch({}, (list) => list.filter((supplier) => supplier.id !== id)),
+  ],
+  invalidates: () => invalidationTags(entityKey("supplier")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -117,23 +121,61 @@ export const SuppliersPageNoDeps = Html.component({
         $.send(ToastProvider, Toast.error({ id: "supplier-delete-failed", title: message })),
     }),
   head: ($) => [Head.title(titleOf($.props.route))],
-  view: (h, model) =>
-    AsyncResult.match(h.queries.suppliers, {
-      onInitial: () => h.div.attr("aria-busy", "true"),
+  view: (h, model) => {
+    const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
+    const addButton = () =>
+      Button(h, { size: "sm" })
+        .disabled(gate.blocked)
+        .on("click", SuppliersPageMessage.ClickedAddSupplier())
+        .children(Icon(h, Add01Icon), "Add supplier");
+    return AsyncResult.match(h.queries.suppliers, {
+      onInitial: () =>
+        PageLayout(h).children(
+          PageToolbar(h).children(
+            PageHeading(h).class("me-auto").children("Suppliers"),
+            addButton(),
+          ),
+          PurchasingGateNotice(h, gate),
+          Frame(h)
+            .attr("aria-busy", "true")
+            .class("w-full")
+            .children(
+              Table(h, { variant: "card" })
+                .class("table-fixed")
+                .children(
+                  TableHeader(h).children(
+                    TableRow(h).children(
+                      TableHead(h).class("w-72").children("Name"),
+                      TableHead(h).class("w-48").children("WhatsApp number"),
+                      TableHead(h).children("Note"),
+                      TableHead(h)
+                        .class("w-24")
+                        .children(h.span.class("sr-only").children("Actions")),
+                    ),
+                  ),
+                  TableBody(h).children(
+                    Array.from({ length: 5 }, (_, index) =>
+                      TableRow(h)
+                        .key(`skeleton-${index}`)
+                        .children(
+                          TableCell(h).children(Skeleton(h).class("h-4 w-36")),
+                          TableCell(h).children(Skeleton(h).class("h-4 w-28")),
+                          TableCell(h).children(Skeleton(h).class("h-4 w-44")),
+                          TableCell(h).children(Skeleton(h).class("ms-auto h-4 w-10")),
+                        ),
+                    ),
+                  ),
+                ),
+            ),
+        ),
       onFailure: ({ cause }) => DetailLoadError(h, { error: cause, subject: "suppliers" }),
       onSuccess: ({ value: suppliers }) => {
-        const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
         const sheetKey: string = model.sheet?.editing ?? "new";
         const editingSupplier =
           model.sheet?.editing == null
             ? null
             : (suppliers.find((supplier) => supplier.id === model.sheet?.editing) ?? null);
         const deleting = suppliers.find((supplier) => supplier.id === model.deleting);
-        const addButton = () =>
-          Button(h, { size: "sm" })
-            .disabled(gate.blocked)
-            .on("click", SuppliersPageMessage.ClickedAddSupplier())
-            .children(Icon(h, Add01Icon), "Add supplier");
         return PageLayout(h).children(
           PageToolbar(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
@@ -291,7 +333,8 @@ export const SuppliersPageNoDeps = Html.component({
           }),
         );
       },
-    }),
+    });
+  },
 });
 
 export const SuppliersPage = SuppliersPageNoDeps.pipe(

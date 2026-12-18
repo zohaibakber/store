@@ -10,7 +10,7 @@ import { Html } from "effect/ui/html";
 import { Loading } from "@/components/Loading";
 import { UNEXPECTED_FAILURE } from "@/inventory/errors";
 import { SALE_ISSUED_TOAST_PREFIX } from "@/invoices/SaleState";
-import { SignInPage } from "@/pages/lazy";
+import { preloadRoute, SignInPage } from "@/pages/lazy";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute, appPathOf } from "@/routes";
 import { DeviceWorkspace } from "@/session/device-workspace";
@@ -93,6 +93,13 @@ class WriteDeviceWorkspace extends Command.Service<WriteDeviceWorkspace>()(
   );
 }
 
+class PreloadInitialRoute extends Command.Service<PreloadInitialRoute>()(
+  "app/PreloadInitialRoute",
+  { args: { route: AppRoute } },
+) {
+  static readonly layer = this.toLayer(({ route }) => Effect.promise(() => preloadRoute(route)));
+}
+
 const redirectsFor = (route: AppRoute, session: ReadySession) => {
   const verdict = accessOf(session.device).admit({
     location: { pathname: appPathOf(route) },
@@ -138,7 +145,10 @@ export const AppNoDeps = Html.component({
   message: AppMessage,
 }).make({
   init: ($) =>
-    $.set({ route: $.props.route, session: AppSession.Loading() }).run(LoadSession.make()),
+    $.set({ route: $.props.route, session: AppSession.Loading() }).run(
+      LoadSession.make(),
+      PreloadInitialRoute.make({ route: $.props.route }),
+    ),
   update: ($, message) =>
     AppMessage.match(message, {
       ChangedRoute: ({ route }) =>
@@ -278,6 +288,7 @@ export const App = AppNoDeps.pipe(
   Component.provide([
     LoadSession.layer,
     WriteDeviceWorkspace.layer,
+    PreloadInitialRoute.layer,
     ...ThemeCommands,
     ...UpdaterCommands,
   ]),

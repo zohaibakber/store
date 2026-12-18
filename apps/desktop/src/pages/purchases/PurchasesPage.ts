@@ -115,22 +115,33 @@ export const PurchasesPageNoDeps = Html.component({
     activity: { query: SyncActivity, args: () => ({}) },
     orders: {
       query: PurchaseOrderPage,
-      args: ({ props: { route }, queries }) =>
-        Option.match(AsyncResult.value(queries.suppliers), {
+      args: ({ props: { route }, queries }) => {
+        const tab = route.search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
+        const page = purchaseOrderList.requestPage(purchaseOrderList.viewOf(route.search));
+        if (!Str.hasNonWhitespace(route.search.q ?? "")) {
+          return { filters: { tab }, ...page };
+        }
+        return Option.match(AsyncResult.value(queries.suppliers), {
           onNone: () => undefined,
           onSome: (suppliers) => ({
             filters: orderFiltersOf(route.search, suppliers),
-            ...purchaseOrderList.requestPage(purchaseOrderList.viewOf(route.search)),
+            ...page,
           }),
-        }),
+        });
+      },
     },
     total: {
       query: PurchaseOrderCount,
-      args: ({ props: { route }, queries }) =>
-        Option.match(AsyncResult.value(queries.suppliers), {
+      args: ({ props: { route }, queries }) => {
+        const tab = route.search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
+        if (!Str.hasNonWhitespace(route.search.q ?? "")) {
+          return { filters: { tab } };
+        }
+        return Option.match(AsyncResult.value(queries.suppliers), {
           onNone: () => undefined,
           onSome: (suppliers) => ({ filters: orderFiltersOf(route.search, suppliers) }),
-        }),
+        });
+      },
     },
     openCount: { query: PurchaseOrderCount, args: () => tabFilter("open") },
     draftsCount: { query: PurchaseOrderCount, args: () => tabFilter("drafts") },
@@ -203,7 +214,8 @@ export const PurchasesPageNoDeps = Html.component({
 
     const orders = AsyncResult.value(h.queries.orders);
     const total = AsyncResult.value(h.queries.total);
-    const loading = !AsyncResult.isSuccess(h.queries.orders) || h.queries.orders.waiting;
+    const initial = Option.isNone(orders) || Option.isNone(total);
+    const loading = AsyncResult.isWaiting(h.queries.orders);
     const failed = AsyncResult.isFailure(h.queries.orders) ? h.queries.orders : undefined;
 
     const newOrderButton = (variant: "default" | "outline") =>
@@ -225,10 +237,7 @@ export const PurchasesPageNoDeps = Html.component({
       if (failed !== undefined) {
         return DetailLoadError(h, { error: failed.cause, subject: "purchase orders" });
       }
-      if (Option.isNone(orders) || Option.isNone(suppliers) || Option.isNone(total)) {
-        return h.div.attr("aria-busy", "true").class("h-64");
-      }
-      if (total.value === 0 && !searching) {
+      if (!initial && total.value === 0 && !searching) {
         const empty = TAB_EMPTY[tab];
         return FrameCard(h, {
           flush: true,
@@ -253,11 +262,19 @@ export const PurchasesPageNoDeps = Html.component({
           ],
         });
       }
-      const names = supplierNamesOf(suppliers.value);
-      const rows: ReadonlyArray<OrderRow> = orders.value.map((order) => ({
-        ...order,
-        supplierName: names.get(order.supplierId) ?? UNKNOWN_SUPPLIER,
-      }));
+      const names = Option.match(suppliers, {
+        onNone: () => new Map<string, string>(),
+        onSome: supplierNamesOf,
+      });
+      const fallbackSupplier = Option.isSome(suppliers) ? UNKNOWN_SUPPLIER : EMPTY;
+      const rows: ReadonlyArray<OrderRow> = Option.match(orders, {
+        onNone: () => [],
+        onSome: (items) =>
+          items.map((order) => ({
+            ...order,
+            supplierName: names.get(order.supplierId) ?? fallbackSupplier,
+          })),
+      });
       const columns: ReadonlyArray<DataTableColumn<typeof PurchasesPageMessage.Type, OrderRow>> = [
         {
           key: "orderNumber",
@@ -317,12 +334,13 @@ export const PurchasesPageNoDeps = Html.component({
         },
       ];
       return ListView(h, {
+        initial,
         loading,
         onNext: PurchasesPageMessage.ClickedNextPage(),
         onPrevious: PurchasesPageMessage.ClickedPreviousPage(),
         page: view.page,
         pageSize: view.size,
-        total: total.value,
+        total: Option.getOrElse(total, () => 0),
         table: {
           columns,
           empty: "No orders match this search.",

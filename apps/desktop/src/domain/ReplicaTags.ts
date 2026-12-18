@@ -3,8 +3,18 @@ import { entityKey, FULL_INVALIDATION_KEY, type ReplicaKey } from "@store/contra
 import * as Option from "effect/Option";
 import { Query } from "effect/ui";
 
+/**
+ * Query registration tags: includes `FULL_INVALIDATION_KEY` so generation moves
+ * and full refreshes invalidate every registered replica query.
+ */
 export const replicaTags = (...keys: ReadonlyArray<ReplicaKey>) =>
   [...keys, FULL_INVALIDATION_KEY].map(Query.Tag);
+
+/**
+ * Command invalidation targets: targets only the affected entity keys without
+ * triggering a full-cache invalidation via `FULL_INVALIDATION_KEY`.
+ */
+export const invalidationTags = (...keys: ReadonlyArray<ReplicaKey>) => keys.map(Query.Tag);
 
 const DETAIL_RELATED = {
   product: ["batch", "category"],

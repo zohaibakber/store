@@ -181,6 +181,7 @@ export const InvoicesPageNoDeps = Html.component({
         page: view.page,
         pageSize: view.size,
         total,
+        initial: !AsyncResult.isSuccess(h.queries.invoices),
         loading: AsyncResult.isWaiting(h.queries.invoices),
         onPrevious: InvoicesPageMessage.ClickedPreviousPage(),
         onNext: InvoicesPageMessage.ClickedNextPage(),

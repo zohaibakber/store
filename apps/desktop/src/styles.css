@@ -333,6 +333,17 @@
     background-color: color-mix(in srgb, var(--background) 72%, transparent);
   }
 
+  [data-performance="lite"] [data-slot="sidebar-gap"],
+  [data-performance="lite"] [data-slot="sidebar-container"],
+  [data-performance="lite"] [data-slot="tab-indicator"] {
+    transition: none !important;
+  }
+
+  [data-performance="lite"] [data-slot="scroll-area-viewport"] {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,

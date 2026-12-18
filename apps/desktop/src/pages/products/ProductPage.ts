@@ -31,7 +31,7 @@ import {
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -89,7 +89,10 @@ const ProductPageMessage = UiSchema.TaggedEnum({
 export class DeleteProduct extends Command.Service<DeleteProduct>()("products/DeleteProduct", {
   args: { id: ProductId, name: Schema.String },
   success: ProductPageMessage,
-  invalidates: () => replicaTags(entityKey("product"), entityKey("batch")),
+  invalidates: ({ id }) => [
+    ...invalidationTags(entityKey("product"), entityKey("batch")),
+    ProductDetail.entry({ id }),
+  ],
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

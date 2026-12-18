@@ -20,7 +20,7 @@ import { Html, HtmlMount, HtmlSubscription } from "effect/ui/html";
 import { FrameCard } from "@/components/FrameCard";
 import { PageLayout } from "@/components/PageLayout";
 import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { SaleDraftChange } from "@/domain/SaleDraftChange";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
@@ -97,7 +97,7 @@ class IssueInvoice extends Command.Service<IssueInvoice>()("invoices/IssueInvoic
   args: { invoiceId: InvoiceId, input: CreateInvoiceInput },
   success: SaleScreenMessage,
   invalidates: () =>
-    replicaTags(
+    invalidationTags(
       entityKey("invoice"),
       entityKey("invoiceItem"),
       entityKey("product"),

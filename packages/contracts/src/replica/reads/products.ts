@@ -2,7 +2,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
 
-import { ProductId } from "../../ids";
+import { CategoryId, ProductId } from "../../ids";
 import { Category, Product, StockMovement } from "../../store/schema";
 import { ProductRow } from "../../sync/entity-rows";
 import { ReadFailure } from "../errors";
@@ -17,6 +17,12 @@ export const ProductFacet = Schema.Struct({
   values: Schema.Array(Schema.String),
 });
 export type ProductFacet = typeof ProductFacet.Type;
+
+export const CategoryProductCount = Schema.Struct({
+  categoryId: CategoryId,
+  count: Schema.Natural,
+});
+export type CategoryProductCount = typeof CategoryProductCount.Type;
 
 export class ProductReads extends RpcGroup.make(
   Rpc.make("ProductPage", {
@@ -45,6 +51,10 @@ export class ProductReads extends RpcGroup.make(
   }),
   Rpc.make("Categories", {
     success: Schema.Struct({ stamp: Stamp, categories: Schema.Array(Category) }),
+    error: ReadFailure,
+  }),
+  Rpc.make("CategoryProductCounts", {
+    success: Schema.Struct({ stamp: Stamp, counts: Schema.Array(CategoryProductCount) }),
     error: ReadFailure,
   }),
   Rpc.make("StockMovementHistory", {

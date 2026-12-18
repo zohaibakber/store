@@ -1,13 +1,13 @@
 import { ProductId } from "@store/contracts";
-import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { DetailLoadError } from "@/components/DetailLoadError";
 import { PageLoading } from "@/components/Loading";
 import { titleOf } from "@/domain/RouteMeta";
-import { suggestionsFrom } from "@/inventory/product-list";
+import { PRODUCT_FORM_FACETS, suggestionsFrom } from "@/inventory/product-list";
 import { ProductForm } from "@/products/ProductForm";
 import { Categories } from "@/queries/Categories";
 import { ProductSummary } from "@/queries/ProductSummary";
@@ -27,7 +27,7 @@ export const NewProductPageNoDeps = Html.component({
     categories: { query: Categories, args: () => ({}) },
     facets: {
       query: ProductSummary,
-      args: () => ({ filters: {}, distinct: PRODUCT_FACET_COLUMNS }),
+      args: () => ({ filters: {}, distinct: PRODUCT_FORM_FACETS }),
     },
   },
 }).make({
@@ -44,21 +44,27 @@ export const NewProductPageNoDeps = Html.component({
         $.run(Router.push(AppRoute, AppRoute.Products()).pipe(Command.asNoop)),
     }),
   head: () => [Head.title(titleOf(AppRoute.NewProduct()))],
-  view: (h) =>
-    AsyncResult.isSuccess(h.queries.categories) && AsyncResult.isSuccess(h.queries.facets)
-      ? ProductForm(h, {
-          key: "form",
-          props: {
-            product: null,
-            categories: h.queries.categories.value,
-            suggestions: suggestionsFrom(h.queries.facets.value),
-          },
-          onEmit: {
-            Saved: ({ id }) => NewProductPageMessage.SavedProduct({ id }),
-            Cancelled: () => NewProductPageMessage.CancelledProductForm(),
-          },
-        })
-      : PageLoading(h),
+  view: (h) => {
+    if (AsyncResult.isFailure(h.queries.categories)) {
+      return DetailLoadError(h, { error: h.queries.categories.cause, subject: "categories" });
+    }
+    if (!AsyncResult.isSuccess(h.queries.categories)) return PageLoading(h);
+    const suggestions = AsyncResult.isSuccess(h.queries.facets)
+      ? suggestionsFrom(h.queries.facets.value)
+      : { names: [], aisles: [], compositions: [] };
+    return ProductForm(h, {
+      key: "form",
+      props: {
+        product: null,
+        categories: h.queries.categories.value,
+        suggestions,
+      },
+      onEmit: {
+        Saved: ({ id }) => NewProductPageMessage.SavedProduct({ id }),
+        Cancelled: () => NewProductPageMessage.CancelledProductForm(),
+      },
+    });
+  },
 });
 
 export const NewProductPage = NewProductPageNoDeps.pipe(

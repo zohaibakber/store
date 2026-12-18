@@ -1,5 +1,10 @@
 import { OrganizationId, UserId } from "@store/contracts";
-import { FULL_INVALIDATION_KEY, INSIGHTS_KEY, ReplicaKey } from "@store/contracts/replica";
+import {
+  FULL_INVALIDATION_KEY,
+  INSIGHTS_KEY,
+  ReplicaKey,
+  type SyncHealth,
+} from "@store/contracts/replica";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -36,7 +41,28 @@ import {
   NotFoundPage,
   KitGalleryPage,
 } from "@/pages/lazy";
+import { Categories } from "@/queries/Categories";
+import { CategoryProductCounts } from "@/queries/CategoryProductCounts";
+import { InsightsSummary } from "@/queries/InsightsSummary";
+import { InvoiceCount } from "@/queries/InvoiceCount";
+import { InvoiceDetail } from "@/queries/InvoiceDetail";
+import { InvoiceHistory } from "@/queries/InvoiceHistory";
+import { InvoicePage as InvoicePageQuery } from "@/queries/InvoicePage";
+import { InvoiceStaff } from "@/queries/InvoiceStaff";
+import { IssuedInvoices } from "@/queries/IssuedInvoices";
+import { OpenOrderLines } from "@/queries/OpenOrderLines";
+import { ProductDetail } from "@/queries/ProductDetail";
+import { ProductInsight } from "@/queries/ProductInsight";
+import { ProductPage as ProductPageQuery } from "@/queries/ProductPage";
+import { ProductSummary } from "@/queries/ProductSummary";
+import { PurchaseOrderCount } from "@/queries/PurchaseOrderCount";
+import { PurchaseOrderDetail } from "@/queries/PurchaseOrderDetail";
+import { PurchaseOrderPage } from "@/queries/PurchaseOrderPage";
+import { RestockPage as RestockPageQuery } from "@/queries/RestockPage";
 import { rowEntries } from "@/queries/RowEntries";
+import { StockMovementHistory } from "@/queries/StockMovementHistory";
+import { Suppliers } from "@/queries/Suppliers";
+import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { AppShell } from "@/shell/AppShell";
@@ -65,6 +91,7 @@ import {
   RecentProductsProvider,
   SaveRecentProducts,
 } from "@/workspace/RecentProductsProvider";
+import { RoutePrefetcher } from "@/workspace/RoutePrefetcher";
 import {
   ClearSaleDrafts,
   GenerateSaleDraftId,
@@ -119,6 +146,9 @@ class ReloadWindow extends Command.Service<ReloadWindow>()("window/ReloadWindow"
 }
 
 const invalidate = (keys: ReadonlyArray<ReplicaKey>) => InvalidateTouched.make({ keys });
+
+const syncActivityKey = (health: SyncHealth): string =>
+  `${health._tag}:${health._tag === "running" ? (health.syncing ? "1" : "0") : ""}:${health.auth ?? ""}`;
 
 const openFailureCopy = (failure: AsyncResult.Failure<never, CatalogOpenFailure>) =>
   Option.match(Cause.findErrorOption(failure.cause), {
@@ -176,12 +206,28 @@ export const WorkspaceNoDeps = Html.component({
     Subscription.make(
       "insights",
       fromWorkspace((workspace) => workspace.insightChanges).pipe(
-        Stream.map(() => WorkspaceMessage.ChangedInsights()),
+        Stream.mapAccum(
+          () => Option.none<number>(),
+          (lastRevision, change) => {
+            if (Option.isNone(lastRevision)) {
+              return [Option.some(change.revision), []] as const;
+            }
+            const shouldInvalidate =
+              change.revision !== lastRevision.value || change.revision === 0;
+            return [
+              Option.some(change.revision),
+              shouldInvalidate ? [WorkspaceMessage.ChangedInsights()] : [],
+            ] as const;
+          },
+        ),
       ),
     ),
     Subscription.make(
       "health",
       fromWorkspace((workspace) => workspace.health).pipe(
+        Stream.map(syncActivityKey),
+        Stream.changes,
+        Stream.drop(1),
         Stream.map(() => WorkspaceMessage.ChangedHealth()),
       ),
     ),
@@ -292,7 +338,14 @@ export const WorkspaceNoDeps = Html.component({
                                         slots: {
                                           content: FirstSyncGate(h, {
                                             key: "first-sync",
-                                            slots: { content: pages },
+                                            slots: {
+                                              content: h.div
+                                                .class("contents")
+                                                .children(
+                                                  RoutePrefetcher(h, { key: "prefetch" }),
+                                                  pages,
+                                                ),
+                                            },
                                           }),
                                         },
                                       }),
@@ -315,6 +368,28 @@ export const Workspace = Component.provide(
     key: (props, model) => ({ scope: props.scope, attempt: model.attempt }),
     layer: ({ scope }) =>
       Layer.mergeAll(
+        Query.layer(),
+        Categories.layer,
+        CategoryProductCounts.layer,
+        InsightsSummary.layer,
+        InvoiceCount.layer,
+        InvoiceDetail.layer,
+        InvoiceHistory.layer,
+        InvoicePageQuery.layer,
+        InvoiceStaff.layer,
+        IssuedInvoices.layer,
+        OpenOrderLines.layer,
+        ProductDetail.layer,
+        ProductInsight.layer,
+        ProductPageQuery.layer,
+        ProductSummary.layer,
+        PurchaseOrderCount.layer,
+        PurchaseOrderDetail.layer,
+        PurchaseOrderPage.layer,
+        RestockPageQuery.layer,
+        StockMovementHistory.layer,
+        Suppliers.layer,
+        SyncActivity.layer,
         InvalidateTouched.layer,
         InvalidateSyncActivity.layer,
         ReloadWindow.layer,

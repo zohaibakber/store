@@ -8,7 +8,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
-import { replicaTags } from "@/domain/ReplicaTags";
+import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import {
@@ -40,7 +40,7 @@ export const SupplierPickerEvents = UiSchema.TaggedEnum({
 export class CreateSupplier extends Command.Service<CreateSupplier>()("purchases/CreateSupplier", {
   args: { name: Schema.String },
   success: SupplierPickerMessage,
-  invalidates: () => replicaTags(entityKey("supplier")),
+  invalidates: () => invalidationTags(entityKey("supplier")),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

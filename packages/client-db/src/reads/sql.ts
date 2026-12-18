@@ -337,6 +337,13 @@ export const learnedSuppliersOf = (productIds: ReadonlyArray<string>) => {
     .orderBy(asc(latest.productId));
 };
 
+export const categoryProductCountsOf = replicaQueryBuilder
+  .select({ categoryId: products.categoryId, count: count().as("count") })
+  .from(products)
+  .where(scopedTo("products", undefined))
+  .groupBy(products.categoryId)
+  .orderBy(asc(products.categoryId));
+
 export const issuedInvoicesOf = (invoiceIds: ReadonlyArray<string>) =>
   replicaQueryBuilder
     .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })

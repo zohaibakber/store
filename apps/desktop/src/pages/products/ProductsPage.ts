@@ -5,9 +5,9 @@ import {
   FilterIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { ProductId } from "@store/contracts";
-import { PRODUCT_FACET_COLUMNS } from "@store/contracts/replica";
+import { InsightsContext, ProductId } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -18,19 +18,25 @@ import { DataTableColumn, nextSort } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { StatusLabel } from "@/components/StatusBadge";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { titleOf } from "@/domain/RouteMeta";
-import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { facetsFrom, productFiltersPayload, productPagePayload } from "@/inventory/product-list";
+import {
+  facetsFrom,
+  PRODUCT_LIST_FACETS,
+  productFiltersPayload,
+  productPagePayload,
+} from "@/inventory/product-list";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
 import { staffAllows } from "@/products/access";
 import { FilterCombobox } from "@/products/FilterCombobox";
 import { productList, type ProductListView } from "@/products/list";
-import { ProductInsightCell } from "@/products/ProductInsightCell";
 import { requestOf, searchOf, viewOf } from "@/products/ProductListView";
+import { formatStock } from "@/products/stock";
 import { StockTiles } from "@/products/StockTiles";
 import { Categories } from "@/queries/Categories";
+import { ProductInsight } from "@/queries/ProductInsight";
 import { ProductPage } from "@/queries/ProductPage";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
@@ -56,6 +62,7 @@ const FilterColumn = Schema.Literals(FILTER_COLUMNS);
 
 const ProductsPageMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { text: Schema.String },
+  CommittedSearch: { text: Schema.String },
   PressedSearchKey: { key: Schema.String },
   ClickedClearSearch: {},
   PressedSlash: {},
@@ -73,6 +80,20 @@ const ProductsPageMessage = UiSchema.TaggedEnum({
   ChangedProductTotal: { count: Schema.Option(Schema.Number) },
   ChangedNarrowWindow: { narrow: Schema.Boolean },
 });
+
+const DebounceProductSearch = Command.make(
+  "DebounceProductSearch",
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
+    Effect.sleep("100 millis").pipe(Effect.as(ProductsPageMessage.CommittedSearch({ text }))),
+);
+
+const hasActiveFilters = (view: ProductListView) =>
+  view.q !== undefined ||
+  view.category !== undefined ||
+  view.aisle !== undefined ||
+  view.composition !== undefined ||
+  view.strength !== undefined;
 
 const noop = () => undefined;
 
@@ -96,43 +117,64 @@ const OFF_BY_DEFAULT: ReadonlySet<string> = new Set([
   "updatedAt",
 ]);
 
-export const ProductsPageNoDeps = Html.component({
-  name: "ProductsPage",
-  props: Schema.Struct({ route: AppRoute.subset(["Products"]) }),
+export const ProductsPageBodyNoDeps = Html.component({
+  name: "ProductsPageBody",
+  props: Schema.Struct({
+    route: AppRoute.subset(["Products"]),
+    context: InsightsContext,
+  }),
   model: Schema.Struct({
+    searchDraft: Schema.NullOr(Schema.String),
     filtersOpen: Schema.Boolean,
     columnsOpen: Schema.Boolean,
     shown: Schema.Record(Schema.String, Schema.Boolean),
     narrow: Schema.Boolean,
   }),
   message: ProductsPageMessage,
-  reads: { stockPolicy: StockPolicyProvider, status: WorkspaceStatus },
+  reads: { status: WorkspaceStatus },
   queries: {
     categories: { query: Categories, args: () => ({}) },
     facets: {
       query: ProductSummary,
-      args: () => ({ filters: {}, distinct: PRODUCT_FACET_COLUMNS }),
-    },
-    rows: {
-      query: ProductPage,
-      debounce: "200 millis",
-      args: ({ props }) => productPagePayload(requestOf(viewOf(props.route.search))),
-    },
-    total: {
-      query: ProductSummary,
-      debounce: "200 millis",
-      args: ({ props }) => ({
-        filters: productFiltersPayload(requestOf(viewOf(props.route.search)).filters),
-        distinct: [],
-      }),
+      args: () => ({ filters: {}, distinct: PRODUCT_LIST_FACETS }),
       onChange: (result) =>
         ProductsPageMessage.ChangedProductTotal({
           count: Option.map(AsyncResult.value(result), ({ count }) => count),
         }),
     },
+    rows: {
+      query: ProductPage,
+      args: ({ props }) => productPagePayload(requestOf(viewOf(props.route.search))),
+    },
+    total: {
+      query: ProductSummary,
+      args: ({ props }) => {
+        const view = viewOf(props.route.search);
+        return hasActiveFilters(view)
+          ? { filters: productFiltersPayload(requestOf(view).filters), distinct: [] }
+          : undefined;
+      },
+      onChange: (result) =>
+        ProductsPageMessage.ChangedProductTotal({
+          count: Option.map(AsyncResult.value(result), ({ count }) => count),
+        }),
+    },
+    insights: {
+      queryMany: ProductInsight,
+      args: ({ props, queries }) => {
+        if (!AsyncResult.isSuccess(queries.rows) || queries.rows.value.length === 0) return [];
+        return queries.rows.value.map((row) => ({ productId: row.id, context: props.context }));
+      },
+    },
   },
 }).make({
-  init: () => ({ filtersOpen: false, columnsOpen: false, shown: {}, narrow: false }),
+  init: () => ({
+    searchDraft: null,
+    filtersOpen: false,
+    columnsOpen: false,
+    shown: {},
+    narrow: false,
+  }),
   update: ($, message) => {
     const view = viewOf($.props.route.search);
     const categories = AsyncResult.isSuccess($.queries.categories)
@@ -141,10 +183,38 @@ export const ProductsPageNoDeps = Html.component({
     const navigate = (next: ProductListView) =>
       $.run(Router.patchSearch(AppRoute, $.props.route, searchOf(next)).pipe(Command.asNoop));
     return ProductsPageMessage.match(message, {
-      UpdatedSearch: ({ text }) => navigate({ ...view, q: text, page: 0 }),
-      PressedSearchKey: ({ key }) =>
-        key === "Escape" && view.q ? navigate({ ...view, q: undefined, page: 0 }) : $.model,
-      ClickedClearSearch: () => navigate({ ...view, q: undefined, page: 0 }),
+      UpdatedSearch: ({ text }) =>
+        $.evolve({ searchDraft: text }).run(DebounceProductSearch.make({ text })),
+      CommittedSearch: ({ text }) =>
+        $.model.searchDraft !== text
+          ? $.model
+          : $.evolve({ searchDraft: null }).run(
+              Router.patchSearch(
+                AppRoute,
+                $.props.route,
+                searchOf({ ...view, q: text, page: 0 }),
+              ).pipe(Command.asNoop),
+            ),
+      PressedSearchKey: ({ key }) => {
+        const current = $.model.searchDraft ?? view.q ?? "";
+        return key === "Escape" && current !== ""
+          ? $.evolve({ searchDraft: null }).run(
+              Router.patchSearch(
+                AppRoute,
+                $.props.route,
+                searchOf({ ...view, q: undefined, page: 0 }),
+              ).pipe(Command.asNoop),
+            )
+          : $.model;
+      },
+      ClickedClearSearch: () =>
+        $.evolve({ searchDraft: null }).run(
+          Router.patchSearch(
+            AppRoute,
+            $.props.route,
+            searchOf({ ...view, q: undefined, page: 0 }),
+          ).pipe(Command.asNoop),
+        ),
       PressedSlash: () =>
         $.run(HtmlCommand.focus(SearchInput, () => undefined).pipe(Command.asNoop)),
       ClickedSort: ({ key }) => {
@@ -192,14 +262,18 @@ export const ProductsPageNoDeps = Html.component({
           ),
         ),
       ChangedNarrowWindow: ({ narrow }) => $.evolve({ narrow }),
-      ChangedProductTotal: ({ count }) =>
-        Option.match(count, {
+      ChangedProductTotal: ({ count }) => {
+        const effectiveCount = hasActiveFilters(view)
+          ? Option.map(AsyncResult.value($.queries.total), (summary) => summary.count)
+          : count;
+        return Option.match(effectiveCount, {
           onNone: () => $.model,
           onSome: (total) => {
             const last = Math.max(0, Math.ceil(total / Math.max(1, view.size)) - 1);
             return view.page > last ? navigate({ ...view, page: last }) : $.model;
           },
-        }),
+        });
+      },
     });
   },
   subscriptions: () => [
@@ -223,12 +297,18 @@ export const ProductsPageNoDeps = Html.component({
       ...product,
       categoryName: names.get(product.categoryId) ?? "Uncategorized",
     }));
-    const total = AsyncResult.isSuccess(h.queries.total) ? h.queries.total.value.count : 0;
-    const loading = !AsyncResult.isSuccess(h.queries.rows) || AsyncResult.isWaiting(h.queries.rows);
+    const totalResult = hasActiveFilters(view) ? h.queries.total : h.queries.facets;
+    const total = AsyncResult.isSuccess(totalResult) ? totalResult.value.count : 0;
+    const initial = !AsyncResult.isSuccess(h.queries.rows);
+    const loading = AsyncResult.isWaiting(h.queries.rows);
     const manageStock = staffAllows(h.reads.status.staff, "manageStock");
     const viewReports = staffAllows(h.reads.status.staff, "viewReports");
-    const context = insightsContextOf(h.reads.stockPolicy);
+    const context = h.props.context;
     const hasAisles = facets.aisle.length > 0;
+    const searchValue = model.searchDraft ?? view.q ?? "";
+    const insightsById = new Map(
+      h.queries.insights.map((entry) => [entry.args.productId, entry.result] as const),
+    );
 
     const visible = (column: string) =>
       model.shown[column] ??
@@ -239,18 +319,33 @@ export const ProductsPageNoDeps = Html.component({
           : !OFF_BY_DEFAULT.has(column));
 
     type Row = (typeof rows)[number];
-    type Column = DataTableColumn<typeof ProductsPageMessage.Type, Row, InventoryWorkspace>;
+    type Column = DataTableColumn<typeof ProductsPageMessage.Type, Row>;
     const muted = () => h.span.class("text-muted-foreground").children(EMPTY);
     const price = (value: number | null) => (value === null ? muted() : formatPrice(value));
     const text = (value: string | null) =>
       value
         ? h.span.attr("title", value).class("block max-w-64 truncate").children(value)
         : muted();
-    const insight = (row: Row, field: "stock" | "status") =>
-      ProductInsightCell(h, {
-        key: `${row.id}-${field}`,
-        props: { productId: row.id, context, field },
-      });
+    const insightCell = (row: Row, field: "stock" | "status") => {
+      const result = insightsById.get(row.id);
+      const insight = result !== undefined && AsyncResult.isSuccess(result) ? result.value : null;
+      if (insight === null) {
+        return h.span.class("inline-block min-w-16 text-muted-foreground").children(EMPTY);
+      }
+      return field === "stock"
+        ? h.span
+            .class(
+              "inline-block min-w-16",
+              insight.onHandUnits === 0 ? "text-muted-foreground" : undefined,
+            )
+            .children(formatStock(insight.onHandUnits, insight.unitsPerPack, insight.tracksPacks))
+        : h.span
+            .class(
+              "inline-block min-w-20",
+              insight.status === "inactive" ? "text-muted-foreground" : undefined,
+            )
+            .children(StatusLabel(h, insight.status));
+    };
 
     const purchasePriceColumn: Column = {
       key: "purchasePrice",
@@ -276,8 +371,8 @@ export const ProductsPageNoDeps = Html.component({
             ),
       },
       { key: "category", title: "Category", cell: (row) => row.categoryName },
-      { key: "stock", title: "Stock", align: "end", cell: (row) => insight(row, "stock") },
-      { key: "status", title: "Status", cell: (row) => insight(row, "status") },
+      { key: "stock", title: "Stock", align: "end", cell: (row) => insightCell(row, "stock") },
+      { key: "status", title: "Status", cell: (row) => insightCell(row, "status") },
       {
         key: "unitPrice",
         title: "Unit price",
@@ -338,7 +433,7 @@ export const ProductsPageNoDeps = Html.component({
       .children(
         InputGroupInput(h, {
           size: "sm",
-          props: { value: view.q ?? "" },
+          props: { value: searchValue },
           onUpdate: ({ value }) => ProductsPageMessage.UpdatedSearch({ text: value }),
           element: h.input
             .ref(SearchInput)
@@ -353,7 +448,7 @@ export const ProductsPageNoDeps = Html.component({
         }),
         InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
         InputGroupAddon(h, { align: "inline-end" }).children(
-          view.q
+          searchValue !== ""
             ? Button(h, { size: "icon-xs", variant: "ghost" })
                 .attr("aria-label", "Clear search")
                 .on("click", ProductsPageMessage.ClickedClearSearch())
@@ -473,6 +568,7 @@ export const ProductsPageNoDeps = Html.component({
       ),
       viewReports && StockTiles(h, { props: { context } }),
       ListView(h, {
+        initial,
         loading,
         onNext: ProductsPageMessage.ClickedNextPage(),
         onPrevious: ProductsPageMessage.ClickedPreviousPage(),
@@ -492,6 +588,27 @@ export const ProductsPageNoDeps = Html.component({
   },
 });
 
-export const ProductsPage = ProductsPageNoDeps.pipe(
-  Component.provide([Categories.layer, ProductSummary.layer, ProductPage.layer]),
+const ProductsPageBody = ProductsPageBodyNoDeps.pipe(
+  Component.provide([
+    Categories.layer,
+    ProductSummary.layer,
+    ProductPage.layer,
+    ProductInsight.layer,
+  ]),
 );
+
+export const ProductsPage = Html.component({
+  name: "ProductsPage",
+  props: Schema.Struct({ route: AppRoute.subset(["Products"]) }),
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { stockPolicy: StockPolicyProvider },
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    ProductsPageBody(h, {
+      key: "body",
+      props: { route: h.props.route, context: insightsContextOf(h.reads.stockPolicy) },
+    }),
+});
