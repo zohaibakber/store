@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema, Validation } from "effect/ui";
+import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
@@ -93,7 +93,7 @@ export class SaveSupplier extends Command.Service<SaveSupplier>()("suppliers/Sav
   );
 }
 
-export const SupplierSheet = Html.component({
+export const SupplierSheetNoDeps = Html.component({
   name: "SupplierSheet",
   props: Schema.Struct({
     initialSupplier: Schema.NullOr(Supplier),
@@ -273,3 +273,5 @@ export const SupplierSheet = Html.component({
     });
   },
 });
+
+export const SupplierSheet = SupplierSheetNoDeps.pipe(Component.provide(SaveSupplier.layer));

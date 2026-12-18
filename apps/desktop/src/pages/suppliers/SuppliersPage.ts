@@ -26,7 +26,7 @@ import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
-import { SaveSupplier, SupplierSheet } from "@/suppliers/SupplierSheet";
+import { SupplierSheet } from "@/suppliers/SupplierSheet";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -299,7 +299,5 @@ export const SuppliersPageNoDeps = Html.component({
 });
 
 export const SuppliersPage = SuppliersPageNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(Suppliers.layer, SyncActivity.layer, DeleteSupplier.layer, SaveSupplier.layer),
-  ),
+  Component.provide(Layer.mergeAll(Suppliers.layer, SyncActivity.layer, DeleteSupplier.layer)),
 );
