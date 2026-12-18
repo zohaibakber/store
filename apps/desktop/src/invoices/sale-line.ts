@@ -1,4 +1,5 @@
 import {
+  type Batch,
   discountedPrice,
   isValidDiscount,
   lineTotal as priceTotal,
@@ -96,15 +97,13 @@ const chosenBatches = (line: SaleLine) =>
     ? line.product.batches
     : line.product.batches.filter((batch) => batch.id === line.batchId);
 
-const availableStock = (line: SaleLine) => {
-  const batches = chosenBatches(line);
-  return line.quantityUnit === "pack"
-    ? batches.reduce((sum, batch) => sum + batch.packQuantity, 0)
-    : batches.reduce(
-        (sum, batch) => sum + batch.packQuantity * line.product.unitsPerPack + batch.unitQuantity,
-        0,
-      );
-};
+export const batchStock = (line: SaleLine, batch: Batch) =>
+  line.quantityUnit === "pack"
+    ? batch.packQuantity
+    : batch.packQuantity * line.product.unitsPerPack + batch.unitQuantity;
+
+const availableStock = (line: SaleLine) =>
+  chosenBatches(line).reduce((sum, batch) => sum + batchStock(line, batch), 0);
 
 const lineSalePrice = (line: SaleLine): Money | null =>
   line.salePrice === null ? null : Result.getOrNull(moneyFromRupees(line.salePrice));

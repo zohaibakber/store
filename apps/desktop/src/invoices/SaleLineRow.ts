@@ -4,11 +4,12 @@ import { formatPrice } from "@store/services/format";
 import { format } from "date-fns";
 import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlKeyboard } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { SaleDraftChange } from "@/domain/SaleDraftChange";
 import {
+  batchStock,
   enteredPrice,
   lineTotal,
   suggestedPrice,
@@ -65,11 +66,6 @@ const QUANTITY_UNITS = [
   { label: "Pack", value: "pack" },
 ] as const;
 
-const batchStock = (line: SaleLine, batch: Batch) =>
-  line.quantityUnit === "pack"
-    ? batch.packQuantity
-    : batch.packQuantity * line.product.unitsPerPack + batch.unitQuantity;
-
 const monthOf = (expiresAt: number | null) =>
   expiresAt === null ? null : format(expiresAt, "MMM ''yy");
 
@@ -97,18 +93,22 @@ const elsewhereHint = (line: SaleLine) => {
 
 const noop = () => undefined;
 
-const fieldKey = (event: {
-  readonly key: string;
-  readonly ctrl: boolean;
-  readonly meta: boolean;
-}) => {
-  if (event.key === "Enter" && !event.ctrl && !event.meta) {
-    return SaleLineRowMessage.PressedEnterInField();
-  }
-  return event.key === "Backspace" && (event.ctrl || event.meta)
-    ? SaleLineRowMessage.PressedRemoveKey()
-    : undefined;
-};
+const removeKeys = <M>(message: M) =>
+  HtmlKeyboard.shortcuts([
+    { key: "Delete", message },
+    { key: "Backspace", message },
+    { key: "Backspace", mod: true, whileTyping: true, message },
+  ]);
+
+const fieldKeys = HtmlKeyboard.shortcuts([
+  { key: "Enter", whileTyping: true, message: SaleLineRowMessage.PressedEnterInField() },
+  {
+    key: "Backspace",
+    mod: true,
+    whileTyping: true,
+    message: SaleLineRowMessage.PressedRemoveKey(),
+  },
+]);
 
 export const LineNumber = <M>(h: Html.H<M>, index: number) =>
   TableCell(h).children(
@@ -116,15 +116,6 @@ export const LineNumber = <M>(h: Html.H<M>, index: number) =>
       .class("block text-end text-xs text-muted-foreground tabular-nums")
       .children(String(index + 1)),
   );
-
-const removeKey = (event: {
-  readonly key: string;
-  readonly editable: boolean;
-  readonly ctrl: boolean;
-  readonly meta: boolean;
-}) =>
-  (!event.editable && (event.key === "Delete" || event.key === "Backspace")) ||
-  (event.key === "Backspace" && (event.ctrl || event.meta));
 
 export const MissingSaleLineRow = <M>(
   h: Html.H<M>,
@@ -137,9 +128,7 @@ export const MissingSaleLineRow = <M>(
     .attr("data-sale-line", "")
     .attr("data-sale-line-key", String(line.key))
     .attr("aria-invalid", line.kind === "unavailable" ? "true" : undefined)
-    .on("keydown", (event) => (removeKey(event) ? onRemove : undefined), {
-      preventDefault: true,
-    })
+    .on("keydown", removeKeys(onRemove), { preventDefault: true })
     .children(
       LineNumber(h, index),
       line.kind === "loading"
@@ -287,13 +276,7 @@ export const SaleLineRow = Html.component({
       .attr("data-sale-line", "")
       .attr("data-sale-line-key", String(line.key))
       .attr("aria-invalid", error === null ? undefined : "true")
-      .on(
-        "keydown",
-        (event) => (removeKey(event) ? SaleLineRowMessage.PressedRemoveKey() : undefined),
-        {
-          preventDefault: true,
-        },
-      )
+      .on("keydown", removeKeys(SaleLineRowMessage.PressedRemoveKey()), { preventDefault: true })
       .children(
         LineNumber(h, index),
         TableCell(h)
@@ -344,7 +327,7 @@ export const SaleLineRow = Html.component({
                   .attr("aria-label", `Quantity of ${product.name}`)
                   .attr("aria-invalid", error === null ? undefined : "true")
                   .attr("class", "text-end")
-                  .on("keydown", fieldKey, { preventDefault: true }),
+                  .on("keydown", fieldKeys, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedQuantity({ value: event.value })
@@ -405,7 +388,7 @@ export const SaleLineRow = Html.component({
                 input: h.input
                   .attr("aria-label", `Unit price of ${product.name} in PKR`)
                   .attr("class", "text-end")
-                  .on("keydown", fieldKey, { preventDefault: true }),
+                  .on("keydown", fieldKeys, { preventDefault: true }),
                 onEmit: (event) =>
                   event._tag === "Updated"
                     ? SaleLineRowMessage.UpdatedPrice({ value: event.value })
