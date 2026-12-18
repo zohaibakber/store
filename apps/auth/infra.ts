@@ -32,6 +32,7 @@ import {
 import { AuthCrypto } from "./src/crypto";
 import { AuthD1 } from "./src/d1";
 import { EphemeralStore } from "./src/ephemeral";
+import { infrastructureDiagnostics } from "./src/errors";
 import { GoogleOAuth } from "./src/google";
 import { GoogleIdentity } from "./src/google-identity";
 import { authRoutes, recoverUnexpected } from "./src/http";
@@ -179,15 +180,19 @@ export const AuthLive = Auth.make(
     yield* Cloudflare.Workers.cron(SESSION_PRUNE_POLICY.cronExpression, () =>
       Exit.isSuccess(runtime)
         ? pruneExpiredSessions(runtime.value.repository).pipe(
-            Effect.tap((progress) => Effect.log("auth session prune run", progress)),
-            Effect.tapError((error) =>
-              Effect.logError("auth session prune failed").pipe(
-                Effect.annotateLogs({ operation: error.operation, message: error.message }),
+            Effect.tap((progress) =>
+              Effect.logInfo("auth.session_prune").pipe(Effect.annotateLogs(progress)),
+            ),
+            Effect.tapError((failure) =>
+              Effect.logError("auth.session_prune_failed").pipe(
+                Effect.annotateLogs(infrastructureDiagnostics(failure)),
               ),
             ),
             Effect.ignore,
           )
-        : Effect.logError("auth session prune skipped: the auth runtime failed to build"),
+        : Effect.logError("auth.session_prune_skipped").pipe(
+            Effect.annotateLogs({ reason: "runtime_build_failed" }),
+          ),
     );
 
     const serveRequest = Exit.isSuccess(runtime)
