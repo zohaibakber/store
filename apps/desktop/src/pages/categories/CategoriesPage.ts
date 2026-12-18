@@ -33,6 +33,7 @@ import { Frame } from "@/ui/Frame";
 import { Input } from "@/ui/Input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
+import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
 
 const SOLD_AS_OPTIONS = [
   { value: "packs", label: "Packs" },
@@ -404,14 +405,32 @@ export const CategoriesPageNoDeps = Html.component({
               TableRow(h).children(
                 TableHead(h).class("w-full").children("Name"),
                 TableHead(h).children(
-                  h.span
-                    .class("inline-flex items-center gap-1")
-                    .children(
-                      "Sold as",
-                      h.span
-                        .attrs({ title: PACKS_HINT, "aria-label": "About selling in packs" })
-                        .children(Icon(h, InformationCircleIcon, { class: "size-3.5" })),
-                    ),
+                  h.span.class("inline-flex items-center gap-1").children(
+                    "Sold as",
+                    Tooltip(h, {
+                      key: "packs-hint",
+                      props: {},
+                      view: (tooltip) =>
+                        h.span.class("contents").children(
+                          tooltip
+                            .trigger(
+                              Button(h, { size: "icon-xs", variant: "ghost" }).attr(
+                                "aria-label",
+                                "About selling in packs",
+                              ),
+                            )
+                            .children(
+                              Icon(h, InformationCircleIcon, { class: "size-3.5" }).attr(
+                                "aria-hidden",
+                                "true",
+                              ),
+                            ),
+                          TooltipPopup(h, tooltip, {
+                            children: [h.div.class("max-w-72").children(PACKS_HINT)],
+                          }),
+                        ),
+                    }),
+                  ),
                 ),
                 TableHead(h).class("ps-8").children(h.div.class("text-end").children("Products")),
                 TableHead(h).children(h.span.class("sr-only").children("Actions")),
