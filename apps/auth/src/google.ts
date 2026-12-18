@@ -1,4 +1,5 @@
 import { EmailAddress, normalizedEmail, type EmailAddress as EmailAddressType } from "@store/auth";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
 import * as Signature from "effect/crypto/Signature";
@@ -9,10 +10,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
+import * as JoseError from "effect/jose/JoseError";
 import * as Jwks from "effect/jose/Jwks";
 import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as GoogleLinking from "./google-linking";
@@ -112,6 +115,86 @@ const decodeOkJson = <A>(
       Effect.fail(oauthError(operation, `Google request failed (${failed.status}).`)),
   })(response);
 
+const keySetUnavailable = (description: string, cause?: unknown) =>
+  new JoseError.JoseError({ reason: new JoseError.KeySetUnavailable({ description, cause }) });
+
+interface KeySetState {
+  readonly current: { readonly jwks: Jwks.Jwks["Service"]; readonly expiresAt: number } | undefined;
+  readonly lastAttempt: number;
+  readonly lastFailed: boolean;
+}
+
+const makeGoogleKeys = Effect.fnUntraced(function* (client: HttpClient.HttpClient) {
+  const timeToLive = Duration.toMillis(KEY_SET_TTL);
+  const cooldown = Duration.toMillis(KEY_SET_REFETCH_COOLDOWN);
+  const state = yield* Ref.make<KeySetState>({
+    current: undefined,
+    lastAttempt: Number.NEGATIVE_INFINITY,
+    lastFailed: false,
+  });
+
+  const download = Effect.gen(function* () {
+    const response = yield* client.get(GOOGLE_KEYS_URL, {
+      headers: { accept: "application/json" },
+    });
+    if (response.status !== 200) {
+      return yield* keySetUnavailable(
+        `The key set endpoint responded with status ${response.status}`,
+      );
+    }
+    return yield* HttpClientResponse.schemaBodyJson(Jwks.KeySet)(response);
+  }).pipe(
+    Effect.provideService(HttpClient.TracerDisabledWhen, constTrue),
+    Effect.catchTags({
+      HttpClientError: (cause) =>
+        Effect.fail(keySetUnavailable("The key set request failed", cause)),
+      SchemaError: (cause) =>
+        Effect.fail(keySetUnavailable("The key set document is invalid", cause)),
+    }),
+    Effect.timeoutOrElse({
+      duration: GOOGLE_REQUEST_TIMEOUT,
+      orElse: () => Effect.fail(keySetUnavailable("The key set request timed out")),
+    }),
+  );
+
+  const refetch = (now: number) =>
+    Ref.update(state, (previous) => ({ ...previous, lastAttempt: now })).pipe(
+      Effect.andThen(download),
+      Effect.flatMap(Jwks.makeLocal),
+      Effect.tap((jwks) =>
+        Ref.update(state, (previous) => ({
+          ...previous,
+          current: { jwks, expiresAt: now + timeToLive },
+          lastFailed: false,
+        })),
+      ),
+      Effect.tapError(() => Ref.update(state, (previous) => ({ ...previous, lastFailed: true }))),
+    );
+
+  const resolve = Effect.fnUntraced(function* (selection: Jwks.Selection) {
+    const now = yield* Clock.currentTimeMillis;
+    const { current, lastAttempt, lastFailed } = yield* Ref.get(state);
+    const coolingDown = now - lastAttempt < cooldown;
+    if (current !== undefined && current.expiresAt > now) {
+      const cached = current.jwks.resolve(selection);
+      return yield* coolingDown
+        ? cached
+        : cached.pipe(
+            Effect.catchReason("JoseError", "KeyNotFound", () =>
+              Effect.flatMap(refetch(now), (jwks) => jwks.resolve(selection)),
+            ),
+          );
+    }
+    if (lastFailed && coolingDown) {
+      return yield* keySetUnavailable("The key set is cooling down after a failed fetch");
+    }
+    const jwks = yield* refetch(now);
+    return yield* jwks.resolve(selection);
+  });
+
+  return Jwks.Jwks.of({ resolve });
+});
+
 const identityRejection = (error: Jwt.JwtError) => {
   if (error._tag === "SchemaError") return malformed();
   const { reason } = error;
@@ -168,12 +251,7 @@ export class GoogleOAuth extends Context.Service<
       Effect.gen(function* () {
         const client = yield* HttpClient.HttpClient;
         const signature = yield* Signature.Signature;
-        const jwks = yield* Jwks.makeRemote({
-          url: GOOGLE_KEYS_URL,
-          timeToLive: KEY_SET_TTL,
-          cooldown: KEY_SET_REFETCH_COOLDOWN,
-          timeout: GOOGLE_REQUEST_TIMEOUT,
-        }).pipe(Effect.mapError((cause) => oauthError("keys.request", cause)));
+        const jwks = yield* makeGoogleKeys(client);
         const execute = (operation: string, request: HttpClientRequest.HttpClientRequest) =>
           client.execute(request).pipe(
             Effect.provideService(HttpClient.TracerDisabledWhen, constTrue),
