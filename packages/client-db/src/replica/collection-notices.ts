@@ -134,7 +134,9 @@ export const accumulateNotice = (
   for (const key of notice.touchedKeys) {
     const entity = keyEntity(key);
     if (entity === undefined) continue;
-    noticeKeys.set(entity, [...(noticeKeys.get(entity) ?? []), key]);
+    const existing = noticeKeys.get(entity);
+    if (existing === undefined) noticeKeys.set(entity, [key]);
+    else existing.push(key);
   }
   unionInto(entities, keys, overflowed, {
     entities: notice.touchedEntities,
