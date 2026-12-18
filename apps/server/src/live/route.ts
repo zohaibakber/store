@@ -14,7 +14,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 import { AccessTokens } from "../auth/access-tokens";
 import { authenticateToken } from "../auth/session";
@@ -33,11 +32,6 @@ export interface LiveRouteDependencies {
 
 const refuse = (status: number, code: string, message: string) =>
   HttpServerResponse.jsonUnsafe(publicError(code, message), { status });
-
-const decodeQuery = Schema.decodeUnknownOption(LiveSocketQuery);
-
-const queryOf = (request: HttpServerRequest.HttpServerRequest) =>
-  decodeQuery(Object.fromEntries(new URL(request.url, "http://live.invalid").searchParams));
 
 const freshUpgradeResponse = (
   response: HttpServerResponse.HttpServerResponse,
@@ -75,7 +69,7 @@ export const liveSocketHandler = Effect.fn("LiveRoutes.socket")(function* (
     return refuse(401, "UNAUTHENTICATED", "Sign in required.");
   }
   const organizationId = claims.activeOrganizationId;
-  const query = queryOf(request);
+  const query = yield* Effect.option(HttpServerRequest.schemaSearchParams(LiveSocketQuery));
   if (Option.isNone(query)) {
     return refuse(400, "INVALID_LIVE_QUERY", "The live channel needs a replica id.");
   }
