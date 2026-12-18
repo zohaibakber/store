@@ -2,6 +2,7 @@ import {
   MAX_STAFF_NAME_LENGTH,
   MAX_STAFF_PIN_LENGTH,
   MIN_STAFF_PIN_LENGTH,
+  StaffPin,
   type StaffMember,
   type StaffPermission,
   type StaffRole,
@@ -63,14 +64,14 @@ export type Secret = typeof Secret.Type;
 
 export const EMPTY_SECRET = Redacted.make("");
 
-const PIN_PATTERN = new RegExp(`^\\d{${MIN_STAFF_PIN_LENGTH},${MAX_STAFF_PIN_LENGTH}}$`, "u");
+const isStaffPin = Schema.is(StaffPin);
 
 export const PIN_HINT = `Use ${MIN_STAFF_PIN_LENGTH} to ${MAX_STAFF_PIN_LENGTH} digits.`;
 
 export const pinDigits = (value: string): string =>
   value.replace(/\D/gu, "").slice(0, MAX_STAFF_PIN_LENGTH);
 
-export const isPin = (pin: Secret): boolean => PIN_PATTERN.test(Redacted.value(pin));
+export const isPin = (pin: Secret): boolean => isStaffPin(Redacted.value(pin));
 
 export const newPinProblem = (pin: Secret, again: Secret): string | null =>
   !isPin(pin) ? PIN_HINT : !Equal.equals(pin, again) ? "The two PINs do not match." : null;

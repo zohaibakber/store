@@ -24,9 +24,3 @@ export class Authorization extends HttpApiMiddleware.Service<
 export const presentedCredential = Option.liftPredicate(
   (credential: Redacted.Redacted<string>) => Redacted.value(credential).length > 0,
 );
-
-export const bearerTokenFromHeaders = (headers: Headers) => {
-  const [scheme, token] = (headers.get("authorization") ?? "").split(" ");
-  if (!scheme || !token || scheme.toLowerCase() !== "bearer") return null;
-  return token.trim() || null;
-};

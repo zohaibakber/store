@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { Query } from "effect/ui";
 
 import { StaffEventsTag } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
 export class StaffEventsFailed extends Schema.TaggedError<StaffEventsFailed>()(
@@ -25,9 +25,7 @@ export class StaffEvents extends Query.Service<StaffEvents>()("inventory/StaffEv
       ({ command }) =>
         () =>
           command((store) => store("StaffEvents", undefined)).pipe(
-            Effect.mapError(
-              (failure) => new StaffEventsFailed({ message: failureSurface(failure).message }),
-            ),
+            Effect.mapError((failure) => new StaffEventsFailed({ message: failureCopy(failure) })),
           ),
     ),
   );

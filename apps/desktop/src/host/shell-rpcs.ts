@@ -15,7 +15,7 @@ import {
   UserId,
   WorkspaceSnapshot,
 } from "@store/contracts";
-import type { UpdaterEvent } from "@store/contracts";
+import { UpdaterEvent } from "@store/contracts";
 import { WorkspaceState, WorkspaceToken } from "@store/contracts/replica";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -95,20 +95,6 @@ export type SignInCredentials = typeof SignInCredentials.Type;
 
 export const ThemeSource = Schema.Literals(["dark", "light", "system"]);
 export type ThemeSource = typeof ThemeSource.Type;
-
-export const UpdaterEventSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("checking") }),
-  Schema.Struct({ type: Schema.Literal("available"), version: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("not-available") }),
-  Schema.Struct({ type: Schema.Literal("progress"), percent: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("downloaded"), version: Schema.String }),
-  Schema.Struct({
-    type: Schema.Literal("error"),
-    message: Schema.String,
-    retrying: Schema.Boolean,
-    failure: Schema.Literals(["network", "pending-release", "other"]),
-  }),
-]) satisfies Schema.Codec<UpdaterEvent>;
 
 export const ShellRpcs = RpcGroup.make(
   Rpc.make("AuthSession", { success: WorkspaceSnapshot }),
@@ -191,5 +177,5 @@ export const ShellRpcs = RpcGroup.make(
   Rpc.make("NewSale", { success: Schema.Void, stream: true }),
   Rpc.make("UpdaterCheck"),
   Rpc.make("UpdaterInstall"),
-  Rpc.make("UpdaterEvents", { success: UpdaterEventSchema, stream: true }),
+  Rpc.make("UpdaterEvents", { success: UpdaterEvent, stream: true }),
 );

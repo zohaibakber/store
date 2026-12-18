@@ -22,6 +22,7 @@ import { Icon } from "@/components/Icon";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { expiryDateOf, expiryTimestampOf } from "@/lib/expiry";
 import { EMPTY, formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { formatLineQuantity, formatOrderNumber, UNKNOWN_SUPPLIER } from "@/purchases/presentation";
@@ -435,13 +436,13 @@ const ReceiveDeliveryForm = Html.component({
                 key: `expiry-${row.key}`,
                 props: {
                   today: model.today,
-                  value: row.expiresAt === null ? null : DateTime.makeUnsafe(row.expiresAt),
+                  value: expiryDateOf(row.expiresAt),
                 },
                 onEmit: {
                   ChangedExpiry: ({ date }) =>
                     ReceiveFormMessage.ChangedExpiry({
                       key: row.key,
-                      expiresAt: date === null ? null : DateTime.toEpochMillis(date),
+                      expiresAt: expiryTimestampOf(date),
                     }),
                   BlurredExpiry: () => undefined,
                 },

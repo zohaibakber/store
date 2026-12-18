@@ -1,6 +1,5 @@
 import { Batch, BatchId, ProductId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -12,6 +11,7 @@ import { FormField } from "@/components/FormField";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
+import { expiryDateOf, expiryTimestampOf } from "@/lib/expiry";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { NumberField } from "@/ui/NumberField";
@@ -110,23 +110,6 @@ export class UpdateBatch extends Command.Service<UpdateBatch>()("products/Update
     ),
   );
 }
-
-const expiryDateOf = (timestamp: number | null) =>
-  timestamp === null
-    ? null
-    : DateTime.removeTime(
-        DateTime.makeZonedUnsafe(timestamp, { timeZone: DateTime.zoneMakeLocal() }),
-      );
-
-const expiryTimestampOf = (date: DateTime.Utc | null) =>
-  date === null
-    ? null
-    : DateTime.toEpochMillis(
-        DateTime.makeZonedUnsafe(date, {
-          timeZone: DateTime.zoneMakeLocal(),
-          adjustForTimeZone: true,
-        }),
-      );
 
 const FORM_ID = "stock-form";
 

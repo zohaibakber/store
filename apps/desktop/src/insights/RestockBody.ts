@@ -18,7 +18,6 @@ import {
 } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -47,19 +46,13 @@ import {
   restockActionCount,
 } from "@/insights/presentation";
 import { productHref } from "@/insights/SectionParts";
-import { failureSurface, RestockExportStale } from "@/inventory/errors";
+import { failureCopy, RestockExportStale } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatNumber } from "@/lib/format";
-import { BuilderLine, OrderBuilder, SaveOrderDrafts } from "@/purchases/OrderBuilder";
+import { BuilderLine, OrderBuilder } from "@/purchases/OrderBuilder";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
-import { CreateSupplier } from "@/purchases/SupplierPicker";
 import { InsightsSummary } from "@/queries/InsightsSummary";
-import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";
-import { OpenOrderLines } from "@/queries/OpenOrderLines";
-import { ProductsById } from "@/queries/ProductsById";
 import { RestockPage } from "@/queries/RestockPage";
-import { SearchProductStock } from "@/queries/SearchProductStock";
-import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
@@ -156,7 +149,7 @@ export class ExportBuyList extends Command.Service<ExportBuyList>()("insights/Ex
                   message:
                     failure._tag === "RestockExportStale"
                       ? EXPORT_STALE_COPY
-                      : failureSurface(failure).message,
+                      : failureCopy(failure),
                 }),
               ),
             ),
@@ -661,19 +654,10 @@ export const RestockBodyNoDeps = Html.component({
 });
 
 export const RestockBody = RestockBodyNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(
-      InsightsSummary.layer,
-      SyncActivity.layer,
-      RestockPage.layer,
-      ExportBuyList.layer,
-      Suppliers.layer,
-      SaveOrderDrafts.layer,
-      SearchProductStock.layer,
-      LearnedSupplierIds.layer,
-      OpenOrderLines.layer,
-      ProductsById.layer,
-      CreateSupplier.layer,
-    ),
-  ),
+  Component.provide([
+    InsightsSummary.layer,
+    SyncActivity.layer,
+    RestockPage.layer,
+    ExportBuyList.layer,
+  ]),
 );

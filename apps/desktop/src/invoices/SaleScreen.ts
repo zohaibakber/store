@@ -22,7 +22,7 @@ import { PageLayout } from "@/components/PageLayout";
 import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { SaleDraftChange } from "@/domain/SaleDraftChange";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { ParkedElsewhere } from "@/invoices/ParkedElsewhere";
 import { ProductPicker } from "@/invoices/ProductPicker";
@@ -119,7 +119,7 @@ class IssueInvoice extends Command.Service<IssueInvoice>()("invoices/IssueInvoic
                   invoiceNumber: result.invoiceNumber,
                 }),
               onFailure: (failure) =>
-                SaleScreenMessage.FailedIssueInvoice({ message: failureSurface(failure).message }),
+                SaleScreenMessage.FailedIssueInvoice({ message: failureCopy(failure) }),
             }),
           );
     }),

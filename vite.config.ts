@@ -87,10 +87,7 @@ export default defineConfig({
         },
       },
       {
-        files: [
-          "packages/client-db/src/replica/pinned-http.ts",
-          "packages/sync/src/replica/projection.ts",
-        ],
+        files: ["packages/client-db/src/replica/pinned-http.ts"],
         rules: {
           "anti-slop/no-absorbing-default-on-tag": "off",
         },

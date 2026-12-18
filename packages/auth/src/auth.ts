@@ -1,11 +1,6 @@
 export { AuthClient, AuthClientError } from "./client";
 export { EmailDeliveryError, EmailProvider } from "./email";
-export {
-  Authorization,
-  bearerTokenFromHeaders,
-  CurrentAccessToken,
-  presentedCredential,
-} from "./http-authorization";
+export { Authorization, CurrentAccessToken, presentedCredential } from "./http-authorization";
 export { AuthHttpApi, MalformedRequest } from "./http-api";
 export {
   AuthBadRequest,

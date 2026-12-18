@@ -1,11 +1,10 @@
-import { classifyUpdateFailure, updateFailureMessage, type UpdaterEvent } from "@store/contracts";
+import { classifyUpdateFailure, updateFailureMessage, UpdaterEvent } from "@store/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { UpdaterEventSchema } from "@/host/shell-rpcs";
 import { ShellClient } from "@/platform/ShellClient";
 import { Toast, ToastProvider } from "@/ui/Toast";
 
@@ -16,7 +15,7 @@ const CHECK_RESULT_TIMEOUT = 5000;
 const OFFLINE = "Tabaaq will check for updates when you're back online.";
 
 const AppUpdaterMessage = UiSchema.TaggedEnum({
-  ReceivedUpdaterEvent: { event: UpdaterEventSchema },
+  ReceivedUpdaterEvent: { event: UpdaterEvent },
   FailedUpdaterCheck: { message: Schema.String },
   CompletedUpdaterCheck: {},
   RequestedCheckForUpdate: {},

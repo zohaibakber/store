@@ -15,7 +15,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { applySaleDraftChange, SaleDraftChange } from "@/domain/SaleDraftChange";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatCount } from "@/lib/format";
 import {
@@ -284,7 +284,7 @@ export class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
               Effect.catch((failure) =>
                 write(key, source).pipe(
                   Effect.catch(logFailure("sale_drafts.takeover_restore_failed")),
-                  Effect.as(failed(failureSurface(failure).message)),
+                  Effect.as(failed(failureCopy(failure))),
                 ),
               ),
             );

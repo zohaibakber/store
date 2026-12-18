@@ -24,7 +24,7 @@ import { FormField } from "@/components/FormField";
 import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { StaffEventsTag } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatInvoiceTime } from "@/lib/format-date";
 import { StaffEvents } from "@/queries/StaffEvents";
@@ -118,8 +118,8 @@ const StaffFormEvents = UiSchema.TaggedEnum({
   IssuedRecoveryCode: { recoveryCode: Secret },
 });
 
-const failed = (failure: Parameters<typeof failureSurface>[0]) =>
-  Effect.succeed(StaffFormMessage.FailedSaveMember({ message: failureSurface(failure).message }));
+const failed = (failure: InventoryFailure) =>
+  Effect.succeed(StaffFormMessage.FailedSaveMember({ message: failureCopy(failure) }));
 
 class SetUpOwner extends Command.Service<SetUpOwner>()("staff/SetUpOwner", {
   args: { name: Schema.String, pin: Secret },
@@ -537,10 +537,8 @@ const StaffSettingsMessage = UiSchema.TaggedEnum({
   FailedStaffCommand: { message: Schema.String },
 });
 
-const failedCommand = (failure: Parameters<typeof failureSurface>[0]) =>
-  Effect.succeed(
-    StaffSettingsMessage.FailedStaffCommand({ message: failureSurface(failure).message }),
-  );
+const failedCommand = (failure: InventoryFailure) =>
+  Effect.succeed(StaffSettingsMessage.FailedStaffCommand({ message: failureCopy(failure) }));
 
 class RemoveStaff extends Command.Service<RemoveStaff>()("staff/RemoveStaff", {
   args: { id: StaffId, name: Schema.String },
