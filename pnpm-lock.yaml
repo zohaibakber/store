@@ -477,6 +477,9 @@ importers:
 
   packages/auth:
     dependencies:
+      '@store/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       effect:
         specifier: 4.2.1
         version: 4.2.1

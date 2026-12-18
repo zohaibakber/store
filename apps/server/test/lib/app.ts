@@ -2,11 +2,11 @@ import {
   AccessClaims,
   EmailAddress,
   JwtError,
-  OrganizationId,
   SessionId,
   UserId,
   type AccessTokenVerifier,
 } from "@store/auth";
+import { OrganizationId } from "@store/contracts";
 import { RuntimeContext } from "alchemy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

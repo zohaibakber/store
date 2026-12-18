@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { OrganizationName, type AccessToken, type OrganizationId } from "@store/auth";
+import { OrganizationName, type AccessToken } from "@store/auth";
+import type { OrganizationId } from "@store/contracts";
 import * as Effect from "effect/Effect";
 
 import { AuthApi, AuthTest, count, refusal, scenario, signUp } from "./harness";

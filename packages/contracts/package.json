@@ -10,6 +10,7 @@
     "./diagnostics": "./src/diagnostics.ts",
     "./entity-rows": "./src/sync/entity-rows.ts",
     "./http-errors": "./src/http-errors.ts",
+    "./ids": "./src/ids.ts",
     "./operation-hash": "./src/sync/operation-hash.ts",
     "./replica": "./src/replica/index.ts",
     "./sync/api": "./src/sync/api.ts"

@@ -1,18 +1,17 @@
 import {
   AuthClientKind,
   EmailAddress,
-  OrganizationId,
   OrganizationRole,
   PasswordHash,
   SessionId,
   UserId,
   type EmailAddress as EmailAddressType,
-  type OrganizationId as OrganizationIdType,
   type OrganizationRole as OrganizationRoleType,
   type PasswordHash as PasswordHashType,
   type SessionId as SessionIdType,
   type UserId as UserIdType,
 } from "@store/auth";
+import { OrganizationId } from "@store/contracts";
 import {
   oauthAccount,
   organization,
@@ -123,7 +122,7 @@ interface NewSession {
   readonly id: SessionIdType;
   readonly familyId: SessionFamilyId;
   readonly userId: UserIdType;
-  readonly activeOrganizationId: OrganizationIdType;
+  readonly activeOrganizationId: OrganizationId;
   readonly refreshTokenHash: string;
   readonly client: AuthClientKind;
   readonly expiresAt: number;
@@ -230,10 +229,10 @@ export class AuthRepository extends Context.Service<
     ) => Effect.Effect<MembershipRecord, AuthRepositoryError>;
     readonly membershipInOrganization: (input: {
       readonly userId: UserIdType;
-      readonly organizationId: OrganizationIdType;
+      readonly organizationId: OrganizationId;
     }) => Effect.Effect<MembershipRecord | null, AuthRepositoryError>;
     readonly updateOrganization: (input: {
-      readonly organizationId: OrganizationIdType;
+      readonly organizationId: OrganizationId;
       readonly name: string;
       readonly role: OrganizationRoleType;
     }) => Effect.Effect<MembershipRecord | null, AuthRepositoryError>;
@@ -275,7 +274,7 @@ export class AuthRepository extends Context.Service<
       const returningMatchedOne = (rows: ReadonlyArray<ReturnedId> | undefined) =>
         (rows?.length ?? 0) === 1;
 
-      const membershipOf = (userId: UserIdType, organizationId: OrganizationIdType) =>
+      const membershipOf = (userId: UserIdType, organizationId: OrganizationId) =>
         database
           .select(membershipColumns)
           .from(organizationMembership)

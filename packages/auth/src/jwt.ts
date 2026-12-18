@@ -1,3 +1,4 @@
+import { OrganizationId } from "@store/contracts/ids";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,7 +15,6 @@ import {
   AccessClaims,
   AccessToken,
   EmailAddress,
-  OrganizationId,
   OrganizationRole,
   SessionId,
   UserId,

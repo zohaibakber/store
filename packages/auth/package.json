@@ -9,6 +9,7 @@
     "./security": "./src/security.ts"
   },
   "dependencies": {
+    "@store/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

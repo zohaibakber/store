@@ -1,10 +1,5 @@
 import type { AccessClaims, AccessTokenVerifier } from "@store/auth";
-import {
-  decodeOrganizationId,
-  decodeUserId,
-  unauthenticatedWorkspace,
-  WorkspaceSnapshot,
-} from "@store/contracts";
+import { decodeUserId, unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
 import { failureLabel } from "@store/contracts/diagnostics";
 import * as Effect from "effect/Effect";
 
@@ -26,7 +21,7 @@ export const authenticateToken = (
 export const workspaceSnapshotOf = (claims: AccessClaims | null): WorkspaceSnapshot => {
   if (claims === null) return unauthenticatedWorkspace({ isOnline: true });
   const organization = {
-    id: decodeOrganizationId(claims.activeOrganizationId),
+    id: claims.activeOrganizationId,
     name: claims.organizationName,
     role: claims.role,
   };

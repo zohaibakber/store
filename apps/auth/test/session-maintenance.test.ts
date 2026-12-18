@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EmailAddress, PasswordHash, SessionId, type OrganizationId } from "@store/auth";
+import { EmailAddress, PasswordHash, SessionId } from "@store/auth";
+import type { OrganizationId } from "@store/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 

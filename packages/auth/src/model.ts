@@ -1,3 +1,4 @@
+import { OrganizationId } from "@store/contracts/ids";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
@@ -6,8 +7,7 @@ const Identifier = NonEmptyString.check(Schema.isMaxLength(128));
 export const UserId = Identifier.pipe(Schema.brand("AuthUserId"));
 export type UserId = typeof UserId.Type;
 
-export const OrganizationId = Identifier.pipe(Schema.brand("AuthOrganizationId"));
-export type OrganizationId = typeof OrganizationId.Type;
+const AuthOrganizationId = OrganizationId.check(Schema.isMaxLength(128));
 
 export const SessionId = Identifier.pipe(Schema.brand("AuthSessionId"));
 export type SessionId = typeof SessionId.Type;
@@ -129,7 +129,7 @@ export interface TokenSet extends Schema.Schema.Type<typeof TokenSet> {}
 export const AccessClaims = Schema.Struct({
   subject: UserId,
   sessionId: SessionId,
-  activeOrganizationId: OrganizationId,
+  activeOrganizationId: AuthOrganizationId,
   organizationName: Schema.String,
   role: OrganizationRole,
   email: EmailAddress,
@@ -182,7 +182,7 @@ const AuthUser = Schema.Struct({
 interface AuthUser extends Schema.Schema.Type<typeof AuthUser> {}
 
 export const AuthOrganizationMembership = Schema.Struct({
-  id: OrganizationId,
+  id: AuthOrganizationId,
   name: Schema.String,
   role: OrganizationRole,
 });
@@ -225,7 +225,7 @@ export const IssuedSession = TokenSet.pipe(
 export interface IssuedSession extends Schema.Schema.Type<typeof IssuedSession> {}
 
 export const UpdateOrganizationInput = Schema.Struct({
-  organizationId: OrganizationId,
+  organizationId: AuthOrganizationId,
   name: OrganizationName,
 });
 export interface UpdateOrganizationInput extends Schema.Schema.Type<

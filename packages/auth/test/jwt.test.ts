@@ -1,4 +1,5 @@
 import { expect, layer } from "@effect/vitest";
+import { OrganizationId } from "@store/contracts/ids";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Jwk from "effect/jose/Jwk";
@@ -6,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { issueAccessToken, makeAccessTokenVerifier } from "../src/jwt";
-import { EmailAddress, OrganizationId, SessionId, UserId } from "../src/model";
+import { EmailAddress, SessionId, UserId } from "../src/model";
 import { layer as webCryptoLayer } from "../src/web-crypto";
 
 const AUTH_JWT_KEY_ID = "test-key";
