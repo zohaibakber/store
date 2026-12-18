@@ -59,7 +59,8 @@ const digitsOf = (value: string) => value.replace(/\D/gu, "").slice(0, MAX_PHONE
 const normalized = (name: string) => name.trim().toLocaleLowerCase();
 
 const isDuplicate = (taken: ReadonlyArray<string>, current: string | undefined, name: string) =>
-  taken.includes(normalized(name)) && normalized(name) !== normalized(current ?? "");
+  normalized(name) !== normalized(current ?? "") &&
+  taken.some((other) => normalized(other) === normalized(name));
 
 export class SaveSupplier extends Command.Service<SaveSupplier>()("suppliers/SaveSupplier", {
   args: {

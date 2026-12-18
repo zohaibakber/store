@@ -84,8 +84,6 @@ class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/Delete
   );
 }
 
-const normalized = (name: string) => name.trim().toLocaleLowerCase();
-
 const SheetState = Schema.Struct({ editing: Schema.NullOr(SupplierId) });
 
 export const SuppliersPageNoDeps = Html.component({
@@ -248,7 +246,7 @@ export const SuppliersPageNoDeps = Html.component({
               key: sheetKey,
               props: {
                 initialSupplier: editingSupplier,
-                taken: suppliers.map((supplier) => normalized(supplier.name)),
+                taken: suppliers.map((supplier) => supplier.name),
               },
               onEmit: {
                 RequestedClose: () => SuppliersPageMessage.RequestedCloseSheet(),
