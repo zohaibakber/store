@@ -30,7 +30,7 @@ const mutableSyncMetadata = {
   updatedByUserId: text().notNull(),
   deviceId: text().notNull(),
   operationId: text().notNull(),
-  rowVersion: epochMilliseconds().notNull().default(1),
+  rowVersion: integer().notNull().default(1),
 };
 
 export const categories = sqliteTable(

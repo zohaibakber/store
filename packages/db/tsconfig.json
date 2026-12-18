@@ -13,6 +13,7 @@
     "src",
     "drizzle.analytics.config.ts",
     "drizzle.auth.config.ts",
+    "drizzle.authority.config.ts",
     "drizzle.replica.config.ts"
   ]
 }
