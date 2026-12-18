@@ -24,7 +24,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { unavailableOnInfrastructureFailure, type InfrastructureFailure } from "./errors";
@@ -170,14 +169,14 @@ const SessionHandlers = HttpApiBuilder.group(
         "refresh",
         Effect.fn("AuthSessionHandlers.refresh")(function* ({ payload }) {
           yield* admitCaller;
-          return yield* fromAuth(sessions.refresh(Redacted.make(payload.refreshToken)));
+          return yield* fromAuth(sessions.refresh(payload.refreshToken));
         }),
       )
       .handle(
         "logout",
         Effect.fn("AuthSessionHandlers.logout")(function* ({ payload }) {
           yield* admitCaller;
-          yield* fromAuth(sessions.signOut(Redacted.make(payload.refreshToken)));
+          yield* fromAuth(sessions.signOut(payload.refreshToken));
           return { ok: true as const };
         }),
       );

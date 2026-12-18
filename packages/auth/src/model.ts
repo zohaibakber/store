@@ -161,13 +161,15 @@ export const ExchangeGoogleInput = Schema.Struct({
 });
 export interface ExchangeGoogleInput extends Schema.Schema.Type<typeof ExchangeGoogleInput> {}
 
+const SubmittedRefreshToken = Schema.RedactedFromValue(RefreshToken);
+
 export const RefreshInput = Schema.Struct({
-  refreshToken: RefreshToken,
+  refreshToken: SubmittedRefreshToken,
 });
 export interface RefreshInput extends Schema.Schema.Type<typeof RefreshInput> {}
 
 export const SignOutInput = Schema.Struct({
-  refreshToken: RefreshToken,
+  refreshToken: SubmittedRefreshToken,
 });
 export interface SignOutInput extends Schema.Schema.Type<typeof SignOutInput> {}
 

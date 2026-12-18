@@ -28,6 +28,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -77,7 +78,9 @@ const needsRefresh = (tokens: TokenSet | null, force: boolean, now: number) =>
   !!tokens?.refreshToken && (force || !isAccessTokenFresh(tokens, now));
 
 const refreshInput = (tokens: TokenSet | null): RefreshInput | undefined =>
-  tokens?.refreshToken === undefined ? undefined : { refreshToken: tokens.refreshToken };
+  tokens?.refreshToken === undefined
+    ? undefined
+    : { refreshToken: Redacted.make(tokens.refreshToken) };
 
 const requestErrorFromPayload = (payload: Schema.Json | null, status: number): RequestError => {
   const failure = Schema.decodeUnknownOption(RequestFailure)(payload).pipe(Option.getOrNull);
