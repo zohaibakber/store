@@ -89,7 +89,7 @@
     "Geist Mono Variable", ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas,
     monospace;
   --color-code-highlight: var(--code-highlight);
-  --code-foreground: var(--code-foreground);
+  --color-code-foreground: var(--code-foreground);
   --color-code: var(--code);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
