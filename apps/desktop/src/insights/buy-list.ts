@@ -30,9 +30,7 @@ const HEADER = [
 
 const csvLine = (values: ReadonlyArray<string | number>) => values.map(cell).join(",");
 
-export const buyListHeader = () => csvLine(HEADER);
-
-export const buyListLine = (insight: ProductInsight): string | null =>
+const buyListLine = (insight: ProductInsight): string | null =>
   insight.order === null
     ? null
     : csvLine([
@@ -51,11 +49,13 @@ export const buyListLine = (insight: ProductInsight): string | null =>
         money(insight.order.cost),
       ]);
 
-export const downloadText = (filename: string, text: string, type: string) => {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+export const buyListFile = (insights: Iterable<ProductInsight>) =>
+  new File(
+    [
+      [csvLine(HEADER), ...Array.from(insights, buyListLine).filter((line) => line !== null)].join(
+        "\r\n",
+      ),
+    ],
+    "buy-list.csv",
+    { type: "text/csv;charset=utf-8" },
+  );

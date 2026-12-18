@@ -24,7 +24,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 
 import { type DataTableColumn } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -35,7 +35,7 @@ import { PageHeading, PageToolbar } from "@/components/PageLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ReadError } from "@/domain/ReadError";
 import { titleOf } from "@/domain/RouteMeta";
-import { buyListHeader, buyListLine, downloadText } from "@/insights/buy-list";
+import { buyListFile } from "@/insights/buy-list";
 import { InsightsBuilding } from "@/insights/InsightsBuilding";
 import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
 import {
@@ -144,23 +144,12 @@ export class ExportBuyList extends Command.Service<ExportBuyList>()("insights/Ex
                 }),
               );
               if (page.cursorExpired) return yield* new RestockExportStale();
-              return [
-                page.rows,
-                page.nextCursor === null ? Option.none() : Option.some(page.nextCursor),
-              ] as const;
+              return [page.rows, Option.fromNullishOr(page.nextCursor)] as const;
             }),
           ).pipe(
             Stream.runCollect,
-            Effect.map((rows) => {
-              downloadText(
-                "buy-list.csv",
-                [buyListHeader(), ...rows.map(buyListLine).filter((line) => line !== null)].join(
-                  "\r\n",
-                ),
-                "text/csv;charset=utf-8",
-              );
-              return RestockBodyMessage.SucceededExportBuyList();
-            }),
+            Effect.flatMap((rows) => HtmlFiles.download(buyListFile(rows))),
+            Effect.as(RestockBodyMessage.SucceededExportBuyList()),
             Effect.catch((failure) =>
               Effect.succeed(
                 RestockBodyMessage.FailedExportBuyList({
