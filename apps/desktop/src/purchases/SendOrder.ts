@@ -15,9 +15,8 @@ import {
   type WhatsAppLink,
 } from "@store/services/purchasing";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -160,12 +159,6 @@ export class SendOrder extends Command.Service<SendOrder>()("purchases/SendOrder
   );
 }
 
-export const SendOrderLayer = Layer.mergeAll(
-  HandOffOrder.layer,
-  SavePurchaseOrderPdf.layer,
-  SendOrder.layer,
-);
-
 const shareOf = (props: {
   readonly order: PurchaseOrder;
   readonly storeName: string | null;
@@ -189,7 +182,7 @@ const MENU_ITEM_LABEL = {
   "mark-sent": "Mark as sent",
 } as const;
 
-export const SendOrderAction = Html.component({
+export const SendOrderActionNoDeps = Html.component({
   name: "SendOrderAction",
   props: Schema.Struct({
     active: Schema.Boolean,
@@ -448,3 +441,7 @@ export const SendOrderAction = Html.component({
     );
   },
 });
+
+export const SendOrderAction = SendOrderActionNoDeps.pipe(
+  Component.provide([HandOffOrder.layer, SavePurchaseOrderPdf.layer, SendOrder.layer]),
+);

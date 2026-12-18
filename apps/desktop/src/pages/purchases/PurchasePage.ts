@@ -41,9 +41,8 @@ import {
   UNKNOWN_SUPPLIER,
 } from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
-import { ReceiveDeliveryLayer, ReceiveDeliverySheet } from "@/purchases/ReceiveDeliverySheet";
-import { SendOrderAction, SendOrderLayer } from "@/purchases/SendOrder";
-import { ProductsById } from "@/queries/ProductsById";
+import { ReceiveDeliverySheet } from "@/purchases/ReceiveDeliverySheet";
+import { SendOrderAction } from "@/purchases/SendOrder";
 import { PurchaseOrderDetail } from "@/queries/PurchaseOrderDetail";
 import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
@@ -306,10 +305,7 @@ export const PurchasePage = PurchasePageNoDeps.pipe(
       PurchaseOrderDetail.layer,
       Suppliers.layer,
       SyncActivity.layer,
-      ProductsById.layer,
       FinishOrder.layer,
-      SendOrderLayer,
-      ReceiveDeliveryLayer,
     ),
   ),
 );

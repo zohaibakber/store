@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { ExpiryPicker } from "@/components/ExpiryPicker";
@@ -574,7 +574,7 @@ export const ReceiveDeliverySheetEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 
-export const ReceiveDeliverySheet = Html.component({
+export const ReceiveDeliverySheetNoDeps = Html.component({
   name: "ReceiveDeliverySheet",
   props: Schema.Struct({
     order: PurchaseOrder,
@@ -652,4 +652,6 @@ export const ReceiveDeliverySheet = Html.component({
   },
 });
 
-export const ReceiveDeliveryLayer = ReceiveDelivery.layer;
+export const ReceiveDeliverySheet = ReceiveDeliverySheetNoDeps.pipe(
+  Component.provide([ReceiveDelivery.layer, ProductsById.layer, SyncActivity.layer]),
+);

@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, Head, UiSchema } from "effect/ui";
+import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
@@ -219,7 +219,7 @@ const groupsOf = <L extends BuilderLine>(
 const productIdsOf = (lines: ReadonlyArray<BuilderLine>) =>
   canonicalIds(lines.map((line) => line.productId));
 
-export const OrderBuilder = Html.component({
+export const OrderBuilderNoDeps = Html.component({
   name: "OrderBuilder",
   props: Schema.Struct({ seed: Schema.optional(Schema.Array(BuilderLine)) }),
   model: Schema.Struct({
@@ -744,3 +744,15 @@ const learnedOf = (
       supplierId,
     ]),
   );
+
+export const OrderBuilder = OrderBuilderNoDeps.pipe(
+  Component.provide([
+    SaveOrderDrafts.layer,
+    Suppliers.layer,
+    SyncActivity.layer,
+    ProductsById.layer,
+    SearchProductStock.layer,
+    LearnedSupplierIds.layer,
+    OpenOrderLines.layer,
+  ]),
+);

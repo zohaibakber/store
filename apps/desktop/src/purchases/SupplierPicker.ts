@@ -4,7 +4,7 @@ import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -66,7 +66,7 @@ export class CreateSupplier extends Command.Service<CreateSupplier>()("purchases
 
 const lowered = (text: string) => text.trim().toLocaleLowerCase();
 
-export const SupplierPicker = Html.component({
+export const SupplierPickerNoDeps = Html.component({
   name: "SupplierPicker",
   props: Schema.Struct({
     suppliers: Schema.Array(Supplier),
@@ -170,7 +170,10 @@ export const SupplierPicker = Html.component({
                             h.span
                               .class("flex min-w-0 items-center gap-2")
                               .children(
-                                Icon(h, PlusSignCircleIcon, { class: "size-4 shrink-0" }),
+                                Icon(h, PlusSignCircleIcon, { class: "size-4 shrink-0" }).attr(
+                                  "aria-hidden",
+                                  "true",
+                                ),
                                 h.span.class("truncate").children(item.label),
                               ),
                           ],
@@ -193,3 +196,5 @@ export const SupplierPicker = Html.component({
     });
   },
 });
+
+export const SupplierPicker = SupplierPickerNoDeps.pipe(Component.provide(CreateSupplier.layer));

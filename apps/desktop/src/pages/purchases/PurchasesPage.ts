@@ -21,7 +21,7 @@ import { titleOf } from "@/domain/RouteMeta";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
 import { DEFAULT_PURCHASE_ORDER_TAB, purchaseOrderList } from "@/purchases/order-list";
-import { OrderBuilder, SaveOrderDrafts } from "@/purchases/OrderBuilder";
+import { OrderBuilder } from "@/purchases/OrderBuilder";
 import {
   formatOrderNumber,
   orderProgress,
@@ -32,13 +32,8 @@ import {
   UNKNOWN_SUPPLIER,
 } from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
-import { CreateSupplier } from "@/purchases/SupplierPicker";
-import { LearnedSupplierIds } from "@/queries/LearnedSupplierIds";
-import { OpenOrderLines } from "@/queries/OpenOrderLines";
-import { ProductsById } from "@/queries/ProductsById";
 import { PurchaseOrderCount } from "@/queries/PurchaseOrderCount";
 import { PurchaseOrderPage } from "@/queries/PurchaseOrderPage";
-import { SearchProductStock } from "@/queries/SearchProductStock";
 import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
@@ -410,12 +405,6 @@ export const PurchasesPage = PurchasesPageNoDeps.pipe(
       SyncActivity.layer,
       PurchaseOrderPage.layer,
       PurchaseOrderCount.layer,
-      SaveOrderDrafts.layer,
-      SearchProductStock.layer,
-      LearnedSupplierIds.layer,
-      OpenOrderLines.layer,
-      ProductsById.layer,
-      CreateSupplier.layer,
     ),
   ),
 );
