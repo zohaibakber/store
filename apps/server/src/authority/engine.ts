@@ -317,18 +317,15 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
     if (state.epoch !== request.epoch) {
       return yield* refuse("EPOCH_MISMATCH", "The replica epoch does not match.");
     }
-    const pageAfter = (after: string) =>
-      pullWithin(state, {
+    const pageAfter = (within: AuthorityState) =>
+      pullWithin(within, {
         epoch: state.epoch,
         subscription: OPERATIONAL_SUBSCRIPTION,
-        afterCommitSequence: after,
+        afterCommitSequence: request.afterCommitSequence,
         maxGroups: PULL_PAGE_GROUPS,
         byteBudget: pageBytes,
         digestVersion: undefined,
-      }).pipe(
-        Effect.map((page): string | undefined => page),
-        Effect.catchTag("SyncProtocolError", () => Effect.succeed(undefined)),
-      );
+      }).pipe(Effect.catchTag("SyncProtocolError", () => Effect.undefined));
 
     const receipted = yield* db
       .select()
@@ -340,7 +337,7 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
         return yield* refuse("OPERATION_ID_REUSED", "The command id was reused.");
       }
       return {
-        json: receiptFrame(receipted, yield* pageAfter(request.afterCommitSequence)),
+        json: receiptFrame(receipted, yield* pageAfter(state)),
         fanout: null,
       } satisfies EncodedCommit;
     }
@@ -448,20 +445,7 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
               digestJson: undefined,
             })
           : undefined
-        : yield* pullWithin(
-            { ...state, commitSequence: commit },
-            {
-              epoch: state.epoch,
-              subscription: OPERATIONAL_SUBSCRIPTION,
-              afterCommitSequence: request.afterCommitSequence,
-              maxGroups: PULL_PAGE_GROUPS,
-              byteBudget: pageBytes,
-              digestVersion: undefined,
-            },
-          ).pipe(
-            Effect.map((frame): string | undefined => frame),
-            Effect.catchTag("SyncProtocolError", () => Effect.succeed(undefined)),
-          );
+        : yield* pageAfter({ ...state, commitSequence: commit });
 
     return {
       json: receiptFrame(receipt, page),
@@ -537,11 +521,10 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
             next = "1";
           }
           const active = yield* activeReplicas(now);
-          const lowest = active.reduce<number | undefined>(
-            (low, replica) =>
-              low === undefined ? replica.schemaVersion : Math.min(low, replica.schemaVersion),
-            undefined,
-          );
+          const lowest =
+            active.length === 0
+              ? schemaVersion
+              : Math.min(...active.map((replica) => replica.schemaVersion));
           return {
             replicaId: request.replicaId,
             nextClientSequence: next,
@@ -550,7 +533,7 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
             retentionFloor: String(state.retentionFloor),
             horizon: String(state.commitSequence),
             schemaVersion: 1,
-            lowestActiveSchemaVersion: lowest ?? schemaVersion,
+            lowestActiveSchemaVersion: lowest,
           };
         }),
       );
