@@ -74,11 +74,6 @@ const liveSocketUrl = (
   return url.href;
 };
 
-const frameDecoder = new TextDecoder();
-
-const textOf = (data: string | Uint8Array): string =>
-  data instanceof Uint8Array ? frameDecoder.decode(data) : data;
-
 type SessionEnd = "renew" | "closed" | "reauthenticate" | "refused";
 
 const AUTH_CLOSE_CODES: ReadonlySet<number> = new Set([
@@ -131,17 +126,16 @@ export const makeLiveSocket = (
             openTimeout: Duration.millis(LIVE_SOCKET_POLICY.openTimeoutMillis),
           },
         );
-        const reader = yield* socket.reader;
+        const pull = yield* Socket.readerString(socket);
         const writer = yield* socket.writer;
         const heardAt = yield* Ref.make(yield* Clock.currentTimeMillis);
         yield* reconnect.reset;
         yield* handlers.setConnected(true);
 
-        const receive = (data: string | Uint8Array) =>
+        const receive = (text: string) =>
           Effect.gen(function* () {
             yield* Ref.set(heardAt, yield* Clock.currentTimeMillis);
             yield* Ref.set(refusalRefreshSpent, false);
-            const text = textOf(data);
             if (text === LIVE_SOCKET_PONG) return;
             const frame = decodeSyncLiveServerFrame(text);
             if (Option.isSome(frame)) yield* handlers.onFrame(frame.value);
@@ -159,7 +153,7 @@ export const makeLiveSocket = (
         });
 
         const reading: Effect.Effect<SessionEnd, Socket.SocketError> = Effect.forever(
-          reader.pull.pipe(Effect.flatMap((chunk) => Effect.forEach(chunk, receive))),
+          pull.pipe(Effect.flatMap((chunk) => Effect.forEach(chunk, receive))),
         );
         const keepalive: Effect.Effect<SessionEnd, Socket.SocketError | LiveSocketStale> =
           Effect.forever(
