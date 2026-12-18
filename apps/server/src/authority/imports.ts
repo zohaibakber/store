@@ -1,6 +1,8 @@
 import {
+  ImportId,
   INT4_MAX,
   PARTITION_DIGEST_VERSION,
+  PartitionDigest,
   type SyncEntity,
   type SyncProtocolCode,
 } from "@store/contracts";
@@ -23,6 +25,7 @@ import {
 import { writeEntityRow, type ReplicaDb } from "@store/sync/authority";
 import { asc, eq, ne } from "drizzle-orm";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
@@ -32,9 +35,9 @@ import { latestWithoutPurchasing, refuse, type Actor, type AuthorityEngine } fro
 import { byteLengthOf, type CommitFanout } from "./frames";
 import type { AuthoritySnapshots } from "./snapshots";
 
-const IMPORT_ID = /^[A-Za-z0-9._-]{1,200}$/u;
+const isImportId = Schema.is(ImportId);
 
-const SHA256_HEX = /^[0-9a-f]{64}$/u;
+const isPartitionDigest = Schema.is(PartitionDigest);
 
 const IMPORT_REFUSAL =
   "This organization already has inventory. A device's data can only be moved into an empty organization.";
@@ -120,14 +123,7 @@ type ImportProblem = { readonly code: SyncProtocolCode; readonly message: string
 const fitsInt4 = (...values: ReadonlyArray<number | null>) =>
   values.every((value) => value === null || Math.abs(value) <= INT4_MAX);
 
-const duplicateOf = <A>(values: ReadonlyArray<A>): A | undefined => {
-  const seen = new Set<A>();
-  for (const value of values) {
-    if (seen.has(value)) return value;
-    seen.add(value);
-  }
-  return undefined;
-};
+const hasDuplicates = <A>(values: ReadonlyArray<A>) => new Set(values).size !== values.length;
 
 const invalidRow = (entity: ImportEntity, entityId: string | undefined, problem: string) =>
   refuse(
@@ -221,11 +217,11 @@ const decodeRows = Effect.fn("AuthorityImports.decodeRows")(function* (
 
 const catalogProblem = (rows: Rows): ImportProblem | undefined => {
   for (const entity of IMPORT_ENTITIES) {
-    if (duplicateOf(rows[entity].map((row) => row.id)) !== undefined) {
+    if (hasDuplicates(rows[entity].map((row) => row.id))) {
       return { code: "ENTITY_CONFLICT", message: "The import holds the same record twice." };
     }
   }
-  if (duplicateOf(rows.category.map((row) => row.name)) !== undefined) {
+  if (hasDuplicates(rows.category.map((row) => row.name))) {
     return {
       code: "ENTITY_CONFLICT",
       message: "The import holds two categories with the same name.",
@@ -249,7 +245,7 @@ const catalogProblem = (rows: Rows): ImportProblem | undefined => {
       message: `Batch ${stranded.id} holds stock for a product that is not in the import.`,
     };
   }
-  if (duplicateOf(rows.invoice.map((row) => row.invoiceNumber)) !== undefined) {
+  if (hasDuplicates(rows.invoice.map((row) => row.invoiceNumber))) {
     return { code: "ENTITY_CONFLICT", message: "The import holds two sales with the same number." };
   }
   const invoiceIds = new Set<string>(rows.invoice.map((row) => row.id));
@@ -266,13 +262,13 @@ const catalogProblem = (rows: Rows): ImportProblem | undefined => {
 };
 
 const purchasingProblem = (rows: Rows): ImportProblem | undefined => {
-  if (duplicateOf(rows.supplier.map((row) => row.name)) !== undefined) {
+  if (hasDuplicates(rows.supplier.map((row) => row.name))) {
     return {
       code: "ENTITY_CONFLICT",
       message: "The import holds two suppliers with the same name.",
     };
   }
-  if (duplicateOf(rows.purchaseOrder.map((row) => row.orderNumber)) !== undefined) {
+  if (hasDuplicates(rows.purchaseOrder.map((row) => row.orderNumber))) {
     return {
       code: "ENTITY_CONFLICT",
       message: "The import holds two purchase orders with the same number.",
@@ -387,10 +383,10 @@ export const makeAuthorityImports = (
     const frames: Array<StagedFrame> = [];
     for (const part of parts) {
       for (const value of yield* decodeFrames(part.framesJson).pipe(Effect.orDie)) {
-        const header = decodeFrameHeader(value);
+        const header = Option.getOrUndefined(decodeFrameHeader(value));
         frames.push({
-          entity: header._tag === "Some" ? header.value.entity : undefined,
-          entityId: header._tag === "Some" ? header.value.entityId : undefined,
+          entity: header?.entity,
+          entityId: header?.entityId,
           value,
         });
       }
@@ -459,7 +455,7 @@ export const makeAuthorityImports = (
       now: number,
       limits: ImportLimits,
     ) {
-      if (!IMPORT_ID.test(importId)) {
+      if (!isImportId(importId)) {
         return yield* refuse("INVALID_OPERATION", "The import id is malformed.");
       }
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > limits.maxParts) {
@@ -529,12 +525,12 @@ export const makeAuthorityImports = (
       incarnation: string,
     ) {
       if (
-        !IMPORT_ID.test(importId) ||
+        !isImportId(importId) ||
         !Number.isSafeInteger(request.partCount) ||
         request.partCount < 1 ||
         !Number.isSafeInteger(request.digestVersion) ||
         request.digestVersion < 1 ||
-        !SHA256_HEX.test(request.digest)
+        !isPartitionDigest(request.digest)
       ) {
         return yield* refuse("INVALID_OPERATION", "The import request is malformed.");
       }
