@@ -90,8 +90,17 @@ export const describeDemand = (demand: DemandForecast) =>
 
 export const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
-export const formatHour = (hour: number) =>
-  new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(new Date(2000, 0, 1, hour));
+export const peakWeekday = (
+  weekdays: ReadonlyArray<{ readonly weekday: number; readonly revenue: number }>,
+) =>
+  weekdays.reduce((best, day) => (day.revenue > best.revenue ? day : best), {
+    weekday: -1,
+    revenue: 0,
+  }).weekday;
+
+const hourFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
+
+export const formatHour = (hour: number) => hourFormat.format(new Date(2000, 0, 1, hour));
 
 export const progressPercent = (progress: AnalyticsStatus["progress"]) =>
   progress === null || progress.total === 0

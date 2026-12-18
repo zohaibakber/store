@@ -24,6 +24,7 @@ import { revenueTrendDefinition, weekdayDefinition } from "@/insights/ChartDefin
 import { InsightMeter } from "@/insights/InsightMeter";
 import {
   formatHour,
+  peakWeekday,
   formatOrder,
   formatShare,
   formatStockCover,
@@ -366,12 +367,9 @@ export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
 };
 
 export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
-  const peakWeekday = summary.sales.weekdays.reduce(
-    (best, day) => (day.revenue > best.revenue ? day : best),
-    { weekday: -1, revenue: 0 },
-  );
+  const peak = peakWeekday(summary.sales.weekdays);
   const peakHour = summary.sales.peakHour;
-  const busiestHours = [...summary.sales.hours]
+  const busiestHours = summary.sales.hours
     .filter((entry) => entry.invoices > 0)
     .sort((left, right) => right.invoices - left.invoices)
     .slice(0, 3);
@@ -379,13 +377,13 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
     title: "Sales rhythm",
     flush: true,
     description:
-      peakWeekday.weekday < 0
+      peak < 0
         ? "Last 8 weeks"
-        : `Busiest on ${WEEKDAY_SHORT[peakWeekday.weekday]}${
+        : `Busiest on ${WEEKDAY_SHORT[peak]}${
             peakHour === null ? "" : `, peaks around ${formatHour(peakHour)}`
           }`,
     children: [
-      peakWeekday.weekday < 0
+      peak < 0
         ? EmptyState(h, {
             description: "Weekday and hourly patterns appear after a few weeks of sales.",
             icon: ChartLineData02Icon,

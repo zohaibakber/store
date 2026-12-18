@@ -1,4 +1,5 @@
 import { createRevenueTrendChart, createWeekdayChart } from "@/insights/charts";
+import { peakWeekday } from "@/insights/presentation";
 
 const memoByRows = <Rows extends object, Definition>(create: (rows: Rows) => Definition) => {
   const cache = new WeakMap<Rows, Definition>();
@@ -16,11 +17,6 @@ export const revenueTrendDefinition = memoByRows(createRevenueTrendChart);
 type Weekdays = ReadonlyArray<{ readonly weekday: number; readonly revenue: number }>;
 
 export const weekdayDefinition = memoByRows((weekdays: Weekdays) => {
-  const peak = weekdays.reduce((best, day) => (day.revenue > best.revenue ? day : best), {
-    weekday: -1,
-    revenue: 0,
-  });
-  return createWeekdayChart(
-    weekdays.map((day) => ({ ...day, peak: day.weekday === peak.weekday })),
-  );
+  const peak = peakWeekday(weekdays);
+  return createWeekdayChart(weekdays.map((day) => ({ ...day, peak: day.weekday === peak })));
 });
