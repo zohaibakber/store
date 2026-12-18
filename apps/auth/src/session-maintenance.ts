@@ -11,12 +11,6 @@ export const SESSION_PRUNE_POLICY = {
   maxBatches: 20,
 } as const;
 
-type SessionPrunePolicy = {
-  readonly retainAfterExpiryMillis: number;
-  readonly batchRows: number;
-  readonly maxBatches: number;
-};
-
 type SessionPruneProgress = {
   readonly deleted: number;
   readonly batches: number;
@@ -25,13 +19,12 @@ type SessionPruneProgress = {
 
 export const pruneExpiredSessions = Effect.fn("AuthMaintenance.pruneExpiredSessions")(function* (
   repository: AuthRepository["Service"],
-  policy: SessionPrunePolicy = SESSION_PRUNE_POLICY,
 ) {
-  const now = yield* Clock.currentTimeMillis;
-  const expiredBefore = now - policy.retainAfterExpiryMillis;
+  const { retainAfterExpiryMillis, batchRows, maxBatches } = SESSION_PRUNE_POLICY;
+  const expiredBefore = (yield* Clock.currentTimeMillis) - retainAfterExpiryMillis;
   const progress = yield* Ref.make({ deleted: 0, batches: 0 });
   const lastBatch = yield* repository
-    .pruneExpiredSessions({ expiredBefore, limit: policy.batchRows })
+    .pruneExpiredSessions({ expiredBefore, limit: batchRows })
     .pipe(
       Effect.tap((pruned) =>
         Ref.update(progress, ({ deleted, batches }) => ({
@@ -40,12 +33,12 @@ export const pruneExpiredSessions = Effect.fn("AuthMaintenance.pruneExpiredSessi
         })),
       ),
       Effect.repeat({
-        while: (pruned) => pruned >= policy.batchRows,
-        times: policy.maxBatches - 1,
+        while: (pruned) => pruned >= batchRows,
+        times: maxBatches - 1,
       }),
     );
   return {
     ...(yield* Ref.get(progress)),
-    more: lastBatch >= policy.batchRows,
+    more: lastBatch >= batchRows,
   } satisfies SessionPruneProgress;
 });
