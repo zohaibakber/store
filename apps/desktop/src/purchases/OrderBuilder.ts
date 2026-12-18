@@ -24,7 +24,7 @@ import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { canonicalIds } from "@/domain/ReplicaRead";
 import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { productsOnOrder } from "@/inventory/purchasing";
 import { EMPTY, formatCount, pluralize } from "@/lib/format";
@@ -141,7 +141,7 @@ export class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()(
                     Effect.match({
                       onFailure: (failure) => ({
                         ...progress,
-                        failure: Option.some(failureSurface(failure).message),
+                        failure: Option.some(failureCopy(failure)),
                       }),
                       onSuccess: ({ result }) => ({
                         ...progress,

@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import {
   Combobox,
@@ -51,7 +51,7 @@ export class CreateSupplier extends Command.Service<CreateSupplier>()("purchases
             Effect.match({
               onFailure: (failure) =>
                 SupplierPickerMessage.FailedCreateSupplier({
-                  message: failureSurface(failure).message,
+                  message: failureCopy(failure),
                 }),
               onSuccess: ({ result }) =>
                 SupplierPickerMessage.SucceededCreateSupplier({

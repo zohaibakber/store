@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
 import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -82,7 +82,7 @@ export class SaveSupplier extends Command.Service<SaveSupplier>()("suppliers/Sav
             Effect.match({
               onFailure: (failure) =>
                 SupplierSheetMessage.FailedSaveSupplier({
-                  message: failureSurface(failure).message,
+                  message: failureCopy(failure),
                 }),
               onSuccess: ({ result }) =>
                 SupplierSheetMessage.SucceededSaveSupplier({ name: result.name }),

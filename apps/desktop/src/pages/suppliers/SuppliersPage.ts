@@ -18,7 +18,7 @@ import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY } from "@/lib/format";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
@@ -75,7 +75,7 @@ class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/Delete
             Effect.match({
               onFailure: (failure) =>
                 SuppliersPageMessage.FailedDeleteSupplier({
-                  message: failureSurface(failure).message,
+                  message: failureCopy(failure),
                 }),
               onSuccess: () => SuppliersPageMessage.SucceededDeleteSupplier({ name }),
             }),

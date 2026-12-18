@@ -20,7 +20,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { ExpiryPicker } from "@/components/ExpiryPicker";
 import { Icon } from "@/components/Icon";
 import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -133,7 +133,7 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
                   message:
                     failure._tag === "SchemaError"
                       ? "Check the delivery details and try again."
-                      : failureSurface(failure).message,
+                      : failureCopy(failure),
                 }),
               onSuccess: ({ result }) =>
                 ReceiveFormMessage.SucceededReceiveDelivery({

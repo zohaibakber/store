@@ -28,7 +28,7 @@ import { ShortcutButton } from "@/components/ShortcutButton";
 import { ToneBadge } from "@/components/StatusBadge";
 import { replicaTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatCount } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
@@ -89,7 +89,7 @@ class FinishOrder extends Command.Service<FinishOrder>()("purchases/FinishOrder"
             Effect.match({
               onFailure: (failure) =>
                 PurchasePageMessage.FailedFinishOrder({
-                  message: failureSurface(failure).message,
+                  message: failureCopy(failure),
                 }),
               onSuccess: () =>
                 PurchasePageMessage.SucceededFinishOrder({

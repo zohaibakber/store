@@ -6,8 +6,8 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { replicaTags } from "@/domain/ReplicaTags";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { failureCopy } from "@/products/failureCopy";
 import { ProductFields } from "@/products/ProductForm";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
 import { Toast, ToastProvider } from "@/ui/Toast";

@@ -10,8 +10,8 @@ import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { replicaTags } from "@/domain/ReplicaTags";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
-import { failureCopy } from "@/products/failureCopy";
 import { Categories } from "@/queries/Categories";
 import {
   Combobox,

@@ -179,3 +179,5 @@ export const failureSurface = (failure: InventoryFailure): FailureSurface => {
       return { _tag: "defect", message: UNEXPECTED_FAILURE };
   }
 };
+
+export const failureCopy = (failure: InventoryFailure): string => failureSurface(failure).message;

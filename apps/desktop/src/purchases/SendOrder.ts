@@ -23,7 +23,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { Icon } from "@/components/Icon";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { replicaTags } from "@/domain/ReplicaTags";
-import { failureSurface } from "@/inventory/errors";
+import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatDate } from "@/lib/format-date";
 import { ShellClient } from "@/platform/ShellClient";
@@ -152,7 +152,7 @@ export class SendOrder extends Command.Service<SendOrder>()("purchases/SendOrder
           command((store) => store("SendOrder", { id })).pipe(
             Effect.match({
               onFailure: (failure) =>
-                SendOrderMessage.FailedSendOrder({ message: failureSurface(failure).message }),
+                SendOrderMessage.FailedSendOrder({ message: failureCopy(failure) }),
               onSuccess: () => SendOrderMessage.SucceededSendOrder({ description, title }),
             }),
           ),
