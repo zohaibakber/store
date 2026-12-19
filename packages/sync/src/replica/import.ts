@@ -33,7 +33,7 @@ import {
 } from "./decisions";
 import { hasSqlReason } from "./errors";
 import { loadCommandContext } from "./footprint";
-import { readUnitsPerPack, sqliteCatalogReads } from "./lookup";
+import { sqliteCatalogReads } from "./lookup";
 import { restorePendingProjection, writePendingProjection } from "./pending";
 import type { ReplicaDb } from "./sql-client/drizzle";
 import {
@@ -335,21 +335,14 @@ const projectOutstandingCommand = Effect.fn("ReplicaImport.projectOutstandingCom
   row: OutboxRow,
 ) {
   const envelope = yield* decodeStoredEnvelope(row);
-  const unitsPerPackFor = yield* readUnitsPerPack(
-    tx,
-    state.organizationId,
-    envelope.command._tag === "issueInvoice"
-      ? envelope.command.payload.allocations.map((take) => take.productId)
-      : [],
+  const { lookup, unitsPerPackFor } = yield* loadCommandContext(
+    envelope.command,
+    sqliteCatalogReads(tx, state.organizationId),
+    "replay",
   );
   for (const overlay of decideOverlays(envelope, unitsPerPackFor)) {
     yield* tx.insert(stockOverlays).values(overlay).onConflictDoNothing();
   }
-  const { lookup } = yield* loadCommandContext(
-    envelope.command,
-    sqliteCatalogReads(tx, state.organizationId),
-    { checkRules: false, withStock: false },
-  );
   yield* writePendingProjection(
     sqlitePendingRows(tx, state.organizationId),
     envelope,

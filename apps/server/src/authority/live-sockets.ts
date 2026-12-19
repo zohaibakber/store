@@ -150,11 +150,11 @@ const trySend = (socket: LiveSocket, text: string) => {
   }
 };
 
-const closeIfExpired = (socket: LiveSocket, now: number): boolean => {
+const activeAttachment = (socket: LiveSocket, now: number) => {
   const attachment = socket.attachment();
-  if (attachment !== undefined && attachment.expiresAt > now) return false;
+  if (attachment !== undefined && attachment.expiresAt > now) return attachment;
   trySilentClose(socket, LIVE_SOCKET_CLOSE.tokenExpired, "token expired");
-  return true;
+  return undefined;
 };
 
 const closeExpiredSockets = (
@@ -163,8 +163,7 @@ const closeExpiredSockets = (
 ): number | undefined => {
   let earliest: number | undefined;
   for (const socket of sockets) {
-    if (closeIfExpired(socket, now)) continue;
-    const expiresAt = socket.attachment()?.expiresAt;
+    const expiresAt = activeAttachment(socket, now)?.expiresAt;
     if (expiresAt !== undefined && (earliest === undefined || expiresAt < earliest)) {
       earliest = expiresAt;
     }
@@ -182,8 +181,7 @@ const publishToSockets = (
   let wake: string | undefined;
   let delivered = 0;
   for (const socket of sockets) {
-    if (closeIfExpired(socket, now)) continue;
-    const attachment = socket.attachment();
+    const attachment = activeAttachment(socket, now);
     if (attachment === undefined) continue;
     if (attachment.epoch !== publish.epoch) {
       socket.remember({ ...attachment, epoch: publish.epoch });
@@ -333,7 +331,7 @@ export const makeLiveSockets = Effect.fnUntraced(function* (
   const webSocketMessage = (socket: Cloudflare.WebSocket) =>
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
-        closeIfExpired(liveSocket(socket), now);
+        activeAttachment(liveSocket(socket), now);
       }),
     );
 

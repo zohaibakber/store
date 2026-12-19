@@ -100,16 +100,18 @@ const clientError =
     }
   };
 
+const decodeIdentify = Schema.decodeEffect(IdentifyInput);
 const decodeLoginCommand = Schema.decodeEffect(LoginCommand);
+const decodeGoogleStart = Schema.decodeEffect(BeginGoogleInput);
+const decodeGoogleExchange = Schema.decodeEffect(ExchangeGoogleInput);
 
 const request = <Payload, A>(
   operation: AuthClientOperation,
   invalidMessage: string,
-  schema: Schema.Codec<Payload, unknown>,
-  input: Payload,
+  validated: Effect.Effect<Payload, Schema.SchemaError>,
   send: (payload: Payload) => Effect.Effect<A, AuthHttpError | TransportFailure>,
 ) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(
+  validated.pipe(
     Effect.mapError(() => invalidInput(operation, invalidMessage)),
     Effect.flatMap((payload) => Effect.mapError(send(payload), clientError(operation))),
   );
@@ -146,7 +148,7 @@ const make = Effect.fnUntraced(function* (baseUrl: string) {
 
   return AuthClient.of({
     identify: Effect.fn("AuthClient.identify")((input: IdentifyInputType) =>
-      request("identify", "Enter a valid email.", IdentifyInput, input, (payload) =>
+      request("identify", "Enter a valid email.", decodeIdentify(input), (payload) =>
         session.identify({ payload }),
       ),
     ),
@@ -155,8 +157,7 @@ const make = Effect.fnUntraced(function* (baseUrl: string) {
       request(
         "google.begin",
         "The Google redirect is invalid.",
-        BeginGoogleInput,
-        input,
+        decodeGoogleStart(input),
         (payload) => session.googleStart({ payload }),
       ),
     ),
@@ -164,8 +165,7 @@ const make = Effect.fnUntraced(function* (baseUrl: string) {
       request(
         "google.exchange",
         "The Google callback is invalid.",
-        ExchangeGoogleInput,
-        input,
+        decodeGoogleExchange(input),
         (payload) => session.googleExchange({ payload }),
       ),
     ),

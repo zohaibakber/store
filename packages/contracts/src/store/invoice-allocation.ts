@@ -57,10 +57,9 @@ export const allocateInvoiceLine = (
       );
     }
 
-    const sorted = Arr.sort(batches, byFirstExpiry);
     const candidates = line.batchId
-      ? sorted.filter((batch) => batch.id === line.batchId)
-      : sorted.filter((batch) => availableFor(batch, product.unitsPerPack, line.quantityType) > 0);
+      ? batches.filter((batch) => batch.id === line.batchId)
+      : batches.filter((batch) => availableFor(batch, product.unitsPerPack, line.quantityType) > 0);
     if (line.batchId && candidates.length === 0) {
       return yield* Result.fail(
         new CatalogRefusal({
@@ -84,6 +83,7 @@ export const allocateInvoiceLine = (
     }
 
     const takes: InvoiceLineTake[] = [];
+    candidates.sort(byFirstExpiry);
     const remainingById = new Map(
       candidates.map((batch) => [
         batch.id,

@@ -126,7 +126,7 @@ export const makeCommandHandlers = ({
   ) {
     const counting = countingRowIds();
     const dry = project({ ...context, ids: { ...context.ids, rowId: counting.rowId } });
-    if (Result.isFailure(dry)) return yield* Effect.fromResult(dry);
+    if (Result.isFailure(dry) || counting.used() === 0) return yield* Effect.fromResult(dry);
     const drawn = yield* Effect.replicateEffect(newId, counting.used());
     const supply = drawnRowIds(drawn);
     const projected = project({ ...context, ids: { ...context.ids, rowId: supply.rowId } });
@@ -336,7 +336,13 @@ export const makeCommandHandlers = ({
     UpdateProduct: (input) =>
       saved(
         catalog(
-          { allCategories: true, productIds: [input.id], batchesOfProductIds: [input.id] },
+          {
+            ...(input.categoryId === undefined
+              ? { allCategories: true }
+              : { categoryIds: [input.categoryId] }),
+            productIds: [input.id],
+            batchesOfProductIds: input.unitsPerPack === undefined ? undefined : [input.id],
+          },
           (context) => projectUpdateProduct(context, input),
         ),
       ),

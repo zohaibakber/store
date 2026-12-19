@@ -51,30 +51,28 @@ const readAll = <Source extends InventoryCollectionSource>(
     Effect.flatMap((drained) => decodeSourceRows(source)(drained.rows)),
   );
 
-const inChunks = (column: string, values: Iterable<string> | undefined) => {
-  return Arr.chunksOf(Arr.dedupe(values ?? []), MAX_IN_VALUES).map((chunk): SubsetPredicate => ({
-    _tag: "in",
-    column,
-    values: chunk,
-  }));
-};
-
 const readWhereIn = <Source extends InventoryCollectionSource>(
   read: ReadSubset,
   source: Source,
   column: string,
   values: Iterable<string> | undefined,
-): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> =>
-  Effect.forEach(
-    inChunks(column, values),
-    (where) => readAll(read, source, where),
-    CONCURRENT,
-  ).pipe(Effect.map((chunks) => chunks.flat()));
+): Effect.Effect<ReadonlyArray<CatalogRows[Source]>, CatalogReadFailure> => {
+  if (values === undefined) return NO_ROWS;
+  const chunks = Arr.chunksOf(Arr.dedupe(values), MAX_IN_VALUES);
+  const readChunk = (ids: ReadonlyArray<string>) =>
+    readAll(read, source, { _tag: "in", column, values: ids });
+  if (chunks.length === 0) return NO_ROWS;
+  if (chunks.length === 1) return readChunk(chunks[0]);
+  return Effect.forEach(chunks, readChunk, CONCURRENT).pipe(Effect.map((pages) => pages.flat()));
+};
 
 const readable = <Row extends { readonly id: string }>(
   ...groups: ReadonlyArray<ReadonlyArray<Row>>
 ) => {
-  const byId = new Map(groups.flat().map((row) => [row.id, row]));
+  const byId = new Map<string, Row>();
+  for (const group of groups) {
+    for (const row of group) byId.set(row.id, row);
+  }
   return {
     state: {
       get: (id: string) => byId.get(id),
@@ -83,12 +81,12 @@ const readable = <Row extends { readonly id: string }>(
   };
 };
 
-export const readCatalogRows = (
+export const readCatalogRows = Effect.fnUntraced(function* (
   read: ReadSubset,
   request: CatalogRowsRequest,
-): Effect.Effect<CatalogProjectionTables, CatalogReadFailure> =>
-  Effect.suspend(() =>
-    Effect.all(
+): Effect.fn.Return<CatalogProjectionTables, CatalogReadFailure> {
+  const [allCategories, categories, products, categoryProducts, batches, productBatches] =
+    yield* Effect.all(
       [
         request.allCategories ? readAll(read, "categories") : NO_ROWS,
         readWhereIn(read, "categories", "id", request.categoryIds),
@@ -110,16 +108,13 @@ export const readCatalogRows = (
         readWhereIn(read, "batches", "productId", request.batchesOfProductIds),
       ],
       CONCURRENT,
-    ),
-  ).pipe(
-    Effect.map(
-      ([allCategories, categories, products, categoryProducts, batches, productBatches]) => ({
-        categories: readable(allCategories, categories),
-        products: readable(products, categoryProducts),
-        batches: readable(batches, productBatches),
-      }),
-    ),
-  );
+    );
+  return {
+    categories: readable(allCategories, categories),
+    products: readable(products, categoryProducts),
+    batches: readable(batches, productBatches),
+  };
+});
 
 const readLatest = <Source extends "invoices" | "purchaseOrders">(
   read: ReadSubset,

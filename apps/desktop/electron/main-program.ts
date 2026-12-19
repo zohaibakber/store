@@ -146,7 +146,6 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
   const programScope = yield* Effect.scope;
   const closeWindowScope = yield* FiberSet.makeRuntime<never>();
   const windowScope = yield* Scope.fork(programScope);
-  const run = yield* FiberSet.makeRuntime<never>().pipe(Scope.provide(windowScope));
 
   const { maximize, ...bounds } = initialWindowBounds();
   const window = new BrowserWindow({
@@ -171,6 +170,11 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
       webSecurity: true,
     },
   });
+  yield* Scope.addFinalizer(
+    windowScope,
+    server.release(window.webContents.id).pipe(reported("shell-port-release")),
+  );
+  const run = yield* FiberSet.makeRuntime<never>().pipe(Scope.provide(windowScope));
   window.setIcon(config.iconPath);
   app.dock?.setIcon(config.iconPath);
   yield* mainWindow.set(Option.some(window));

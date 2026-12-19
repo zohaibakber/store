@@ -36,7 +36,7 @@ import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { makeAuthorityDigestCacheSync, type AuthorityDigestCacheOptions } from "./digest";
+import { makeAuthorityDigestCache, type AuthorityDigestCacheOptions } from "./digest";
 import { AuthorityRequestMalformed } from "./errors";
 import {
   groupByteLength,
@@ -120,12 +120,12 @@ export type AuthorityEngineOptions = {
   readonly digestCache?: AuthorityDigestCacheOptions;
 };
 
-export const makeAuthorityEngine = (
+export const makeAuthorityEngine = Effect.fn("Authority.make")(function* (
   sql: SqlClient,
   db: ReplicaDb,
   options?: AuthorityEngineOptions,
-) => {
-  const digestCache = makeAuthorityDigestCacheSync(db, options?.digestCache);
+) {
+  const digestCache = yield* makeAuthorityDigestCache(db, options?.digestCache);
   const loadState = db
     .select()
     .from(authorityState)
@@ -201,18 +201,21 @@ export const makeAuthorityEngine = (
         "This replica is behind the retained history and needs a snapshot.",
       );
     }
-    const candidates = yield* db
-      .select()
-      .from(authorityTransactions)
-      .where(
-        and(
-          eq(authorityTransactions.epoch, request.epoch),
-          gt(authorityTransactions.commitSequence, after),
-        ),
-      )
-      .orderBy(asc(authorityTransactions.commitSequence))
-      .limit(request.maxGroups)
-      .all();
+    const candidates =
+      after === state.commitSequence
+        ? []
+        : yield* db
+            .select()
+            .from(authorityTransactions)
+            .where(
+              and(
+                eq(authorityTransactions.epoch, request.epoch),
+                gt(authorityTransactions.commitSequence, after),
+              ),
+            )
+            .orderBy(asc(authorityTransactions.commitSequence))
+            .limit(request.maxGroups)
+            .all();
     const chosen: typeof candidates = [];
     let used = 0;
     for (const candidate of candidates) {
@@ -233,16 +236,12 @@ export const makeAuthorityEngine = (
             )
             .orderBy(asc(authorityChanges.commitSequence), asc(authorityChanges.ordinal))
             .all();
-    const byCommit = new Map<number, Array<StoredChange>>();
-    for (const change of changes) {
-      const held = byCommit.get(change.commitSequence) ?? [];
-      held.push(change);
-      byCommit.set(change.commitSequence, held);
-    }
+    const byCommit = Array.groupBy(changes, (change) => String(change.commitSequence));
     const digestJson =
       request.digestVersion === PARTITION_DIGEST_VERSION &&
       (last?.commitSequence ?? after) >= state.commitSequence
         ? yield* digestCache.getJson({
+            organizationId: state.organizationId,
             epoch: state.epoch,
             incarnation: state.incarnation,
             commitSequence: state.commitSequence,
@@ -258,7 +257,7 @@ export const makeAuthorityEngine = (
           group.commitSequence,
           group.operationId,
           group.decision,
-          byCommit.get(group.commitSequence) ?? [],
+          byCommit[group.commitSequence] ?? [],
         ),
       ),
       nextCommitSequence:
@@ -632,6 +631,6 @@ export const makeAuthorityEngine = (
       );
     }),
   };
-};
+});
 
-export type AuthorityEngine = ReturnType<typeof makeAuthorityEngine>;
+export type AuthorityEngine = Effect.Success<ReturnType<typeof makeAuthorityEngine>>;

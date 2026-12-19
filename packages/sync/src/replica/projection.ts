@@ -26,6 +26,7 @@ import {
 import { CATALOG_REFUSALS, type CatalogRefusal } from "@store/contracts/catalog-refusal";
 import type { SyncEntityRow } from "@store/contracts/entity-rows";
 import * as Effect from "effect/Effect";
+import * as Iterable from "effect/Iterable";
 import * as Result from "effect/Result";
 
 import { freeDocumentNumber, type VisibleStock } from "./decisions";
@@ -318,12 +319,6 @@ const current = <Entity extends CatalogEntity>(
   return rows[entity](id);
 };
 
-const stagedRows = <Entity extends CatalogEntity>(
-  pass: CatalogPass,
-  entity: Entity,
-): ReadonlyArray<SyncEntityRow<Entity>> =>
-  [...pass.working[entity].values()].flatMap((row) => (row === null ? [] : [row]));
-
 const remove = (pass: CatalogPass, entity: CatalogEntity, id: string): void => {
   pass.working[entity].set(id, null);
   pass.rows.push({ entity, entityId: id, row: null });
@@ -400,27 +395,32 @@ const untouched = (pass: CatalogPass, entity: CatalogEntity, reference: EntityRe
   !pass.working[entity].has(reference.id);
 
 const supplierNameTaken = (pass: CatalogPass, supplierId: string, name: string): boolean => {
-  if (stagedRows(pass, "supplier").some((row) => row.id !== supplierId && row.name === name)) {
+  if (
+    Iterable.some(
+      pass.working.supplier.values(),
+      (row) => row !== null && row.id !== supplierId && row.name === name,
+    )
+  ) {
     return true;
   }
   const holder = pass.lookup.supplierNamed(name);
   return holder !== undefined && holder.id !== supplierId && untouched(pass, "supplier", holder);
 };
 
-const ordersOfSupplier = (pass: CatalogPass, supplierId: string) => [
-  ...stagedRows(pass, "purchaseOrder"),
-  ...pass.lookup
+const supplierHasOrders = (pass: CatalogPass, supplierId: string) =>
+  Iterable.some(pass.working.purchaseOrder.values(), (row) => row?.supplierId === supplierId) ||
+  pass.lookup
     .purchaseOrdersOfSupplier(supplierId)
-    .filter((order) => untouched(pass, "purchaseOrder", order))
-    .map(() => ({ supplierId })),
-];
+    .some((order) => untouched(pass, "purchaseOrder", order));
 
 const purchaseOrderLineCount = (pass: CatalogPass, purchaseOrderId: string): number =>
-  stagedRows(pass, "purchaseOrderItem").filter((row) => row.purchaseOrderId === purchaseOrderId)
-    .length +
-  pass.lookup
-    .itemsOfPurchaseOrder(purchaseOrderId)
-    .filter((line) => untouched(pass, "purchaseOrderItem", line)).length;
+  Iterable.countBy(
+    pass.working.purchaseOrderItem.values(),
+    (row) => row?.purchaseOrderId === purchaseOrderId,
+  ) +
+  Iterable.countBy(pass.lookup.itemsOfPurchaseOrder(purchaseOrderId), (line) =>
+    untouched(pass, "purchaseOrderItem", line),
+  );
 
 const requireOpenOrder = (pass: CatalogPass, purchaseOrderId: string) =>
   guard(pass, () => {
@@ -429,10 +429,16 @@ const requireOpenOrder = (pass: CatalogPass, purchaseOrderId: string) =>
   });
 
 const freeOrderNumber = (pass: CatalogPass, purchaseOrderId: string, proposed: number): number => {
-  const staged = stagedRows(pass, "purchaseOrder").filter((row) => row.id !== purchaseOrderId);
+  let highestStaged = 0;
+  let stagedConflict = false;
+  for (const row of pass.working.purchaseOrder.values()) {
+    if (row === null || row.id === purchaseOrderId) continue;
+    highestStaged = Math.max(highestStaged, row.orderNumber);
+    if (row.orderNumber === proposed) stagedConflict = true;
+  }
   const holder = pass.lookup.purchaseOrderNumbered(proposed);
   const taken =
-    staged.some((row) => row.orderNumber === proposed) ||
+    stagedConflict ||
     (holder !== undefined &&
       holder.id !== purchaseOrderId &&
       untouched(pass, "purchaseOrder", holder));
@@ -440,13 +446,7 @@ const freeOrderNumber = (pass: CatalogPass, purchaseOrderId: string, proposed: n
   const highestStored = pass.lookup.highestPurchaseOrders.find(
     (order) => pass.working.purchaseOrder.get(order.id) !== null,
   );
-  return freeDocumentNumber(
-    proposed,
-    staged.reduce(
-      (highest, row) => Math.max(highest, row.orderNumber),
-      highestStored?.orderNumber ?? 0,
-    ),
-  );
+  return freeDocumentNumber(proposed, Math.max(highestStaged, highestStored?.orderNumber ?? 0));
 };
 
 const writeCategory = (pass: CatalogPass, write: WriteOf<"category">) =>
@@ -612,9 +612,7 @@ const writeSupplier = (pass: CatalogPass, write: WriteOf<"supplier">) =>
     switch (write.action) {
       case "delete": {
         yield* checkDeleteTarget(pass, "supplier", write, existing);
-        yield* guard(pass, () =>
-          checkCanDeleteSupplier(ordersOfSupplier(pass, write.id), write.id),
-        );
+        yield* guard(pass, () => checkCanDeleteSupplier(supplierHasOrders(pass, write.id)));
         if (existing) remove(pass, "supplier", write.id);
         return;
       }

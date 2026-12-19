@@ -151,7 +151,7 @@ const seedOrganization = (
         });
       }
     }).pipe(Effect.orDie);
-    const engine = makeAuthorityEngine(sql, db);
+    const engine = yield* makeAuthorityEngine(sql, db);
     let minted = 0;
     const built = makeAuthoritySnapshots(
       engine,

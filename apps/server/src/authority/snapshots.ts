@@ -1,4 +1,5 @@
 import {
+  OPERATIONAL_SUBSCRIPTION,
   PARTITION_DIGEST_VERSION,
   PARTITION_ENTITIES,
   STOCK_MOVEMENT_ROW_VERSION,
@@ -11,9 +12,11 @@ import type { ReplicaDb } from "@store/sync/authority";
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { refuse, type Actor, type AuthorityEngine, type AuthorityState } from "./engine";
 import { byteLengthOf } from "./frames";
+import { scanById } from "./scan-by-id";
 
 export type SnapshotPolicy = {
   readonly partRows: number;
@@ -24,8 +27,6 @@ export type SnapshotPolicy = {
 };
 
 const SCAN_ROWS = 1_000;
-
-const SNAPSHOT_SUBSCRIPTION = "operational";
 
 type Snapshot = typeof snapshots.$inferSelect;
 
@@ -53,19 +54,26 @@ const rowFrame = (entity: PartitionEntity, scanned: ScannedRow) => {
   return `{"entity":${JSON.stringify(entity)},"entityId":${JSON.stringify(scanned.id)},"rowVersion":${scanned.version},"row":${JSON.stringify(scanned.row)}}`;
 };
 
-const scanPage = (db: ReplicaDb, entity: PartitionEntity, after: string | undefined) => {
+const entityRows = (db: ReplicaDb, entity: PartitionEntity, organizationId: string) => {
   const { table } = syncEntityRows[entity];
   const version =
     "rowVersion" in table
       ? sql<number>`${table.rowVersion}`
       : sql<number>`${STOCK_MOVEMENT_ROW_VERSION}`;
-  return db
-    .select({ id: table.id, version, row: table })
-    .from(table)
-    .where(after === undefined ? undefined : gt(table.id, after))
-    .orderBy(asc(table.id))
-    .limit(SCAN_ROWS)
-    .all();
+  return scanById(SCAN_ROWS, (after, limit) =>
+    db
+      .select({ id: table.id, version, row: table })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, organizationId),
+          after === undefined ? undefined : gt(table.id, after),
+        ),
+      )
+      .orderBy(asc(table.id))
+      .limit(limit)
+      .all(),
+  );
 };
 
 export const makeAuthoritySnapshots = (
@@ -109,37 +117,37 @@ export const makeAuthoritySnapshots = (
     });
     for (const entity of PARTITION_ENTITIES) {
       counts[entity] = 0;
-      let after: string | undefined;
-      while (true) {
-        const page: ReadonlyArray<ScannedRow> = yield* scanPage(db, entity, after);
-        for (const row of page) {
-          const frame = rowFrame(entity, row);
-          const frameBytes = byteLengthOf(frame) + 1;
-          if (
-            held.length > 0 &&
-            (held.length >= partRows || envelopeBytes + heldBytes + frameBytes > partBytes)
-          ) {
-            yield* flush();
-            partNumber += 1;
-          }
-          held.push(frame);
-          heldBytes += frameBytes;
-          counts[entity] += 1;
-        }
-        const last = page.at(-1);
-        if (last === undefined || page.length < SCAN_ROWS) break;
-        after = last.id;
-      }
+      yield* entityRows(db, entity, state.organizationId).pipe(
+        Stream.runForEachArray(
+          Effect.fnUntraced(function* (page) {
+            for (const row of page) {
+              const frame = rowFrame(entity, row);
+              const frameBytes = byteLengthOf(frame) + 1;
+              if (
+                held.length > 0 &&
+                (held.length >= partRows || envelopeBytes + heldBytes + frameBytes > partBytes)
+              ) {
+                yield* flush();
+                partNumber += 1;
+              }
+              held.push(frame);
+              heldBytes += frameBytes;
+              counts[entity] += 1;
+            }
+          }),
+        ),
+      );
     }
     yield* flush();
-    yield* db.insert(snapshots).values({
+    const snapshot: Snapshot = {
       snapshotId,
-      subscription: SNAPSHOT_SUBSCRIPTION,
+      subscription: OPERATIONAL_SUBSCRIPTION,
       horizon: state.commitSequence,
       publishedAt: now,
       entityCountsJson: JSON.stringify(counts),
-    });
-    return snapshotId;
+    };
+    yield* db.insert(snapshots).values(snapshot);
+    return snapshot;
   });
 
   const manifest = Effect.fn("AuthoritySnapshots.manifest")(function* (
@@ -148,7 +156,11 @@ export const makeAuthoritySnapshots = (
     schemaVersion: number,
   ) {
     const parts = yield* db
-      .select()
+      .select({
+        partNumber: snapshotParts.partNumber,
+        byteLength: snapshotParts.byteLength,
+        sha256: snapshotParts.sha256,
+      })
       .from(snapshotParts)
       .where(eq(snapshotParts.snapshotId, snapshot.snapshotId))
       .orderBy(asc(snapshotParts.partNumber))
@@ -162,7 +174,7 @@ export const makeAuthoritySnapshots = (
       horizon: String(snapshot.horizon),
       parts: parts.map((part) => ({
         partNumber: part.partNumber,
-        objectKey: `${state.organizationId}/${part.snapshotId}/${part.partNumber}`,
+        objectKey: `${state.organizationId}/${snapshot.snapshotId}/${part.partNumber}`,
         byteLength: part.byteLength,
         sha256: part.sha256,
       })),
@@ -195,7 +207,7 @@ export const makeAuthoritySnapshots = (
           if (state.epoch !== request.epoch) {
             return yield* refuse("EPOCH_MISMATCH", "The replica epoch does not match.");
           }
-          if (request.subscription !== SNAPSHOT_SUBSCRIPTION) {
+          if (request.subscription !== OPERATIONAL_SUBSCRIPTION) {
             return yield* refuse(
               "SCHEMA_VERSION_UNSUPPORTED",
               "Only the operational subscription is published.",
@@ -217,18 +229,11 @@ export const makeAuthoritySnapshots = (
               );
             }
           }
-          let chosen = yield* newest;
-          if (chosen === undefined || !isFresh(state.commitSequence, chosen, now, policy)) {
-            const built = yield* build(state, now, policy);
-            chosen = yield* db
-              .select()
-              .from(snapshots)
-              .where(eq(snapshots.snapshotId, built))
-              .get();
-          }
-          if (chosen === undefined) {
-            return yield* refuse("SNAPSHOT_UNAVAILABLE", "The snapshot could not be published.");
-          }
+          const latest = yield* newest;
+          const chosen =
+            latest !== undefined && isFresh(state.commitSequence, latest, now, policy)
+              ? latest
+              : yield* build(state, now, policy);
           if (request.replicaId !== undefined) {
             const lease = {
               snapshotId: chosen.snapshotId,
@@ -282,11 +287,11 @@ export const makeAuthoritySnapshots = (
       );
     }),
 
-    clearForImport: Effect.fn("AuthoritySnapshots.clearForImport")(function* () {
+    clearForImport: Effect.gen(function* () {
       yield* db.delete(downloadLeases);
       yield* db.delete(snapshotParts);
       yield* db.delete(snapshots);
-    }),
+    }).pipe(Effect.withSpan("AuthoritySnapshots.clearForImport")),
   };
 };
 

@@ -27,10 +27,8 @@ export class AuthCrypto extends Context.Service<AuthCrypto>()("@store/auth-worke
     const sha256 = (value: string) =>
       digest.digest(Digest.sha256, textEncoder.encode(value)).pipe(Effect.map(Base64Url.encode));
 
-    const hmacSha256 = (pepper: Pepper, message: string) =>
-      Effect.flatMap(Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))), (key) =>
-        mac.sign(key, textEncoder.encode(message)),
-      ).pipe(Effect.map(Base64Url.encode));
+    const hmacSha256 = (key: Mac.Key, message: string) =>
+      mac.sign(key, textEncoder.encode(message)).pipe(Effect.map(Base64Url.encode));
 
     const randomToken = Effect.fn("AuthCrypto.randomToken")((bytes: number) =>
       Effect.map(random.randomBytes(bytes), Base64Url.encode),
@@ -50,12 +48,16 @@ export class AuthCrypto extends Context.Service<AuthCrypto>()("@store/auth-worke
       refreshHash: Effect.fn("AuthCrypto.refreshHash")((secret: Secret) =>
         sha256(`refresh:${Redacted.value(secret)}`),
       ),
-      recordKey: Effect.fn("AuthCrypto.recordKey")((pepper: Pepper, kind: string, id: string) =>
-        hmacSha256(pepper, `record:${kind}:${id}`).pipe(failed("recordKey")),
+      ephemeralKey: (pepper: Pepper) =>
+        Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))).pipe(
+          failed("ephemeralKey"),
+        ),
+      recordKey: Effect.fn("AuthCrypto.recordKey")((key: Mac.Key, kind: string, id: string) =>
+        hmacSha256(key, `record:${kind}:${id}`).pipe(failed("recordKey")),
       ),
       otpVerifier: Effect.fn("AuthCrypto.otpVerifier")(
-        (pepper: Pepper, challengeId: OtpChallengeId, code: OtpCode) =>
-          hmacSha256(pepper, `otp:${challengeId}:${code}`).pipe(failed("otpVerifier")),
+        (key: Mac.Key, challengeId: OtpChallengeId, code: OtpCode) =>
+          hmacSha256(key, `otp:${challengeId}:${code}`).pipe(failed("otpVerifier")),
       ),
       matches: (left: string, right: string) =>
         Mac.timingSafeEqual(textEncoder.encode(left), textEncoder.encode(right)),

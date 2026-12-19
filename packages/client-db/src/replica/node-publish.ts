@@ -3,18 +3,11 @@ import {
   ImportId,
   MAX_IMPORT_PART_BYTES,
   MAX_IMPORT_PARTS,
-  type SyncEntity,
 } from "@store/contracts";
 import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { syncEntityRows } from "@store/contracts/entity-rows";
 import { sha256Hex } from "@store/contracts/operation-hash";
-import {
-  commandOutbox,
-  invoices,
-  products,
-  purchaseOrders,
-  replicaState,
-} from "@store/db/replica.schema";
+import { commandOutbox, replicaState } from "@store/db/replica.schema";
 import {
   SqliteReplica,
   sqliteCatalogParts,
@@ -31,6 +24,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Number from "effect/Number";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -97,8 +91,6 @@ export type ReplicaPublishStatus =
 
 const OUTSTANDING_STATUSES = ["pending", "sending", "accepted_awaiting_integration"] as const;
 
-const PUBLISHED_ENTITIES: ReadonlyArray<SyncEntity> = Struct.keys(syncEntityRows);
-
 const singleton = eq(replicaState.id, "singleton");
 
 const isUnreadableRecord = Predicate.isTagged("ReplicaStorageError");
@@ -149,15 +141,6 @@ const failWithReport = (cause: Cause.Cause<unknown>) =>
         Effect.andThen(Effect.fail(failureOf(cause))),
       );
 
-type CountedTable = (typeof syncEntityRows)[SyncEntity]["table"];
-
-const countRows = (handle: SqliteReplicaHandle, table: CountedTable) =>
-  handle.db
-    .select({ rows: count() })
-    .from(table)
-    .get()
-    .pipe(Effect.map((counted) => counted?.rows ?? 0));
-
 const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: SqliteReplicaHandle) {
   const state = yield* handle.db
     .select({
@@ -176,8 +159,14 @@ const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: Sqlit
     .from(commandOutbox)
     .where(inArray(commandOutbox.status, OUTSTANDING_STATUSES))
     .get();
-  const rows = yield* Effect.forEach(PUBLISHED_ENTITIES, (entity) =>
-    countRows(handle, syncEntityRows[entity].table),
+  const rows = yield* Effect.all(
+    Record.map(syncEntityRows, ({ table }) =>
+      handle.db
+        .select({ rows: count() })
+        .from(table)
+        .get()
+        .pipe(Effect.map((counted) => counted?.rows ?? 0)),
+    ),
   );
   return {
     organizationId: state.organizationId,
@@ -186,10 +175,10 @@ const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: Sqlit
         `${state.replicaId}:${state.registeredAt ?? 0}:${state.generation}:${state.localCommitVersion}`,
       ),
     ),
-    products: yield* countRows(handle, products),
-    sales: yield* countRows(handle, invoices),
-    purchaseOrders: yield* countRows(handle, purchaseOrders),
-    rows: Number.sumAll(rows),
+    products: rows.product,
+    sales: rows.invoice,
+    purchaseOrders: rows.purchaseOrder,
+    rows: Number.sumAll(Record.values(rows)),
     outstanding: outbox?.rows ?? 0,
   };
 });

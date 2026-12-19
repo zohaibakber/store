@@ -163,7 +163,6 @@ export const makeReplicaBackup = Effect.fn("ReplicaBackup.make")(function* (deps
             Effect.result,
           );
         if (Result.isFailure(released)) {
-          yield* sessions.closeWorkers(session);
           yield* removeReplicaFile(stagedPath);
           return yield* resumeUnchanged(session, asFileRefusal(released.failure));
         }

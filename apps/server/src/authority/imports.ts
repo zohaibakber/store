@@ -3,6 +3,7 @@ import {
   INT4_MAX,
   PARTITION_DIGEST_VERSION,
   PartitionDigest,
+  partitionEntityRecord,
   type SyncEntity,
   type SyncProtocolCode,
 } from "@store/contracts";
@@ -25,7 +26,6 @@ import {
 import type { ReplicaDb } from "@store/sync/authority";
 import { and, eq, gt, isNotNull, ne, or, sql as drizzleSql } from "drizzle-orm";
 import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
-import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -83,8 +83,7 @@ const IMPORT_ENTITIES = [
 
 type ImportEntity = (typeof IMPORT_ENTITIES)[number];
 
-const isImportEntity = (entity: string | undefined): entity is ImportEntity =>
-  IMPORT_ENTITIES.some((known) => known === entity);
+const isImportEntity = Schema.is(Schema.Literals(IMPORT_ENTITIES));
 
 const frameSchema = <Row extends Schema.Top>(entity: ImportEntity, row: Row) =>
   Schema.Struct({
@@ -391,17 +390,8 @@ export const makeAuthorityImports = (
     if (committed !== undefined) return IMPORT_REFUSAL;
     const state = yield* engine.loadState;
     if (state !== undefined && state.commitSequence > 0) return IMPORT_REFUSAL;
-    for (const table of [
-      categories,
-      products,
-      batches,
-      invoices,
-      invoiceItems,
-      stockMovements,
-      suppliers,
-      purchaseOrders,
-      purchaseOrderItems,
-    ]) {
+    for (const entity of IMPORT_ENTITIES) {
+      const { table } = syncEntityRows[entity];
       const held = yield* db.select({ id: table.id }).from(table).limit(1).get();
       if (held !== undefined) return IMPORT_REFUSAL;
     }
@@ -604,51 +594,36 @@ export const makeAuthorityImports = (
     partCount: number,
     now: number,
   ) {
-    const counts = {
-      category: 0,
-      product: 0,
-      batch: 0,
-      invoice: 0,
-      invoiceItem: 0,
-      supplier: 0,
-      purchaseOrder: 0,
-      purchaseOrderItem: 0,
-      stockMovement: 0,
-    } satisfies Record<ImportEntity, number>;
+    const counts = partitionEntityRecord(() => 0);
     let touchesPurchasing = false;
 
-    yield* Effect.forEach(
-      Arr.range(1, partCount),
-      (partNumber) =>
-        Effect.gen(function* () {
-          const part = yield* db
-            .select({ framesJson: importParts.framesJson })
-            .from(importParts)
-            .where(and(eq(importParts.importId, importId), eq(importParts.partNumber, partNumber)))
-            .get();
-          if (part === undefined) {
-            return yield* refuse(
-              "INVALID_OPERATION",
-              `The import is incomplete: part ${partNumber} of ${partCount} is missing.`,
-            );
-          }
-          const values = yield* decodeFrames(part.framesJson).pipe(Effect.orDie);
-          for (const value of values) {
-            const header = Option.getOrUndefined(decodeFrameHeader(value));
-            const entity = header?.entity;
-            if (!isImportEntity(entity)) {
-              return yield* refuse(
-                "SCHEMA_VERSION_UNSUPPORTED",
-                `This server cannot import ${entity ?? "unnamed"} rows.`,
-              );
-            }
-            const touchedPurchasing = yield* insertFrame(actor, entity, header?.entityId, value);
-            if (touchedPurchasing) touchesPurchasing = true;
-            counts[entity] += 1;
-          }
-        }),
-      { discard: true },
-    );
+    for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
+      const part = yield* db
+        .select({ framesJson: importParts.framesJson })
+        .from(importParts)
+        .where(and(eq(importParts.importId, importId), eq(importParts.partNumber, partNumber)))
+        .get();
+      if (part === undefined) {
+        return yield* refuse(
+          "INVALID_OPERATION",
+          `The import is incomplete: part ${partNumber} of ${partCount} is missing.`,
+        );
+      }
+      const values = yield* decodeFrames(part.framesJson).pipe(Effect.orDie);
+      for (const value of values) {
+        const header = Option.getOrUndefined(decodeFrameHeader(value));
+        const entity = header?.entity;
+        if (!isImportEntity(entity)) {
+          return yield* refuse(
+            "SCHEMA_VERSION_UNSUPPORTED",
+            `This server cannot import ${entity ?? "unnamed"} rows.`,
+          );
+        }
+        const touchedPurchasing = yield* insertFrame(actor, entity, header?.entityId, value);
+        if (touchedPurchasing) touchesPurchasing = true;
+        counts[entity] += 1;
+      }
+    }
 
     const catalog = yield* catalogProblemInDb(db, actor.organizationId);
     if (catalog !== undefined) return yield* refuse(catalog.code, catalog.message);
@@ -658,9 +633,6 @@ export const makeAuthorityImports = (
 
     return IMPORT_ENTITIES.map((entity) => ({ entity, rowCount: counts[entity] }));
   });
-
-  const verified = (digestVersion: number) =>
-    digestVersion === PARTITION_DIGEST_VERSION ? partitionDigest(db) : Effect.undefined;
 
   return {
     stagePart: Effect.fn("AuthorityImports.stagePart")(function* (
@@ -796,13 +768,13 @@ export const makeAuthorityImports = (
           const imported = yield* sql.withTransaction(
             Effect.gen(function* () {
               const counts = yield* streamImportParts(actor, importId, request.partCount, now);
-              const digest = yield* verified(request.digestVersion);
-              if (digest === undefined) {
+              if (request.digestVersion !== PARTITION_DIGEST_VERSION) {
                 return yield* refuse(
                   "SCHEMA_VERSION_UNSUPPORTED",
                   `This server cannot verify digest version ${request.digestVersion}.`,
                 );
               }
+              const digest = yield* partitionDigest(db, state.organizationId);
               if (digest.digest !== request.digest) {
                 return yield* refuse(
                   "INVALID_PAYLOAD_HASH",
@@ -813,7 +785,7 @@ export const makeAuthorityImports = (
             }),
           );
           yield* engine.invalidateDigestCache;
-          yield* snapshotsOf.clearForImport();
+          yield* snapshotsOf.clearForImport;
           yield* db
             .update(authorityState)
             .set({ commitSequence: 1, retentionFloor: 1 })

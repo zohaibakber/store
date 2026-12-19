@@ -141,15 +141,16 @@ export class EphemeralStore extends Context.Service<
         const database = yield* AuthD1;
         const crypto = yield* AuthCrypto;
         const keyId = crypto.randomId;
+        const signingKey = yield* crypto.ephemeralKey(pepper);
 
         const recordKey = (kind: EphemeralKind, id: string) =>
           crypto
-            .recordKey(pepper, kind, id)
+            .recordKey(signingKey, kind, id)
             .pipe(Effect.mapError((cause) => error("recordKey", cause)));
 
         const otpVerifier = (challengeId: OtpChallengeIdType, code: OtpCode) =>
           crypto
-            .otpVerifier(pepper, challengeId, code)
+            .otpVerifier(signingKey, challengeId, code)
             .pipe(Effect.mapError((cause) => error("verifier", cause)));
 
         const storedVerifier = sql`json_extract(${ephemeralRecord.payload}, '$.verifier')`;

@@ -227,9 +227,9 @@ describe("durable object row builders and partition digests", () => {
       const sources = yield* seed(db, organizationId);
       const empty = yield* authorities.open("org-without-rows");
       const outcome = {
-        history: yield* partitionDigest(db),
+        history: yield* partitionDigest(db, organizationId),
         clientHistory: yield* partitionDigestOf(sources),
-        empty: yield* partitionDigest(empty.db),
+        empty: yield* partitionDigest(empty.db, "org-without-rows"),
         emptyClient: yield* partitionDigestOf([]),
       };
       expect(outcome.history).toEqual(outcome.clientHistory);

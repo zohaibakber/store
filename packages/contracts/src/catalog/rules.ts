@@ -30,59 +30,51 @@ export const checkCanDeleteCategory = (
   products: Iterable<CatalogCategoryProduct>,
   categoryId: string,
 ) =>
-  Result.gen(function* () {
-    if (categoryHasActiveProducts(products, categoryId)) {
-      return yield* Result.fail(
+  categoryHasActiveProducts(products, categoryId)
+    ? Result.fail(
         new CatalogRefusal({
           reason: "categoryHasProducts",
           message: CATALOG_REFUSALS.categoryHasProducts.message,
         }),
-      );
-    }
-  });
+      )
+    : Result.void;
 
 export const checkCanDeleteProduct = (batches: Iterable<CatalogStockBatch>, productId: string) =>
-  Result.gen(function* () {
-    if (productHasRemainingStock(batches, productId)) {
-      return yield* Result.fail(
+  productHasRemainingStock(batches, productId)
+    ? Result.fail(
         new CatalogRefusal({
           reason: "productHasStock",
           message: CATALOG_REFUSALS.productHasStock.message,
         }),
-      );
-    }
-  });
+      )
+    : Result.void;
 
 export const checkCanChangeUnitsPerPack = (
   batches: Iterable<CatalogStockBatch>,
   productId: string,
 ) =>
-  Result.gen(function* () {
-    if (productHasRemainingStock(batches, productId)) {
-      return yield* Result.fail(
+  productHasRemainingStock(batches, productId)
+    ? Result.fail(
         new CatalogRefusal({
           reason: "unitsPerPackWithStock",
           message: CATALOG_REFUSALS.unitsPerPackWithStock.message,
           field: "unitsPerPack",
         }),
-      );
-    }
-  });
+      )
+    : Result.void;
 
 export const checkCanDeleteBatch = (batch: {
   readonly packQuantity: number;
   readonly unitQuantity: number;
 }) =>
-  Result.gen(function* () {
-    if (batchHasRemainingStock(batch)) {
-      return yield* Result.fail(
+  batchHasRemainingStock(batch)
+    ? Result.fail(
         new CatalogRefusal({
           reason: "batchHasStock",
           message: CATALOG_REFUSALS.batchHasStock.message,
         }),
-      );
-    }
-  });
+      )
+    : Result.void;
 
 export const createdMutationMetadata = (
   actor: {

@@ -96,9 +96,12 @@ export const layerInventoryReads = InventoryReads.toLayer(
     const staffNames = decoded(StaffNameRow);
 
     const batchesOf = (productIds: ReadonlyArray<string>) =>
-      rows("batches", among(visibleBatches.productId, productIds), [asc(visibleBatches.id)]);
+      productIds.length === 0
+        ? Effect.succeed([])
+        : rows("batches", among(visibleBatches.productId, productIds), [asc(visibleBatches.id)]);
 
     const invoicesWithItems = Effect.fnUntraced(function* (found: ReadonlyArray<InvoiceRow>) {
+      if (found.length === 0) return [];
       const items = yield* rows(
         "invoiceItems",
         among(
@@ -112,6 +115,7 @@ export const layerInventoryReads = InventoryReads.toLayer(
     });
 
     const ordersWithItems = Effect.fnUntraced(function* (found: ReadonlyArray<PurchaseOrderRow>) {
+      if (found.length === 0) return [];
       const items = yield* rows(
         "purchaseOrderItems",
         among(
@@ -160,7 +164,9 @@ export const layerInventoryReads = InventoryReads.toLayer(
       }, snapshot),
 
       ProductsById: Effect.fn("InventoryReads.ProductsById")(function* ({ ids }) {
+        if (ids.length === 0) return { products: [] };
         const found = yield* rows("products", among(products.id, ids), [asc(products.id)]);
+        if (found.length === 0) return { products: [] };
         const categoryIds = Arr.dedupe(found.map((product) => product.categoryId));
         const known = yield* rows("categories", among(categories.id, categoryIds), [
           asc(categories.id),
@@ -294,7 +300,9 @@ export const layerInventoryReads = InventoryReads.toLayer(
       }, snapshot),
 
       SearchProducts: Effect.fn("InventoryReads.SearchProducts")(function* ({ queries, limit }) {
-        const matches = yield* Effect.forEach(queries, (query) => searchProducts(query, limit));
+        const matches = yield* Effect.forEach(Arr.dedupe(queries), (query) =>
+          searchProducts(query, limit),
+        );
         return { products: uniqueById(matches.flat()) };
       }, snapshot),
 

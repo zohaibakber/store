@@ -5,12 +5,11 @@ import {
 } from "@store/contracts/replica";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
-import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
+import type * as Scope from "effect/Scope";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 import type { MessageChannelMain, MessagePortMain } from "electron";
 
 import type { AnalyticsController } from "./analytics-supervisor";
@@ -45,11 +44,9 @@ export const makeRendererPorts = (options: {
   readonly attachInsights: AnalyticsController["attach"];
 }): Effect.Effect<RendererPorts, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const scope = yield* Effect.scope;
-    const turn = yield* Semaphore.make(1);
+    const connection = yield* FiberHandle.make<void, never>();
     const generations = yield* Ref.make(0);
-    const live = yield* Ref.make<Partial<Record<Worker, AttachPort>>>({});
-    const attached = yield* Ref.make(Option.none<Scope.Closeable>());
+    const live = yield* SynchronizedRef.make<Partial<Record<Worker, AttachPort>>>({});
 
     const ready = yield* Deferred.make<void>();
     const insightsGenerations = yield* Ref.make(0);
@@ -101,40 +98,22 @@ export const makeRendererPorts = (options: {
     );
     yield* Deferred.await(ready).pipe(Effect.andThen(serveInsights), Effect.forkScoped);
 
-    const closeWorkerPorts = Ref.getAndSet(attached, Option.none()).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.void,
-          onSome: (workers) => Scope.close(workers, Exit.void),
-        }),
-      ),
-    );
-
-    const attachOnce = Effect.gen(function* () {
-      const { writer, reader } = yield* Ref.get(live);
-      if (writer === undefined || reader === undefined || options.target.isDestroyed()) return;
-      if (Option.isSome(yield* Ref.get(attached))) return;
-      const workers = yield* Scope.fork(scope);
-      const reads = yield* bridge.pipe(Scope.provide(workers));
-      const store = yield* bridge.pipe(Scope.provide(workers));
-      const generation = yield* Ref.updateAndGet(generations, (count) => count + 1);
-      yield* Effect.all([reader(reads.worker), writer(store.worker)], {
-        discard: true,
-        concurrency: 2,
-      }).pipe(
-        Effect.timeout(ATTACH_LIMIT),
-        Effect.andThen(post(generation, ["reads", "store"], [reads.port, store.port])),
-        Effect.andThen(Ref.set(attached, Option.some(workers))),
-        Effect.andThen(Deferred.succeed(ready, undefined)),
-        Effect.onError(() =>
-          Scope.close(workers, Exit.void).pipe(
-            Effect.andThen(Effect.logWarning("RendererPorts.attach_failed")),
-          ),
-        ),
-      );
-    }).pipe(turn.withPermits(1));
-
-    const attach = attachOnce.pipe(
+    const attach = Effect.fnUntraced(
+      function* (writer: AttachPort, reader: AttachPort) {
+        if (options.target.isDestroyed()) return;
+        const reads = yield* bridge;
+        const store = yield* bridge;
+        const generation = yield* Ref.updateAndGet(generations, (count) => count + 1);
+        yield* Effect.all([reader(reads.worker), writer(store.worker)], {
+          discard: true,
+          concurrency: 2,
+        }).pipe(Effect.timeout(ATTACH_LIMIT));
+        yield* post(generation, ["reads", "store"], [reads.port, store.port]);
+        yield* Deferred.succeed(ready, undefined);
+        yield* Effect.never;
+      },
+      Effect.scoped,
+      Effect.tapError(() => Effect.logWarning("RendererPorts.attach_failed")),
       Effect.retry({
         schedule: Schedule.min([
           Schedule.exponential("250 millis"),
@@ -142,18 +121,30 @@ export const makeRendererPorts = (options: {
         ]).pipe(Schedule.jittered),
         times: 5,
       }),
-      Effect.ignore,
+      Effect.ignore(),
     );
 
     return {
       workerUp: (worker, attachPort) =>
         Effect.acquireRelease(
-          Ref.update(live, (current) => ({ ...current, [worker]: attachPort })),
+          SynchronizedRef.updateEffect(live, (current) => {
+            const next = { ...current, [worker]: attachPort };
+            const { writer, reader } = next;
+            if (writer === undefined || reader === undefined) return Effect.succeed(next);
+            return FiberHandle.clear(connection).pipe(
+              Effect.andThen(
+                FiberHandle.run(connection, attach(writer, reader), { startImmediately: false }),
+              ),
+              Effect.as(next),
+            );
+          }),
           () =>
-            Ref.update(live, ({ [worker]: _gone, ...rest }) => rest).pipe(
-              Effect.andThen(turn.withPermits(1)(closeWorkerPorts)),
+            SynchronizedRef.updateEffect(live, ({ [worker]: active, ...rest }) =>
+              active === attachPort
+                ? Effect.as(FiberHandle.clear(connection), rest)
+                : Effect.succeed({ ...rest, [worker]: active }),
             ),
-        ).pipe(Effect.andThen(Effect.forkIn(attach, scope)), Effect.asVoid),
+        ),
     };
   });
 

@@ -66,16 +66,12 @@ const boundedBodyText = (
 ): Effect.Effect<Result.Result<string, HttpServerResponse.HttpServerResponse>> =>
   request.text.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(maxBytes)),
-    Effect.map(Result.succeed),
-    Effect.catchTag("HttpServerError", ({ reason }) =>
-      Effect.succeed(
-        Result.fail(
-          reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
-            ? tooLarge()
-            : unreadableBodyResponse(),
-        ),
-      ),
+    Effect.mapError(({ reason }) =>
+      reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
+        ? tooLarge()
+        : unreadableBodyResponse(),
     ),
+    Effect.result,
   );
 
 const asActor = <A, E extends InventoryError, R>(run: (actor: Actor) => Effect.Effect<A, E, R>) =>

@@ -146,92 +146,38 @@ export const purchasingBlockedByStaleReplica = (
 ): boolean =>
   lowestActiveSchemaVersion !== undefined && lowestActiveSchemaVersion < PURCHASING_SCHEMA_VERSION;
 
-export const checkCanDeleteSupplier = (
-  orders: Iterable<{ readonly supplierId: string }>,
-  supplierId: string,
-) =>
-  Result.gen(function* () {
-    for (const order of orders) {
-      if (order.supplierId === supplierId) {
-        return yield* Result.fail(
-          new CatalogRefusal({
-            reason: "supplierHasOrders",
-            message: purchasingRejection.supplierHasOrders.message,
-          }),
-        );
-      }
-    }
-  });
+const refused = (
+  reason: keyof typeof purchasingRejection & CatalogRefusal["reason"],
+  message: string = purchasingRejection[reason].message,
+) => Result.fail(new CatalogRefusal({ reason, message }));
+
+export const checkCanDeleteSupplier = (hasOrders: boolean) =>
+  hasOrders ? refused("supplierHasOrders") : Result.void;
 
 export const checkCanCreateOrder = (status: PurchaseOrderStatus) =>
-  Result.gen(function* () {
-    if (status !== "draft") {
-      return yield* Result.fail(
-        new CatalogRefusal({
-          reason: "orderTransitionInvalid",
-          message: purchasingRejection.orderTransitionInvalid.message,
-        }),
-      );
-    }
-  });
+  status === "draft" ? Result.void : refused("orderTransitionInvalid");
 
 export const checkOrderOpen = (status: PurchaseOrderStatus) =>
-  Result.gen(function* () {
-    if (!isPurchaseOrderOpen(status)) {
-      return yield* Result.fail(
-        new CatalogRefusal({
-          reason: "orderNotOpen",
-          message: purchasingRejection.orderNotOpen.message,
-        }),
-      );
-    }
-  });
+  isPurchaseOrderOpen(status) ? Result.void : refused("orderNotOpen");
 
 export const checkCanMoveOrder = (
   from: PurchaseOrderStatus,
   to: PurchaseOrderStatus,
-  invalidMessage: string = purchasingRejection.orderTransitionInvalid.message,
+  invalidMessage?: string,
 ) =>
-  Result.gen(function* () {
-    yield* checkOrderOpen(from);
-    if (!canMovePurchaseOrder(from, to)) {
-      return yield* Result.fail(
-        new CatalogRefusal({ reason: "orderTransitionInvalid", message: invalidMessage }),
-      );
-    }
-  });
+  Result.flatMap(checkOrderOpen(from), () =>
+    canMovePurchaseOrder(from, to)
+      ? Result.void
+      : refused("orderTransitionInvalid", invalidMessage),
+  );
 
 export const checkLineUnreceived = (line: { readonly receivedBaseUnits: number }) =>
-  Result.gen(function* () {
-    if (line.receivedBaseUnits > 0) {
-      return yield* Result.fail(
-        new CatalogRefusal({
-          reason: "itemReceived",
-          message: purchasingRejection.itemReceived.message,
-        }),
-      );
-    }
-  });
+  line.receivedBaseUnits > 0 ? refused("itemReceived") : Result.void;
 
 export const checkCanDeleteOrder = (
   order: { readonly status: PurchaseOrderStatus },
   lineCount: number,
-) =>
-  Result.gen(function* () {
-    if (order.status !== "draft") {
-      return yield* Result.fail(
-        new CatalogRefusal({
-          reason: "orderNotDraft",
-          message: purchasingRejection.orderNotDraft.message,
-        }),
-      );
-    }
-    if (lineCount > 0) {
-      return yield* Result.fail(
-        new CatalogRefusal({
-          reason: "orderHasItems",
-          message: purchasingRejection.orderHasItems.message,
-        }),
-      );
-    }
-  });
+) => {
+  if (order.status !== "draft") return refused("orderNotDraft");
+  return lineCount > 0 ? refused("orderHasItems") : Result.void;
+};

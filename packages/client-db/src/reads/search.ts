@@ -21,16 +21,16 @@ const startsAnyWord = (text: string, token: string) =>
 const productSearchRank = (
   product: SearchableProduct,
   tokens: ReadonlyArray<string>,
+  phrase: string,
 ): number | null => {
   if (tokens.length === 0) return 0;
   const name = normalizeSearchText(product.name);
-  const details = `${normalizeSearchText(product.composition)} ${normalizeSearchText(product.strength)}`;
-  const everything = `${name} ${details}`;
-  if (!tokens.every((token) => everything.includes(token))) return null;
-  const phrase = tokens.join(" ");
   if (name.startsWith(phrase)) return 0;
   if (tokens.every((token) => startsAnyWord(name, token))) return 1;
   if (name.includes(phrase)) return 2;
+  const details = `${normalizeSearchText(product.composition)} ${normalizeSearchText(product.strength)}`;
+  const everything = `${name} ${details}`;
+  if (!tokens.every((token) => everything.includes(token))) return null;
   if (tokens.every((token) => startsAnyWord(everything, token))) return 3;
   return 4;
 };
@@ -46,9 +46,10 @@ export const matchCatalogProducts = <Product extends SearchableProduct>(
   limit: number,
 ): ReadonlyArray<Product> => {
   const tokens = searchTokens(query);
+  const phrase = tokens.join(" ");
   const ranked: Array<{ readonly product: Product; readonly rank: number }> = [];
   for (const product of products) {
-    const rank = productSearchRank(product, tokens);
+    const rank = productSearchRank(product, tokens, phrase);
     if (rank !== null) ranked.push({ product, rank });
   }
   return ranked
@@ -64,4 +65,8 @@ export const matchCatalogProducts = <Product extends SearchableProduct>(
 
 export const uniqueById = <Row extends { readonly id: string }>(
   rows: ReadonlyArray<Row>,
-): ReadonlyArray<Row> => [...new Map(rows.map((row) => [row.id, row])).values()];
+): ReadonlyArray<Row> => {
+  const byId = new Map<string, Row>();
+  for (const row of rows) byId.set(row.id, row);
+  return [...byId.values()];
+};

@@ -219,107 +219,29 @@ export type CatalogReads<E, R> = {
   ) => Effect.Effect<ReadonlyMap<string, VisibleStock>, E, R>;
 };
 
-type LoadedCatalog = {
-  readonly rows: CatalogRows;
-  readonly lookup: ReplicaCatalogLookup;
-};
-
 const byId = <Row extends { readonly id: string }>(
   rows: ReadonlyArray<Row>,
 ): ReadonlyMap<string, Row> => new Map(rows.map((row) => [row.id, row]));
 
-const loadRows = <E, R>(command: SyncCommand, reads: CatalogReads<E, R>) =>
-  Effect.gen(function* () {
-    const direct = yield* reads.rowsOf(commandFootprint(command));
-    const loaded = new Set(direct.purchaseOrder.map((order) => order.id));
-    const lineOrders = Array.dedupe(
-      direct.purchaseOrderItem
-        .map((line) => line.purchaseOrderId)
-        .filter((purchaseOrderId) => !loaded.has(purchaseOrderId)),
-    );
-    if (lineOrders.length === 0) return direct;
-    const related = yield* reads.rowsOf({ ...EMPTY_FOOTPRINT, purchaseOrder: lineOrders });
-    return {
-      ...direct,
-      purchaseOrder: [...direct.purchaseOrder, ...related.purchaseOrder],
-    } satisfies CatalogRows;
-  });
-
-const loadCatalog = <E, R>(
+const loadRows = Effect.fnUntraced(function* <E, R>(
   command: SyncCommand,
   reads: CatalogReads<E, R>,
-  options: { readonly checkRules: boolean },
-): Effect.Effect<LoadedCatalog, E, R> =>
-  Effect.gen(function* () {
-    const rows = yield* loadRows(command, reads);
-    const writes = catalogWritesOf(command);
-    const categories = byId(rows.category);
-    const products = byId(rows.product);
-    const batches = byId(rows.batch);
-    const suppliers = byId(rows.supplier);
-    const purchaseOrders = byId(rows.purchaseOrder);
-    const purchaseOrderItems = byId(rows.purchaseOrderItem);
-    const dependencies = options.checkRules
-      ? ruleDependencies(writes, (productId) => products.get(productId)?.unitsPerPack)
-      : NO_RULE_DEPENDENCIES;
-    const productInCategory = new Map<string, { readonly categoryId: string }>();
-    for (const categoryId of dependencies.categoriesNeedingProductCheck) {
-      const blocking = yield* reads.productInCategory(categoryId);
-      if (blocking) productInCategory.set(categoryId, blocking);
-    }
-    const stocked = new Map<string, SyncEntityRow<"batch">>();
-    for (const productId of dependencies.productsNeedingStockCheck) {
-      const batch = yield* reads.stockedBatchOfProduct(productId);
-      if (batch) stocked.set(productId, batch);
-    }
-    const supplierNamed = new Map<string, EntityReference>();
-    for (const name of dependencies.supplierNames) {
-      const holder = yield* reads.supplierNamed(name);
-      if (holder) supplierNamed.set(name, holder);
-    }
-    const purchaseOrdersOfSupplier = new Map<string, ReadonlyArray<EntityReference>>();
-    for (const supplierId of dependencies.suppliersNeedingOrderCheck) {
-      purchaseOrdersOfSupplier.set(
-        supplierId,
-        yield* reads.purchaseOrdersOfSupplier(supplierId, dependencies.purchaseOrderReferenceLimit),
-      );
-    }
-    const itemsOfPurchaseOrder = new Map<string, ReadonlyArray<EntityReference>>();
-    for (const purchaseOrderId of dependencies.purchaseOrdersNeedingItemCheck) {
-      itemsOfPurchaseOrder.set(
-        purchaseOrderId,
-        yield* reads.itemsOfPurchaseOrder(purchaseOrderId, dependencies.itemReferenceLimit),
-      );
-    }
-    const numbering = orderNumbering(writes);
-    const purchaseOrderNumbered = new Map<number, EntityReference>();
-    for (const orderNumber of numbering.proposed) {
-      const holder = yield* reads.purchaseOrderNumbered(orderNumber);
-      if (holder) purchaseOrderNumbered.set(orderNumber, holder);
-    }
-    const highestPurchaseOrders =
-      numbering.proposed.length === 0
-        ? []
-        : yield* reads.highestPurchaseOrders(numbering.removals + 1);
-    return {
-      rows,
-      lookup: {
-        category: (id) => categories.get(id),
-        product: (id) => products.get(id),
-        batch: (id) => batches.get(id),
-        supplier: (id) => suppliers.get(id),
-        purchaseOrder: (id) => purchaseOrders.get(id),
-        purchaseOrderItem: (id) => purchaseOrderItems.get(id),
-        productInCategory: (categoryId) => productInCategory.get(categoryId),
-        stockedBatchOfProduct: (productId) => stocked.get(productId),
-        supplierNamed: (name) => supplierNamed.get(name),
-        purchaseOrdersOfSupplier: (supplierId) => purchaseOrdersOfSupplier.get(supplierId) ?? [],
-        itemsOfPurchaseOrder: (purchaseOrderId) => itemsOfPurchaseOrder.get(purchaseOrderId) ?? [],
-        purchaseOrderNumbered: (orderNumber) => purchaseOrderNumbered.get(orderNumber),
-        highestPurchaseOrders,
-      } satisfies ReplicaCatalogLookup,
-    };
-  });
+) {
+  const direct = yield* reads.rowsOf(commandFootprint(command));
+  if (direct.purchaseOrderItem.length === 0) return direct;
+  const loaded = new Set(direct.purchaseOrder.map((order) => order.id));
+  const lineOrders = Array.dedupe(
+    direct.purchaseOrderItem
+      .map((line) => line.purchaseOrderId)
+      .filter((purchaseOrderId) => !loaded.has(purchaseOrderId)),
+  );
+  if (lineOrders.length === 0) return direct;
+  const related = yield* reads.rowsOf({ ...EMPTY_FOOTPRINT, purchaseOrder: lineOrders });
+  return {
+    ...direct,
+    purchaseOrder: [...direct.purchaseOrder, ...related.purchaseOrder],
+  } satisfies CatalogRows;
+});
 
 export type CommandContext = {
   readonly lookup: ReplicaCatalogLookup;
@@ -327,19 +249,83 @@ export type CommandContext = {
   readonly stockFor: (batchId: string) => VisibleStock;
 };
 
-const NO_STOCK: ReadonlyMap<string, VisibleStock> = new Map();
-
-export const loadCommandContext = <E, R>(
+export const loadCommandContext = Effect.fn("Replica.loadCommandContext")(function* <E, R>(
   command: SyncCommand,
   reads: CatalogReads<E, R>,
-  options: { readonly checkRules: boolean; readonly withStock: boolean },
-): Effect.Effect<CommandContext, E, R> =>
-  Effect.gen(function* () {
-    const { rows, lookup } = yield* loadCatalog(command, reads, options);
-    const stock = options.withStock ? yield* reads.visibleStock(rows.batch) : NO_STOCK;
-    return {
-      lookup,
-      unitsPerPackFor: (productId) => lookup.product(productId)?.unitsPerPack ?? 1,
-      stockFor: (batchId) => stock.get(batchId) ?? EMPTY_STOCK,
-    };
-  });
+  phase: "admission" | "replay",
+): Effect.fn.Return<CommandContext, E, R> {
+  const rows = yield* loadRows(command, reads);
+  const writes = catalogWritesOf(command);
+  const categories = byId(rows.category);
+  const products = byId(rows.product);
+  const batches = byId(rows.batch);
+  const suppliers = byId(rows.supplier);
+  const purchaseOrders = byId(rows.purchaseOrder);
+  const purchaseOrderItems = byId(rows.purchaseOrderItem);
+  const dependencies =
+    phase === "admission"
+      ? ruleDependencies(writes, (productId) => products.get(productId)?.unitsPerPack)
+      : NO_RULE_DEPENDENCIES;
+  const productInCategory = new Map<string, { readonly categoryId: string }>();
+  for (const categoryId of dependencies.categoriesNeedingProductCheck) {
+    const blocking = yield* reads.productInCategory(categoryId);
+    if (blocking) productInCategory.set(categoryId, blocking);
+  }
+  const stocked = new Map<string, SyncEntityRow<"batch">>();
+  for (const productId of dependencies.productsNeedingStockCheck) {
+    const batch = yield* reads.stockedBatchOfProduct(productId);
+    if (batch) stocked.set(productId, batch);
+  }
+  const supplierNamed = new Map<string, EntityReference>();
+  for (const name of dependencies.supplierNames) {
+    const holder = yield* reads.supplierNamed(name);
+    if (holder) supplierNamed.set(name, holder);
+  }
+  const purchaseOrdersOfSupplier = new Map<string, ReadonlyArray<EntityReference>>();
+  for (const supplierId of dependencies.suppliersNeedingOrderCheck) {
+    purchaseOrdersOfSupplier.set(
+      supplierId,
+      yield* reads.purchaseOrdersOfSupplier(supplierId, dependencies.purchaseOrderReferenceLimit),
+    );
+  }
+  const itemsOfPurchaseOrder = new Map<string, ReadonlyArray<EntityReference>>();
+  for (const purchaseOrderId of dependencies.purchaseOrdersNeedingItemCheck) {
+    itemsOfPurchaseOrder.set(
+      purchaseOrderId,
+      yield* reads.itemsOfPurchaseOrder(purchaseOrderId, dependencies.itemReferenceLimit),
+    );
+  }
+  const numbering = orderNumbering(writes);
+  const purchaseOrderNumbered = new Map<number, EntityReference>();
+  for (const orderNumber of numbering.proposed) {
+    const holder = yield* reads.purchaseOrderNumbered(orderNumber);
+    if (holder) purchaseOrderNumbered.set(orderNumber, holder);
+  }
+  const highestPurchaseOrders =
+    numbering.proposed.length === 0
+      ? []
+      : yield* reads.highestPurchaseOrders(numbering.removals + 1);
+  const stock =
+    phase === "admission" && command._tag === "issueInvoice"
+      ? yield* reads.visibleStock(rows.batch)
+      : undefined;
+  return {
+    lookup: {
+      category: (id) => categories.get(id),
+      product: (id) => products.get(id),
+      batch: (id) => batches.get(id),
+      supplier: (id) => suppliers.get(id),
+      purchaseOrder: (id) => purchaseOrders.get(id),
+      purchaseOrderItem: (id) => purchaseOrderItems.get(id),
+      productInCategory: (categoryId) => productInCategory.get(categoryId),
+      stockedBatchOfProduct: (productId) => stocked.get(productId),
+      supplierNamed: (name) => supplierNamed.get(name),
+      purchaseOrdersOfSupplier: (supplierId) => purchaseOrdersOfSupplier.get(supplierId) ?? [],
+      itemsOfPurchaseOrder: (purchaseOrderId) => itemsOfPurchaseOrder.get(purchaseOrderId) ?? [],
+      purchaseOrderNumbered: (orderNumber) => purchaseOrderNumbered.get(orderNumber),
+      highestPurchaseOrders,
+    },
+    unitsPerPackFor: (productId) => products.get(productId)?.unitsPerPack ?? 1,
+    stockFor: (batchId) => stock?.get(batchId) ?? EMPTY_STOCK,
+  };
+});

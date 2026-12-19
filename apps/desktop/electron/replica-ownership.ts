@@ -26,24 +26,23 @@ export const makeReplicaOwnership = Effect.fn("ReplicaOwnership.make")(function*
     Effect.acquireRelease(
       Effect.gen(function* () {
         const owner: Owner = { databasePath, released: yield* Deferred.make<void>() };
-        yield* Ref.update(owners, Arr.append(owner));
-        return owner;
+        const prior = yield* Ref.getAndUpdate(owners, Arr.append(owner));
+        return { owner, prior };
       }),
-      (owner) =>
+      ({ owner }) =>
         Ref.update(
           owners,
           Arr.filter((held) => held !== owner),
         ).pipe(Effect.andThen(Deferred.succeed(owner.released, undefined))),
     );
 
-  const awaitOthers = (own: Owner) =>
-    Effect.flatMap(Ref.get(owners), (held) =>
-      Effect.forEach(
-        held.filter((owner) => owner.databasePath === own.databasePath && owner !== own),
-        (owner) => Deferred.await(owner.released),
-        { discard: true },
-      ),
-    ).pipe(
+  const claim = Effect.fnUntraced(function* (databasePath: string) {
+    const { prior } = yield* enter(databasePath);
+    const pending = prior.filter((owner) => owner.databasePath === databasePath);
+    if (pending.length === 0) return;
+    yield* Effect.forEach(pending, (owner) => Deferred.await(owner.released), {
+      discard: true,
+    }).pipe(
       Effect.timeoutOrElse({
         duration: wait,
         orElse: () =>
@@ -54,9 +53,10 @@ export const makeReplicaOwnership = Effect.fn("ReplicaOwnership.make")(function*
           ),
       }),
     );
+  });
 
   return {
     hold: (databasePath) => Effect.asVoid(enter(databasePath)),
-    claim: (databasePath) => Effect.flatMap(enter(databasePath), awaitOthers),
+    claim,
   } satisfies ReplicaOwnership;
 });

@@ -83,7 +83,6 @@ export class MaintenanceAlarm extends Context.Service<
   MaintenanceAlarm,
   {
     readonly scheduleBy: (at: number) => Effect.Effect<void>;
-    readonly scheduleAt: (at: number) => Effect.Effect<void>;
   }
 >()("@store/server/MaintenanceAlarm") {}
 
@@ -110,7 +109,7 @@ const make = Effect.gen(function* () {
   const mintId = Effect.map(crypto.uuidV4(), (uuid) => uuid.replaceAll("-", ""));
   yield* migrateAuthority(sql).pipe(Effect.orDie);
   const db = yield* makeReplicaDb(sql);
-  const engine = makeAuthorityEngine(sql, db);
+  const engine = yield* makeAuthorityEngine(sql, db);
   const snapshots = makeAuthoritySnapshots(engine, db, mintId);
   const imports = makeAuthorityImports(sql, engine, db, snapshots);
   const maintenance = makeAuthorityMaintenance(engine, db, snapshots);
@@ -243,9 +242,9 @@ const make = Effect.gen(function* () {
         state.commitSequence - state.retentionFloor >
           MAINTENANCE_POLICY.minimumRetainedTransactions;
       if (report.more) {
-        yield* alarm.scheduleAt(now + MAINTENANCE_CONTINUE_MILLIS);
-      } else if (retained || (yield* maintenance.pendingWork())) {
-        yield* alarm.scheduleAt(now + MAINTENANCE_INTERVAL_MILLIS);
+        yield* alarm.scheduleBy(now + MAINTENANCE_CONTINUE_MILLIS);
+      } else if (retained || (yield* maintenance.pendingWork)) {
+        yield* alarm.scheduleBy(now + MAINTENANCE_INTERVAL_MILLIS);
       }
       return report;
     },

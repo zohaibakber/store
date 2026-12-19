@@ -54,10 +54,7 @@ export const admitCommand = Effect.fn("ReplicaAdmission.admitCommand")(function*
     payloadHash,
     command: request.command,
   }).pipe(Effect.mapError((error) => syncProtocolError("INVALID_OPERATION", error.message)));
-  const context = yield* loadCommandContext(envelope.command, reads, {
-    checkRules: true,
-    withStock: true,
-  });
+  const context = yield* loadCommandContext(envelope.command, reads, "admission");
   yield* checkEnqueueAllowed(envelope, context.lookup, context.unitsPerPackFor, context.stockFor);
   return { _tag: "admitted", envelope, context } satisfies CommandAdmission;
 });

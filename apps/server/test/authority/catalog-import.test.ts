@@ -616,7 +616,7 @@ describe("publishing a local workspace into an empty organization", () => {
         leftovers,
         tombstones,
         owners,
-        authority: (yield* partitionDigest(db)).digest,
+        authority: (yield* partitionDigest(db, owner.organizationId)).digest,
       };
 
       const localDigest = outcome.local.digest?.digest;

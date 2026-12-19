@@ -2,11 +2,11 @@ import {
   allocationsCoverInput,
   allocateInvoiceLine,
   withAllocationIds,
-  type AllocatableBatch,
   decodeInvoiceId,
 } from "@store/contracts";
 import type { CreateInvoiceInput, InvoiceAllocation, IssueInvoiceCommand } from "@store/contracts";
 import { CatalogRefusal } from "@store/contracts/catalog-refusal";
+import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
 import type { CatalogActor, CatalogWriteIds } from "./projection-context";
@@ -23,21 +23,6 @@ type ProductSource = {
 type BatchSource = {
   readonly state: { get: (id: string) => BatchRow | undefined; values: () => Iterable<BatchRow> };
 };
-
-const activeBatchesForProduct = (
-  batches: Iterable<BatchRow>,
-  productId: string,
-): AllocatableBatch[] =>
-  [...batches]
-    .filter((batch) => batch.productId === productId)
-    .map((batch) => ({
-      id: batch.id,
-      packQuantity: batch.packQuantity,
-      unitQuantity: batch.unitQuantity,
-      expiresAt: batch.expiresAt,
-      createdAt: batch.createdAt,
-      batchNumber: batch.batchNumber,
-    }));
 
 export const projectIssuedInvoice = (input: {
   readonly actor: CatalogActor;
@@ -59,9 +44,11 @@ export const projectIssuedInvoice = (input: {
       );
     }
 
+    // Both indexes share private copies so repeated lines see stock consumed earlier.
     const working = new Map(
       [...input.batches.state.values()].map((batch) => [batch.id, { ...batch }]),
     );
+    const byProduct = Arr.groupBy(working.values(), (batch) => batch.productId);
     const allocations: InvoiceAllocation[] = [];
     const invoiceId = decodeInvoiceId(input.commandId);
 
@@ -78,7 +65,7 @@ export const projectIssuedInvoice = (input: {
       const takes = yield* allocateInvoiceLine(
         line,
         product,
-        activeBatchesForProduct(working.values(), product.id),
+        Object.hasOwn(byProduct, product.id) ? byProduct[product.id] : [],
       );
       const stamped = withAllocationIds(
         takes.map((take) => ({ ...take, productId: product.id })),
@@ -86,10 +73,7 @@ export const projectIssuedInvoice = (input: {
         input.ids.rowId,
       );
       allocations.push(...stamped);
-      for (let index = 0; index < takes.length; index += 1) {
-        const take = takes[index];
-        const allocation = stamped[index];
-        if (!take || !allocation) continue;
+      for (const take of takes) {
         const current = working.get(take.batchId);
         if (!current)
           return yield* Result.fail(
@@ -98,11 +82,8 @@ export const projectIssuedInvoice = (input: {
               message: `The selected batch for ${product.name} is gone.`,
             }),
           );
-        working.set(take.batchId, {
-          ...current,
-          packQuantity: take.nextPackQuantity,
-          unitQuantity: take.nextUnitQuantity,
-        });
+        current.packQuantity = take.nextPackQuantity;
+        current.unitQuantity = take.nextUnitQuantity;
       }
     }
 

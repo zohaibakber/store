@@ -90,12 +90,16 @@ export const makePinnedHttp = Effect.fn("PinnedHttp.make")(function* (apiBaseUrl
   const turns = yield* Semaphore.make(REQUEST_CONCURRENCY);
   const snapshotTurns = yield* Semaphore.make(SNAPSHOT_DOWNLOAD_CONCURRENCY);
 
-  const settled = SubscriptionRef.changes(state).pipe(
+  const waitForToken = SubscriptionRef.changes(state).pipe(
     Stream.filter(isSettled),
     Stream.runHead,
     Effect.flatMap(
       Option.match({ onNone: () => Effect.never, onSome: (held) => Effect.succeed(held) }),
     ),
+  );
+
+  const settled = SubscriptionRef.get(state).pipe(
+    Effect.flatMap((current) => (isSettled(current) ? Effect.succeed(current) : waitForToken)),
   );
 
   const expire = (version: number | undefined) =>

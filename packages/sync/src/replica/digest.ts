@@ -7,7 +7,6 @@ import {
   partitionLeafOf,
   STOCK_MOVEMENT_ROW_VERSION,
   type PartitionEntity,
-  type PartitionEntityDigest,
   type SyncSubscription,
 } from "@store/contracts";
 import { syncEntityRows } from "@store/contracts/entity-rows";
@@ -33,11 +32,6 @@ const leafTable = (entity: PartitionEntity) => {
         : sql.raw(String(STOCK_MOVEMENT_ROW_VERSION)),
   };
 };
-
-const partitionEntityDigests = <E, R>(
-  digestOf: (entity: PartitionEntity) => Effect.Effect<PartitionEntityDigest, E, R>,
-): Effect.Effect<Readonly<Record<PartitionEntity, PartitionEntityDigest>>, E, R> =>
-  Effect.all(partitionEntityRecord(digestOf));
 
 const foreignOrganization = () =>
   new ReplicaStorageError({ message: "Replica partition holds more than one organization." });
@@ -99,23 +93,22 @@ const entityDigest = Effect.fn("ReplicaDigest.sqliteEntityDigest")(function* <Fa
   if (bounds.highestOrganizationId !== bounds.organizationId) return yield* foreignOrganization();
   const organizationId = bounds.organizationId;
   const orderer = makePartitionLeafOrderer(hasher.push);
-  yield* Stream.paginate(Option.none<string>(), (after) =>
-    read((tx) => pageQuery(tx, entity, organizationId, Option.getOrUndefined(after))).pipe(
-      Effect.map((rows) => {
-        const last = rows.at(-1);
-        return [
+  yield* Stream.paginate(undefined, (after: string | undefined) =>
+    Effect.map(
+      read((tx) => pageQuery(tx, entity, organizationId, after)),
+      (rows) =>
+        [
           rows,
-          rows.length < PAGE_ROWS || last === undefined
-            ? Option.none()
-            : Option.some(Option.some(last.entityId)),
-        ] as const;
-      }),
+          rows.length < PAGE_ROWS ? Option.none() : Option.fromUndefinedOr(rows.at(-1)?.entityId),
+        ] as const,
     ),
   ).pipe(
-    Stream.runForEach((row) =>
-      Effect.sync(() =>
-        orderer.push(row.entityId, partitionLeafOf(entity, row.entityId, row.version)),
-      ),
+    Stream.runForEachArray((rows) =>
+      Effect.sync(() => {
+        for (const row of rows) {
+          orderer.push(row.entityId, partitionLeafOf(entity, row.entityId, row.version));
+        }
+      }),
     ),
   );
   orderer.finish();
@@ -128,7 +121,7 @@ export const readPartitionDigest = Effect.fn("ReplicaDigest.readPartitionDigest"
   const pending = yield* read(pendingQuery);
   if ((pending?.pendingCount ?? 0) > 0) return undefined;
   return yield* finishPartitionDigestReport(
-    yield* partitionEntityDigests((entity) => entityDigest(read, entity)),
+    yield* Effect.all(partitionEntityRecord((entity) => entityDigest(read, entity))),
   );
 });
 

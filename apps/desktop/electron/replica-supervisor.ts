@@ -244,7 +244,7 @@ export const startReplicaSupervisor = <Client extends EngineClient, Boot>(option
     yield* Effect.forkScoped(supervise);
     const engine = yield* Deferred.await(first);
 
-    const settled = SubscriptionRef.changes(state).pipe(
+    const awaitRecovery = SubscriptionRef.changes(state).pipe(
       Stream.filter((current) => current._tag !== "Starting" && current._tag !== "Recovering"),
       Stream.runHead,
       Effect.timeoutOrElse({
@@ -260,6 +260,10 @@ export const startReplicaSupervisor = <Client extends EngineClient, Boot>(option
               : Effect.fail(current._tag === "Exhausted" ? exhausted() : unavailable()),
         }),
       ),
+    );
+
+    const settled = Effect.flatMap(SubscriptionRef.get(state), (current) =>
+      current._tag === "Running" ? Effect.succeed(current.worker) : awaitRecovery,
     );
 
     const use = <A, E, R>(

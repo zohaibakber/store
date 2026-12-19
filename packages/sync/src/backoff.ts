@@ -16,16 +16,11 @@ export type Backoff = {
   readonly reset: Effect.Effect<void>;
 };
 
-const backoffSchedule = (options: BackoffOptions): Schedule.Schedule<Duration.Duration> =>
-  Schedule.min([Schedule.exponential(options.base), Schedule.spaced(options.max)]).pipe(
+const backoffSchedule = ({ base, max, floor = Duration.zero }: BackoffOptions) =>
+  Schedule.min([Schedule.exponential(base), Schedule.spaced(max)]).pipe(
     Schedule.jittered,
     Schedule.modifyDelay(({ duration }) =>
-      Effect.succeed(
-        Duration.max(
-          Duration.millis(Math.round(Duration.toMillis(duration))),
-          options.floor ?? Duration.zero,
-        ),
-      ),
+      Effect.succeed(Duration.max(Duration.millis(Math.round(Duration.toMillis(duration))), floor)),
     ),
   );
 
@@ -35,19 +30,20 @@ const NEVER_FIRES: Backoff = {
   reset: Effect.void,
 };
 
-export const makeBackoff = (options: BackoffOptions): Effect.Effect<Backoff> =>
-  Effect.gen(function* () {
-    if (!Duration.isFinite(options.base)) return NEVER_FIRES;
-    const start = Schedule.toStep(backoffSchedule(options));
-    const driver = yield* Ref.make(yield* start);
-    const next = Effect.gen(function* () {
-      const advance = yield* Ref.get(driver);
-      const [, delay] = yield* advance(yield* Clock.currentTimeMillis, undefined);
-      return delay;
-    }).pipe(Effect.orElseSucceed(() => options.max));
-    return {
-      next,
-      wait: Effect.flatMap(next, Effect.sleep),
-      reset: Effect.flatMap(start, (fresh) => Ref.set(driver, fresh)),
-    };
-  });
+export const makeBackoff = Effect.fnUntraced(function* (
+  options: BackoffOptions,
+): Effect.fn.Return<Backoff> {
+  if (!Duration.isFinite(options.base)) return NEVER_FIRES;
+  const start = Schedule.toStep(backoffSchedule(options));
+  const driver = yield* Ref.make(yield* start);
+  const next = Effect.gen(function* () {
+    const advance = yield* Ref.get(driver);
+    const [, delay] = yield* advance(yield* Clock.currentTimeMillis, undefined);
+    return delay;
+  }).pipe(Effect.orElseSucceed(() => options.max));
+  return {
+    next,
+    wait: Effect.flatMap(next, Effect.sleep),
+    reset: Effect.flatMap(start, (fresh) => Ref.set(driver, fresh)),
+  };
+});

@@ -8,7 +8,7 @@ import {
   snapshots,
 } from "@store/db/authority.schema";
 import type { ReplicaDb } from "@store/sync/authority";
-import { and, asc, count, desc, eq, gt, lte, max, min } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, max, min, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
@@ -44,14 +44,21 @@ export const makeAuthorityMaintenance = (
   db: ReplicaDb,
   snapshotsOf: AuthoritySnapshots,
 ) => {
-  const expireLeases = Effect.fn("AuthorityMaintenance.expireLeases")(function* (now: number) {
-    const expired = yield* db
-      .select({ total: count() })
+  const expireLeases = Effect.fn("AuthorityMaintenance.expireLeases")(function* (
+    now: number,
+    limit: number,
+  ) {
+    const expired = db
+      .select({ replicaId: downloadLeases.replicaId })
       .from(downloadLeases)
       .where(lte(downloadLeases.expiresAt, now))
-      .get();
-    yield* db.delete(downloadLeases).where(lte(downloadLeases.expiresAt, now));
-    return expired?.total ?? 0;
+      .limit(limit);
+    const deleted = yield* db
+      .delete(downloadLeases)
+      .where(inArray(downloadLeases.replicaId, expired))
+      .returning({ replicaId: downloadLeases.replicaId })
+      .all();
+    return deleted.length;
   });
 
   const pruneSnapshots = Effect.fn("AuthorityMaintenance.pruneSnapshots")(function* (
@@ -67,7 +74,7 @@ export const makeAuthorityMaintenance = (
     let pruned = 0;
     let budget = policy.snapshotRowDeleteBatchRows;
     for (const { snapshotId } of candidates) {
-      if (budget <= 0) break;
+      if (budget <= 0) return { pruned, more: pruned > 0 };
       const leased = yield* db
         .select({ replicaId: downloadLeases.replicaId })
         .from(downloadLeases)
@@ -80,9 +87,10 @@ export const makeAuthorityMaintenance = (
         .from(snapshotParts)
         .where(eq(snapshotParts.snapshotId, snapshotId))
         .orderBy(asc(snapshotParts.partNumber))
-        .limit(budget)
+        .limit(budget + 1)
         .all();
-      const lastDoomed = doomed.at(-1);
+      const deleting = Math.min(doomed.length, budget);
+      const lastDoomed = doomed[deleting - 1];
       if (lastDoomed !== undefined) {
         yield* db
           .delete(snapshotParts)
@@ -93,17 +101,12 @@ export const makeAuthorityMaintenance = (
             ),
           );
       }
-      budget -= doomed.length;
-      const remaining = yield* db
-        .select({ total: count() })
-        .from(snapshotParts)
-        .where(eq(snapshotParts.snapshotId, snapshotId))
-        .get();
-      if ((remaining?.total ?? 0) > 0) continue;
+      budget -= deleting;
+      if (doomed.length > deleting) return { pruned, more: true };
       yield* db.delete(snapshots).where(eq(snapshots.snapshotId, snapshotId));
       pruned += 1;
     }
-    return pruned;
+    return { pruned, more: pruned > 0 && candidates.length === policy.prunedSnapshotsPerStep };
   });
 
   const trimHistory = Effect.fn("AuthorityMaintenance.trimHistory")(function* (
@@ -112,7 +115,6 @@ export const makeAuthorityMaintenance = (
     deadline: number,
   ) {
     let deleted = 0;
-    let outOfTime = false;
     for (let batch = 0; batch < policy.deleteBatchesPerStep; batch += 1) {
       const picked = yield* db
         .select({ commitSequence: authorityTransactions.commitSequence })
@@ -131,11 +133,8 @@ export const makeAuthorityMaintenance = (
           .where(lte(authorityTransactions.commitSequence, last.commitSequence));
       }
       deleted += picked.length;
-      if (picked.length < policy.deleteBatchTransactions) break;
-      if ((yield* Clock.currentTimeMillis) >= deadline) {
-        outOfTime = true;
-        break;
-      }
+      if (picked.length < policy.deleteBatchTransactions) return { deleted, more: false };
+      if ((yield* Clock.currentTimeMillis) >= deadline) return { deleted, more: true };
     }
     const remains = yield* db
       .select({ commitSequence: authorityTransactions.commitSequence })
@@ -143,28 +142,25 @@ export const makeAuthorityMaintenance = (
       .where(lte(authorityTransactions.commitSequence, floor))
       .limit(1)
       .get();
-    return { deleted, more: outOfTime || remains !== undefined };
+    return { deleted, more: remains !== undefined };
   });
 
   const sweepImports = Effect.fn("AuthorityMaintenance.sweepImports")(function* (
     now: number,
     policy: MaintenancePolicy,
   ) {
-    const stale = yield* db
+    const stale = db
       .select({ importId: importParts.importId, partNumber: importParts.partNumber })
       .from(importParts)
       .where(lte(importParts.receivedAt, now - policy.abandonedImportMillis))
       .orderBy(asc(importParts.receivedAt))
-      .limit(policy.abandonedImportBatchParts)
+      .limit(policy.abandonedImportBatchParts);
+    const deleted = yield* db
+      .delete(importParts)
+      .where(inArray(sql`(${importParts.importId}, ${importParts.partNumber})`, stale))
+      .returning({ partNumber: importParts.partNumber })
       .all();
-    for (const part of stale) {
-      yield* db
-        .delete(importParts)
-        .where(
-          and(eq(importParts.importId, part.importId), eq(importParts.partNumber, part.partNumber)),
-        );
-    }
-    return stale.length;
+    return deleted.length;
   });
 
   return {
@@ -186,11 +182,11 @@ export const makeAuthorityMaintenance = (
               more: sweptImportParts === policy.abandonedImportBatchParts,
             } satisfies MaintenanceReport;
           }
-          const expiredLeases = yield* expireLeases(now);
+          const expiredLeases = yield* expireLeases(now, policy.expiredLeaseBatchRows);
           const newest = yield* snapshotsOf.newest;
           const builtSnapshot = !isFresh(state.commitSequence, newest, now, policy);
           if (builtSnapshot) yield* snapshotsOf.build(state, now, policy);
-          const prunedSnapshots = yield* pruneSnapshots(policy);
+          const pruning = yield* pruneSnapshots(policy);
           const snapshotHorizon =
             (yield* db
               .select({ horizon: max(snapshots.horizon) })
@@ -220,27 +216,32 @@ export const makeAuthorityMaintenance = (
             floorAfter: String(floorAfter),
             deletedTransactions: trimmed.deleted,
             expiredLeases,
-            prunedSnapshots,
+            prunedSnapshots: pruning.pruned,
             builtSnapshot,
             sweptImportParts,
-            more: trimmed.more || sweptImportParts === policy.abandonedImportBatchParts,
+            more:
+              pruning.more ||
+              trimmed.more ||
+              expiredLeases === policy.expiredLeaseBatchRows ||
+              sweptImportParts === policy.abandonedImportBatchParts,
           } satisfies MaintenanceReport;
         }),
       );
     }),
 
-    pendingWork: Effect.fn("AuthorityMaintenance.pendingWork")(function* () {
+    pendingWork: Effect.gen(function* () {
       const lease = yield* db
         .select({ replicaId: downloadLeases.replicaId })
         .from(downloadLeases)
         .limit(1)
         .get();
+      if (lease !== undefined) return true;
       const part = yield* db
         .select({ importId: importParts.importId })
         .from(importParts)
         .limit(1)
         .get();
-      return lease !== undefined || part !== undefined;
-    }),
+      return part !== undefined;
+    }).pipe(Effect.withSpan("AuthorityMaintenance.pendingWork")),
   };
 };

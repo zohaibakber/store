@@ -74,7 +74,6 @@ export class TestAuthorities extends Context.Service<
               Layer.provide([
                 Layer.succeed(SqlClient.SqlClient, sql),
                 Layer.succeed(MaintenanceAlarm, {
-                  scheduleAt: recordAlarm,
                   scheduleBy: recordAlarm,
                 }),
                 Layer.succeed(LiveBroadcast, {

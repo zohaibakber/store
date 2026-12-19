@@ -26,6 +26,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -243,10 +244,15 @@ const makeSyncEngine = (options: SyncEngineOptions) =>
           yield* noteReceipt(receipt);
           return receipt;
         }),
-      (activeClaim) =>
-        activeClaim
-          ? mutex.withPermit(store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId))
-          : Effect.void,
+      (activeClaim, exit) => {
+        if (!activeClaim) return Effect.void;
+        const settledByReceipt =
+          Exit.isSuccess(exit) && exit.value?.operationId === activeClaim.operationId;
+        if (settledByReceipt) return Effect.void;
+        return mutex.withPermit(
+          store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId),
+        );
+      },
     ).pipe(Effect.withSpan("SyncEngine.uploadOnce"));
 
     const digestDue = Effect.fn("SyncEngine.digestDue")(function* (

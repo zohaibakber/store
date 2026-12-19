@@ -514,7 +514,6 @@ const openMeteredAuthority = Effect.fn("SyncBudgets.openMeteredAuthority")(funct
       Layer.provide([
         Layer.succeed(SqlClient.SqlClient, sql.client),
         Layer.succeed(MaintenanceAlarm, {
-          scheduleAt: () => Effect.void,
           scheduleBy: () => Effect.void,
         }),
         Layer.succeed(LiveBroadcast, {
@@ -837,8 +836,8 @@ const runMultiReplicaDigestScenario = Effect.fn("SyncBudgets.multiReplicaDigest"
       const sql = yield* makeCountingSqliteClient();
       yield* migrateAuthority(sql.client).pipe(Effect.orDie);
       const db: ReplicaDb = yield* makeReplicaDb(sql.client);
-      const cachedEngine = makeAuthorityEngine(sql.client, db);
-      const uncachedEngine = makeAuthorityEngine(sql.client, db, {
+      const cachedEngine = yield* makeAuthorityEngine(sql.client, db);
+      const uncachedEngine = yield* makeAuthorityEngine(sql.client, db, {
         digestCache: { maxHits: 0 },
       });
 
@@ -867,7 +866,7 @@ const runMultiReplicaDigestScenario = Effect.fn("SyncBudgets.multiReplicaDigest"
       }
 
       const headSequence = OrgCommitSequence.make(String(1 + committedInvoices));
-      const expectedDigest = (yield* partitionDigest(db)).digest;
+      const expectedDigest = (yield* partitionDigest(db, ACTOR.organizationId)).digest;
 
       const pullRequest: SyncPullRequest = {
         epoch: EPOCH,
@@ -1000,7 +999,7 @@ const evaluateBudgets = (scenarios: BudgetReport["scenarios"]): ReadonlyArray<Bu
     "idle_pull_caught_up",
     "authoritySqlStatements",
     scenarios.idle_pull_caught_up.authoritySqlStatements,
-    3,
+    1,
   ),
   checkMax(
     "idle_pull_caught_up",
@@ -1089,7 +1088,7 @@ const evaluateBudgets = (scenarios: BudgetReport["scenarios"]): ReadonlyArray<Bu
     "multi_replica_digest_100",
     "cachedAuthoritySqlStatements",
     scenarios.multi_replica_digest_100.cachedAuthoritySqlStatements,
-    220,
+    120,
   ),
 ];
 

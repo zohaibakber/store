@@ -35,6 +35,7 @@ import type {
   SaveOrderDraftInput,
   SaveSupplierInput,
 } from "@store/contracts/replica";
+import * as Iterable from "effect/Iterable";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -246,7 +247,12 @@ export const projectDeleteSupplier = (
 ): Result.Result<Projected, CatalogRefusal> =>
   Result.gen(function* () {
     const current = yield* requiredRow(context.tables.suppliers.state.get(id), "This supplier");
-    yield* checkCanDeleteSupplier(context.tables.purchaseOrders.state.values(), current.id);
+    yield* checkCanDeleteSupplier(
+      Iterable.some(
+        context.tables.purchaseOrders.state.values(),
+        (order) => order.supplierId === current.id,
+      ),
+    );
     return {
       writes: [
         {

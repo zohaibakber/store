@@ -95,8 +95,24 @@ const decodeIdentity = Schema.decodeUnknownEffect(ReplicaIdentity);
 
 const restarting = () => new ReplicaUnavailable({ reason: "restarting" });
 
-const portsClosed = (port: MessagePort) =>
-  Stream.fromEventListener(port, "close").pipe(Stream.take(1), Stream.runDrain);
+const portsClosed = (port: MessagePort) => Stream.runHead(Stream.fromEventListener(port, "close"));
+
+const sharedLatest = <A>(source: Stream.Stream<A>) =>
+  source.pipe(Stream.toPubSub({ capacity: "unbounded", replay: 1 }), Effect.map(Stream.fromPubSub));
+
+const presentValues = <A>(ref: SubscriptionRef.SubscriptionRef<Option.Option<A>>) =>
+  SubscriptionRef.changes(ref).pipe(
+    Stream.filterMap(Filter.fromPredicateOption((value: Option.Option<A>) => value)),
+  );
+
+const awaiting = Effect.fnUntraced(function* <C>(
+  held: SubscriptionRef.SubscriptionRef<Option.Option<C>>,
+) {
+  const current = yield* SubscriptionRef.get(held);
+  if (Option.isSome(current)) return current.value;
+  const next = yield* Stream.runHead(presentValues(held));
+  return Option.isSome(next) ? next.value : yield* Effect.never;
+});
 
 export class InventoryWorkspace extends Context.Service<
   InventoryWorkspace,
@@ -156,16 +172,10 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     );
 
   const [corePorts, insightPorts] = yield* forwardedPorts(window).pipe(
-    Stream.filterEffect((forwarded) =>
-      Deferred.await(token).pipe(
-        Effect.map((workspaceToken) => forwarded.message.workspaceToken === workspaceToken),
-        Effect.tap((ours) =>
-          ours
-            ? Effect.void
-            : Effect.sync(() => {
-                for (const port of forwarded.ports) port.close();
-              }),
-        ),
+    Stream.filterEffect(({ message }) =>
+      Effect.map(
+        Deferred.await(token),
+        (workspaceToken) => message.workspaceToken === workspaceToken,
       ),
     ),
     Stream.partition((forwarded) =>
@@ -206,36 +216,24 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     return yield* new CatalogOpenFailure({ reason: "engineUnavailable" });
   }
   yield* Deferred.succeed(token, opened.workspaceToken);
-  yield* SubscriptionRef.changes(core).pipe(
-    Stream.filter(Option.isSome),
-    Stream.runHead,
-    Effect.timeoutOrElse({
-      duration: PORTS_WAIT,
-      orElse: () => Effect.fail(new CatalogOpenFailure({ reason: "portsTimeout" })),
-    }),
-  );
 
-  const awaiting = <C, A>(
-    held: SubscriptionRef.SubscriptionRef<Option.Option<C>>,
-    pick: (clients: C) => A,
-  ): Effect.Effect<A> =>
-    SubscriptionRef.changes(held).pipe(
-      Stream.filterMap(Filter.fromPredicateOption(Option.map(pick))),
-      Stream.runHead,
-      Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
-    );
-
-  const reads = awaiting(core, (clients) => clients.reads);
-  const store = awaiting(core, (clients) => clients.store);
-  const insights = awaiting(analytics, (clients) => clients.insights);
+  const connected = awaiting(core);
+  const reads = Effect.map(connected, (clients) => clients.reads);
+  const store = Effect.map(connected, (clients) => clients.store);
+  const insights = Effect.map(awaiting(analytics), (clients) => clients.insights);
 
   const generation = SubscriptionRef.changes(core).pipe(
     Stream.map(Option.map((clients) => clients.generation)),
     Stream.changes,
   );
 
-  yield* store.pipe(
-    Effect.flatMap((client) => client("SyncActivity", undefined)),
+  const firstStore = yield* store.pipe(
+    Effect.timeoutOrElse({
+      duration: PORTS_WAIT,
+      orElse: () => Effect.fail(new CatalogOpenFailure({ reason: "portsTimeout" })),
+    }),
+  );
+  yield* firstStore("SyncActivity", undefined).pipe(
     Effect.mapError(() => new CatalogOpenFailure({ reason: "firstReadFailed" })),
     Effect.timeoutOrElse({
       duration: FIRST_READ_WAIT,
@@ -292,25 +290,15 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     }),
   );
 
-  const shared = <A>(source: Stream.Stream<A>) =>
-    Effect.gen(function* () {
-      const latest = yield* SubscriptionRef.make(Option.none<A>());
-      yield* source.pipe(
-        Stream.runForEach((value) => SubscriptionRef.set(latest, Option.some(value))),
-        Effect.forkScoped,
-      );
-      return SubscriptionRef.changes(latest).pipe(
-        Stream.filterMap(Filter.fromPredicateOption((value: Option.Option<A>) => value)),
-      );
-    });
-
   const insightChanges = whileHeld(analytics, ({ insights: client }) =>
     client("Changes", undefined),
   );
 
-  const health = yield* shared(whileHeld(core, ({ store: client }) => client("Health", undefined)));
+  const health = yield* sharedLatest(
+    whileHeld(core, ({ store: client }) => client("Health", undefined)),
+  );
 
-  const staffState = yield* shared(
+  const staffState = yield* sharedLatest(
     whileHeld(core, ({ store: client }) => client("StaffState", undefined)),
   );
 
@@ -325,9 +313,7 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     store,
     insights,
     generation,
-    workspace: SubscriptionRef.changes(workspaceState).pipe(
-      Stream.filterMap(Filter.fromPredicateOption((state: Option.Option<WorkspaceState>) => state)),
-    ),
+    workspace: presentValues(workspaceState),
     command,
     commits,
     insightChanges,

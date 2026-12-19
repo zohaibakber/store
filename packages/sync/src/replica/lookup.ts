@@ -201,13 +201,3 @@ const readVisibleStock = Effect.fn("ReplicaLookup.readVisibleStock")(function* (
     ]),
   );
 });
-
-export const readUnitsPerPack = Effect.fn("ReplicaLookup.readUnitsPerPack")(function* (
-  tx: ReplicaDb,
-  organizationId: string,
-  productIds: ReadonlyArray<string>,
-) {
-  const rows = yield* readRowsById(tx, organizationId, "product", Array.dedupe(productIds));
-  const unitsPerPack = new Map<string, number>(rows.map((row) => [row.id, row.unitsPerPack]));
-  return (productId: string) => unitsPerPack.get(productId) ?? 1;
-});

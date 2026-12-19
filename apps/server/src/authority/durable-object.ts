@@ -7,8 +7,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
-import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { OrgAuthority, type OrgAuthorityContract } from "../../api";
 import { makeWorkerTracing } from "../runtime/tracer";
@@ -25,23 +25,16 @@ export const OrgAuthorityLive = OrgAuthority.make(
       const sql = yield* SqliteClient.make({ storage: state.raw.storage }).pipe(
         Effect.provide(Reactivity.layer),
       );
-      const armedAt = yield* Ref.make<number | null | undefined>(undefined);
-      const alarmAt = (at: number) =>
-        Effect.andThen(state.storage.setAlarm(at), Ref.set(armedAt, at)).pipe(
-          Effect.provide(RuntimeContext.phantom),
-        );
-      const scheduledAlarm = Effect.flatMap(Ref.get(armedAt), (known) =>
-        known === undefined
-          ? Effect.tap(state.storage.getAlarm(), (scheduled) => Ref.set(armedAt, scheduled)).pipe(
-              Effect.provide(RuntimeContext.phantom),
-            )
-          : Effect.succeed(known),
-      );
+      const armedAt = yield* SynchronizedRef.make<number | null | undefined>(undefined);
       const alarm = MaintenanceAlarm.of({
-        scheduleAt: alarmAt,
         scheduleBy: (at) =>
-          Effect.flatMap(scheduledAlarm, (scheduled) =>
-            scheduled === null || scheduled > at ? alarmAt(at) : Effect.void,
+          SynchronizedRef.updateEffect(armedAt, (known) =>
+            Effect.gen(function* () {
+              const scheduled = known === undefined ? yield* state.storage.getAlarm() : known;
+              if (scheduled !== null && scheduled <= at) return scheduled;
+              yield* state.storage.setAlarm(at);
+              return at;
+            }).pipe(Effect.provide(RuntimeContext.phantom)),
           ),
       });
       const sockets = yield* makeLiveSockets(state, alarm.scheduleBy);
@@ -80,7 +73,7 @@ export const OrgAuthorityLive = OrgAuthority.make(
         webSocketMessage: sockets.webSocketMessage,
         webSocketClose: sockets.webSocketClose,
         alarm: () =>
-          Ref.set(armedAt, null).pipe(
+          SynchronizedRef.set(armedAt, undefined).pipe(
             Effect.andThen(authority.maintain()),
             Effect.andThen(sockets.sweep()),
             traced,
