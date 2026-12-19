@@ -42,8 +42,10 @@ const LIVE_SOCKET_POLICY = {
   keepaliveMillis: 30_000,
   pongTimeoutMillis: 10_000,
   renewBeforeExpiryMillis: 2 * 60_000,
+  stableAfterMillis: 30_000,
   reconnectBaseMillis: 1_000,
   reconnectMaxMillis: 60_000,
+  inboundHighWaterMarkBytes: 4 * 1024 * 1024,
 } as const;
 
 class LiveSocketStale extends Schema.TaggedError<LiveSocketStale>()("LiveSocketStale", {
@@ -124,12 +126,15 @@ export const makeLiveSocket = (
           {
             protocols: [LIVE_SOCKET_PROTOCOL, liveBearerProtocol(token)],
             openTimeout: Duration.millis(LIVE_SOCKET_POLICY.openTimeoutMillis),
+            highWaterMark: LIVE_SOCKET_POLICY.inboundHighWaterMarkBytes,
           },
         );
         const pull = yield* Socket.readerString(socket);
         const writer = yield* socket.writer;
         const heardAt = yield* Ref.make(yield* Clock.currentTimeMillis);
-        yield* reconnect.reset;
+        yield* Effect.forkScoped(
+          Effect.delay(reconnect.reset, Duration.millis(LIVE_SOCKET_POLICY.stableAfterMillis)),
+        );
         yield* handlers.setConnected(true);
 
         const receive = (text: string) =>

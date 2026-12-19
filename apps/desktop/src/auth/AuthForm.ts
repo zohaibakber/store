@@ -441,6 +441,8 @@ const messageOf = (failure: SignInFailure, fallback: string): string =>
 const failedSignIn = (fallback: string) => (failure: SignInFailure) =>
   Effect.succeed(AuthFormMessage.FailedSignIn({ message: messageOf(failure, fallback) }));
 
+const decodeEmailAddress = Schema.decodeUnknownEffect(EmailAddress);
+
 class Identify extends Command.Service<Identify>()("auth/Identify", {
   args: { email: Schema.String },
   success: AuthFormMessage,
@@ -450,7 +452,7 @@ class Identify extends Command.Service<Identify>()("auth/Identify", {
       ShellClient,
       (shell) =>
         ({ email }) =>
-          Schema.decodeUnknownEffect(EmailAddress)(normalizeEmail(email)).pipe(
+          decodeEmailAddress(normalizeEmail(email)).pipe(
             Effect.flatMap((decoded) => shell.AuthIdentify({ email: decoded })),
             Effect.map((route) => AuthFormMessage.IdentifiedRoute({ route })),
             Effect.catch(failedSignIn("Could not sign in.")),

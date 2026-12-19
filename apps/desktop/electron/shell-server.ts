@@ -15,12 +15,17 @@ import { DesktopShell, ShellConnection, type ShellSender } from "./desktop-shell
 import { layerMessagePortMain } from "./message-port-main-runner";
 import { PrivateFiles } from "./private-files";
 import { ReplicaHost } from "./replica-host";
+import { layerRpcInstrumentation, RpcInstrumentation } from "./rpc-instrumentation";
 import { ShellEvents } from "./shell-events";
 import { ShellHandlersLive } from "./shell-handlers";
 import { Updater } from "./updater";
 
+const InstrumentedShellRpcs = ShellRpcs.middleware(RpcInstrumentation);
+const ShellRpcInstrumentationLive = layerRpcInstrumentation("shell");
+
 const layerShellServer = (port: MessagePortMain, sender: ShellSender) =>
-  RpcServer.layer(ShellRpcs).pipe(
+  RpcServer.layer(InstrumentedShellRpcs).pipe(
+    Layer.provide(ShellRpcInstrumentationLive),
     Layer.provide(ShellHandlersLive),
     Layer.provide(Layer.succeed(ShellConnection, { sender })),
     Layer.provide(RpcServer.layerProtocolWorkerRunner),

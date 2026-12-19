@@ -36,7 +36,7 @@ import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { partitionDigest } from "./digest";
+import { makeAuthorityDigestCacheSync, type AuthorityDigestCacheOptions } from "./digest";
 import { AuthorityRequestMalformed } from "./errors";
 import {
   groupByteLength,
@@ -116,7 +116,16 @@ const ActiveReplica = Schema.Struct({
   lastSeenAt: Schema.Number,
 });
 
-export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
+export type AuthorityEngineOptions = {
+  readonly digestCache?: AuthorityDigestCacheOptions;
+};
+
+export const makeAuthorityEngine = (
+  sql: SqlClient,
+  db: ReplicaDb,
+  options?: AuthorityEngineOptions,
+) => {
+  const digestCache = makeAuthorityDigestCacheSync(db, options?.digestCache);
   const loadState = db
     .select()
     .from(authorityState)
@@ -233,7 +242,12 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
     const digestJson =
       request.digestVersion === PARTITION_DIGEST_VERSION &&
       (last?.commitSequence ?? after) >= state.commitSequence
-        ? JSON.stringify(yield* partitionDigest(db))
+        ? yield* digestCache.getJson({
+            epoch: state.epoch,
+            incarnation: state.incarnation,
+            commitSequence: state.commitSequence,
+            digestVersion: PARTITION_DIGEST_VERSION,
+          })
         : undefined;
     return pageFrame({
       epoch: state.epoch,
@@ -468,6 +482,8 @@ export const makeAuthorityEngine = (sql: SqlClient, db: ReplicaDb) => {
     activeReplicas,
     pullWithin,
     transact,
+    digestCache,
+    invalidateDigestCache: digestCache.invalidate,
 
     register: Effect.fn("Authority.register")(function* (
       actor: Actor,

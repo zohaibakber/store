@@ -1,13 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { decodeInvoiceId, decodeProductId } from "@store/contracts";
+import { decodeInvoiceId, decodeProductId, StaffId, SyncCommandEnvelope } from "@store/contracts";
 import { InventoryReads, InventoryStore } from "@store/contracts/replica";
 import { ReplicaStore } from "@store/sync";
 import { SqliteReplica } from "@store/sync/sql-client";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
@@ -18,6 +21,7 @@ import { UnreachableTransport } from "./lib/transports";
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 9, 5);
+const decodeEnvelope = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncCommandEnvelope));
 
 const openStore = (replicaId: string) =>
   Effect.gen(function* () {
@@ -35,6 +39,7 @@ const openStore = (replicaId: string) =>
     );
     const replica = Context.get(session, SqliteReplica);
     const durable = Context.get(session, ReplicaStore);
+    const staff = yield* Ref.make(Option.none<StaffId>());
     const services = Layer.succeedContext(
       Context.add(session, ReplicaStore, {
         ...durable,
@@ -46,7 +51,12 @@ const openStore = (replicaId: string) =>
       Effect.provide(
         Layer.fresh(
           Layer.provide(
-            layerInventoryStore,
+            layerInventoryStore.pipe(
+              Layer.updateService(StaffGate, (gate) => ({
+                ...gate,
+                authorize: () => Ref.get(staff),
+              })),
+            ),
             Layer.mergeAll(services, StaffGate.layerDisabled, NodeCrypto.layer),
           ),
         ),
@@ -57,8 +67,8 @@ const openStore = (replicaId: string) =>
     const reads = yield* RpcTest.makeClient(InventoryReads, { flatten: true }).pipe(
       Effect.provide(Layer.provide(layerInventoryReads, Layer.succeed(SqlClient, replica.sql))),
     );
-    const rows = (statement: string) =>
-      replica.sql.unsafe<Record<string, string | number | null>>(statement);
+    const rows = (statement: string, params?: ReadonlyArray<string>) =>
+      replica.sql.unsafe<Record<string, string | number | null>>(statement, params);
     const sale = (productId: string, quantity: number, invoiceId?: string, sender = store) => {
       const input = {
         customerName: null,
@@ -118,7 +128,7 @@ const openStore = (replicaId: string) =>
       })).result;
       return { tablets, panadol, early };
     });
-    return { store, other, rows, sale, allocations, visiblePacks, stocked };
+    return { store, other, rows, sale, allocations, visiblePacks, stocked, staff, durable };
   });
 
 describe("inventory store commands", () => {
@@ -185,6 +195,44 @@ describe("inventory store commands", () => {
       expect(yield* rows(`select id, total from invoices`)).toEqual([{ id: draftId, total: 200 }]);
       expect((yield* visiblePacks(panadol.product.id)).map(([, packs]) => packs)).toEqual([3]);
     }),
+  );
+
+  it.effect(
+    "attributes a retried draft to the cashier who committed it and preserves that on replay",
+    () =>
+      Effect.gen(function* () {
+        const { rows, sale, stocked, staff, durable } = yield* openStore("replica-6");
+        const { panadol } = yield* stocked;
+        const draftId = "66666666-6666-4666-8666-666666666666";
+        const cashierA = StaffId.make("cashier-a");
+        const cashierB = StaffId.make("cashier-b");
+        const attribution = rows("select operationId, staffId, at from command_staff");
+        yield* Ref.set(staff, Option.some(cashierA));
+        yield* rows(`create temp trigger fail_enqueue before insert on command_outbox
+          begin select raise(abort, 'outbox unavailable'); end`);
+        const failure = yield* Effect.flip(sale(panadol.product.id, 1, draftId));
+        expect(failure._tag).toBe("ReplicaStorageError");
+        expect(yield* attribution).toEqual([]);
+        yield* rows("drop trigger fail_enqueue");
+
+        yield* Ref.set(staff, Option.some(cashierB));
+        yield* sale(panadol.product.id, 1, draftId);
+        const expected = [{ operationId: draftId, staffId: cashierB, at: NOW }];
+        expect(yield* attribution).toEqual(expected);
+        const [row] = yield* rows("select envelopeJson from command_outbox where operationId = ?", [
+          draftId,
+        ]);
+        expect(row?.["envelopeJson"]).not.toContain(cashierB);
+        const { operationId, command } = yield* decodeEnvelope(row?.["envelopeJson"]);
+        const replay = yield* durable.enqueueCommand({
+          operationId,
+          command,
+          occurredAt: NOW + 1,
+          staffId: cashierA,
+        });
+        expect(replay.notice).toBeUndefined();
+        expect(yield* attribution).toEqual(expected);
+      }),
   );
 
   it.effect("admits one command at a time across clients of one session", () =>

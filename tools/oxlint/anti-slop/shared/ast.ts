@@ -1,6 +1,5 @@
 import type { ESTree, Scope, SourceCode, Variable } from "vite-plus/lint/plugins";
 
-/** Resolves an identifier to the nearest binding with its name, walking outward from its scope. */
 export function resolveVariable(
   sourceCode: SourceCode,
   identifier: ESTree.Node & { readonly name: string },
@@ -14,14 +13,54 @@ export function resolveVariable(
   return null;
 }
 
-/** Strips any number of surrounding parentheses from an expression. */
 export function unwrapParentheses(expression: ESTree.Expression): ESTree.Expression {
   let current = expression;
   while (current.type === "ParenthesizedExpression") current = current.expression;
   return current;
 }
 
-/** Reports whether a type assertion is `as const` or `<const>`. */
+export function isAstNode(value: unknown): value is ESTree.Node {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    typeof (value as { readonly type?: unknown }).type === "string"
+  );
+}
+
+type ExpressionWrapper =
+  | ESTree.ChainExpression
+  | ESTree.ParenthesizedExpression
+  | ESTree.TSNonNullExpression
+  | ESTree.TSAsExpression
+  | ESTree.TSTypeAssertion;
+
+function isExpressionWrapper(node: ESTree.Node): node is ExpressionWrapper {
+  return (
+    node.type === "ChainExpression" ||
+    node.type === "ParenthesizedExpression" ||
+    node.type === "TSNonNullExpression" ||
+    node.type === "TSAsExpression" ||
+    node.type === "TSTypeAssertion"
+  );
+}
+
+export function unwrapExpression(node: unknown): ESTree.Node | null {
+  if (!isAstNode(node)) return null;
+  let current: ESTree.Node = node;
+  while (isExpressionWrapper(current)) {
+    current = current.expression;
+  }
+  return current;
+}
+
+export function propertyKeyName(node: unknown): string | null {
+  if (!isAstNode(node)) return null;
+  if (node.type === "Identifier" || node.type === "PrivateIdentifier") return node.name;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  return null;
+}
+
 export function isConstAssertion(node: ESTree.TSAsExpression | ESTree.TSTypeAssertion): boolean {
   return (
     node.typeAnnotation.type === "TSTypeReference" &&
@@ -30,12 +69,10 @@ export function isConstAssertion(node: ESTree.TSAsExpression | ESTree.TSTypeAsse
   );
 }
 
-/** Returns the name of a type reference with a plain identifier, or null for a qualified name. */
 export function typeReferenceName(type: ESTree.TSTypeReference): string | null {
   return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
-/** Returns the name a type refers to when it is a bare alias reference without type arguments. */
 export function referencedAliasName(type: ESTree.TSType): string | null {
   if (type.type === "TSParenthesizedType") return referencedAliasName(type.typeAnnotation);
   if (type.type !== "TSTypeReference" || type.typeName.type !== "Identifier") return null;
@@ -46,7 +83,6 @@ export function referencedAliasName(type: ESTree.TSType): string | null {
     : null;
 }
 
-/** Returns the type annotation of a parameter, looking through rest, default and property forms. */
 export function parameterAnnotation(
   parameter: ESTree.ParamPattern,
 ): ESTree.TSTypeAnnotation | null | undefined {

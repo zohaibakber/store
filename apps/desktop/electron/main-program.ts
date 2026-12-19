@@ -13,6 +13,7 @@ import {
   MessageChannelMain,
   type MessagePortMain,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   type WebContents,
@@ -245,6 +246,13 @@ const runReady = Effect.fn("Main.ready")(function* (
   const run = yield* FiberSet.makeRuntime<
     MainWindow | ReplicaHost | ShellEvents | ShellServer | Scope.Scope
   >();
+
+  const replicas = yield* ReplicaHost;
+  const onResume = () => run(replicas.resume.pipe(reported("replica-resume")));
+  yield* listen(
+    () => powerMonitor.on("resume", onResume),
+    () => powerMonitor.removeListener("resume", onResume),
+  );
 
   app.setAsDefaultProtocolClient(config.scheme);
   registerDesktopProtocolHandler({

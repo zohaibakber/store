@@ -12,7 +12,10 @@ export const ReplicaPortsMessage = Schema.Struct({
   type: Schema.Literal(REPLICA_PORTS_CHANNEL),
   generation: Schema.Natural,
   workspaceToken: WorkspaceToken,
-  roles: Schema.Array(Schema.Literals(REPLICA_PORT_ROLES)),
+  roles: Schema.Union([
+    Schema.Tuple([Schema.Literal("reads"), Schema.Literal("store")]),
+    Schema.Tuple([Schema.Literal("insights")]),
+  ]),
 });
 export type ReplicaPortsMessage = typeof ReplicaPortsMessage.Type;
 

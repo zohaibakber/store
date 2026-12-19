@@ -14,6 +14,7 @@ import {
 } from "@store/db/replica.schema";
 import { eq, getTableName, max, sql } from "drizzle-orm";
 import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -55,6 +56,8 @@ export const IMPORT_WAL_CHECKPOINT_PAGES = 4_000;
 export const IMPORT_CACHE_SIZE = -65_536;
 
 const ANALYSIS_LIMIT = 1_000;
+
+const JOURNAL_INSERT_CHUNK_SIZE = 200;
 
 export const standbyTable = (table: string): string => `${table}${STANDBY_SUFFIX}`;
 
@@ -120,6 +123,17 @@ export const recordActiveMutation = Effect.fn("ReplicaGeneration.recordMutation"
   const state = yield* loadGenerationState(tx);
   if (state.standby !== "candidate") return;
   yield* tx.insert(generationJournal).values(entry());
+});
+
+export const recordActiveMutations = Effect.fn("ReplicaGeneration.recordMutations")(function* (
+  tx: ReplicaDb,
+  entries: ReadonlyArray<JournalEntry>,
+) {
+  yield* Effect.forEach(
+    Array.chunksOf(entries, JOURNAL_INSERT_CHUNK_SIZE),
+    (chunk) => tx.insert(generationJournal).values(chunk),
+    { discard: true },
+  );
 });
 
 export const journalHead = Effect.fn("ReplicaGeneration.journalHead")(function* (tx: ReplicaDb) {

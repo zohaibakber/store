@@ -190,11 +190,13 @@ const settle = Effect.fn("AnalyticsPipeline.settle")(function* <A>(
   ) => Effect.Effect<A | undefined, AnalyticsFailure>,
 ) {
   const covered = new Set(initialKeys);
+  let cursor = base;
   let target = start;
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
-    const changed = yield* deps.changes.since(base, target);
+    const changed = yield* deps.changes.since(cursor, target);
     if (changed.kind === "reset") return yield* new SourceMoved();
     for (const key of changed.keys) covered.add(key);
+    if (target.version > cursor.version) cursor = target;
     const keys = [...covered];
     const expected = target;
     const attempt = yield* deps.source.snapshot(

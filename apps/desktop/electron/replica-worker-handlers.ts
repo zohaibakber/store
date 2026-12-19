@@ -347,6 +347,7 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
         Engine: () => Effect.succeed(Option.isNone(opened) ? "unavailable" : "sqlite"),
         AttachRenderer: ({ port }) => renderers.attach(port),
         Stamp: () => stamp,
+        Resume: () => wake("reconnect"),
         SetForeground: ({ visible }) =>
           Option.isNone(opened)
             ? Effect.void

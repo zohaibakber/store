@@ -1,0 +1,67 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "rules": {
+    "types": "off",
+    "nsTypes": "off",
+  },
+  "ignore": [".alchemy/**", "**/dist/**", "**/dist-electron/**", "**/release/**", "**/*.gen.ts"],
+  "workspaces": {
+    ".": {
+      "project": [
+        "*.{js,mjs,cjs,ts,mts,cts}",
+        "infra/**/*.ts",
+        "stacks/**/*.ts",
+        "scripts/**/*.ts",
+        "tools/**/*.ts",
+      ],
+      "entry": [
+        "alchemy.run.ts!",
+        "stacks/github.ts!",
+        "tools/oxlint/anti-slop/index.ts",
+        "scripts/*.ts",
+      ],
+      "ignoreDependencies": ["@effect/tsgo", "@cloudflare/workers-types", "@types/node"],
+    },
+    "apps/auth": {
+      "entry": ["infra.ts!", "src/http.ts!"],
+      "project": ["infra.ts", "src/**/*.ts", "test/**/*.ts"],
+      "ignoreDependencies": ["@cloudflare/workers-types", "@types/node"],
+    },
+    "apps/server": {
+      "entry": ["api.ts!", "infra.ts!"],
+      "project": ["api.ts", "infra.ts", "src/**/*.ts", "test/**/*.ts"],
+      "ignoreDependencies": ["@types/node"],
+    },
+    "apps/desktop": {
+      "entry": [
+        "electron/main.ts!",
+        "electron/preload.ts!",
+        "electron/replica-worker.ts!",
+        "electron/replica-reader.ts!",
+        "electron/analytics-worker.ts!",
+        "src/main.ts!",
+        "scripts/*.{cjs,mjs}",
+      ],
+      "project": [
+        "electron/**/*.ts",
+        "src/**/*.{ts,tsx}",
+        "scripts/*.{cjs,mjs}",
+        "test/**/*.{ts,tsx}",
+      ],
+      "ignore": ["dist/**", "dist-electron/**", "release/**", "public/**"],
+      "ignoreDependencies": ["electron", "electron-builder", "tailwindcss"],
+    },
+    "packages/*": {
+      "includeEntryExports": true,
+    },
+    "packages/db": {
+      "includeEntryExports": true,
+      "entry": ["src/auth/infra.ts!", "drizzle.*.config.ts", "scripts/*.mjs"],
+      "ignore": ["src/**/*.gen.ts", "migrations/**"],
+      "ignoreIssues": {
+        "**/*.gen.ts": ["exports", "types", "files"],
+      },
+      "ignoreDependencies": ["@types/node", "drizzle-kit"],
+    },
+  },
+}

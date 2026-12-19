@@ -57,6 +57,7 @@ const makeWorld = Effect.fnUntraced(function* (
         Engine: () => Effect.succeed("sqlite" as const),
         AttachRenderer: () => Effect.void,
         Stamp: () => Effect.succeed({ generationId: "1", localCommitVersion: 0 }),
+        Resume: () => Effect.void,
         SetForeground: () => Effect.void,
         BackUp: () => Effect.die("unused"),
         StageRestore: () => Effect.die("unused"),

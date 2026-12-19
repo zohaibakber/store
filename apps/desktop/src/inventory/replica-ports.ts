@@ -6,7 +6,6 @@ import {
   type WorkerPhase,
   type WorkspaceState,
 } from "@store/contracts/replica";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -31,7 +30,13 @@ export const forwardedPorts = (source: Window): Stream.Stream<ForwardedPorts> =>
     Stream.flatMap((event) =>
       Option.match(decodePortsMessage(event.data), {
         onNone: () => Stream.empty,
-        onSome: (message) => Stream.succeed({ message, ports: event.ports }),
+        onSome: (message) => {
+          if (event.ports.length === message.roles.length) {
+            return Stream.succeed({ message, ports: event.ports });
+          }
+          for (const port of event.ports) port.close();
+          return Stream.empty;
+        },
       }),
     ),
   );
@@ -39,10 +44,6 @@ export const forwardedPorts = (source: Window): Stream.Stream<ForwardedPorts> =>
 export type Client<Rpcs extends Rpc.Any> = RpcClient.RpcClient.Flat<Rpcs, RpcClientError>;
 
 const CLIENT_LINGER = "10 seconds";
-
-export class WorkerPort extends Context.Service<WorkerPort, Option.Option<MessagePort>>()(
-  "@store/desktop/WorkerPort",
-) {}
 
 export const lingeringClients = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(
   group: RpcGroup.RpcGroup<Rpcs>,
@@ -61,12 +62,7 @@ export const lingeringClients = Effect.fnUntraced(function* <Rpcs extends Rpc.An
       ),
     idleTimeToLive: CLIENT_LINGER,
   });
-  return WorkerPort.use(
-    Option.match({
-      onNone: () => Effect.never,
-      onSome: (port) => RcMap.get(clients, port),
-    }),
-  );
+  return (port: MessagePort) => RcMap.get(clients, port);
 });
 
 type StoreRpcs = RpcGroup.Rpcs<typeof InventoryStore>;

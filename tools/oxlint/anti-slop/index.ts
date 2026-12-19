@@ -19,10 +19,18 @@ import { noEffectRunOutsideEdgeRule } from "./rules/no-effect-run-outside-edge.t
 import { noErrorMessageFromCauseRule } from "./rules/no-error-message-from-cause.ts";
 import { noGlobalCryptoRule } from "./rules/no-global-crypto.ts";
 import { noHostPolicyCallInComponentRule } from "./rules/no-host-policy-call-in-component.ts";
+import { noInlineSchemaCompileRule } from "./rules/no-inline-schema-compile.ts";
 import { noNodeFsInEffectRule } from "./rules/no-node-fs-in-effect.ts";
 import { noPlainErrorInEffectRule } from "./rules/no-plain-error-in-effect.ts";
+import { noPollingLoopInTestsRule } from "./rules/no-polling-loop-in-tests.ts";
+import { noRealTimeWaitInTestsRule } from "./rules/no-real-time-wait-in-tests.ts";
+import { noRpcClientOutsideAdapterRule } from "./rules/no-rpc-client-outside-adapter.ts";
+import { noTestTimeoutOrUnreasonedSkipRule } from "./rules/no-test-timeout-or-unreasoned-skip.ts";
+import { noUnboundedRetryRule } from "./rules/no-unbounded-retry.ts";
 import { noYieldEffectFailRule } from "./rules/no-yield-effect-fail.ts";
+import { preferRedactedConfigRule } from "./rules/prefer-redacted-config.ts";
 import { preferTaggedStructRule } from "./rules/prefer-tagged-struct.ts";
+import { requireSuppressionReasonRule } from "./rules/require-suppression-reason.ts";
 import { serviceIdShapeRule } from "./rules/service-id-shape.ts";
 import { taggedErrorTagMatchesClassRule } from "./rules/tagged-error-tag-matches-class.ts";
 
@@ -49,10 +57,18 @@ const antiSlopPlugin = eslintCompatPlugin({
 		"no-error-message-from-cause": noErrorMessageFromCauseRule,
 		"no-global-crypto": noGlobalCryptoRule,
 		"no-host-policy-call-in-component": noHostPolicyCallInComponentRule,
+		"no-inline-schema-compile": noInlineSchemaCompileRule,
 		"no-node-fs-in-effect": noNodeFsInEffectRule,
 		"no-plain-error-in-effect": noPlainErrorInEffectRule,
+		"no-polling-loop-in-tests": noPollingLoopInTestsRule,
+		"no-real-time-wait-in-tests": noRealTimeWaitInTestsRule,
+		"no-rpc-client-outside-adapter": noRpcClientOutsideAdapterRule,
+		"no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkipRule,
+		"no-unbounded-retry": noUnboundedRetryRule,
 		"no-yield-effect-fail": noYieldEffectFailRule,
+		"prefer-redacted-config": preferRedactedConfigRule,
 		"prefer-tagged-struct": preferTaggedStructRule,
+		"require-suppression-reason": requireSuppressionReasonRule,
 		"service-id-shape": serviceIdShapeRule,
 		"tagged-error-tag-matches-class": taggedErrorTagMatchesClassRule,
 	},

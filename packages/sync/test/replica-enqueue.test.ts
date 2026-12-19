@@ -7,9 +7,14 @@ import {
 } from "@store/contracts";
 import { replicaState } from "@store/db/replica.schema";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
+import type * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
+import * as Stream from "effect/Stream";
 
 import {
   LAST_UNIT_ORGANIZATION_ID,
@@ -23,6 +28,7 @@ import { acceptedCatalogReceipt, FIXTURE_NOW } from "./lib/pending-fixture";
 
 type Harness = {
   readonly store: ReplicaStore["Service"];
+  readonly sql: SqlClient.SqlClient;
   readonly close: Effect.Effect<void>;
 };
 
@@ -45,7 +51,7 @@ const makeSqliteHarness = Effect.fn("enqueue.sqlite")(function* () {
   const store = yield* makeSqliteReplicaStore(handle, "sqlite-enqueue").pipe(
     Effect.provide(Digest.layerWebCrypto),
   );
-  return { store, close: Scope.close(scope, Exit.void) } satisfies Harness;
+  return { store, sql: handle.sql, close: Scope.close(scope, Exit.void) } satisfies Harness;
 });
 
 const harnesses: ReadonlyArray<{
@@ -95,10 +101,12 @@ const drainSequences = (store: ReplicaStore["Service"], count: number) =>
   });
 
 describe.each(harnesses)("$name atomic enqueue", ({ make }) => {
-  const withStore = <A, E>(use: (store: ReplicaStore["Service"]) => Effect.Effect<A, E>) =>
+  const withStore = <A, E>(
+    use: (store: ReplicaStore["Service"], sql: SqlClient.SqlClient) => Effect.Effect<A, E>,
+  ) =>
     Effect.acquireUseRelease(
       make(),
-      (harness) => use(harness.store),
+      (harness) => use(harness.store, harness.sql),
       (harness) => harness.close,
     );
 
@@ -111,6 +119,48 @@ describe.each(harnesses)("$name atomic enqueue", ({ make }) => {
         });
         expect(new Set(queued.map((entry) => entry.value.stamp.localCommitVersion)).size).toBe(8);
         expect(yield* drainSequences(store, 8)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+      }),
+    ),
+  );
+
+  it.effect("publishes in commit order even when interrupted after SQLite commits", () =>
+    withStore((store, sql) =>
+      Effect.gen(function* () {
+        const committed = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const pauseAfterCommit = yield* Effect.cached(
+          sql.afterCommit(
+            Deferred.succeed(committed, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+          ),
+        );
+        const notices = yield* store.commits.pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const first = yield* store.enqueueCommand(categoryRequest(1)).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            Effect.as(pauseAfterCommit, statement),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(committed);
+        const interrupt = yield* Effect.forkChild(Fiber.interrupt(first), {
+          startImmediately: true,
+        });
+        const second = yield* store
+          .claimNextUpload({ claimId: "claim", claimedAt: 1, staleBefore: 0 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const paused = yield* store.readStamp.pipe(
+          Effect.ensuring(Deferred.succeed(resume, undefined)),
+        );
+        expect(paused.localCommitVersion).toBe(1);
+        yield* Fiber.join(interrupt);
+        expect(Exit.hasInterrupts(yield* Fiber.await(first))).toBe(true);
+        yield* Fiber.join(second);
+        expect((yield* Fiber.join(notices)).map((notice) => notice.localCommitVersion)).toEqual([
+          1, 2,
+        ]);
       }),
     ),
   );

@@ -8,6 +8,7 @@ import type {
   SnapshotId,
   SnapshotManifest,
   SnapshotPartPayload,
+  StaffId,
   SyncEntity,
   SyncEpoch,
   SyncPullResult,
@@ -56,6 +57,10 @@ export type QueuedCommand = {
   readonly stamp: ReplicaReadStamp;
 };
 
+export type EnqueueCommandInput = EnqueueCommandRequest & {
+  readonly staffId?: StaffId;
+};
+
 type ReplicaSyncCursor = ReplicaAnnouncement & {
   readonly epoch: SyncEpoch;
   readonly appliedCommitSequence: OrgCommitSequence;
@@ -84,7 +89,7 @@ export class ReplicaStore extends Context.Service<
       registeredAt: number,
     ) => Effect.Effect<ReplicaRegistrationOutcome, ReplicaStoreError>;
     readonly enqueueCommand: (
-      request: EnqueueCommandRequest,
+      request: EnqueueCommandInput,
     ) => Effect.Effect<Committed<QueuedCommand>, ReplicaStoreError>;
     readonly readCommandStatus: (
       operationId: OperationId,

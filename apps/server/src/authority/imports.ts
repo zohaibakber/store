@@ -22,10 +22,14 @@ import {
   stockMovements,
   suppliers,
 } from "@store/db/authority.schema";
-import { writeEntityRow, type ReplicaDb } from "@store/sync/authority";
-import { asc, eq, ne } from "drizzle-orm";
+import type { ReplicaDb } from "@store/sync/authority";
+import { and, eq, gt, isNotNull, ne, or, sql as drizzleSql } from "drizzle-orm";
+import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
+import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
@@ -110,20 +114,10 @@ const frameDecoders = {
   ),
 };
 
-type Rows = { readonly [E in ImportEntity]: Array<SyncEntityRow<E>> };
-
-type StagedFrame = {
-  readonly entity: string | undefined;
-  readonly entityId: string | undefined;
-  readonly value: Schema.Json;
-};
-
 type ImportProblem = { readonly code: SyncProtocolCode; readonly message: string };
 
 const fitsInt4 = (...values: ReadonlyArray<number | null>) =>
   values.every((value) => value === null || Math.abs(value) <= INT4_MAX);
-
-const hasDuplicates = <A>(values: ReadonlyArray<A>) => new Set(values).size !== values.length;
 
 const invalidRow = (entity: ImportEntity, entityId: string | undefined, problem: string) =>
   refuse(
@@ -131,206 +125,247 @@ const invalidRow = (entity: ImportEntity, entityId: string | undefined, problem:
     `The import holds an invalid ${entity} row: ${entityId ?? "unnamed"} at ${problem}.`,
   );
 
-const decodeEntity = <E extends ImportEntity>(
+const duplicateRecord = () => refuse("ENTITY_CONFLICT", "The import holds the same record twice.");
+
+const decodeTypedFrame = Effect.fnUntraced(function* <E extends ImportEntity>(
   entity: E,
-  frames: ReadonlyArray<StagedFrame>,
+  entityIdHint: string | undefined,
+  value: Schema.Json,
   decode: (
-    value: Schema.Json,
+    raw: Schema.Json,
   ) => Result.Result<
     { readonly entityId: string; readonly rowVersion: number; readonly row: SyncEntityRow<E> },
     Schema.SchemaError
   >,
-) =>
-  Effect.gen(function* () {
-    const rows: Array<SyncEntityRow<E>> = [];
-    for (const frame of frames.filter((candidate) => candidate.entity === entity)) {
-      const decoded = decode(frame.value);
-      if (Result.isFailure(decoded)) return yield* invalidRow(entity, frame.entityId, "row");
-      const { entityId, rowVersion, row } = decoded.success;
-      if (row.id !== entityId) return yield* invalidRow(entity, entityId, "entityId");
-      const stored = "rowVersion" in row ? row.rowVersion : 1;
-      if (stored !== rowVersion) return yield* invalidRow(entity, entityId, "rowVersion");
-      rows.push(row);
-    }
-    return rows;
-  });
-
-const decodeRows = Effect.fn("AuthorityImports.decodeRows")(function* (
-  frames: ReadonlyArray<StagedFrame>,
 ) {
-  const stranger = frames.find((frame) => !isImportEntity(frame.entity));
-  if (stranger !== undefined) {
-    return yield* refuse(
-      "SCHEMA_VERSION_UNSUPPORTED",
-      `This server cannot import ${stranger.entity ?? "unnamed"} rows.`,
-    );
-  }
-  const rows: Rows = {
-    category: yield* decodeEntity("category", frames, frameDecoders.category),
-    product: yield* decodeEntity("product", frames, frameDecoders.product),
-    batch: yield* decodeEntity("batch", frames, frameDecoders.batch),
-    invoice: yield* decodeEntity("invoice", frames, frameDecoders.invoice),
-    invoiceItem: yield* decodeEntity("invoiceItem", frames, frameDecoders.invoiceItem),
-    supplier: yield* decodeEntity("supplier", frames, frameDecoders.supplier),
-    purchaseOrder: yield* decodeEntity("purchaseOrder", frames, frameDecoders.purchaseOrder),
-    purchaseOrderItem: yield* decodeEntity(
-      "purchaseOrderItem",
-      frames,
-      frameDecoders.purchaseOrderItem,
-    ),
-    stockMovement: yield* decodeEntity("stockMovement", frames, frameDecoders.stockMovement),
-  };
-  for (const item of rows.purchaseOrderItem) {
-    const unitsMatch =
-      item.quantityType === "unit"
-        ? item.baseUnitQuantity === item.quantity
-        : item.baseUnitQuantity % item.quantity === 0;
-    if (!unitsMatch) {
-      return yield* invalidRow("purchaseOrderItem", item.id, "row.baseUnitQuantity");
-    }
-  }
-  for (const movement of rows.stockMovement) {
-    const delivery =
-      movement.purchaseOrderId === null ||
-      (movement.type === "stock_in" &&
-        movement.invoiceId === null &&
-        movement.packDelta >= 0 &&
-        movement.unitDelta >= 0 &&
-        movement.packDelta + movement.unitDelta !== 0);
-    if (!delivery) return yield* invalidRow("stockMovement", movement.id, "row.purchaseOrderId");
-  }
-  const inRange =
-    rows.product.every((row) =>
-      fitsInt4(row.unitsPerPack, row.purchasePrice, row.retailPrice, row.unitPrice),
-    ) &&
-    rows.batch.every((row) => fitsInt4(row.packQuantity, row.unitQuantity)) &&
-    rows.invoice.every((row) => fitsInt4(row.invoiceNumber, row.total)) &&
-    rows.invoiceItem.every((row) => fitsInt4(row.quantity, row.baseUnitQuantity, row.salePrice)) &&
-    rows.purchaseOrder.every((row) => fitsInt4(row.orderNumber, row.total)) &&
-    rows.purchaseOrderItem.every((row) =>
-      fitsInt4(row.quantity, row.baseUnitQuantity, row.packCost, row.receivedBaseUnits),
-    ) &&
-    rows.stockMovement.every((row) => fitsInt4(row.packDelta, row.unitDelta));
-  if (!inRange) return yield* refuse("INVALID_OPERATION", "A value in the import is out of range.");
-  return rows;
+  const decoded = decode(value);
+  if (Result.isFailure(decoded)) return yield* invalidRow(entity, entityIdHint, "row");
+  const { entityId, rowVersion, row } = decoded.success;
+  if (row.id !== entityId) return yield* invalidRow(entity, entityId, "entityId");
+  const stored = "rowVersion" in row ? row.rowVersion : 1;
+  if (stored !== rowVersion) return yield* invalidRow(entity, entityId, "rowVersion");
+  return row;
 });
 
-const catalogProblem = (rows: Rows): ImportProblem | undefined => {
-  for (const entity of IMPORT_ENTITIES) {
-    if (hasDuplicates(rows[entity].map((row) => row.id))) {
-      return { code: "ENTITY_CONFLICT", message: "The import holds the same record twice." };
-    }
-  }
-  if (hasDuplicates(rows.category.map((row) => row.name))) {
-    return {
-      code: "ENTITY_CONFLICT",
-      message: "The import holds two categories with the same name.",
-    };
-  }
-  const categoryIds = new Set<string>(rows.category.map((row) => row.id));
-  const orphanCategory = rows.product.find((row) => !categoryIds.has(row.categoryId));
-  if (orphanCategory !== undefined) {
+const checkBounds = (...values: ReadonlyArray<number | null>) =>
+  fitsInt4(...values)
+    ? Effect.void
+    : refuse("INVALID_OPERATION", "A value in the import is out of range.");
+
+const checkPurchaseOrderItem = (item: SyncEntityRow<"purchaseOrderItem">) => {
+  const unitsMatch =
+    item.quantityType === "unit"
+      ? item.baseUnitQuantity === item.quantity
+      : item.baseUnitQuantity % item.quantity === 0;
+  if (!unitsMatch) return invalidRow("purchaseOrderItem", item.id, "row.baseUnitQuantity");
+  return checkBounds(item.quantity, item.baseUnitQuantity, item.packCost, item.receivedBaseUnits);
+};
+
+const checkStockMovement = (movement: SyncEntityRow<"stockMovement">) => {
+  const delivery =
+    movement.purchaseOrderId === null ||
+    (movement.type === "stock_in" &&
+      movement.invoiceId === null &&
+      movement.packDelta >= 0 &&
+      movement.unitDelta >= 0 &&
+      movement.packDelta + movement.unitDelta !== 0);
+  if (!delivery) return invalidRow("stockMovement", movement.id, "row.purchaseOrderId");
+  return checkBounds(movement.packDelta, movement.unitDelta);
+};
+
+const isConstraintFailure = (error: EffectDrizzleQueryError) => {
+  const cause = error.cause;
+  const detail = Cause.isCause(cause)
+    ? Option.match(Cause.findErrorOption(cause), {
+        onNone: () => Cause.pretty(cause),
+        onSome: (unwrapped) =>
+          Predicate.isObject(unwrapped)
+            ? `${"message" in unwrapped && Predicate.isString(unwrapped.message) ? unwrapped.message : ""} ${"cause" in unwrapped && Predicate.isObject(unwrapped.cause) && "message" in unwrapped.cause && Predicate.isString(unwrapped.cause.message) ? unwrapped.cause.message : ""}`
+            : Predicate.isString(unwrapped)
+              ? unwrapped
+              : "",
+      })
+    : Predicate.isObject(cause) && "message" in cause && Predicate.isString(cause.message)
+      ? cause.message
+      : Predicate.isString(cause)
+        ? cause
+        : "";
+  const text = `${error.message} ${detail}`.toLowerCase();
+  return text.includes("unique") || text.includes("constraint");
+};
+
+const catalogProblemInDb = Effect.fn("AuthorityImports.catalogProblem")(function* (
+  db: ReplicaDb,
+  organizationId: string,
+): Effect.fn.Return<ImportProblem | undefined, unknown> {
+  const orphanProduct = yield* db
+    .select({ categoryId: products.categoryId })
+    .from(products)
+    .where(
+      and(
+        eq(products.organizationId, organizationId),
+        drizzleSql`not exists (select 1 from ${categories} where ${categories.organizationId} = ${products.organizationId} and ${categories.id} = ${products.categoryId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (orphanProduct !== undefined) {
     return {
       code: "ENTITY_RELATION_INVALID",
-      message: `Category ${orphanCategory.categoryId} is not in the import.`,
+      message: `Category ${orphanProduct.categoryId} is not in the import.`,
     };
   }
-  const productIds = new Set<string>(rows.product.map((row) => row.id));
-  const stranded = rows.batch.find(
-    (row) => !productIds.has(row.productId) && (row.packQuantity > 0 || row.unitQuantity > 0),
-  );
-  if (stranded !== undefined) {
+  const strandedBatch = yield* db
+    .select({ id: batches.id })
+    .from(batches)
+    .where(
+      and(
+        eq(batches.organizationId, organizationId),
+        or(gt(batches.packQuantity, 0), gt(batches.unitQuantity, 0)),
+        drizzleSql`not exists (select 1 from ${products} where ${products.organizationId} = ${batches.organizationId} and ${products.id} = ${batches.productId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (strandedBatch !== undefined) {
     return {
       code: "ENTITY_RELATION_INVALID",
-      message: `Batch ${stranded.id} holds stock for a product that is not in the import.`,
+      message: `Batch ${strandedBatch.id} holds stock for a product that is not in the import.`,
     };
   }
-  if (hasDuplicates(rows.invoice.map((row) => row.invoiceNumber))) {
-    return { code: "ENTITY_CONFLICT", message: "The import holds two sales with the same number." };
+  const orphanInvoiceItem = yield* db
+    .select({ id: invoiceItems.id })
+    .from(invoiceItems)
+    .where(
+      and(
+        eq(invoiceItems.organizationId, organizationId),
+        drizzleSql`not exists (select 1 from ${invoices} where ${invoices.organizationId} = ${invoiceItems.organizationId} and ${invoices.id} = ${invoiceItems.invoiceId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (orphanInvoiceItem !== undefined) {
+    return {
+      code: "ENTITY_RELATION_INVALID",
+      message: "The import holds a row that refers to a record it does not contain.",
+    };
   }
-  const invoiceIds = new Set<string>(rows.invoice.map((row) => row.id));
-  if (
-    rows.invoiceItem.some((row) => !invoiceIds.has(row.invoiceId)) ||
-    rows.stockMovement.some((row) => row.invoiceId !== null && !invoiceIds.has(row.invoiceId))
-  ) {
+  const orphanInvoiceMovement = yield* db
+    .select({ id: stockMovements.id })
+    .from(stockMovements)
+    .where(
+      and(
+        eq(stockMovements.organizationId, organizationId),
+        isNotNull(stockMovements.invoiceId),
+        drizzleSql`not exists (select 1 from ${invoices} where ${invoices.organizationId} = ${stockMovements.organizationId} and ${invoices.id} = ${stockMovements.invoiceId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (orphanInvoiceMovement !== undefined) {
     return {
       code: "ENTITY_RELATION_INVALID",
       message: "The import holds a row that refers to a record it does not contain.",
     };
   }
   return undefined;
-};
+});
 
-const purchasingProblem = (rows: Rows): ImportProblem | undefined => {
-  if (hasDuplicates(rows.supplier.map((row) => row.name))) {
-    return {
-      code: "ENTITY_CONFLICT",
-      message: "The import holds two suppliers with the same name.",
-    };
-  }
-  if (hasDuplicates(rows.purchaseOrder.map((row) => row.orderNumber))) {
-    return {
-      code: "ENTITY_CONFLICT",
-      message: "The import holds two purchase orders with the same number.",
-    };
-  }
-  const supplierIds = new Set<string>(rows.supplier.map((row) => row.id));
-  const orphanSupplier = rows.purchaseOrder.find((row) => !supplierIds.has(row.supplierId));
+const purchasingProblemInDb = Effect.fn("AuthorityImports.purchasingProblem")(function* (
+  db: ReplicaDb,
+  organizationId: string,
+): Effect.fn.Return<ImportProblem | undefined, unknown> {
+  const orphanSupplier = yield* db
+    .select({ supplierId: purchaseOrders.supplierId })
+    .from(purchaseOrders)
+    .where(
+      and(
+        eq(purchaseOrders.organizationId, organizationId),
+        drizzleSql`not exists (select 1 from ${suppliers} where ${suppliers.organizationId} = ${purchaseOrders.organizationId} and ${suppliers.id} = ${purchaseOrders.supplierId})`,
+      ),
+    )
+    .limit(1)
+    .get();
   if (orphanSupplier !== undefined) {
     return {
       code: "ENTITY_RELATION_INVALID",
       message: `Supplier ${orphanSupplier.supplierId} is not in the import.`,
     };
   }
-  const orderIds = new Set<string>(rows.purchaseOrder.map((row) => row.id));
-  const orphanLine = rows.purchaseOrderItem.find((row) => !orderIds.has(row.purchaseOrderId));
-  const orphanDelivery = rows.stockMovement.find(
-    (row) => row.purchaseOrderId !== null && !orderIds.has(row.purchaseOrderId),
-  );
-  const orphanOrder = orphanLine?.purchaseOrderId ?? orphanDelivery?.purchaseOrderId;
-  if (orphanOrder !== undefined && orphanOrder !== null) {
+  const orphanLine = yield* db
+    .select({ purchaseOrderId: purchaseOrderItems.purchaseOrderId })
+    .from(purchaseOrderItems)
+    .where(
+      and(
+        eq(purchaseOrderItems.organizationId, organizationId),
+        drizzleSql`not exists (select 1 from ${purchaseOrders} where ${purchaseOrders.organizationId} = ${purchaseOrderItems.organizationId} and ${purchaseOrders.id} = ${purchaseOrderItems.purchaseOrderId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (orphanLine !== undefined) {
     return {
       code: "ENTITY_RELATION_INVALID",
-      message: `Purchase order ${orphanOrder} is not in the import.`,
+      message: `Purchase order ${orphanLine.purchaseOrderId} is not in the import.`,
     };
   }
-  const keyOf = (order: string, product: string) => `${order}\u0000${product}`;
-  const delivered = new Map<string, { readonly order: string; readonly units: number }>();
-  for (const row of rows.stockMovement) {
-    if (row.purchaseOrderId === null) continue;
-    const key = keyOf(row.purchaseOrderId, row.productId);
-    delivered.set(key, {
-      order: row.purchaseOrderId,
-      units: (delivered.get(key)?.units ?? 0) + row.packDelta + row.unitDelta,
-    });
+  const orphanDelivery = yield* db
+    .select({ purchaseOrderId: stockMovements.purchaseOrderId })
+    .from(stockMovements)
+    .where(
+      and(
+        eq(stockMovements.organizationId, organizationId),
+        isNotNull(stockMovements.purchaseOrderId),
+        drizzleSql`not exists (select 1 from ${purchaseOrders} where ${purchaseOrders.organizationId} = ${stockMovements.organizationId} and ${purchaseOrders.id} = ${stockMovements.purchaseOrderId})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (orphanDelivery !== undefined && orphanDelivery.purchaseOrderId !== null) {
+    return {
+      code: "ENTITY_RELATION_INVALID",
+      message: `Purchase order ${orphanDelivery.purchaseOrderId} is not in the import.`,
+    };
   }
-  const received = new Map<string, { readonly order: string; readonly units: number }>();
-  for (const row of rows.purchaseOrderItem) {
-    const key = keyOf(row.purchaseOrderId, row.productId);
-    received.set(key, {
-      order: row.purchaseOrderId,
-      units: (received.get(key)?.units ?? 0) + row.receivedBaseUnits,
-    });
+  const excessDelivery = yield* db
+    .select({ purchaseOrderId: stockMovements.purchaseOrderId })
+    .from(stockMovements)
+    .where(
+      and(
+        eq(stockMovements.organizationId, organizationId),
+        isNotNull(stockMovements.purchaseOrderId),
+      ),
+    )
+    .groupBy(stockMovements.purchaseOrderId, stockMovements.productId)
+    .having(
+      drizzleSql`coalesce((select sum(${purchaseOrderItems.receivedBaseUnits}) from ${purchaseOrderItems} where ${purchaseOrderItems.organizationId} = ${organizationId} and ${purchaseOrderItems.purchaseOrderId} = ${stockMovements.purchaseOrderId} and ${purchaseOrderItems.productId} = ${stockMovements.productId}), 0) < sum(${stockMovements.packDelta} + ${stockMovements.unitDelta})`,
+    )
+    .limit(1)
+    .get();
+  if (excessDelivery !== undefined && excessDelivery.purchaseOrderId !== null) {
+    return {
+      code: "ENTITY_RELATION_INVALID",
+      message: `Purchase order ${excessDelivery.purchaseOrderId} holds received stock that does not match its deliveries.`,
+    };
   }
-  for (const key of new Set([...delivered.keys(), ...received.keys()])) {
-    const delivery = delivered.get(key);
-    const receipt = received.get(key);
-    const units = receipt?.units ?? 0;
-    if (units < (delivery?.units ?? 0) || (units > 0 && delivery === undefined)) {
-      return {
-        code: "ENTITY_RELATION_INVALID",
-        message: `Purchase order ${delivery?.order ?? receipt?.order ?? ""} holds received stock that does not match its deliveries.`,
-      };
-    }
+  const unmatchedReceipt = yield* db
+    .select({ purchaseOrderId: purchaseOrderItems.purchaseOrderId })
+    .from(purchaseOrderItems)
+    .where(eq(purchaseOrderItems.organizationId, organizationId))
+    .groupBy(purchaseOrderItems.purchaseOrderId, purchaseOrderItems.productId)
+    .having(
+      drizzleSql`sum(${purchaseOrderItems.receivedBaseUnits}) > 0 and not exists (select 1 from ${stockMovements} where ${stockMovements.organizationId} = ${organizationId} and ${stockMovements.purchaseOrderId} = ${purchaseOrderItems.purchaseOrderId} and ${stockMovements.productId} = ${purchaseOrderItems.productId})`,
+    )
+    .limit(1)
+    .get();
+  if (unmatchedReceipt !== undefined) {
+    return {
+      code: "ENTITY_RELATION_INVALID",
+      message: `Purchase order ${unmatchedReceipt.purchaseOrderId} holds received stock that does not match its deliveries.`,
+    };
   }
   return undefined;
-};
-
-const touchesPurchasing = (rows: Rows) =>
-  rows.supplier.length > 0 ||
-  rows.purchaseOrder.length > 0 ||
-  rows.purchaseOrderItem.length > 0 ||
-  rows.stockMovement.some((row) => row.purchaseOrderId !== null);
+});
 
 export type ImportLimits = {
   readonly maxBytes: number;
@@ -373,27 +408,6 @@ export const makeAuthorityImports = (
     return undefined;
   });
 
-  const staged = Effect.fn("AuthorityImports.staged")(function* (importId: string) {
-    const parts = yield* db
-      .select({ framesJson: importParts.framesJson })
-      .from(importParts)
-      .where(eq(importParts.importId, importId))
-      .orderBy(asc(importParts.partNumber))
-      .all();
-    const frames: Array<StagedFrame> = [];
-    for (const part of parts) {
-      for (const value of yield* decodeFrames(part.framesJson).pipe(Effect.orDie)) {
-        const header = Option.getOrUndefined(decodeFrameHeader(value));
-        frames.push({
-          entity: header?.entity,
-          entityId: header?.entityId,
-          value,
-        });
-      }
-    }
-    return frames;
-  });
-
   const purchasingGate = Effect.fn("AuthorityImports.purchasingGate")(function* (now: number) {
     const stale = latestWithoutPurchasing(yield* engine.activeReplicas(now));
     if (stale !== undefined) {
@@ -404,44 +418,245 @@ export const makeAuthorityImports = (
     }
   });
 
-  const importRows = Effect.fn("AuthorityImports.importRows")(function* (
+  const insertFrame = Effect.fnUntraced(function* (
     actor: Actor,
-    frames: ReadonlyArray<StagedFrame>,
-    now: number,
+    entity: ImportEntity,
+    entityIdHint: string | undefined,
+    value: Schema.Json,
   ) {
-    const rows = yield* decodeRows(frames);
-    const catalog = catalogProblem(rows);
-    if (catalog !== undefined) return yield* refuse(catalog.code, catalog.message);
-    if (touchesPurchasing(rows)) yield* purchasingGate(now);
-    const purchasing = purchasingProblem(rows);
-    if (purchasing !== undefined) return yield* refuse(purchasing.code, purchasing.message);
     const owner = {
       organizationId: actor.organizationId,
       createdByUserId: actor.userId,
       updatedByUserId: actor.userId,
     };
-    for (const row of rows.category) yield* writeEntityRow(db, "category", { ...row, ...owner });
-    for (const row of rows.product) yield* writeEntityRow(db, "product", { ...row, ...owner });
-    for (const row of rows.batch) yield* writeEntityRow(db, "batch", { ...row, ...owner });
-    for (const row of rows.invoice) yield* writeEntityRow(db, "invoice", { ...row, ...owner });
-    for (const row of rows.invoiceItem) {
-      yield* writeEntityRow(db, "invoiceItem", { ...row, ...owner });
-    }
-    for (const row of rows.supplier) yield* writeEntityRow(db, "supplier", { ...row, ...owner });
-    for (const row of rows.purchaseOrder) {
-      yield* writeEntityRow(db, "purchaseOrder", { ...row, ...owner });
-    }
-    for (const row of rows.purchaseOrderItem) {
-      yield* writeEntityRow(db, "purchaseOrderItem", { ...row, ...owner });
-    }
-    for (const row of rows.stockMovement) {
-      yield* writeEntityRow(db, "stockMovement", {
-        ...row,
-        organizationId: actor.organizationId,
-        actorUserId: actor.userId,
+    const conflictFor = (
+      table: (typeof syncEntityRows)[ImportEntity]["table"],
+      id: string,
+      secondaryMessage?: string,
+    ) =>
+      Effect.gen(function* () {
+        const existing = yield* db
+          .select({ id: table.id })
+          .from(table)
+          .where(and(eq(table.organizationId, actor.organizationId), eq(table.id, id)))
+          .limit(1)
+          .get();
+        if (existing !== undefined) return yield* duplicateRecord();
+        if (secondaryMessage !== undefined) {
+          return yield* refuse("ENTITY_CONFLICT", secondaryMessage);
+        }
+        return yield* duplicateRecord();
       });
+
+    switch (entity) {
+      case "category": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.category);
+        yield* db
+          .insert(categories)
+          .values({ ...row, ...owner })
+          .pipe(
+            Effect.catchIf(isConstraintFailure, () =>
+              conflictFor(
+                categories,
+                row.id,
+                "The import holds two categories with the same name.",
+              ),
+            ),
+          );
+        return false;
+      }
+      case "product": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.product);
+        yield* checkBounds(row.unitsPerPack, row.purchasePrice, row.retailPrice, row.unitPrice);
+        yield* db
+          .insert(products)
+          .values({ ...row, ...owner })
+          .pipe(Effect.catchIf(isConstraintFailure, () => conflictFor(products, row.id)));
+        return false;
+      }
+      case "batch": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.batch);
+        yield* checkBounds(row.packQuantity, row.unitQuantity);
+        yield* db
+          .insert(batches)
+          .values({ ...row, ...owner })
+          .pipe(Effect.catchIf(isConstraintFailure, () => conflictFor(batches, row.id)));
+        return false;
+      }
+      case "invoice": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.invoice);
+        yield* checkBounds(row.invoiceNumber, row.total);
+        yield* db
+          .insert(invoices)
+          .values({ ...row, ...owner })
+          .pipe(
+            Effect.catchIf(isConstraintFailure, () =>
+              Effect.gen(function* () {
+                const sameId = yield* db
+                  .select({ id: invoices.id })
+                  .from(invoices)
+                  .where(
+                    and(eq(invoices.organizationId, actor.organizationId), eq(invoices.id, row.id)),
+                  )
+                  .limit(1)
+                  .get();
+                if (sameId !== undefined) return yield* duplicateRecord();
+                const sameNumber = yield* db
+                  .select({ id: invoices.id })
+                  .from(invoices)
+                  .where(
+                    and(
+                      eq(invoices.organizationId, actor.organizationId),
+                      eq(invoices.invoiceNumber, row.invoiceNumber),
+                    ),
+                  )
+                  .limit(1)
+                  .get();
+                if (sameNumber !== undefined) {
+                  return yield* refuse(
+                    "ENTITY_CONFLICT",
+                    "The import holds two sales with the same number.",
+                  );
+                }
+                return yield* duplicateRecord();
+              }),
+            ),
+          );
+        return false;
+      }
+      case "invoiceItem": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.invoiceItem);
+        yield* checkBounds(row.quantity, row.baseUnitQuantity, row.salePrice);
+        yield* db
+          .insert(invoiceItems)
+          .values({ ...row, ...owner })
+          .pipe(Effect.catchIf(isConstraintFailure, () => conflictFor(invoiceItems, row.id)));
+        return false;
+      }
+      case "supplier": {
+        const row = yield* decodeTypedFrame(entity, entityIdHint, value, frameDecoders.supplier);
+        yield* db
+          .insert(suppliers)
+          .values({ ...row, ...owner })
+          .pipe(
+            Effect.catchIf(isConstraintFailure, () =>
+              conflictFor(suppliers, row.id, "The import holds two suppliers with the same name."),
+            ),
+          );
+        return true;
+      }
+      case "purchaseOrder": {
+        const row = yield* decodeTypedFrame(
+          entity,
+          entityIdHint,
+          value,
+          frameDecoders.purchaseOrder,
+        );
+        yield* checkBounds(row.orderNumber, row.total);
+        yield* db
+          .insert(purchaseOrders)
+          .values({ ...row, ...owner })
+          .pipe(
+            Effect.catchIf(isConstraintFailure, () =>
+              conflictFor(
+                purchaseOrders,
+                row.id,
+                "The import holds two purchase orders with the same number.",
+              ),
+            ),
+          );
+        return true;
+      }
+      case "purchaseOrderItem": {
+        const row = yield* decodeTypedFrame(
+          entity,
+          entityIdHint,
+          value,
+          frameDecoders.purchaseOrderItem,
+        );
+        yield* checkPurchaseOrderItem(row);
+        yield* db
+          .insert(purchaseOrderItems)
+          .values({ ...row, ...owner })
+          .pipe(Effect.catchIf(isConstraintFailure, () => conflictFor(purchaseOrderItems, row.id)));
+        return true;
+      }
+      case "stockMovement": {
+        const row = yield* decodeTypedFrame(
+          entity,
+          entityIdHint,
+          value,
+          frameDecoders.stockMovement,
+        );
+        yield* checkStockMovement(row);
+        yield* db
+          .insert(stockMovements)
+          .values({ ...row, organizationId: actor.organizationId, actorUserId: actor.userId })
+          .pipe(Effect.catchIf(isConstraintFailure, () => conflictFor(stockMovements, row.id)));
+        return row.purchaseOrderId !== null;
+      }
     }
-    return IMPORT_ENTITIES.map((entity) => ({ entity, rowCount: rows[entity].length }));
+  });
+
+  const streamImportParts = Effect.fn("AuthorityImports.streamImportParts")(function* (
+    actor: Actor,
+    importId: string,
+    partCount: number,
+    now: number,
+  ) {
+    const counts = {
+      category: 0,
+      product: 0,
+      batch: 0,
+      invoice: 0,
+      invoiceItem: 0,
+      supplier: 0,
+      purchaseOrder: 0,
+      purchaseOrderItem: 0,
+      stockMovement: 0,
+    } satisfies Record<ImportEntity, number>;
+    let touchesPurchasing = false;
+
+    yield* Effect.forEach(
+      Arr.range(1, partCount),
+      (partNumber) =>
+        Effect.gen(function* () {
+          const part = yield* db
+            .select({ framesJson: importParts.framesJson })
+            .from(importParts)
+            .where(and(eq(importParts.importId, importId), eq(importParts.partNumber, partNumber)))
+            .get();
+          if (part === undefined) {
+            return yield* refuse(
+              "INVALID_OPERATION",
+              `The import is incomplete: part ${partNumber} of ${partCount} is missing.`,
+            );
+          }
+          const values = yield* decodeFrames(part.framesJson).pipe(Effect.orDie);
+          for (const value of values) {
+            const header = Option.getOrUndefined(decodeFrameHeader(value));
+            const entity = header?.entity;
+            if (!isImportEntity(entity)) {
+              return yield* refuse(
+                "SCHEMA_VERSION_UNSUPPORTED",
+                `This server cannot import ${entity ?? "unnamed"} rows.`,
+              );
+            }
+            const touchedPurchasing = yield* insertFrame(actor, entity, header?.entityId, value);
+            if (touchedPurchasing) touchesPurchasing = true;
+            counts[entity] += 1;
+          }
+        }),
+      { discard: true },
+    );
+
+    const catalog = yield* catalogProblemInDb(db, actor.organizationId);
+    if (catalog !== undefined) return yield* refuse(catalog.code, catalog.message);
+    if (touchesPurchasing) yield* purchasingGate(now);
+    const purchasing = yield* purchasingProblemInDb(db, actor.organizationId);
+    if (purchasing !== undefined) return yield* refuse(purchasing.code, purchasing.message);
+
+    return IMPORT_ENTITIES.map((entity) => ({ entity, rowCount: counts[entity] }));
   });
 
   const verified = (digestVersion: number) =>
@@ -578,10 +793,9 @@ export const makeAuthorityImports = (
               `The import is incomplete: ${arrived.length} of ${request.partCount} parts arrived.`,
             );
           }
-          const frames = yield* staged(importId);
           const imported = yield* sql.withTransaction(
             Effect.gen(function* () {
-              const counts = yield* importRows(actor, frames, now);
+              const counts = yield* streamImportParts(actor, importId, request.partCount, now);
               const digest = yield* verified(request.digestVersion);
               if (digest === undefined) {
                 return yield* refuse(
@@ -598,6 +812,7 @@ export const makeAuthorityImports = (
               return { counts, digest };
             }),
           );
+          yield* engine.invalidateDigestCache;
           yield* snapshotsOf.clearForImport();
           yield* db
             .update(authorityState)

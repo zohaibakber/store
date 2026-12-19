@@ -307,33 +307,30 @@ const authorityProblems = (values: ReadonlyArray<Schema.Json>) =>
 
 describe("command envelope validation in the durable object authority", () => {
   for (const [name, base] of BASES) {
-    it.effect(
-      `rejects exactly the ${name} mutations that the contract schema rejects`,
-      () =>
-        Effect.gen(function* () {
-          const candidates = candidatesFor(base);
-          const problems = yield* authorityProblems(candidates.map((candidate) => candidate.value));
-          const mismatches = candidates.flatMap((candidate, index) => {
-            const schemaOk = schemaAccepts(candidate.value);
-            const authorityOk = problems[index] === null;
-            return schemaOk === authorityOk
-              ? []
-              : [
-                  {
-                    path: candidate.path,
-                    replacement: candidate.replacement,
-                    schemaOk,
-                    authorityProblem: problems[index],
-                  },
-                ];
-          });
-          expect(candidates.length).toBeGreaterThan(100);
-          expect(
-            candidates.filter((candidate) => !schemaAccepts(candidate.value)).length,
-          ).toBeGreaterThan(50);
-          expect(mismatches).toEqual([]);
-        }),
-      120_000,
+    it.effect(`rejects exactly the ${name} mutations that the contract schema rejects`, () =>
+      Effect.gen(function* () {
+        const candidates = candidatesFor(base);
+        const problems = yield* authorityProblems(candidates.map((candidate) => candidate.value));
+        const mismatches = candidates.flatMap((candidate, index) => {
+          const schemaOk = schemaAccepts(candidate.value);
+          const authorityOk = problems[index] === null;
+          return schemaOk === authorityOk
+            ? []
+            : [
+                {
+                  path: candidate.path,
+                  replacement: candidate.replacement,
+                  schemaOk,
+                  authorityProblem: problems[index],
+                },
+              ];
+        });
+        expect(candidates.length).toBeGreaterThan(100);
+        expect(
+          candidates.filter((candidate) => !schemaAccepts(candidate.value)).length,
+        ).toBeGreaterThan(50);
+        expect(mismatches).toEqual([]);
+      }),
     );
   }
 });

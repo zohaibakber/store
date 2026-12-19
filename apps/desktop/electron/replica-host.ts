@@ -83,6 +83,7 @@ export class ReplicaHost extends Context.Service<
       organizationId: OrganizationId,
     ) => Effect.Effect<PublishOffer>;
     readonly localCatalog: (senderId: number) => Effect.Effect<LocalCatalogReport>;
+    readonly resume: Effect.Effect<void>;
     readonly setForeground: (visible: boolean) => Effect.Effect<void>;
   }
 >()("@store/desktop/ReplicaHost") {}
@@ -143,6 +144,7 @@ export const makeReplicaHost = Effect.fn("ReplicaHost.make")(function* (
         Effect.flatMap(current(senderId), (session) => publish.discard(session, organizationId)),
       ),
     localCatalog: (senderId) => provide(Effect.flatMap(current(senderId), publish.localCatalog)),
+    resume: sessions.resume,
     setForeground: sessions.setForeground,
   });
 });

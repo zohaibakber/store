@@ -39,6 +39,9 @@ jobs:
       - name: Tests
         run: vp test
 
+      - name: Sync wire & SQL budgets
+        run: vp run check:budgets
+
   deploy:
     needs: verify
     if: github.event_name != 'pull_request' && github.ref_name == 'main'

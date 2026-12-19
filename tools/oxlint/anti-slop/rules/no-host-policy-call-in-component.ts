@@ -2,6 +2,7 @@ import { defineRule } from "vite-plus/lint/plugins";
 
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { propertyKeyName } from "../shared/ast.ts";
 import { staticPropertyName } from "../shared/effect-source.ts";
 
 const policyMethods = new Set(["workspace", "workspaces", "admit", "inventoryScope"]);
@@ -23,24 +24,27 @@ function functionName(node: FunctionNode): string | null {
   if (parent?.type === "VariableDeclarator" && parent.id.type === "Identifier") {
     return parent.id.name;
   }
+  if (parent?.type === "Property" && parent.value === node) {
+    return propertyKeyName(parent.key);
+  }
   return null;
 }
 
 function isRenderName(name: string | null): boolean {
-  return name !== null && /^(use[A-Z0-9]|[A-Z])/.test(name);
+  return name !== null && (name === "view" || /^[A-Z]/.test(name));
 }
 
-/** Ban calling HostAccessPolicy methods while a component or hook renders; the React Compiler memoizes the result. */
+/** Ban calling HostAccessPolicy methods inside Effect UI `view` functions or render helpers. */
 export const noHostPolicyCallInComponentRule = defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow HostAccessPolicy method calls in the body of a React component or hook; they are impure and the React Compiler memoizes render-time calls.",
+        "Disallow HostAccessPolicy method calls inside Effect UI `view` functions or render helpers; derive workspace policy in session state or commands instead.",
     },
     messages: {
       renderCall:
-        "`access.{{method}}` reads the device workspace record and is not pure. The React Compiler memoizes render-time calls, so the result goes stale. Read it in the workspace session atoms or an event handler.",
+        "`access.{{method}}` reads the device workspace record and is not pure render work. Derive it in `WorkspaceSession` / `SessionProvider`, `update`, or a `Command` rather than inside a `view` or render helper.",
     },
   },
   createOnce(context) {
@@ -52,6 +56,9 @@ export const noHostPolicyCallInComponentRule = defineRule({
       stack.pop();
     };
     return {
+      before() {
+        stack.length = 0;
+      },
       FunctionDeclaration: enter,
       "FunctionDeclaration:exit": exit,
       FunctionExpression: enter,

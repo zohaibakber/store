@@ -82,14 +82,17 @@ const refreshInput = (tokens: TokenSet | null): RefreshInput | undefined =>
     ? undefined
     : { refreshToken: Redacted.make(tokens.refreshToken) };
 
+const decodeRequestFailure = Schema.decodeUnknownOption(RequestFailure);
+const isString = Schema.is(Schema.String);
+
 const requestErrorFromPayload = (payload: Schema.Json | null, status: number): RequestError => {
-  const failure = Schema.decodeUnknownOption(RequestFailure)(payload).pipe(Option.getOrNull);
+  const failure = decodeRequestFailure(payload).pipe(Option.getOrNull);
   const nested = failure?.error;
   const message =
     failure?.message ??
-    (Schema.is(Schema.String)(nested) ? nested : nested?.message) ??
+    (isString(nested) ? nested : nested?.message) ??
     `Request failed (${status})`;
-  const code = nested !== undefined && !Schema.is(Schema.String)(nested) ? nested.code : undefined;
+  const code = nested !== undefined && !isString(nested) ? nested.code : undefined;
   if (code !== undefined) return new RequestError({ message, status, code });
   return new RequestError({ message, status });
 };

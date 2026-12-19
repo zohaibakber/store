@@ -65,6 +65,9 @@ export const readSnapshotSubset = Effect.fn("ReplicaSnapshot.readSubset")(functi
   );
 });
 
+const decodeSummaryCountRows = Schema.decodeUnknownEffect(Schema.Array(SummaryCountRow));
+const decodeSummaryValueRows = Schema.decodeUnknownEffect(Schema.Array(SummaryValueRow));
+
 export const readSnapshotSummary = Effect.fn("ReplicaSnapshot.summarizeSubset")(function* (
   snapshot: ReplicaSnapshotRunner<ReplicaRow>,
   workspaceToken: string,
@@ -74,12 +77,12 @@ export const readSnapshotSummary = Effect.fn("ReplicaSnapshot.summarizeSubset")(
   return yield* snapshot((query) =>
     Effect.gen(function* () {
       const stamp = yield* readSnapshotStamp(query, workspaceToken);
-      const [countRow] = yield* Schema.decodeUnknownEffect(Schema.Array(SummaryCountRow))(
+      const [countRow] = yield* decodeSummaryCountRows(
         yield* query(statements.count.sql, statements.count.parameters),
       );
       const distinct = yield* Effect.forEach(statements.distinct, ({ column, statement }) =>
         query(statement.sql, statement.parameters).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(SummaryValueRow))),
+          Effect.flatMap(decodeSummaryValueRows),
           Effect.map((rows) => ({ column, values: rows.map((row) => row.value) })),
         ),
       );

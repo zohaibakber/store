@@ -13,7 +13,7 @@ import {
   type CreateProductWithBatchInput,
   type InventoryStore,
 } from "@store/contracts/replica";
-import { commandStaff, replicaState } from "@store/db/replica.schema";
+import { replicaState } from "@store/db/replica.schema";
 import { mapReplicaStoreFailure, type ReplicaStore, type SyncScheduler } from "@store/sync";
 import type { SqliteReplicaHandle } from "@store/sync/sql-client";
 import { eq } from "drizzle-orm";
@@ -185,13 +185,12 @@ export const makeCommandHandlers = ({
     occurredAt: number,
     staff: Option.Option<StaffId>,
   ) {
-    if (Option.isSome(staff)) {
-      yield* replica.db
-        .insert(commandStaff)
-        .values({ operationId, staffId: staff.value, at: occurredAt })
-        .onConflictDoNothing();
-    }
-    const committed = yield* store.enqueueCommand({ operationId, command, occurredAt });
+    const committed = yield* store.enqueueCommand({
+      operationId,
+      command,
+      occurredAt,
+      staffId: Option.getOrUndefined(staff),
+    });
     yield* scheduler.wake("localWrite");
     return committed.value satisfies Commit;
   }, Effect.mapError(mapReplicaStoreFailure));

@@ -127,6 +127,7 @@ export const ReplicaWorkerRpcs = RpcGroup.make(
   EngineRpc,
   AttachRendererRpc,
   Rpc.make("Stamp", { success: ReplicaCommitStamp, error: ReplicaWorkerFailure }),
+  Rpc.make("Resume"),
   Rpc.make("SetForeground", {
     payload: { visible: Schema.Boolean },
     error: ReplicaWorkerFailure,

@@ -29,6 +29,7 @@ import { TooltipProvider } from "@/ui/Tooltip";
 import { Workspace } from "@/workspace/Workspace";
 
 const DEVICE_WORKSPACE_KEY = "store.device-workspace";
+const decodeInvoiceId = Schema.decodeUnknownOption(InvoiceId);
 
 const AppSession = UiSchema.TaggedEnum({
   Loading: {},
@@ -268,17 +269,12 @@ export const AppNoDeps = Html.component({
               };
             }
             if (toast.id?.startsWith(SALE_ISSUED_TOAST_PREFIX) !== true) return undefined;
-            return Option.match(
-              Schema.decodeUnknownOption(InvoiceId)(
-                toast.id.slice(SALE_ISSUED_TOAST_PREFIX.length),
-              ),
-              {
-                onNone: () => undefined,
-                onSome: (invoiceId) => ({
-                  action: { label: "View", onClick: AppMessage.ClickedViewInvoice({ invoiceId }) },
-                }),
-              },
-            );
+            return Option.match(decodeInvoiceId(toast.id.slice(SALE_ISSUED_TOAST_PREFIX.length)), {
+              onNone: () => undefined,
+              onSome: (invoiceId) => ({
+                action: { label: "View", onClick: AppMessage.ClickedViewInvoice({ invoiceId }) },
+              }),
+            });
           },
         }),
     }),

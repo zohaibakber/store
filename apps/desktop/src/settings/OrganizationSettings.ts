@@ -36,6 +36,9 @@ const ProfileFormMessage = UiSchema.TaggedEnum({
   FailedUpdateOrganization: { message: Schema.String, quiet: Schema.Boolean },
 });
 
+const decodeOrganizationId = Schema.decodeUnknownEffect(OrganizationId);
+const decodeOrganizationName = Schema.decodeUnknownEffect(OrganizationName);
+
 class UpdateOrganization extends Command.Service<UpdateOrganization>()(
   "settings/UpdateOrganization",
   { args: { organizationId: Schema.String, name: Schema.String }, success: ProfileFormMessage },
@@ -46,8 +49,8 @@ class UpdateOrganization extends Command.Service<UpdateOrganization>()(
       (shell) =>
         ({ name, organizationId }) =>
           Effect.all({
-            organizationId: Schema.decodeUnknownEffect(OrganizationId)(organizationId),
-            name: Schema.decodeUnknownEffect(OrganizationName)(name),
+            organizationId: decodeOrganizationId(organizationId),
+            name: decodeOrganizationName(name),
           }).pipe(
             Effect.flatMap((input) => shell.AuthUpdateOrganization({ input })),
             Effect.andThen(shell.AuthRenew()),

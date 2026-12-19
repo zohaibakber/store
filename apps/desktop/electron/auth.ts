@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import {
   AuthClient,
   AuthorizationCode,
@@ -23,6 +21,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as LayerRef from "effect/LayerRef";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
@@ -94,19 +93,23 @@ const PkceChallenge = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/
   Schema.brand("PkceChallenge"),
 );
 
+const decodePkceChallenge = Schema.decodeUnknownEffect(PkceChallenge);
+const decodePersistedAuth = Schema.decodeUnknownEffect(PersistedAuthJson);
+const encodePersistedAuth = Schema.encodeEffect(PersistedAuthJson);
+const decodeAuthorizationCode = Schema.decodeUnknownEffect(AuthorizationCode);
+
 const proofKey = Effect.fnUntraced(function* (
   random: SecureRandom.SecureRandom["Service"],
   digest: Digest.Digest["Service"],
 ) {
   const verifier = Base64Url.encode(yield* random.randomBytes(32));
   const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier));
-  const codeChallenge = yield* Schema.decodeUnknownEffect(PkceChallenge)(Base64Url.encode(hash));
+  const codeChallenge = yield* decodePkceChallenge(Base64Url.encode(hash));
   return { verifier: Redacted.make(verifier), codeChallenge };
 }, Effect.mapError(googleProofFailed));
 
-const storagePath = () => path.join(app.getPath("userData"), "auth", "session.bin");
-
-const persistence = (files: PrivateFiles["Service"]) => {
+const persistence = (files: PrivateFiles["Service"], pathService: Path.Path) => {
+  const storagePath = () => pathService.join(app.getPath("userData"), "auth", "session.bin");
   const store = (text: string) =>
     Effect.flatMap(encrypt(text), (bytes) => files.replace(storagePath(), bytes));
   return {
@@ -120,11 +123,11 @@ const persistence = (files: PrivateFiles["Service"]) => {
         safeStorage.decryptStringAsync(Buffer.from(encrypted.value)),
       );
       if (shouldReEncrypt) yield* Effect.ignore(store(result));
-      return Option.some(yield* Schema.decodeUnknownEffect(PersistedAuthJson)(result));
+      return Option.some(yield* decodePersistedAuth(result));
     }).pipe(Effect.orElseSucceed(Option.none<PersistedAuth>)),
     writePersisted: (value: PersistedAuth) =>
       Effect.gen(function* () {
-        const text = yield* Schema.encodeEffect(PersistedAuthJson)(value);
+        const text = yield* encodePersistedAuth(value);
         yield* (yield* canPersistEncryptedSession) ? store(text) : files.remove(storagePath());
       }),
   };
@@ -136,7 +139,10 @@ export interface DesktopAuthOptions {
 }
 
 const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions) {
-  const { forgetPersisted, readPersisted, writePersisted } = persistence(yield* PrivateFiles);
+  const { forgetPersisted, readPersisted, writePersisted } = persistence(
+    yield* PrivateFiles,
+    yield* Path.Path,
+  );
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const events = yield* ShellEvents;
@@ -237,7 +243,7 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
       return authorization.url;
     }),
     completeGoogle: Effect.fn("DesktopAuth.completeGoogle")(function* (code: string) {
-      const authorizationCode = yield* Schema.decodeUnknownEffect(AuthorizationCode)(code).pipe(
+      const authorizationCode = yield* decodeAuthorizationCode(code).pipe(
         Effect.mapError(googleCallbackInvalid),
       );
       const verifier = yield* takeGoogleVerifier;

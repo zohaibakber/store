@@ -1,6 +1,8 @@
 import { type SyncTransactionGroup } from "@store/contracts";
 import { commandOutbox, replicaState } from "@store/db/replica.schema";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
+import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import {
@@ -14,12 +16,20 @@ import {
 import { loadReplicaState } from "./commands";
 import { EMPTY_TOUCHED, mergeTouched, touchedOfChange, type TouchedSet } from "./commit-hub";
 import { readDigestFence, type DigestFence } from "./coverage";
-import { integrateGroupOverPending } from "./pending";
+import { integrateGroupOverPending, type PendingRowStore } from "./pending";
 import { removeEntityRow, writeEntityRow } from "./rows";
 import type { ReplicaDb } from "./sql-client/drizzle";
-import { encodeGroupJson, recordActiveMutation } from "./sqlite/generation";
+import { encodeGroupJson, loadGenerationState, recordActiveMutations } from "./sqlite/generation";
 import { hasPendingProjection, sqlitePendingRows } from "./sqlite/pending-rows";
 import type { IntegrateAuthorityInput } from "./store";
+
+const OUTBOX_CHUNK_SIZE = 200;
+
+type PageIntegrationContext = {
+  readonly organizationId: string;
+  readonly pendingRows: PendingRowStore<EffectDrizzleQueryError> | undefined;
+  readonly recordingGeneration: boolean;
+};
 
 type AuthorityApplyResult = TouchedSet & {
   readonly outcome: IntegrationOutcome;
@@ -64,30 +74,68 @@ export const admitAuthorityWithin = Effect.fn("ReplicaApply.admitAuthorityWithin
   return admitAuthority(yield* loadReplicaState(tx), payload);
 });
 
-const integrateGroup = Effect.fn("ReplicaApply.integrateGroup")(function* (
+const makePageContext = Effect.fn("ReplicaApply.makePageContext")(function* (
   tx: ReplicaDb,
   organizationId: string,
-  group: SyncTransactionGroup,
 ) {
-  const touched = yield* applyGroupRows(tx, organizationId, group);
-  const outbox = yield* tx
-    .select()
-    .from(commandOutbox)
-    .where(eq(commandOutbox.operationId, group.operationId))
-    .get();
-  if (outbox && outbox.status !== "rejected") {
-    yield* tx
-      .update(commandOutbox)
-      .set({ status: "integrated" })
-      .where(eq(commandOutbox.operationId, group.operationId));
+  const generation = yield* loadGenerationState(tx);
+  const hasPending = yield* hasPendingProjection(tx);
+  return {
+    organizationId,
+    pendingRows: hasPending ? sqlitePendingRows(tx, organizationId) : undefined,
+    recordingGeneration: generation.standby === "candidate",
+  } satisfies PageIntegrationContext;
+});
+
+const markOutboxIntegrated = Effect.fn("ReplicaApply.markOutboxIntegrated")(function* (
+  tx: ReplicaDb,
+  operationIds: ReadonlyArray<string>,
+) {
+  const uniqueIds = Array.dedupe(operationIds);
+  yield* Effect.forEach(
+    Array.chunksOf(uniqueIds, OUTBOX_CHUNK_SIZE),
+    (chunk) =>
+      tx
+        .update(commandOutbox)
+        .set({ status: "integrated" })
+        .where(
+          and(
+            inArray(commandOutbox.operationId, chunk),
+            notInArray(commandOutbox.status, ["rejected", "integrated"]),
+          ),
+        ),
+    { discard: true },
+  );
+});
+
+const integratePageGroups = Effect.fn("ReplicaApply.integratePageGroups")(function* (
+  tx: ReplicaDb,
+  organizationId: string,
+  groups: ReadonlyArray<SyncTransactionGroup>,
+) {
+  if (groups.length === 0) return EMPTY_TOUCHED;
+  const context = yield* makePageContext(tx, organizationId);
+  const touched = yield* Effect.forEach(groups, (group) =>
+    context.pendingRows !== undefined
+      ? integrateGroupOverPending(context.pendingRows, group)
+      : applySettledRows(tx, context.organizationId, group),
+  );
+  yield* markOutboxIntegrated(
+    tx,
+    groups.map((group) => group.operationId),
+  );
+  if (context.recordingGeneration) {
+    yield* recordActiveMutations(
+      tx,
+      groups.map((group) => ({
+        kind: "group" as const,
+        operationId: group.operationId,
+        commitSequence: group.commitSequence,
+        payloadJson: encodeGroupJson(group),
+      })),
+    );
   }
-  yield* recordActiveMutation(tx, () => ({
-    kind: "group",
-    operationId: group.operationId,
-    commitSequence: group.commitSequence,
-    payloadJson: encodeGroupJson(group),
-  }));
-  return touched;
+  return mergeTouched(...touched);
 });
 
 export const applyAdmission = Effect.fn("ReplicaApply.applyAdmission")(function* (
@@ -104,11 +152,11 @@ export const applyAdmission = Effect.fn("ReplicaApply.applyAdmission")(function*
       ...EMPTY_TOUCHED,
     } satisfies AuthorityApplyResult;
   }
-  const touched: Array<TouchedSet> = [];
+  const touched =
+    admission._tag === "apply"
+      ? yield* integratePageGroups(tx, state.organizationId, admission.groups)
+      : EMPTY_TOUCHED;
   if (admission._tag === "apply") {
-    for (const group of admission.groups) {
-      touched.push(yield* integrateGroup(tx, state.organizationId, group));
-    }
     yield* tx
       .update(replicaState)
       .set({
@@ -124,6 +172,6 @@ export const applyAdmission = Effect.fn("ReplicaApply.applyAdmission")(function*
       payload._tag === "liveFrame" || payload.page.digest === undefined
         ? undefined
         : yield* readDigestFence(tx),
-    ...mergeTouched(...touched),
+    ...touched,
   } satisfies AuthorityApplyResult;
 });

@@ -109,6 +109,8 @@ export const ReceiveDeliveryEvents = UiSchema.TaggedEnum({
   Received: {},
 });
 
+const decodeReceiveDeliveryInput = Schema.decodeUnknownEffect(ReceiveDeliveryInput);
+
 class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/ReceiveDelivery", {
   args: { input: Schema.toEncoded(ReceiveDeliveryInput) },
   success: ReceiveFormMessage,
@@ -126,7 +128,7 @@ class ReceiveDelivery extends Command.Service<ReceiveDelivery>()("purchases/Rece
       InventoryWorkspace,
       ({ command }) =>
         ({ input }) =>
-          Schema.decodeUnknownEffect(ReceiveDeliveryInput)(input).pipe(
+          decodeReceiveDeliveryInput(input).pipe(
             Effect.flatMap((delivery) => command((store) => store("ReceiveDelivery", delivery))),
             Effect.match({
               onFailure: (failure) =>

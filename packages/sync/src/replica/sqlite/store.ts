@@ -1,7 +1,6 @@
 import {
   syncProtocolError,
   type CommandReceipt,
-  type EnqueueCommandRequest,
   type RegisterReplicaResult,
   type SnapshotId,
   type SnapshotManifest,
@@ -17,7 +16,7 @@ import type {
   ReplicaReadStamp,
 } from "@store/contracts";
 import { failureLabel } from "@store/contracts/diagnostics";
-import { commandOutbox } from "@store/db/replica.schema";
+import { commandOutbox, commandStaff } from "@store/db/replica.schema";
 import { inArray } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -27,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
@@ -86,6 +86,7 @@ import {
 } from "../sql-client/handle";
 import {
   ReplicaStore,
+  type EnqueueCommandInput,
   type IntegrateAuthorityInput,
   type Integrated,
   type ReplicaStoreError,
@@ -157,6 +158,7 @@ const makeSqliteReplicaStoreInternals = (
   Effect.gen(function* () {
     const digest = yield* Digest.Digest;
     const { publish, commits } = yield* makeReplicaCommitHub();
+    const publication = yield* Semaphore.make(1);
     const cleanupRequests = yield* Queue.sliding<void>(1);
     const requestCleanup = Queue.offer(cleanupRequests, undefined).pipe(Effect.asVoid);
     const lastActivity = yield* Ref.make(0);
@@ -195,12 +197,26 @@ const makeSqliteReplicaStoreInternals = (
 
     const readStamp = (tx: ReplicaDb) => loadReplicaState(tx).pipe(Effect.map(stampOf));
 
+    const commitAndPublish = <A, E>(
+      span: string,
+      run: (tx: ReplicaDb) => Effect.Effect<Committed<A>, E, Digest.Digest>,
+    ): Effect.Effect<Committed<A>, ReplicaStoreError> =>
+      publication.withPermit(
+        withTx(span, (tx) =>
+          run(tx).pipe(
+            Effect.tap(({ notice }) =>
+              notice === undefined ? Effect.void : handle.sql.afterCommit(publish(notice)),
+            ),
+          ),
+        ),
+      );
+
     const commit = <A, E>(
       span: string,
       run: (tx: ReplicaDb) => Effect.Effect<A, E, Digest.Digest>,
       notice: (value: A, after: ReplicaReadStamp) => ReplicaCommitNotice | undefined,
     ): Effect.Effect<Committed<A>, ReplicaStoreError> =>
-      withTx(span, (tx) =>
+      commitAndPublish(span, (tx) =>
         Effect.gen(function* () {
           const before = yield* readStamp(tx);
           const value = yield* run(tx);
@@ -208,7 +224,7 @@ const makeSqliteReplicaStoreInternals = (
           const changed = after.localCommitVersion !== before.localCommitVersion;
           return { value, notice: changed ? notice(value, after) : undefined };
         }),
-      ).pipe(Effect.tap((committed) => publish(committed.notice)));
+      );
 
     const stampAfter = (notice: ReplicaCommitNotice | undefined): ReplicaReadStamp | undefined =>
       notice && {
@@ -278,7 +294,7 @@ const makeSqliteReplicaStoreInternals = (
         return { result: decided.receipt.result, touched: touchedByIntegrating(integrated) };
       });
 
-    const enqueueCommand = (request: EnqueueCommandRequest) =>
+    const enqueueCommand = ({ staffId, ...request }: EnqueueCommandInput) =>
       commit(
         "SqliteReplicaStore.enqueueCommand",
         (tx) =>
@@ -290,6 +306,12 @@ const makeSqliteReplicaStoreInternals = (
                 stamp: admission.stamp,
                 touched: EMPTY_TOUCHED,
               } satisfies EnqueuedCommand;
+            }
+            if (staffId !== undefined) {
+              yield* tx
+                .insert(commandStaff)
+                .values({ operationId: request.operationId, staffId, at: request.occurredAt })
+                .onConflictDoNothing();
             }
             const projected = options.decidesLocally
               ? EMPTY_TOUCHED
@@ -620,13 +642,13 @@ const makeSqliteReplicaStoreInternals = (
       drainBufferedParts.pipe(Effect.andThen(activateDrained(snapshotId)));
 
     const recordCaughtUpAt = (caughtUpAt: number) =>
-      withTx("SqliteReplicaStore.recordCaughtUp", (tx) =>
+      commitAndPublish("SqliteReplicaStore.recordCaughtUp", (tx) =>
         recordCaughtUp(tx, caughtUpAt).pipe(
-          Effect.map((state) => noticeFromState(databaseIdentity, stampOf(state))),
+          Effect.map((state) => ({
+            value: undefined,
+            notice: noticeFromState(databaseIdentity, stampOf(state)),
+          })),
         ),
-      ).pipe(
-        Effect.tap(publish),
-        Effect.map((notice): Committed<void> => ({ value: undefined, notice })),
       );
 
     const store = {
@@ -634,17 +656,18 @@ const makeSqliteReplicaStoreInternals = (
         loadReplicaState(tx).pipe(Effect.map(syncCursorOf)),
       ),
       adoptRegistration: (authority: RegisterReplicaResult, registeredAt: number) =>
-        withTx("SqliteReplicaStore.adoptRegistration", (tx) =>
+        commitAndPublish("SqliteReplicaStore.adoptRegistration", (tx) =>
           Effect.gen(function* () {
             const outcome = yield* adoptReplicaRegistration(tx, authority, registeredAt);
-            return { outcome, notice: noticeFromState(databaseIdentity, yield* readStamp(tx)) };
+            return {
+              value: outcome,
+              notice:
+                outcome._tag === "registered"
+                  ? noticeFromState(databaseIdentity, yield* readStamp(tx))
+                  : undefined,
+            };
           }),
-        ).pipe(
-          Effect.tap(({ outcome, notice }) =>
-            outcome._tag === "registered" ? publish(notice) : Effect.void,
-          ),
-          Effect.map(({ outcome }) => outcome),
-        ),
+        ).pipe(Effect.map(({ value }) => value)),
       enqueueCommand,
       claimNextUpload: claimUpload,
       settleUploadClaim: settleClaim,

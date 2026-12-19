@@ -4,37 +4,19 @@ import {
   type ReplicaCommitNotice as ClientCommitNotice,
 } from "@store/client-db";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
-import type * as RpcClient from "effect/rpc/RpcClient";
-import { RpcClientError } from "effect/rpc/RpcClientError";
-import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import type * as Scope from "effect/Scope";
 
 import {
   analyticsNoticeOf,
   AnalyticsWorkerFailure,
   type AnalyticsWorkerBoot,
-  type AnalyticsWorkerRpcs,
 } from "./analytics-rpc";
 import type { ReplicaCommitNotice } from "./replica-rpc";
 import { spawnNodeAnalyticsWorker } from "./worker-process";
-
-type AnalyticsWorkerClient = RpcClient.FromGroup<typeof AnalyticsWorkerRpcs, RpcClientError>;
-
-type AnalyticsWorkerProcess = {
-  readonly client: AnalyticsWorkerClient;
-  readonly lost: Effect.Effect<void>;
-};
-
-type LiveAnalyticsWorker = AnalyticsWorkerProcess & {
-  readonly retired: Effect.Effect<void>;
-};
 
 type AnalyticsWorkerLaunch = {
   readonly workerPath: string;
@@ -49,124 +31,80 @@ const ANALYTICS_POLICY = {
 };
 
 export type AnalyticsController = {
-  readonly use: <A, E, R>(
-    work: (client: AnalyticsWorkerClient) => Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E | AnalyticsWorkerFailure, R>;
+  readonly attach: (
+    port: MessagePort,
+  ) => Effect.Effect<Effect.Effect<void>, AnalyticsWorkerFailure, Scope.Scope>;
   readonly notify: (notice: typeof ReplicaCommitNotice.Type) => Effect.Effect<void>;
 };
-
-class AnalyticsWorkerLost extends Schema.TaggedError<AnalyticsWorkerLost>()("AnalyticsWorkerLost", {
-  message: Schema.String,
-}) {}
 
 const unavailable = (message: string) => new AnalyticsWorkerFailure({ message });
 
 export const makeAnalyticsController = (options: {
   readonly launch: AnalyticsWorkerLaunch;
-  readonly onLost: Effect.Effect<void>;
 }): Effect.Effect<AnalyticsController, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const parent = yield* Effect.scope;
     const failures = yield* Ref.make({ count: 0, at: 0 });
-    const warm = yield* Ref.make<Option.Option<AnalyticsWorkerProcess>>(Option.none());
-
-    const noteFailure = (startedAt: number | undefined) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const quick =
-          startedAt === undefined ||
-          now - startedAt < Duration.toMillis(ANALYTICS_POLICY.stableAfter);
-        yield* Ref.update(failures, (current) => ({
-          count: quick ? current.count + 1 : 1,
-          at: now,
-        }));
-      });
-
-    const boot: Effect.Effect<LiveAnalyticsWorker, AnalyticsWorkerFailure, Scope.Scope> =
-      Effect.gen(function* () {
-        const recent = yield* Ref.get(failures);
-        const now = yield* Clock.currentTimeMillis;
-        if (recent.count >= ANALYTICS_POLICY.maxFailedStarts) {
-          if (now - recent.at < Duration.toMillis(ANALYTICS_POLICY.cooldown)) {
-            return yield* unavailable("The insights worker keeps stopping. It will retry shortly.");
-          }
-          yield* Ref.set(failures, { count: 0, at: 0 });
-        }
-        const process = yield* spawnNodeAnalyticsWorker(options.launch);
-        yield* process.client.Ready().pipe(
-          Effect.timeoutOrElse({
-            duration: ANALYTICS_POLICY.bootTimeout,
-            orElse: () => Effect.fail(unavailable("The worker did not boot.")),
-          }),
-          Effect.raceFirst(
-            process.lost.pipe(
-              Effect.andThen(Effect.fail(unavailable("The worker stopped booting."))),
-            ),
-          ),
-          Effect.mapError((cause) => unavailable(cause.message)),
-          Effect.tapError(() => noteFailure(undefined)),
-        );
-        const startedAt = yield* Clock.currentTimeMillis;
-        yield* Ref.set(warm, Option.some(process));
-        const retired = yield* Deferred.make<void>();
-        yield* Effect.addFinalizer(() => Deferred.succeed(retired, undefined));
-        yield* process.lost.pipe(
-          Effect.andThen(noteFailure(startedAt)),
-          Effect.andThen(Ref.set(warm, Option.none())),
-          Effect.andThen(RcRef.invalidate(worker)),
-          Effect.andThen(Deferred.succeed(retired, undefined)),
-          Effect.andThen(options.onLost),
-          Effect.forkIn(parent),
-        );
-        return { ...process, retired: Deferred.await(retired) };
-      });
-
-    const worker = yield* RcRef.make({ acquire: boot, idleTimeToLive: Duration.infinity });
-
-    const attempt = <A, E, R>(work: (client: AnalyticsWorkerClient) => Effect.Effect<A, E, R>) =>
-      Effect.scoped(
-        Effect.flatMap(RcRef.get(worker), (live) =>
-          Effect.raceFirst(
-            work(live.client),
-            live.retired.pipe(
-              Effect.andThen(
-                Effect.fail(new AnalyticsWorkerLost({ message: "The insights worker stopped." })),
-              ),
-            ),
-          ),
-        ),
-      );
-
     const notices = yield* Queue.bounded<ClientCommitNotice>(NOTICE_BUFFER_CAPACITY);
-    yield* Queue.take(notices).pipe(
-      Effect.flatMap((notice) =>
-        Ref.get(warm).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.void,
-              onSome: (live) => live.client.Notify({ notice }).pipe(Effect.ignore),
-            }),
+
+    const noteFailure = Effect.fnUntraced(function* (startedAt: number | undefined) {
+      const now = yield* Clock.currentTimeMillis;
+      const quick =
+        startedAt === undefined ||
+        now - startedAt < Duration.toMillis(ANALYTICS_POLICY.stableAfter);
+      yield* Ref.update(failures, (current) => ({
+        count: quick ? current.count + 1 : 1,
+        at: now,
+      }));
+    });
+
+    const attach = Effect.fn("AnalyticsController.attach")(function* (port: MessagePort) {
+      const recent = yield* Ref.get(failures);
+      const now = yield* Clock.currentTimeMillis;
+      if (recent.count >= ANALYTICS_POLICY.maxFailedStarts) {
+        if (now - recent.at < Duration.toMillis(ANALYTICS_POLICY.cooldown)) {
+          yield* Effect.sleep(
+            Duration.millis(recent.at + Duration.toMillis(ANALYTICS_POLICY.cooldown) - now),
+          );
+        }
+        yield* Ref.set(failures, { count: 0, at: 0 });
+      }
+      const process = yield* spawnNodeAnalyticsWorker(options.launch);
+      yield* process.client.Ready().pipe(
+        Effect.andThen(() => process.client.AttachRenderer({ port })),
+        Effect.timeoutOrElse({
+          duration: ANALYTICS_POLICY.bootTimeout,
+          orElse: () => Effect.fail(unavailable("The worker did not boot.")),
+        }),
+        Effect.raceFirst(
+          process.lost.pipe(
+            Effect.andThen(Effect.fail(unavailable("The worker stopped booting."))),
           ),
         ),
-      ),
-      Effect.forever,
-      Effect.forkScoped,
-    );
+        Effect.mapError((cause) => unavailable(cause.message)),
+        Effect.tapError(() => noteFailure(undefined)),
+      );
+      const startedAt = yield* Clock.currentTimeMillis;
+      yield* Queue.take(notices).pipe(
+        Effect.flatMap((notice) =>
+          process.client.Notify({ notice }).pipe(
+            Effect.catch(() =>
+              offerCoalescing(notices, {
+                ...notice,
+                touchedEntities: [],
+                touchedKeys: [],
+                fullInvalidation: true,
+              }).pipe(Effect.andThen(Effect.logWarning("AnalyticsController.notify_failed"))),
+            ),
+          ),
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
+      return process.lost.pipe(Effect.andThen(noteFailure(startedAt)));
+    });
 
     return {
-      use: (work) =>
-        attempt(work).pipe(
-          Effect.retry({
-            times: 1,
-            while: (error) =>
-              error instanceof AnalyticsWorkerLost || error instanceof RpcClientError,
-          }),
-          Effect.mapError((error) =>
-            error instanceof AnalyticsWorkerLost || error instanceof RpcClientError
-              ? unavailable(error.message)
-              : error,
-          ),
-        ),
+      attach,
       notify: (notice) => offerCoalescing(notices, analyticsNoticeOf(notice)),
     } satisfies AnalyticsController;
   });
