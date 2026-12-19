@@ -1,14 +1,19 @@
 import {
-  ImportCatalogRequest,
-  ImportCatalogResult,
-  ImportPartReceipt,
-  ImportStatus,
+  ImportId,
+  ImportPartNumber,
+  type ImportCatalogRequest,
+  type ImportCatalogResult,
+  type ImportPartReceipt,
+  type ImportStatus,
 } from "@store/contracts";
+import { SyncBadRequest, SyncHttpApi, type SyncHttpError } from "@store/contracts/sync/api";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import type * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Option from "effect/Option";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
@@ -26,8 +31,6 @@ export class ImportUnavailable extends Schema.TaggedError<ImportUnavailable>()(
 
 export type ImportFailure = ImportRefused | ImportUnavailable;
 
-type ImportAnswer = { readonly status: number; readonly bodyText: string };
-
 export type ImportClient = {
   readonly stagePart: (
     importId: string,
@@ -41,26 +44,20 @@ export type ImportClient = {
   readonly status: (importId: string) => Effect.Effect<ImportStatus, ImportFailure>;
 };
 
-const PART_DEADLINE = Duration.seconds(60);
-
-const COMMIT_DEADLINE = Duration.seconds(120);
-
-const STATUS_DEADLINE = Duration.seconds(30);
+const deadlines = {
+  stagePart: Duration.seconds(60),
+  commit: Duration.seconds(120),
+  status: Duration.seconds(30),
+} satisfies Record<keyof ImportClient, Duration.Duration>;
 
 const RETRIES = 2;
 
-const decodeHttpErrorBody = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        code: Schema.String,
-        message: Schema.String,
-      }),
-    }),
-  ),
-);
+const decodePartReceipt = HttpApiClient.decodeResponse(SyncHttpApi, {
+  group: "sync",
+  endpoint: "stageImportPart",
+});
 
-const encodeCommit = Schema.encodeSync(Schema.fromJsonString(ImportCatalogRequest));
+const decodeUndeclaredRefusal = HttpClientResponse.schemaBodyJson(SyncBadRequest);
 
 const unreachable = () =>
   new ImportUnavailable({
@@ -76,86 +73,102 @@ const unanswerable = () =>
 const answersLater = (status: number) =>
   status === 401 || status === 408 || status === 429 || status < 400 || status >= 500;
 
-const failureOf = (response: ImportAnswer): ImportFailure => {
-  if (answersLater(response.status)) return unreachable();
-  return Option.match(decodeHttpErrorBody(response.bodyText), {
-    onNone: () =>
-      new ImportRefused({
+type ClientFailure = SyncHttpError | HttpClientError.HttpClientError | Schema.SchemaError;
+
+const failImport = Effect.fn("ImportClient.failImport")(function* (
+  failure: ClientFailure,
+  operation: keyof ImportClient,
+) {
+  switch (failure._tag) {
+    case "ServiceUnavailable":
+    case "SchemaError":
+      return yield* unreachable();
+    case "HttpClientError": {
+      const response = failure.response;
+      if (!response || answersLater(response.status)) return yield* unreachable();
+      if (operation === "status" && response.status === 404) return yield* unanswerable();
+      if (failure.reason._tag === "DecodeError") {
+        const body = yield* decodeUndeclaredRefusal(response).pipe(Effect.option);
+        if (body._tag === "Some") return yield* new ImportRefused(body.value.error);
+      }
+      return yield* new ImportRefused({
         code: "REFUSED",
         message: `The server refused the request (${response.status}).`,
-      }),
-    onSome: (body) => new ImportRefused(body.error),
+      });
+    }
+    case "NotFound":
+      if (operation === "status") return yield* unanswerable();
+      return yield* new ImportRefused(failure.error);
+    case "BadRequest":
+    case "Forbidden":
+    case "Conflict":
+      return yield* new ImportRefused(failure.error);
+    default: {
+      const _exhaustive: never = failure;
+      return _exhaustive;
+    }
+  }
+});
+
+const send = <A>(operation: keyof ImportClient, request: Effect.Effect<A, ClientFailure>) =>
+  request.pipe(
+    Effect.catch((failure) => failImport(failure, operation)),
+    Effect.provideService(RequestDeadline, deadlines[operation]),
+    Effect.timeoutOrElse({
+      duration: deadlines[operation],
+      orElse: () => Effect.fail(unreachable()),
+    }),
+    Effect.retry({
+      schedule: Schedule.jittered(Schedule.exponential("500 millis", 2)),
+      times: RETRIES,
+      while: (failure) => failure._tag === "ImportUnavailable",
+    }),
+  );
+
+const invalidInput = () =>
+  new ImportRefused({
+    code: "REFUSED",
+    message: "The import identifier or part number is invalid.",
   });
-};
 
-const whenReachable = <A>(effect: Effect.Effect<A, ImportFailure>) =>
-  Effect.retry(effect, {
-    schedule: Schedule.jittered(Schedule.exponential("500 millis", 2)),
-    times: RETRIES,
-    while: (failure) => failure._tag === "ImportUnavailable",
-  });
+const parseId = (id: string) =>
+  id === "." || id === ".."
+    ? Effect.fail(invalidInput())
+    : ImportId.makeEffect(id).pipe(Effect.mapError(invalidInput));
 
-const decodePartReceipt = Schema.decodeUnknownEffect(Schema.fromJsonString(ImportPartReceipt));
-
-const decodeCatalogResult = Schema.decodeUnknownEffect(Schema.fromJsonString(ImportCatalogResult));
-
-const decodeStatus = Schema.decodeUnknownEffect(Schema.fromJsonString(ImportStatus));
-
-const statusFailureOf = (response: ImportAnswer): ImportFailure =>
-  response.status === 404 ? unanswerable() : failureOf(response);
-
-const importPath = (importId: string) => `/api/sync/imports/${encodeURIComponent(importId)}`;
-
-const isSuccess = (status: number) => status >= 200 && status < 300;
-
-export const makeImportClient = (
+export const makeImportClient = Effect.fn("ImportClient.make")(function* (
   client: HttpClient.HttpClient,
   apiBaseUrl: string,
-): ImportClient => {
-  const apiOrigin = new URL(apiBaseUrl).origin;
-  const send = <A>(
-    request: HttpClientRequest.HttpClientRequest,
-    deadline: Duration.Duration,
-    decode: (bodyText: string) => Effect.Effect<A, Schema.SchemaError>,
-    refusal: (answer: ImportAnswer) => ImportFailure = failureOf,
-  ): Effect.Effect<A, ImportFailure> =>
-    client.execute(request).pipe(
-      Effect.flatMap((response) =>
-        Effect.map(response.text, (bodyText) => ({ status: response.status, bodyText })),
-      ),
-      Effect.provideService(RequestDeadline, deadline),
-      Effect.timeoutOrElse({ duration: deadline, orElse: () => Effect.fail(unreachable()) }),
-      Effect.mapError(unreachable),
-      Effect.flatMap((answer) =>
-        isSuccess(answer.status)
-          ? Effect.mapError(decode(answer.bodyText), unreachable)
-          : Effect.fail(refusal(answer)),
-      ),
-      whenReachable,
-    );
-  const post = (pathname: string, bodyText: string) =>
-    HttpClientRequest.post(`${apiOrigin}${pathname}`).pipe(
-      HttpClientRequest.bodyText(bodyText, "application/json"),
-    );
+) {
+  const baseUrl = new URL(apiBaseUrl).origin;
+  const sync = yield* HttpApiClient.group(SyncHttpApi, {
+    group: "sync",
+    httpClient: client,
+    baseUrl,
+  });
+  const urls = HttpApiClient.urlBuilder(SyncHttpApi, { baseUrl });
   return {
-    stagePart: (importId, partNumber, bodyText) =>
-      send(
-        post(`${importPath(importId)}/parts/${partNumber}`, bodyText),
-        PART_DEADLINE,
-        decodePartReceipt,
-      ),
-    commit: (importId, request) =>
-      send(
-        post(`${importPath(importId)}/commit`, encodeCommit(request)),
-        COMMIT_DEADLINE,
-        decodeCatalogResult,
-      ),
-    status: (importId) =>
-      send(
-        HttpClientRequest.get(`${apiOrigin}${importPath(importId)}`),
-        STATUS_DEADLINE,
-        decodeStatus,
-        statusFailureOf,
-      ),
-  };
-};
+    stagePart: Effect.fn("ImportClient.stagePart")(function* (id, index, originalJson) {
+      const importId = yield* parseId(id);
+      const partNumber = yield* ImportPartNumber.makeEffect(index).pipe(
+        Effect.mapError(invalidInput),
+      );
+      const url = urls.sync.stageImportPart({ params: { importId, partNumber } });
+      const request = HttpClientRequest.post(url).pipe(
+        HttpClientRequest.bodyText(originalJson, "application/json"),
+      );
+      return yield* send(
+        "stagePart",
+        client.execute(request).pipe(Effect.flatMap(decodePartReceipt)),
+      );
+    }),
+    commit: Effect.fn("ImportClient.commit")(function* (id, payload) {
+      const importId = yield* parseId(id);
+      return yield* send("commit", sync.commitImport({ params: { importId }, payload }));
+    }),
+    status: Effect.fn("ImportClient.status")(function* (id) {
+      const importId = yield* parseId(id);
+      return yield* send("status", sync.readImportStatus({ params: { importId } }));
+    }),
+  } satisfies ImportClient;
+});

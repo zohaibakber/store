@@ -24,10 +24,11 @@ import { failureLabel } from "@store/contracts/diagnostics";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -143,8 +144,10 @@ const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) 
   const setCursor = (cursor: SyncCursor) =>
     SubscriptionRef.update(state, (current) => withCursor(current, cursor));
 
-  const recoverSnapshot = (request: AcquireSnapshotRequest) =>
-    Effect.acquireUseRelease(
+  const recoverSnapshot = Effect.fn("SyncEngine.recoverSnapshot")(function* (
+    request: AcquireSnapshotRequest,
+  ) {
+    yield* Effect.acquireUseRelease(
       SubscriptionRef.modify(state, (current) => [current.phase, withRecovering(current)]),
       () =>
         recoverRequiredSnapshot(transport, store, request, (transfer) =>
@@ -152,17 +155,15 @@ const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) 
         ),
       (previous) =>
         SubscriptionRef.update(state, (current) => withRecoveryEnded(current, previous)),
-    ).pipe(
-      Effect.andThen(mutex.withPermit(store.readSyncCursor)),
-      Effect.flatMap((cursor) =>
-        setCursor({
-          epoch: cursor.epoch,
-          applied: cursor.appliedCommitSequence,
-        }),
-      ),
     );
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    yield* setCursor({
+      epoch: cursor.epoch,
+      applied: cursor.appliedCommitSequence,
+    });
+  });
 
-  const registered = yield* Deferred.make<void>();
+  const registered = yield* Latch.make();
   const heldBack = yield* Ref.make(false);
 
   const announce = Effect.fn("SyncEngine.announce")(function* (replicaId: ReplicaId) {
@@ -180,11 +181,11 @@ const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) 
   });
 
   const ensureRegistered = Effect.gen(function* () {
-    const reannouncing = yield* Deferred.isDone(registered);
+    const reannouncing = registered.isOpen();
     if (reannouncing && !(yield* Ref.get(heldBack))) return;
     const cursor = yield* mutex.withPermit(store.readSyncCursor);
     if (reannouncing || shouldAnnounce(cursor)) yield* announce(cursor.replicaId);
-    yield* Deferred.succeed(registered, undefined);
+    yield* registered.open;
   }).pipe(Effect.withSpan("SyncEngine.ensureRegistered"));
 
   const reannounce = mutex.withPermit(store.readSyncCursor).pipe(
@@ -439,25 +440,26 @@ const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) 
     return yield* Effect.gen(function* () {
       yield* bootstrapFromSnapshot;
       let outcome: SyncCatchUpOutcome = "unchanged";
-      let ahead:
+      const prefetchHandle = yield* FiberHandle.make<PulledPage, SyncEngineError>();
+      let prefetched:
         | { readonly from: string; readonly fiber: Fiber.Fiber<PulledPage, SyncEngineError> }
         | undefined;
       while (true) {
         const request = yield* mutex.withPermit(pullRequestFromStore(store));
         const page =
-          ahead !== undefined && ahead.from === request.afterCommitSequence
-            ? yield* Fiber.join(ahead.fiber).pipe(Effect.catch(() => pullPage(request)))
-            : yield* (ahead === undefined ? Effect.void : Fiber.interrupt(ahead.fiber)).pipe(
-                Effect.andThen(pullPage(request)),
-              );
+          prefetched !== undefined && prefetched.from === request.afterCommitSequence
+            ? yield* Fiber.join(prefetched.fiber).pipe(Effect.catch(() => pullPage(request)))
+            : yield* FiberHandle.clear(prefetchHandle).pipe(Effect.andThen(pullPage(request)));
         const next = followingPage(request, page.pulled);
-        ahead =
-          next === undefined
-            ? undefined
-            : {
-                from: next.afterCommitSequence,
-                fiber: yield* Effect.forkScoped(prefetch(next)),
-              };
+        if (next === undefined) {
+          prefetched = undefined;
+          yield* FiberHandle.clear(prefetchHandle);
+        } else {
+          prefetched = {
+            from: next.afterCommitSequence,
+            fiber: yield* FiberHandle.run(prefetchHandle, prefetch(next)),
+          };
+        }
         const appliedThrough = yield* applyPage(page.pulled, page.pulledAt);
         const moved = compareDecimalSequence(appliedThrough, request.afterCommitSequence) > 0;
         if (moved) outcome = "advanced";
@@ -518,7 +520,7 @@ const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) 
   return SyncEngine.of({
     state: SubscriptionRef.changes(state),
     ensureRegistered,
-    awaitRegistered: Deferred.await(registered),
+    awaitRegistered: registered.await,
     drainUploads,
     catchUp,
     recover,

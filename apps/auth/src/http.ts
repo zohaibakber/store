@@ -3,8 +3,11 @@ import {
   type AuthErrorCode,
   AuthHttpApi,
   Authorization,
+  AuthServiceUnavailable,
+  AuthTooManyRequests,
   AuthUnauthenticated,
   authHttpErrorStatus,
+  CallerRateLimit,
   CurrentAccessToken,
   MalformedRequest,
   presentedCredential,
@@ -12,6 +15,7 @@ import {
   type JwtKeyRing,
 } from "@store/auth";
 import { causeDiagnostics } from "@store/contracts/diagnostics";
+import { RuntimeContext } from "alchemy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -82,6 +86,35 @@ const malformedRequest = AuthBadRequest.make(
   publicBody("INVALID_REQUEST", "The request is not valid. Check what you entered and try again."),
 );
 
+const rateLimitError = (failure: AuthRefusal) => {
+  const { kind, code, message } = authFailureWire(failure);
+  if (kind === "TooManyRequests") {
+    return AuthTooManyRequests.make(publicBody(code, message));
+  }
+  const unavailable = authFailureWire(new AuthRefusal({ reason: "Unavailable" }));
+  return AuthServiceUnavailable.make(publicBody(unavailable.code, unavailable.message));
+};
+
+const CallerRateLimitLive = Layer.effect(
+  CallerRateLimit,
+  Effect.gen(function* () {
+    const limiter = yield* AuthLimiter;
+    const runtimeContext = yield* RuntimeContext;
+    return CallerRateLimit.of(
+      Effect.fn("AuthCallerRateLimit.apply")(function* (httpEffect) {
+        yield* admitCallerAddress(limiter).pipe(
+          Effect.provideService(RuntimeContext, runtimeContext),
+          Effect.tapError((failure) =>
+            authFailureWire(failure).kind === "TooManyRequests" ? retryAfterRateLimit : Effect.void,
+          ),
+          Effect.mapError(rateLimitError),
+        );
+        return yield* httpEffect;
+      }),
+    );
+  }),
+);
+
 const MalformedRequestLive = HttpApiMiddleware.layerSchemaErrorTransform(
   MalformedRequest,
   (error, { endpoint }) => {
@@ -119,67 +152,57 @@ const SessionHandlers = HttpApiBuilder.group(
   AuthHttpApi,
   "session",
   Effect.fn("AuthSessionHandlers.make")(function* (handlers) {
-    const limiter = yield* AuthLimiter;
     const login = yield* Login;
     const google = yield* GoogleIdentity;
     const sessions = yield* Sessions;
-    const admitCaller = fromAuth(admitCallerAddress(limiter));
 
     return handlers
       .handle(
         "identify",
-        Effect.fn("AuthSessionHandlers.identify")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(login.identify(payload));
-        }),
+        Effect.fn("AuthSessionHandlers.identify")(({ payload }) =>
+          fromAuth(login.identify(payload)),
+        ),
       )
       .handle(
         "signInPassword",
-        Effect.fn("AuthSessionHandlers.signInPassword")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(login.authenticate(payload));
-        }),
+        Effect.fn("AuthSessionHandlers.signInPassword")(({ payload }) =>
+          fromAuth(login.authenticate(payload)),
+        ),
       )
       .handle(
         "signInOtp",
-        Effect.fn("AuthSessionHandlers.signInOtp")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(login.authenticate(payload));
-        }),
+        Effect.fn("AuthSessionHandlers.signInOtp")(({ payload }) =>
+          fromAuth(login.authenticate(payload)),
+        ),
       )
       .handle(
         "signUpPassword",
-        Effect.fn("AuthSessionHandlers.signUpPassword")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(login.authenticate(payload));
-        }),
+        Effect.fn("AuthSessionHandlers.signUpPassword")(({ payload }) =>
+          fromAuth(login.authenticate(payload)),
+        ),
       )
       .handle(
         "googleStart",
         Effect.fn("AuthSessionHandlers.googleStart")(function* ({ payload }) {
-          yield* admitCaller;
           const url = yield* fromAuth(google.beginGoogle(payload));
           return { url: url.href };
         }),
       )
       .handle(
         "googleExchange",
-        Effect.fn("AuthSessionHandlers.googleExchange")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(google.exchangeGoogle(payload));
-        }),
+        Effect.fn("AuthSessionHandlers.googleExchange")(({ payload }) =>
+          fromAuth(google.exchangeGoogle(payload)),
+        ),
       )
       .handle(
         "refresh",
-        Effect.fn("AuthSessionHandlers.refresh")(function* ({ payload }) {
-          yield* admitCaller;
-          return yield* fromAuth(sessions.refresh(payload.refreshToken));
-        }),
+        Effect.fn("AuthSessionHandlers.refresh")(({ payload }) =>
+          fromAuth(sessions.refresh(payload.refreshToken)),
+        ),
       )
       .handle(
         "logout",
         Effect.fn("AuthSessionHandlers.logout")(function* ({ payload }) {
-          yield* admitCaller;
           yield* fromAuth(sessions.signOut(payload.refreshToken));
           return { ok: true as const };
         }),
@@ -277,7 +300,7 @@ export const authRoutes = (configuration: { readonly keys: JwtKeyRing }) => {
         systemHandlers(configuration.keys),
         SessionHandlers,
         OrganizationHandlers,
-      ).pipe(Layer.provide([AuthorizationLive, MalformedRequestLive])),
+      ).pipe(Layer.provide([AuthorizationLive, CallerRateLimitLive, MalformedRequestLive])),
     ),
   );
   return Layer.mergeAll(ApiRoutes, GoogleCallbackRoutes, NoStoreOnPost);

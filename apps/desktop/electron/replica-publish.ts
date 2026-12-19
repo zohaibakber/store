@@ -61,14 +61,14 @@ export const NO_OFFER: PublishOffer = { _tag: "none" };
 type PublishDone = typeof Published.Type;
 
 const readStanding = Effect.fn("ReplicaPublish.readStanding")(function* (ports: PublishPorts) {
+  const marker = yield* ports.markers.read;
   if (!(yield* replicaFileExists(ports.databasePath))) {
-    yield* ports.markers.remove;
+    if (Option.isSome(marker)) yield* ports.markers.remove;
     return { _tag: "absent" } satisfies Standing;
   }
   const summary = yield* ports.worker((client) =>
     client.PublishSummary({ sourcePath: ports.databasePath }),
   );
-  const marker = yield* ports.markers.read;
   return Option.isSome(marker) && marker.value.organizationId !== ports.organizationId
     ? ({
         _tag: "elsewhere",
@@ -125,7 +125,11 @@ export const readPublishOffer = (
 export const discardPublish = (
   ports: PublishPorts,
 ): Effect.Effect<PublishOffer, never, FileSystem.FileSystem> =>
-  ports.markers.remove.pipe(Effect.andThen(readPublishOffer(ports)));
+  ports.markers.remove.pipe(
+    Effect.andThen(readPublishOffer(ports)),
+    Effect.tapError((failure) => Effect.logWarning("ReplicaPublish.discard_failed", failure)),
+    Effect.catch(() => Effect.succeed(NO_OFFER)),
+  );
 
 const setAside = Effect.fn("ReplicaPublish.setAside")(function* (
   ports: PublishPorts,

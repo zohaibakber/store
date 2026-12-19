@@ -384,7 +384,13 @@ export const openInventorySource = Effect.fnUntraced(function* (
             catch: analyticsFailure,
           }),
           work,
-          () => Effect.try(() => db.exec("ROLLBACK")).pipe(Effect.ignore),
+          () =>
+            Effect.try(() => db.exec("ROLLBACK")).pipe(
+              Effect.ignore({
+                log: "Warn",
+                message: "analytics.source_rollback_failed",
+              }),
+            ),
         ),
       ),
   } satisfies InventorySource;

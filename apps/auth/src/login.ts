@@ -1,9 +1,7 @@
 import {
-  EmailAddress,
   EmailProvider,
   LoginRoute,
   normalizedEmail,
-  normalizeEmail,
   OtpChallengeId,
   PasswordHasher,
   type IdentifyInput,
@@ -16,7 +14,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 
 import { AuthCrypto } from "./crypto";
 import { EphemeralStore } from "./ephemeral";
@@ -27,8 +24,6 @@ import { OTP_TTL_MS } from "./otp-issuance";
 import { AuthRepository } from "./repository";
 import { Sessions } from "./session-ops";
 import { AuthSettings } from "./settings";
-
-const decodeEmailAddress = Schema.decodeUnknownEffect(EmailAddress);
 
 export class Login extends Context.Service<Login>()("@store/auth-worker/Login", {
   make: Effect.gen(function* () {
@@ -55,9 +50,7 @@ export class Login extends Context.Service<Login>()("@store/auth-worker/Login", 
 
     const identify = Effect.fn("Login.identify")(function* (input: IdentifyInput) {
       const now = yield* Clock.currentTimeMillis;
-      const normalized = yield* decodeEmailAddress(normalizeEmail(input.email)).pipe(
-        Effect.mapError(() => new AuthRefusal({ reason: "InvalidEmail" })),
-      );
+      const normalized = normalizedEmail(input.email);
       yield* limiter.admit("tenPerMinute", `identify:${normalized}`, "request");
       const user = yield* repository.findUserByEmail(normalized);
       if (!user) return LoginRoute.make({ _tag: "Registration", email: normalized });

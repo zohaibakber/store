@@ -7,6 +7,7 @@ import {
   type ReplicaKey,
   type Stamp,
 } from "@store/contracts/replica";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -67,7 +68,7 @@ const mergeNotices = (earlier: CommitNotice, later: CommitNotice): CommitNotice 
 });
 
 const offerCoalescing = (
-  queue: Queue.Queue<CommitNotice>,
+  queue: Queue.Queue<CommitNotice, Cause.Done>,
   notice: CommitNotice,
 ): Effect.Effect<void> =>
   Queue.offer(queue, notice).pipe(
@@ -83,9 +84,10 @@ const offerCoalescing = (
 export const coalescedNotices = Effect.fnUntraced(function* (
   commits: Stream.Stream<ReplicaCommitNotice>,
 ): Effect.fn.Return<Stream.Stream<CommitNotice>, never, Scope.Scope> {
-  const queue = yield* Queue.dropping<CommitNotice>(NOTICE_BUFFER_CAPACITY);
+  const queue = yield* Queue.dropping<CommitNotice, Cause.Done>(NOTICE_BUFFER_CAPACITY);
   yield* commits.pipe(
     Stream.runForEach((notice) => offerCoalescing(queue, commitNoticeOf(notice))),
+    Effect.ensuring(Queue.end(queue)),
     Effect.forkScoped({ startImmediately: true }),
   );
   return Stream.fromQueue(queue);

@@ -329,9 +329,11 @@ export const makeLiveSockets = Effect.fnUntraced(function* (
 
   const webSocketMessage = (socket: Cloudflare.WebSocket) =>
     Clock.currentTimeMillis.pipe(
-      Effect.map((now) => {
-        activeAttachment(liveSocket(socket), now);
-      }),
+      Effect.flatMap((now) =>
+        Effect.sync(() => {
+          activeAttachment(liveSocket(socket), now);
+        }),
+      ),
     );
 
   const webSocketClose = (socket: Cloudflare.WebSocket) =>

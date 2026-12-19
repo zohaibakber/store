@@ -13,7 +13,8 @@
     "./ids": "./src/ids.ts",
     "./operation-hash": "./src/sync/operation-hash.ts",
     "./replica": "./src/replica/index.ts",
-    "./sync/api": "./src/sync/api.ts"
+    "./sync/api": "./src/sync/api.ts",
+    "./workspace-api": "./src/workspace-api.ts"
   },
   "dependencies": {
     "@noble/hashes": "2.5.1",

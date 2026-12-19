@@ -39,18 +39,18 @@ const syncStatusOf = (input: {
   }
   if (input.full) return { _tag: "storageError", message: STORAGE_FULL };
   if (input.failed) return { _tag: "storageError", message: STORAGE_FAILED };
-  const statuses = Option.match(input.snapshot, {
-    onNone: () => [],
-    onSome: (read) => read.statuses,
-  });
+  const statuses = input.snapshot.pipe(
+    Option.map((read) => read.statuses),
+    Option.getOrElse(() => []),
+  );
   return syncStatusWithHealth(syncStatusFromOutbox(statuses), input.health);
 };
 
 const syncActivityOf = (snapshot: Option.Option<ReplicaSyncActivity>): InventorySyncActivity =>
-  Option.match(snapshot, {
-    onNone: () => EMPTY_SYNC_ACTIVITY,
-    onSome: (read) => read.activity,
-  });
+  snapshot.pipe(
+    Option.map((read) => read.activity),
+    Option.getOrElse(() => EMPTY_SYNC_ACTIVITY),
+  );
 
 export const isHalted = (status: InventorySyncStatus): boolean => {
   switch (status._tag) {

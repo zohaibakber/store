@@ -44,8 +44,9 @@ const toPhc = (stored: PasswordHash): string | undefined => {
   const legacy = legacyPattern.exec(stored);
   if (legacy === null) return stored;
   const [, iterations, salt, hash] = legacy;
-  const decodedSalt = Base64Url.decode(salt!);
-  const decodedHash = Base64Url.decode(hash!);
+  if (salt === undefined || hash === undefined) return undefined;
+  const decodedSalt = Base64Url.decode(salt);
+  const decodedHash = Base64Url.decode(hash);
   if (Result.isFailure(decodedSalt) || Result.isFailure(decodedHash)) return undefined;
   return Password.encode({
     algorithm: Kdf.pbkdf2({ hash: Digest.sha256, iterations: Number(iterations) }),

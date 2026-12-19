@@ -94,43 +94,50 @@ const initialise = (db: DatabaseSync) => {
   }
 };
 
-const closeHandle = (db: DatabaseSync) => Effect.try(() => db.close()).pipe(Effect.ignore);
+const closeDatabase = (database: AnalyticsDatabase) =>
+  Effect.try(() => database.close()).pipe(Effect.ignore);
 
 const openConfigured = Effect.fnUntraced(function* (file: string) {
-  const db = yield* Effect.acquireRelease(
-    Effect.try({ try: () => new DatabaseSync(file), catch: analyticsFailure }),
-    closeHandle,
+  const opened = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const raw = new DatabaseSync(file);
+        return { raw, database: wrap(raw) };
+      },
+      catch: analyticsFailure,
+    }),
+    ({ database }) => closeDatabase(database),
   );
   yield* Effect.try({
     try: () => {
-      db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MILLIS}`);
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("PRAGMA synchronous = NORMAL");
-      db.exec(`PRAGMA wal_autocheckpoint = ${WAL_AUTOCHECKPOINT_PAGES}`);
-      db.exec("PRAGMA temp_store = MEMORY");
+      opened.raw.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MILLIS}`);
+      opened.raw.exec("PRAGMA journal_mode = WAL");
+      opened.raw.exec("PRAGMA synchronous = NORMAL");
+      opened.raw.exec(`PRAGMA wal_autocheckpoint = ${WAL_AUTOCHECKPOINT_PAGES}`);
+      opened.raw.exec("PRAGMA temp_store = MEMORY");
     },
     catch: analyticsFailure,
   });
-  return db;
+  return opened;
 });
 
 const attempt = Effect.fnUntraced(function* <A, R>(open: Effect.Effect<A, AnalyticsFailure, R>) {
   const scope = yield* Scope.fork(yield* Effect.scope);
   return yield* open.pipe(
     Scope.provide(scope),
-    Effect.onError(() => Scope.close(scope, Exit.void)),
+    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
   );
 });
 
 const openCurrent = (file: string) =>
   attempt(
     Effect.gen(function* () {
-      const db = yield* openConfigured(file);
-      const version = yield* Effect.try({ try: () => versionOf(db), catch: analyticsFailure });
+      const { raw, database } = yield* openConfigured(file);
+      const version = yield* Effect.try({ try: () => versionOf(raw), catch: analyticsFailure });
       if (version !== ANALYTICS_SCHEMA_VERSION) {
         return yield* new AnalyticsFailure({ message: "The insights store is out of date." });
       }
-      return db;
+      return database;
     }),
   );
 
@@ -138,9 +145,9 @@ const openFresh = (file: string) =>
   attempt(
     Effect.gen(function* () {
       yield* removeFiles(file);
-      const db = yield* openConfigured(file);
-      yield* Effect.try({ try: () => initialise(db), catch: analyticsFailure });
-      return db;
+      const { raw, database } = yield* openConfigured(file);
+      yield* Effect.try({ try: () => initialise(raw), catch: analyticsFailure });
+      return database;
     }),
   );
 
@@ -155,8 +162,7 @@ export const openAnalyticsDatabase = Effect.fn("openAnalyticsDatabase")(function
   yield* fs
     .makeDirectory(path.dirname(file), { recursive: true })
     .pipe(Effect.mapError(analyticsFailure));
-  const db = yield* openCurrent(file).pipe(
+  return yield* openCurrent(file).pipe(
     Effect.catch(() => openFresh(file).pipe(Effect.retry({ times: 1 }))),
   );
-  return wrap(db);
 });

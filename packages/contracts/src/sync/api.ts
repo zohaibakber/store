@@ -52,6 +52,7 @@ const SyncHttpErrors = [
   SyncNotFound,
   SyncServiceUnavailable,
 ] as const;
+export type SyncHttpError = (typeof SyncHttpErrors)[number]["Type"];
 
 export const syncGroup = HttpApiGroup.make("sync")
   .add(

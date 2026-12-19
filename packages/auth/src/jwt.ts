@@ -154,7 +154,9 @@ export const issueAccessToken = Effect.fn("AccessToken.issue")(function* (
   } satisfies IssuedAccessToken;
 });
 
-export type AccessTokenVerifier = (token: string) => Effect.Effect<AccessClaimsType, JwtError>;
+export type AccessTokenVerifier = (
+  token: string | Redacted.Redacted<string>,
+) => Effect.Effect<AccessClaimsType, JwtError>;
 
 export const makeAccessTokenVerifier = Effect.fn("AccessToken.makeVerifier")(function* (
   configuration: Pick<JwtConfiguration, "keys">,
@@ -216,16 +218,18 @@ const noKey = (message: string) => (cause: unknown) =>
 
 export const decodePublicKeyPem = Effect.fn("AccessToken.decodePublicKeyPem")(
   function* (pem: string) {
-    const kid = yield* Jwk.thumbprint(yield* Jwk.importSpki(pem, "ES256"));
-    return [yield* Jwk.importSpki(pem, "ES256", { kid })] satisfies JwtKeyRing;
+    const imported = yield* Jwk.importSpki(pem, "ES256");
+    const kid = yield* Jwk.thumbprint(imported);
+    return [{ ...imported, kid, jwk: { ...imported.jwk, kid } }] satisfies JwtKeyRing;
   },
   Effect.mapError(noKey("The JWT public key is not a P-256 SPKI PEM.")),
 );
 
 export const decodeSigningKeyPem = Effect.fn("AccessToken.decodeSigningKeyPem")(
   function* (pem: Redacted.Redacted<string>) {
-    const kid = yield* Jwk.thumbprint(yield* Jwk.importPkcs8(pem, "ES256"));
-    return yield* Jwk.importPkcs8(pem, "ES256", { kid });
+    const imported = yield* Jwk.importPkcs8(pem, "ES256");
+    const kid = yield* Jwk.thumbprint(imported);
+    return { ...imported, kid } satisfies Jwk.PrivateKey;
   },
   Effect.mapError(noKey("The JWT signing key is not a P-256 PKCS #8 PEM.")),
 );

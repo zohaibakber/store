@@ -13,21 +13,16 @@ import type {
   SyncSubmitCommandResult,
 } from "@store/contracts";
 import { SyncProtocolCode, SyncProtocolError } from "@store/contracts";
-import { honourRetryAfter, isAuthStatus } from "@store/contracts/http-errors";
-import {
-  SyncHttpApi,
-  type SyncBadRequest,
-  type SyncConflict,
-  type SyncForbidden,
-  type SyncNotFound,
-  type SyncServiceUnavailable,
-} from "@store/contracts/sync/api";
+import { isAuthStatus } from "@store/contracts/http-errors";
+import { SyncHttpApi, type SyncHttpError } from "@store/contracts/sync/api";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Headers from "effect/http/Headers";
-import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -96,14 +91,11 @@ export type SyncCycleFailure =
   | ReplicaCoverageRepairRequired
   | SyncRecoveryRequired;
 
-type SyncWireError =
-  | SyncBadRequest
-  | SyncForbidden
-  | SyncNotFound
-  | SyncConflict
-  | SyncServiceUnavailable;
-
-type SyncClientFailure = HttpClientError.HttpClientError | Schema.SchemaError | SyncWireError;
+type SyncClientFailure =
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError
+  | SyncHttpError
+  | SyncTransportUnavailable;
 
 export type RecoverableCode = "EPOCH_MISMATCH" | "INCARNATION_MISMATCH" | "SNAPSHOT_REQUIRED";
 
@@ -133,42 +125,33 @@ const GARBLED_MESSAGE =
 const REFUSED_MESSAGE =
   "The server refused the sync request. Sync keeps retrying on its own. Pending changes are saved on this device.";
 
-const decodeRetryAfterSeconds = Schema.decodeUnknownOption(
-  Schema.FiniteFromString.check(Schema.isGreaterThanOrEqualTo(0)),
-);
-const decodeRetryAfterDate = Schema.decodeUnknownOption(Schema.DateFromString);
+const decodeRetryAfter = Schema.decodeOption(Schema.RetryAfterFromString);
 
-const retryAfterMillis = (header: string, nowMillis: number): number | undefined => {
-  const trimmed = header.trim();
-  if (trimmed.length === 0) return undefined;
-  const seconds = decodeRetryAfterSeconds(trimmed);
-  if (Option.isSome(seconds)) return Math.round(seconds.value * 1_000);
-  const date = decodeRetryAfterDate(trimmed);
-  if (Option.isSome(date)) return Math.max(0, date.value.getTime() - nowMillis);
-  return undefined;
-};
+const honourRetryAfter = HttpClient.filterOrElse(
+  (response) => response.status < 300 || isAuthStatus(response.status),
+  Effect.fnUntraced(function* (response) {
+    const retry = Option.flatMap(Headers.get(response.headers, "retry-after"), decodeRetryAfter);
+    if (Option.isNone(retry)) return response;
+    const delay = Headers.retryAfterDelay(retry.value, yield* Clock.currentTimeMillis);
+    return yield* new SyncTransportUnavailable({
+      message: "The server asked the client to retry later.",
+      status: response.status,
+      retryAfterMillis: Duration.toMillis(delay),
+    });
+  }),
+);
 
 const decodeProtocolCode = Schema.decodeUnknownOption(SyncProtocolCode);
 
-const failureFromStatus = (
-  status: number,
-  message: string,
-  retryAfter?: number,
-): SyncTransportError => {
-  if (isAuthStatus(status)) {
-    return new SyncTransportAuthRequired({ message, status });
-  }
-  if (retryAfter !== undefined || status === 408 || status === 429 || status >= 500) {
-    return new SyncTransportUnavailable(
-      retryAfter === undefined
-        ? { message, status }
-        : { message, status, retryAfterMillis: retryAfter },
-    );
+const failureFromStatus = (status: number, message: string): SyncTransportError => {
+  if (isAuthStatus(status)) return new SyncTransportAuthRequired({ message, status });
+  if (status === 408 || status === 429 || status >= 500) {
+    return new SyncTransportUnavailable({ message, status });
   }
   return new SyncTransportRefused({ message, status });
 };
 
-const fromWireError = (status: number) => (body: SyncWireError) => {
+const fromWireError = (status: number) => (body: SyncHttpError) => {
   const protocolCode = decodeProtocolCode(body.error.code);
   return Effect.fail<SyncFailure>(
     Option.isSome(protocolCode)
@@ -194,10 +177,7 @@ const fromHttpClientError = Effect.fn("SyncTransport.fromHttpClientError")(funct
   if (reason._tag !== "StatusCodeError" && isSuccessStatus(status)) {
     return yield* new SyncTransportGarbled({ message: error.message, status });
   }
-  const header = Headers.get(reason.response.headers, "retry-after");
-  const now = yield* Clock.currentTimeMillis;
-  const delay = Option.isSome(header) ? retryAfterMillis(header.value, now) : undefined;
-  return yield* failureFromStatus(status, error.message, delay);
+  return yield* failureFromStatus(status, error.message);
 });
 
 const failed = <A, R>(effect: Effect.Effect<A, SyncClientFailure, R>) =>
@@ -335,49 +315,45 @@ export const SYNC_REQUEST_TIMEOUT_MILLIS = {
   readSnapshotPart: 30_000,
 } as const satisfies Record<keyof SyncTransport["Service"], number>;
 
-const withDeadline =
-  (operation: keyof SyncTransport["Service"]) =>
-  <A, R>(
-    effect: Effect.Effect<A, SyncTransportError | SyncProtocolError, R>,
-  ): Effect.Effect<A, SyncTransportError | SyncProtocolError, R> =>
-    Effect.timeoutOrElse(effect, {
-      duration: SYNC_REQUEST_TIMEOUT_MILLIS[operation],
+const request = <A>(
+  operation: keyof SyncTransport["Service"],
+  effect: Effect.Effect<A, SyncClientFailure>,
+) => {
+  const duration = SYNC_REQUEST_TIMEOUT_MILLIS[operation];
+  return failed(effect).pipe(
+    Effect.timeoutOrElse({
+      duration,
       orElse: () =>
         Effect.fail(
           new SyncTransportOffline({
-            message: `The sync ${operation} request did not finish within ${SYNC_REQUEST_TIMEOUT_MILLIS[operation]} ms.`,
+            message: `The sync ${operation} request did not finish within ${duration} ms.`,
           }),
         ),
-    });
+    }),
+  );
+};
 
-const withRequestDeadlines = (transport: SyncTransport["Service"]): SyncTransport["Service"] => ({
-  registerReplica: (request) => withDeadline("registerReplica")(transport.registerReplica(request)),
-  submitCommand: (request) => withDeadline("submitCommand")(transport.submitCommand(request)),
-  getReceipt: (operationId) => withDeadline("getReceipt")(transport.getReceipt(operationId)),
-  pull: (request) => withDeadline("pull")(transport.pull(request)),
-  acquireSnapshot: (request) => withDeadline("acquireSnapshot")(transport.acquireSnapshot(request)),
-  readSnapshotPart: (snapshotId, partNumber) =>
-    withDeadline("readSnapshotPart")(transport.readSnapshotPart(snapshotId, partNumber)),
-});
-
-export const makeSyncTransport = Effect.fn("Sync.makeTransport")(function* (baseUrl: string) {
-  const client = yield* HttpApiClient.make(SyncHttpApi, {
+export const makeSyncTransport = Effect.fn("SyncTransport.make")(function* (baseUrl: string) {
+  const http = yield* HttpClient.HttpClient;
+  const sync = yield* HttpApiClient.group(SyncHttpApi, {
+    group: "sync",
+    httpClient: honourRetryAfter(http),
     baseUrl,
-    transformClient: honourRetryAfter,
   });
-  return withRequestDeadlines({
-    registerReplica: (request) => failed(client.sync.registerReplica({ payload: request })),
-    submitCommand: (request) => failed(client.sync.submitCommand({ payload: request })),
+  return SyncTransport.of({
+    registerReplica: (payload) => request("registerReplica", sync.registerReplica({ payload })),
+    submitCommand: (payload) => request("submitCommand", sync.submitCommand({ payload })),
     getReceipt: (operationId) =>
-      failed(
-        client.sync
+      request(
+        "getReceipt",
+        sync
           .getReceipt({ params: { operationId } })
           .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined))),
       ),
-    pull: (request) => failed(client.sync.pull({ payload: request })),
-    acquireSnapshot: (request) => failed(client.sync.acquireSnapshot({ payload: request })),
+    pull: (payload) => request("pull", sync.pull({ payload })),
+    acquireSnapshot: (payload) => request("acquireSnapshot", sync.acquireSnapshot({ payload })),
     readSnapshotPart: (snapshotId, partNumber) =>
-      failed(client.sync.readSnapshotPart({ params: { snapshotId, partNumber } })),
+      request("readSnapshotPart", sync.readSnapshotPart({ params: { snapshotId, partNumber } })),
   });
 });
 

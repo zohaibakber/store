@@ -2,7 +2,6 @@ import type { DeviceLabel, OrganizationId } from "@store/contracts";
 import type { WorkspaceState, WorkspaceToken } from "@store/contracts/replica";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -95,8 +94,6 @@ export class ReplicaHost extends Context.Service<
 export const makeReplicaHost = Effect.fn("ReplicaHost.make")(function* (
   options: ReplicaHostOptions,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const provide = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const stagedRestores = yield* makeStagedRestores();
   const sessions = yield* makeOpenWorkspaces({
     userDataPath: options.userDataPath,
@@ -114,13 +111,13 @@ export const makeReplicaHost = Effect.fn("ReplicaHost.make")(function* (
     dialogs: options.dialogs,
   });
   const publish = yield* makeReplicaPublishHost(sessions, options.publishProgress);
-  yield* Effect.addFinalizer(() => provide(sessions.disposeAll));
+  yield* Effect.addFinalizer(() => sessions.disposeAll);
 
   const current = (senderId: number) => sessions.latestFor(senderId);
 
   return ReplicaHost.of({
-    open: (sender, identity) => provide(sessions.open(sender, identity)),
-    close: (senderId, workspaceToken) => provide(sessions.close(senderId, workspaceToken)),
+    open: sessions.open,
+    close: sessions.close,
     retryRecovery: (senderId, workspaceToken) =>
       sessions.whenOwnedOpen(senderId, workspaceToken, "recovery retry", (session) =>
         Effect.all([session.supervisor.retry, session.reader.retry], { discard: true }),
@@ -131,23 +128,17 @@ export const makeReplicaHost = Effect.fn("ReplicaHost.make")(function* (
           Effect.succeed(SubscriptionRef.changes(session.state)),
         ),
       ),
-    backUp: (senderId) => provide(Effect.flatMap(current(senderId), backup.backUp)),
-    chooseRestore: (senderId) => provide(Effect.flatMap(current(senderId), backup.chooseRestore)),
-    applyRestore: (senderId) => provide(Effect.flatMap(current(senderId), backup.applyRestore)),
-    discardRestore: (senderId) => provide(Effect.flatMap(current(senderId), backup.discardRestore)),
+    backUp: (senderId) => Effect.flatMap(current(senderId), backup.backUp),
+    chooseRestore: (senderId) => Effect.flatMap(current(senderId), backup.chooseRestore),
+    applyRestore: (senderId) => Effect.flatMap(current(senderId), backup.applyRestore),
+    discardRestore: (senderId) => Effect.flatMap(current(senderId), backup.discardRestore),
     offer: (senderId, organizationId) =>
-      provide(
-        Effect.flatMap(current(senderId), (session) => publish.offer(session, organizationId)),
-      ),
+      Effect.flatMap(current(senderId), (session) => publish.offer(session, organizationId)),
     publish: (senderId, organizationId) =>
-      provide(
-        Effect.flatMap(current(senderId), (session) => publish.publish(session, organizationId)),
-      ),
+      Effect.flatMap(current(senderId), (session) => publish.publish(session, organizationId)),
     discard: (senderId, organizationId) =>
-      provide(
-        Effect.flatMap(current(senderId), (session) => publish.discard(session, organizationId)),
-      ),
-    localCatalog: (senderId) => provide(Effect.flatMap(current(senderId), publish.localCatalog)),
+      Effect.flatMap(current(senderId), (session) => publish.discard(session, organizationId)),
+    localCatalog: (senderId) => Effect.flatMap(current(senderId), publish.localCatalog),
     resume: sessions.resume,
     setForeground: sessions.setForeground,
   });

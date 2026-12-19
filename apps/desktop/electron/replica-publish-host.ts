@@ -1,7 +1,7 @@
 import { InventorySubsetSummarySpec } from "@store/client-db/subset-spec";
 import type { OrganizationId } from "@store/contracts";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
@@ -29,18 +29,16 @@ type ReplicaPublishHost = {
   readonly offer: (
     session: OpenWorkspace | undefined,
     organizationId: OrganizationId,
-  ) => Effect.Effect<PublishOffer, never, FileSystem.FileSystem>;
+  ) => Effect.Effect<PublishOffer>;
   readonly publish: (
     session: OpenWorkspace | undefined,
     organizationId: OrganizationId,
-  ) => Effect.Effect<typeof Published.Type, ReplicaFileRefused, FileSystem.FileSystem>;
+  ) => Effect.Effect<typeof Published.Type, ReplicaFileRefused>;
   readonly discard: (
     session: OpenWorkspace | undefined,
     organizationId: OrganizationId,
-  ) => Effect.Effect<PublishOffer, never, FileSystem.FileSystem>;
-  readonly localCatalog: (
-    session: OpenWorkspace | undefined,
-  ) => Effect.Effect<LocalCatalogReport, never, FileSystem.FileSystem>;
+  ) => Effect.Effect<PublishOffer>;
+  readonly localCatalog: (session: OpenWorkspace | undefined) => Effect.Effect<LocalCatalogReport>;
 };
 
 const UNKNOWN_LOCAL_CATALOG: LocalCatalogReport = { _tag: "unknown" };
@@ -51,6 +49,8 @@ export const makeReplicaPublishHost = Effect.fnUntraced(function* (
   sessions: OpenWorkspaces,
   publishProgress: (progress: PublishProgress) => Effect.Effect<void>,
 ) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const provideFs = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const publishTurn = yield* Semaphore.make(1);
   const markers = publishMarkers(yield* PrivateFiles, sessions.localDatabasePath);
 
@@ -90,7 +90,7 @@ export const makeReplicaPublishHost = Effect.fnUntraced(function* (
     session: OpenWorkspace | undefined,
     organizationId: OrganizationId,
     use: (ports: PublishPorts) => Effect.Effect<A, E, FileSystem.FileSystem>,
-  ): Effect.Effect<A, E | ReplicaFileRefused, FileSystem.FileSystem> =>
+  ): Effect.Effect<A, E | ReplicaFileRefused> =>
     Effect.scoped(
       Effect.gen(function* () {
         if (
@@ -108,7 +108,7 @@ export const makeReplicaPublishHost = Effect.fnUntraced(function* (
         }
         return yield* use(portsFor(session, organizationId));
       }),
-    );
+    ).pipe(provideFs);
 
   return {
     offer: (session, organizationId) =>

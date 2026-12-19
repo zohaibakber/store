@@ -48,16 +48,18 @@ export class AuthCrypto extends Context.Service<AuthCrypto>()("@store/auth-worke
       refreshHash: Effect.fn("AuthCrypto.refreshHash")((secret: Secret) =>
         sha256(`refresh:${Redacted.value(secret)}`),
       ),
-      ephemeralKey: (pepper: Pepper) =>
-        Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))).pipe(
-          failed("ephemeralKey"),
-        ),
-      recordKey: Effect.fn("AuthCrypto.recordKey")((key: Mac.Key, kind: string, id: string) =>
-        hmacSha256(key, `record:${kind}:${id}`).pipe(failed("recordKey")),
+      ephemeralKey: Effect.fn("AuthCrypto.ephemeralKey")(
+        (pepper: Pepper) => Mac.key(Mac.hmacSha256, textEncoder.encode(Redacted.value(pepper))),
+        failed("ephemeralKey"),
+      ),
+      recordKey: Effect.fn("AuthCrypto.recordKey")(
+        (key: Mac.Key, kind: string, id: string) => hmacSha256(key, `record:${kind}:${id}`),
+        failed("recordKey"),
       ),
       otpVerifier: Effect.fn("AuthCrypto.otpVerifier")(
         (key: Mac.Key, challengeId: OtpChallengeId, code: OtpCode) =>
-          hmacSha256(key, `otp:${challengeId}:${code}`).pipe(failed("otpVerifier")),
+          hmacSha256(key, `otp:${challengeId}:${code}`),
+        failed("otpVerifier"),
       ),
       matches: (left: string, right: string) =>
         Mac.timingSafeEqual(textEncoder.encode(left), textEncoder.encode(right)),

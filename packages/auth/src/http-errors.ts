@@ -1,4 +1,4 @@
-import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
+import { publicErrorSchema } from "@store/contracts/http-errors";
 import * as Schema from "effect/Schema";
 
 const statusByTag = {
@@ -44,39 +44,31 @@ export const AuthErrorCode = Schema.Literals([
 ]);
 export type AuthErrorCode = typeof AuthErrorCode.Type;
 
-const PublicErrorBody = Schema.Struct({
-  code: Schema.String,
-  message: Schema.String,
-});
+const authError = <const Tag extends AuthHttpErrorTag>(tag: Tag) =>
+  publicErrorSchema(tag, statusByTag[tag]);
 
-const publicErrorSchema = <const Tag extends AuthHttpErrorTag>(tag: Tag) =>
-  Schema.Struct({
-    _tag: Schema.tagDefaultOmit(tag),
-    error: PublicErrorBody,
-  }).pipe(HttpApiSchema.status(statusByTag[tag]));
-
-export const AuthBadRequest = publicErrorSchema("BadRequest");
+export const AuthBadRequest = authError("BadRequest");
 export type AuthBadRequest = typeof AuthBadRequest.Type;
 
-export const AuthUnauthenticated = publicErrorSchema("Unauthenticated");
+export const AuthUnauthenticated = authError("Unauthenticated");
 export type AuthUnauthenticated = typeof AuthUnauthenticated.Type;
 
-export const AuthForbidden = publicErrorSchema("Forbidden");
+export const AuthForbidden = authError("Forbidden");
 export type AuthForbidden = typeof AuthForbidden.Type;
 
-export const AuthNotFound = publicErrorSchema("NotFound");
+export const AuthNotFound = authError("NotFound");
 export type AuthNotFound = typeof AuthNotFound.Type;
 
-export const AuthConflict = publicErrorSchema("Conflict");
+export const AuthConflict = authError("Conflict");
 export type AuthConflict = typeof AuthConflict.Type;
 
-export const AuthUnsupportedMediaType = publicErrorSchema("UnsupportedMediaType");
+export const AuthUnsupportedMediaType = authError("UnsupportedMediaType");
 export type AuthUnsupportedMediaType = typeof AuthUnsupportedMediaType.Type;
 
-export const AuthTooManyRequests = publicErrorSchema("TooManyRequests");
+export const AuthTooManyRequests = authError("TooManyRequests");
 export type AuthTooManyRequests = typeof AuthTooManyRequests.Type;
 
-export const AuthServiceUnavailable = publicErrorSchema("ServiceUnavailable");
+export const AuthServiceUnavailable = authError("ServiceUnavailable");
 export type AuthServiceUnavailable = typeof AuthServiceUnavailable.Type;
 
 export const AuthHttpErrors = [

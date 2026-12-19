@@ -7,6 +7,7 @@ import {
 import { causeDiagnostics } from "@store/contracts/diagnostics";
 import { syncEntityRows } from "@store/contracts/entity-rows";
 import { sha256Hex } from "@store/contracts/operation-hash";
+import type { ReplicaStorageError } from "@store/contracts/replica";
 import { commandOutbox, replicaState } from "@store/db/replica.schema";
 import {
   SqliteReplica,
@@ -17,15 +18,14 @@ import {
 } from "@store/sync/sql-client";
 import { layerNodeSqliteReplica } from "@store/sync/sqlite";
 import { count, eq, inArray } from "drizzle-orm";
+import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Number from "effect/Number";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
+import type * as PlatformError from "effect/PlatformError";
 import * as Record from "effect/Record";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
@@ -93,16 +93,31 @@ const OUTSTANDING_STATUSES = ["pending", "sending", "accepted_awaiting_integrati
 
 const singleton = eq(replicaState.id, "singleton");
 
-const isUnreadableRecord = Predicate.isTagged("ReplicaStorageError");
+type PublishReadFailure =
+  | ReplicaPublishFailure
+  | ReplicaStorageError
+  | PlatformError.PlatformError
+  | EffectDrizzleQueryError;
 
-const storage = (cause: unknown) =>
-  new ReplicaPublishFailure({
-    reason: "storage",
-    message:
-      isUnreadableRecord(cause) && cause instanceof Error
-        ? cause.message
-        : "This device's data could not be read.",
-  });
+const asPublishFailure = (error: PublishReadFailure): ReplicaPublishFailure => {
+  switch (error._tag) {
+    case "ReplicaPublishFailure":
+      return error;
+    case "ReplicaStorageError":
+      return new ReplicaPublishFailure({ reason: "storage", message: error.message });
+    case "PlatformError":
+    case "EffectDrizzleQueryError":
+      return new ReplicaPublishFailure({
+        reason: "storage",
+        message: "This device's data could not be read.",
+      });
+  }
+};
+
+const reportFailure = (cause: Cause.Cause<PublishReadFailure>) =>
+  Cause.hasInterruptsOnly(cause)
+    ? Effect.void
+    : Effect.logWarning("ReplicaPublish.failed").pipe(Effect.annotateLogs(causeDiagnostics(cause)));
 
 const saving = (outstanding: number | undefined) =>
   new ReplicaPublishFailure({
@@ -123,23 +138,6 @@ const nothingToMove = () =>
   new ReplicaPublishFailure({ reason: "empty", message: "This device has no data to move." });
 
 const tooLarge = (message: string) => new ReplicaPublishFailure({ reason: "tooLarge", message });
-
-const asPublishFailure = (cause: unknown) =>
-  cause instanceof ReplicaPublishFailure ? cause : storage(cause);
-
-const failureOf = (cause: Cause.Cause<unknown>) =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: () => storage(Cause.squash(cause)),
-    onSome: asPublishFailure,
-  });
-
-const failWithReport = (cause: Cause.Cause<unknown>) =>
-  Cause.hasInterruptsOnly(cause)
-    ? Effect.failCause(Cause.interrupt())
-    : Effect.logWarning("ReplicaPublish.failed").pipe(
-        Effect.annotateLogs(causeDiagnostics(cause)),
-        Effect.andThen(Effect.fail(failureOf(cause))),
-      );
 
 const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: SqliteReplicaHandle) {
   const state = yield* handle.db
@@ -183,34 +181,21 @@ const summarize = Effect.fn("ReplicaPublish.summarize")(function* (handle: Sqlit
   };
 });
 
-const replicaAt = (path: string) =>
-  FileSystem.FileSystem.use((fs) => fs.exists(path)).pipe(
-    Effect.orElseSucceed(() => false),
-    Effect.flatMap((exists) =>
-      exists ? Effect.succeed(layerNodeSqliteReplica(path)) : Effect.fail(nothingToMove()),
-    ),
-  );
+const replicaAt = Effect.fn("ReplicaPublish.replicaAt")(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(path))) return yield* nothingToMove();
+  return layerNodeSqliteReplica(path);
+});
 
-const withReplica = <A, E, R>(
-  path: string,
-  use: (handle: SqliteReplicaHandle) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, ReplicaPublishFailure, Exclude<R, SqliteReplica> | FileSystem.FileSystem> =>
-  replicaAt(path).pipe(
-    Effect.flatMap((replica) =>
-      SqliteReplica.use(use).pipe(Effect.provide(replica), Effect.catchCause(failWithReport)),
-    ),
-  );
-
-export const readPublishSummary = (
-  path: string,
-): Effect.Effect<
-  ReplicaPublishSummary,
-  ReplicaPublishFailure,
-  Digest.Digest | FileSystem.FileSystem
-> =>
-  withReplica(path, summarize).pipe(
-    Effect.map((summary) => Struct.omit(summary, ["organizationId"])),
-  );
+export const readPublishSummary = Effect.fn("ReplicaPublish.readSummary")(
+  function* (path: string) {
+    const replica = yield* replicaAt(path);
+    const summary = yield* SqliteReplica.use(summarize).pipe(Effect.provide(replica));
+    return Struct.omit(summary, ["organizationId"]);
+  },
+  Effect.tapCause(reportFailure),
+  Effect.mapError(asPublishFailure),
+);
 
 const admitPart = (part: CatalogPart) => {
   if (part.partNumber > MAX_IMPORT_PARTS) {
@@ -247,18 +232,13 @@ const openParts = (importId: string) =>
       const opening = yield* summarize(handle);
       if (opening.importId !== importId) return yield* changed();
       if (opening.outstanding > 0) return yield* saving(opening.outstanding);
-      const partCount = yield* Ref.make(0);
       return sqliteCatalogParts(handle.db, {
         partId: importId,
         organizationId: opening.organizationId,
       }).pipe(
-        Stream.mapEffect((part) =>
-          Effect.tap(admitPart(part), () => Ref.set(partCount, part.partNumber)),
-        ),
-        Stream.concat(
-          Stream.fromEffect(
-            Effect.flatMap(Ref.get(partCount), (count) => seal(handle, importId, count)),
-          ),
+        Stream.concat(Stream.succeed(undefined)),
+        Stream.mapEffect((part, partCount) =>
+          part === undefined ? seal(handle, importId, partCount) : admitPart(part),
         ),
       );
     }),
@@ -273,13 +253,8 @@ const publishParts = (
   Digest.Digest | FileSystem.FileSystem
 > =>
   Stream.unwrap(
-    Effect.map(replicaAt(path), (replica) =>
-      openParts(importId).pipe(
-        Stream.provide(replica),
-        Stream.catchCause((cause) => Stream.fromEffect(failWithReport(cause))),
-      ),
-    ),
-  );
+    Effect.map(replicaAt(path), (replica) => openParts(importId).pipe(Stream.provide(replica))),
+  ).pipe(Stream.tapCause(reportFailure), Stream.mapError(asPublishFailure));
 
 const STAGING_CONCURRENCY = 2;
 
@@ -332,7 +307,7 @@ export const stagePublish = (input: {
     }),
   );
 
-const decodeImportRequest = Schema.decodeUnknownEffect(ImportCatalogRequest);
+const decodeImportRequest = Schema.decodeEffect(ImportCatalogRequest);
 
 const refused = (failure: {
   readonly code: string;
@@ -361,28 +336,16 @@ export const commitPublish = (input: {
     }),
   );
 
-const unconfirmed = (failure: ImportFailure): ReplicaPublishStatus => ({
-  _tag: "unconfirmed",
-  message: failure.message,
-});
-
 export const readPublishStatus = (input: {
   readonly importId: string;
   readonly client: ImportClient;
 }): Effect.Effect<ReplicaPublishStatus> =>
   input.client.status(input.importId).pipe(
-    Effect.map((status): ReplicaPublishStatus => {
-      switch (status._tag) {
-        case "committed":
-          return { _tag: "committed" };
-        case "other":
-          return { _tag: "other", message: status.message };
-        case "none":
-          return { _tag: "none" };
-      }
-    }),
+    Effect.map((status): ReplicaPublishStatus =>
+      status._tag === "committed" ? { _tag: "committed" } : status,
+    ),
     Effect.catchTag(["ImportRefused", "ImportUnavailable"], (failure) =>
-      Effect.succeed(unconfirmed(failure)),
+      Effect.succeed<ReplicaPublishStatus>({ _tag: "unconfirmed", message: failure.message }),
     ),
   );
 

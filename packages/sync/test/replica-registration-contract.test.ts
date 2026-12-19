@@ -58,7 +58,9 @@ const makeSqliteHarness = Effect.fn("registration.sqlite")(function* () {
       localCommitVersion: 0,
     }),
   ).pipe(Effect.orDie);
-  const store = yield* makeSqliteReplicaStore(handle, "sqlite-registration");
+  const store = yield* makeSqliteReplicaStore(handle, "sqlite-registration").pipe(
+    Scope.provide(scope),
+  );
   return { store, close: Scope.close(scope, Exit.void) } satisfies Harness;
 });
 

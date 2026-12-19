@@ -1,7 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import { Component, Mount } from "effect/ui";
+import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { Input, type InputOptions } from "@/ui/Input";
@@ -31,12 +30,12 @@ const inputGroupAddonVariants = cva(
 const interactive =
   "button, a, input, select, textarea, [role='button'], [role='combobox'], [role='listbox'], [data-slot='select-trigger']";
 
-const FocusInputGroupControl = Mount.makeStream(
+const FocusInputGroupControl = Mount.make(
   "FocusInputGroupControl",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<typeof Component.noop>(
-      Effect.fnUntraced(function* () {
+    Effect.scoped(
+      Effect.gen(function* () {
         const press = (event: MouseEvent) => {
           if (!(event.target instanceof Element) || event.target.closest(interactive) !== null) {
             return;
@@ -58,6 +57,7 @@ const FocusInputGroupControl = Mount.makeStream(
           Effect.sync(() => node.addEventListener("mousedown", press)),
           () => Effect.sync(() => node.removeEventListener("mousedown", press)),
         );
+        return yield* Effect.never;
       }),
     ),
 );

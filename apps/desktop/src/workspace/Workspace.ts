@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
@@ -124,10 +124,10 @@ const syncActivityKey = (health: SyncHealth): string =>
   `${health._tag}:${health._tag === "running" ? (health.syncing ? "1" : "0") : ""}:${health.auth ?? ""}`;
 
 const openFailureCopy = (failure: AsyncResult.Failure<never, CatalogOpenFailure>) =>
-  Option.match(Cause.findErrorOption(failure.cause), {
-    onNone: () => CATALOG_STORAGE_UNAVAILABLE,
-    onSome: (error) => error.message,
-  });
+  AsyncResult.error(failure).pipe(
+    Option.map((error) => error.message),
+    Option.getOrElse(() => CATALOG_STORAGE_UNAVAILABLE),
+  );
 
 const preloadErrors = Stream.callback<void>((queue) =>
   Effect.acquireRelease(

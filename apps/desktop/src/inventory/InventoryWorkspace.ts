@@ -18,6 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Filter from "effect/Filter";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -98,12 +99,15 @@ const restarting = () => new ReplicaUnavailable({ reason: "restarting" });
 const portsClosed = (port: MessagePort) => Stream.runHead(Stream.fromEventListener(port, "close"));
 
 const sharedLatest = <A>(source: Stream.Stream<A>) =>
-  source.pipe(Stream.toPubSub({ capacity: "unbounded", replay: 1 }), Effect.map(Stream.fromPubSub));
+  Stream.share(source, {
+    capacity: 16,
+    strategy: "sliding",
+    replay: 1,
+    idleTimeToLive: "Infinity",
+  });
 
 const presentValues = <A>(ref: SubscriptionRef.SubscriptionRef<Option.Option<A>>) =>
-  SubscriptionRef.changes(ref).pipe(
-    Stream.filterMap(Filter.fromPredicateOption((value: Option.Option<A>) => value)),
-  );
+  SubscriptionRef.changes(ref).pipe(Stream.filterMap(Filter.fromPredicateOption(identity)));
 
 const awaiting = Effect.fnUntraced(function* <C>(
   held: SubscriptionRef.SubscriptionRef<Option.Option<C>>,
@@ -210,7 +214,10 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
       Effect.mapError(catalogOpenRefused),
     ),
     (workspaceOpened) =>
-      Effect.ignore(shell.ReplicaClose({ workspaceToken: workspaceOpened.workspaceToken })),
+      Effect.ignore(shell.ReplicaClose({ workspaceToken: workspaceOpened.workspaceToken }), {
+        log: "Warn",
+        message: "InventoryWorkspace.replica_close_failed",
+      }),
   );
   if (opened.engine !== "sqlite") {
     return yield* new CatalogOpenFailure({ reason: "engineUnavailable" });
@@ -321,10 +328,16 @@ const openOnce = Effect.fn("InventoryWorkspace.openOnce")(function* (scope: Inve
     staffState,
     unavailable,
     storageFull: SubscriptionRef.changes(storageFull),
-    retryRecovery: Effect.ignore(shell.ReplicaRetry({ workspaceToken: opened.workspaceToken })),
+    retryRecovery: Effect.ignore(shell.ReplicaRetry({ workspaceToken: opened.workspaceToken }), {
+      log: "Warn",
+      message: "InventoryWorkspace.replica_retry_failed",
+    }),
     wake: Effect.flatMap(store, (client) => client("WakeSyncUpload", undefined)).pipe(
       Effect.timeout(WAKE_WAIT),
-      Effect.ignore,
+      Effect.ignore({
+        log: "Warn",
+        message: "InventoryWorkspace.wake_sync_upload_failed",
+      }),
     ),
   });
 });

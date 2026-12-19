@@ -24,9 +24,7 @@ const SignInPageEvents = UiSchema.TaggedEnum({
   RequestedSelectWorkspace: { active: DeviceWorkspace.fields.active },
 });
 
-const googleCallbacks = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.OAuthCallbacks().pipe(Stream.orDie)),
-);
+const googleCallbacks = ShellClient.stream((shell) => shell.OAuthCallbacks());
 
 class CompleteGoogle extends Command.Service<CompleteGoogle>()("auth/CompleteGoogle", {
   args: { callbackUrl: Schema.String },

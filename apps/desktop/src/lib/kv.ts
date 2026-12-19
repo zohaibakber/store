@@ -17,6 +17,10 @@ export const schemaStore = <S extends Schema.Constraint>(schema: S) =>
           Effect.map(Option.getOrNull),
           Effect.orElseSucceed(() => null),
         ),
-      write: (key: string, value: S["Type"]) => Effect.ignore(kv.set(key, value)),
+      write: (key: string, value: S["Type"]) =>
+        Effect.ignore(kv.set(key, value), {
+          log: "Warn",
+          message: `kv.write_failed:${key}`,
+        }),
     };
   });

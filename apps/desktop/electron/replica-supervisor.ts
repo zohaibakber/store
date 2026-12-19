@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -71,7 +72,11 @@ class WorkerIncarnationFailed extends Schema.TaggedError<WorkerIncarnationFailed
 
 type ReplicaSupervisorState<Client> =
   | { readonly _tag: "Starting" }
-  | { readonly _tag: "Running"; readonly worker: LiveWorker<Client> }
+  | {
+      readonly _tag: "Running";
+      readonly worker: LiveWorker<Client>;
+      readonly departed: Deferred.Deferred<never, ReplicaWorkerLost>;
+    }
   | { readonly _tag: "Recovering" }
   | { readonly _tag: "Exhausted" }
   | { readonly _tag: "Unavailable" };
@@ -145,111 +150,80 @@ export const startReplicaSupervisor = Effect.fnUntraced(function* <
   const state = yield* SubscriptionRef.make<ReplicaSupervisorState<Client>>({ _tag: "Starting" });
   const incarnations = yield* Ref.make(0);
   const retryRequests = yield* Queue.dropping<void>(1);
-  const first = yield* Deferred.make<"sqlite" | "unavailable", ReplicaWorkerFailure>();
+  const ready = yield* Deferred.make<"sqlite">();
 
-  const departed = (worker: LiveWorker<Client>) =>
-    SubscriptionRef.changes(state).pipe(
-      Stream.filter(
-        (current) =>
-          current._tag !== "Running" || current.worker.incarnation !== worker.incarnation,
-      ),
-      Stream.runHead,
-      Effect.asVoid,
-    );
-
-  const lostAsFailure = (worker: LiveWorker<Client>) =>
-    worker.lost.pipe(
-      Effect.andThen(departed(worker)),
-      Effect.andThen(
-        Effect.fail(new ReplicaWorkerLost({ message: "The local database worker stopped." })),
-      ),
-    );
-
-  const incarnate = (recovered: boolean) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const incarnation = yield* Ref.updateAndGet(incarnations, (count) => count + 1);
-        const process = yield* options.spawn(options.launch);
-        const worker: LiveWorker<Client> = { ...process, incarnation };
-        const engine = yield* process.client.Engine().pipe(
-          Effect.mapError((cause) => new WorkerIncarnationFailed({ message: cause.message })),
-          Effect.timeoutOrElse({
-            duration: policy.bootTimeout,
-            orElse: () =>
-              Effect.fail(
-                new WorkerIncarnationFailed({ message: "The worker did not boot in time." }),
-              ),
-          }),
-          Effect.raceFirst(
-            process.lost.pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new WorkerIncarnationFailed({ message: "The worker stopped while booting." }),
-                ),
-              ),
+  const incarnate = Effect.fnUntraced(function* (recovered: boolean) {
+    const incarnation = yield* Ref.updateAndGet(incarnations, (count) => count + 1);
+    const process = yield* options.spawn(options.launch);
+    const worker: LiveWorker<Client> = { ...process, incarnation };
+    const engine = yield* process.client.Engine().pipe(
+      Effect.mapError((cause) => new WorkerIncarnationFailed({ message: cause.message })),
+      Effect.timeoutOrElse({
+        duration: policy.bootTimeout,
+        orElse: () =>
+          Effect.fail(new WorkerIncarnationFailed({ message: "The worker did not boot in time." })),
+      }),
+      Effect.raceFirst(
+        process.lost.pipe(
+          Effect.andThen(
+            Effect.fail(
+              new WorkerIncarnationFailed({ message: "The worker stopped while booting." }),
             ),
           ),
-        );
-        if (engine === "unavailable") {
-          yield* Deferred.succeed(first, "unavailable");
-          yield* SubscriptionRef.set(state, { _tag: "Unavailable" });
-          return yield* new WorkerIncarnationFailed({
-            message: "The replica engine is unavailable.",
-          });
-        }
-        yield* options.attach(worker, recovered);
-        yield* SubscriptionRef.set(state, { _tag: "Running", worker });
-        yield* Deferred.succeed(first, "sqlite");
-        const crashedEarly = yield* process.lost.pipe(
-          Effect.as(true),
-          Effect.timeoutOrElse({
-            duration: policy.stableAfter,
-            orElse: () => Effect.as(process.lost, false),
-          }),
-        );
-        yield* SubscriptionRef.set(state, { _tag: "Recovering" });
-        if (crashedEarly) {
-          return yield* new WorkerIncarnationFailed({
-            message: "The worker stopped soon after it started.",
-          });
-        }
+        ),
+      ),
+    );
+    if (engine === "unavailable") {
+      yield* SubscriptionRef.set(state, { _tag: "Unavailable" });
+      if (!recovered) return engine;
+      return yield* new WorkerIncarnationFailed({
+        message: "The replica engine is unavailable.",
+      });
+    }
+    yield* options.attach(worker, recovered);
+    const departed = yield* Deferred.make<never, ReplicaWorkerLost>();
+    yield* SubscriptionRef.set(state, { _tag: "Running", worker, departed });
+    if (!recovered) yield* Deferred.succeed(ready, engine);
+    const crashedEarly = yield* process.lost.pipe(
+      Effect.as(true),
+      Effect.timeoutOrElse({
+        duration: policy.stableAfter,
+        orElse: () => Effect.as(process.lost, false),
       }),
     );
+    yield* SubscriptionRef.set(state, { _tag: "Recovering" });
+    // Publish loss before the RPC scope closes, after new calls have stopped selecting this worker.
+    yield* Deferred.fail(
+      departed,
+      new ReplicaWorkerLost({ message: "The local database worker stopped." }),
+    );
+    if (recovered && crashedEarly) {
+      return yield* new WorkerIncarnationFailed({
+        message: "The worker stopped soon after it started.",
+      });
+    }
+    return engine;
+  }, Effect.scoped);
 
-  const awaitExhaustion = SubscriptionRef.set(state, { _tag: "Exhausted" }).pipe(
+  const retrySchedule = Schedule.spaced(policy.retryDelay).pipe(
+    Schedule.upTo({ times: Math.max(0, policy.maxFailedAttempts - 1) }),
+  );
+  const awaitManualRetry = SubscriptionRef.set(state, { _tag: "Exhausted" }).pipe(
     Effect.andThen(Queue.take(retryRequests)),
     Effect.andThen(SubscriptionRef.set(state, { _tag: "Recovering" })),
   );
-
   const recovery = incarnate(true).pipe(
-    Effect.retry({
-      schedule: Schedule.spaced(policy.retryDelay).pipe(
-        Schedule.upTo({ times: Math.max(0, policy.maxFailedAttempts - 1) }),
-      ),
-    }),
-    Effect.catchTag("WorkerIncarnationFailed", () => awaitExhaustion),
+    Effect.retryOrElse(retrySchedule, () => awaitManualRetry),
     Effect.forever,
   );
 
-  const supervise = Effect.gen(function* () {
-    const initial = yield* incarnate(false).pipe(
-      Effect.as("continue" as const),
-      Effect.catchTag("WorkerIncarnationFailed", (failure) =>
-        Effect.gen(function* () {
-          if (yield* Deferred.isDone(first)) return "continue" as const;
-          yield* Deferred.fail(first, new ReplicaWorkerFailure({ message: failure.message }));
-          return "stop" as const;
-        }),
-      ),
-    );
-    if (initial === "stop") return;
-    const current = yield* SubscriptionRef.get(state);
-    if (current._tag === "Unavailable") return;
-    yield* recovery;
-  });
-
-  yield* Effect.forkScoped(supervise);
-  const engine = yield* Deferred.await(first);
+  const supervisor = yield* incarnate(false).pipe(
+    Effect.mapError((failure) => new ReplicaWorkerFailure({ message: failure.message })),
+    Effect.flatMap((engine) => (engine === "unavailable" ? Effect.succeed(engine) : recovery)),
+    Effect.forkScoped,
+  );
+  // Startup ends on readiness or any earlier supervisor exit, including defects.
+  const engine = yield* Effect.raceFirst(Deferred.await(ready), Fiber.join(supervisor));
 
   const awaitRecovery = SubscriptionRef.changes(state).pipe(
     Stream.filter((current) => current._tag !== "Starting" && current._tag !== "Recovering"),
@@ -263,33 +237,29 @@ export const startReplicaSupervisor = Effect.fnUntraced(function* <
         onNone: () => Effect.fail(restarting()),
         onSome: (current) =>
           current._tag === "Running"
-            ? Effect.succeed(current.worker)
+            ? Effect.succeed(current)
             : Effect.fail(current._tag === "Exhausted" ? exhausted() : unavailable()),
       }),
     ),
   );
 
   const settled = Effect.flatMap(SubscriptionRef.get(state), (current) =>
-    current._tag === "Running" ? Effect.succeed(current.worker) : awaitRecovery,
+    current._tag === "Running" ? Effect.succeed(current) : awaitRecovery,
   );
 
   const use = <A, E, R>(
     work: (worker: LiveWorker<Client>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | ReplicaWorkerFailure | ReplicaWorkerLost, R> =>
-    Effect.flatMap(settled, (worker) =>
-      Effect.raceFirst(
-        work(worker).pipe(
-          Effect.catchCause((cause): Effect.Effect<never, E | ReplicaWorkerLost> =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.fail(
-                  new ReplicaWorkerLost({ message: "The local database worker stopped." }),
-                )
-              : Effect.failCause(cause),
+    Effect.flatMap(settled, ({ worker, departed }) => {
+      const lost = Deferred.await(departed);
+      return Effect.raceFirst(work(worker), lost).pipe(
+        Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+          Effect.flatMap(Deferred.isDone(departed), (ended) =>
+            ended ? lost : Effect.failCause(cause),
           ),
         ),
-        lostAsFailure(worker),
-      ),
-    );
+      );
+    });
 
   return {
     engine,

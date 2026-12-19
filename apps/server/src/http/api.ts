@@ -1,5 +1,5 @@
-import { WorkspaceSnapshot } from "@store/contracts";
 import { SyncBadRequest, syncGroup } from "@store/contracts/sync/api";
+import { WorkspaceHttpApi } from "@store/contracts/workspace-api";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
@@ -19,10 +19,7 @@ const system = HttpApiGroup.make("system").add(
   HttpApiEndpoint.get("health", "/api/health", { success: Health }),
 );
 
-const auth = HttpApiGroup.make("auth").add(
-  HttpApiEndpoint.get("session", "/api/auth/session", { success: WorkspaceSnapshot }),
-);
-
 export const StoreApi = HttpApi.make("StoreApi")
-  .add(system, auth, syncGroup.middleware(OrganizationAuth))
+  .add(system, syncGroup.middleware(OrganizationAuth))
+  .addHttpApi(WorkspaceHttpApi)
   .middleware(MalformedRequest);

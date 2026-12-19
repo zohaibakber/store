@@ -55,15 +55,16 @@ const RestockBadgeNoDeps = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { status } = syncIssueOf(h.reads.status, h.queries.activity);
-    const pending = Option.match(AsyncResult.value(h.queries.activity), {
-      onNone: () => true,
-      onSome: (read) => read.activity.firstSyncPending && !isHalted(status),
-    });
+    const pending = AsyncResult.value(h.queries.activity).pipe(
+      Option.map((read) => read.activity.firstSyncPending && !isHalted(status)),
+      Option.getOrElse(() => true),
+    );
     if (pending) return h.span.class("hidden");
-    const count = Option.match(AsyncResult.value(h.queries.summary), {
-      onNone: () => 0,
-      onSome: (read) => (read.summary === null ? 0 : restockActionCount(read.summary.counts)),
-    });
+    const count = AsyncResult.value(h.queries.summary).pipe(
+      Option.flatMap((read) => Option.fromNullishOr(read.summary)),
+      Option.map((summary) => restockActionCount(summary.counts)),
+      Option.getOrElse(() => 0),
+    );
     if (count === 0) return h.span.class("hidden");
     return SidebarMenuBadge(h)
       .attr(

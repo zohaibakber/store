@@ -5,7 +5,12 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as Schema from "effect/Schema";
 
 import { Authorization } from "./http-authorization";
-import { AuthBadRequest, AuthHttpErrors } from "./http-errors";
+import {
+  AuthBadRequest,
+  AuthHttpErrors,
+  AuthServiceUnavailable,
+  AuthTooManyRequests,
+} from "./http-errors";
 import { AuthJwks } from "./jwt";
 import {
   AuthOrganizationMembership,
@@ -29,6 +34,11 @@ export class MalformedRequest extends HttpApiMiddleware.Service<MalformedRequest
   { error: AuthBadRequest },
 ) {}
 
+export class CallerRateLimit extends HttpApiMiddleware.Service<CallerRateLimit>()(
+  "@store/auth/CallerRateLimit",
+  { error: [AuthTooManyRequests, AuthServiceUnavailable] },
+) {}
+
 const Health = Schema.Struct({ ok: Schema.Literal(true) });
 
 const authSystemGroup = HttpApiGroup.make("system")
@@ -38,70 +48,73 @@ const authSystemGroup = HttpApiGroup.make("system")
 
 const authSessionGroup = HttpApiGroup.make("session")
   .add(
-    HttpApiEndpoint.post("identify", "/v1/identify", {
+    HttpApiEndpoint.post("identify", "/identify", {
       payload: IdentifyInput,
       success: LoginRoute,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("signInPassword", "/v1/sign-in/password", {
+    HttpApiEndpoint.post("signInPassword", "/sign-in/password", {
       payload: PasswordLoginCommand,
       success: IssuedSession,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("signInOtp", "/v1/sign-in/otp", {
+    HttpApiEndpoint.post("signInOtp", "/sign-in/otp", {
       payload: OtpLoginCommand,
       success: IssuedSession,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("signUpPassword", "/v1/sign-up/password", {
+    HttpApiEndpoint.post("signUpPassword", "/sign-up/password", {
       payload: RegisterPasswordCommand,
       success: IssuedSession,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("googleStart", "/v1/oauth/google/start", {
+    HttpApiEndpoint.post("googleStart", "/oauth/google/start", {
       payload: BeginGoogleInput,
       success: GoogleAuthorization,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("googleExchange", "/v1/oauth/google/exchange", {
+    HttpApiEndpoint.post("googleExchange", "/oauth/google/exchange", {
       payload: ExchangeGoogleInput,
       success: IssuedSession,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("refresh", "/v1/session/refresh", {
+    HttpApiEndpoint.post("refresh", "/session/refresh", {
       payload: RefreshInput,
       success: RefreshedSession,
       error: AuthHttpErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("logout", "/v1/session/logout", {
+    HttpApiEndpoint.post("logout", "/session/logout", {
       payload: SignOutInput,
       success: Health,
       error: AuthHttpErrors,
     }),
-  );
+  )
+  .prefix("/v1")
+  .middleware(CallerRateLimit);
 
 const authOrganizationGroup = HttpApiGroup.make("organization")
   .add(
-    HttpApiEndpoint.post("update", "/v1/organization", {
+    HttpApiEndpoint.post("update", "/organization", {
       payload: UpdateOrganizationInput,
       success: AuthOrganizationMembership,
       error: AuthHttpErrors,
     }),
   )
+  .prefix("/v1")
   .middleware(Authorization);
 
 export const AuthHttpApi = HttpApi.make("AuthHttpApi")

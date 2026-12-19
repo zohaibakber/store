@@ -1,11 +1,12 @@
 import { type EmailAddress } from "@store/auth";
+import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { AuthRefusal } from "./failures";
 
-export const OAUTH_STATE_TTL_MS = 10 * 60 * 1_000;
-export const AUTHORIZATION_TTL_MS = 5 * 60 * 1_000;
+export const OAUTH_STATE_TTL_MS = Duration.toMillis(Duration.minutes(10));
+export const AUTHORIZATION_TTL_MS = Duration.toMillis(Duration.minutes(5));
 
 const GOOGLE_MAILBOX = /@(gmail|googlemail)\.com$/u;
 

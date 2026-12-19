@@ -88,7 +88,12 @@ const abandonOnInvalidCandidate = (
   manifest: SnapshotManifest,
   error: SnapshotRecoveryError,
 ): Effect.Effect<never, SnapshotRecoveryError> => {
-  const abandon = store.abandonSnapshot(manifest.snapshotId).pipe(Effect.ignore);
+  const abandon = store.abandonSnapshot(manifest.snapshotId).pipe(
+    Effect.ignore({
+      log: "Warn",
+      message: "sync.snapshot_abandon_failed",
+    }),
+  );
   if (isStorageFullFailure(error)) return abandon.pipe(Effect.andThen(Effect.fail(error)));
   if (
     error instanceof SyncProtocolError &&

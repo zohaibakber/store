@@ -17,6 +17,7 @@ export type SessionStep = "register" | "upload" | "catchUp" | "recover";
 type CycleStep = Exclude<SessionStep, "recover">;
 
 export type StepOutcome =
+  | { readonly _tag: "interrupted" }
   | { readonly _tag: "done"; readonly advanced: boolean }
   | { readonly _tag: "failed"; readonly disposition: SyncFailureDisposition };
 
@@ -325,6 +326,7 @@ const onStepEnded = (
 ): SessionTransition => {
   const running = state.running;
   if (running === undefined || running.step !== step) return [state, NONE];
+  if (outcome._tag === "interrupted") return finishCycle(state, { ...running, failed: true });
   if (outcome._tag === "failed") return onFailure(policy, state, running, outcome.disposition);
   switch (running.step) {
     case "register":

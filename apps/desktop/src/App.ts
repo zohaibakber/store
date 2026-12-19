@@ -125,9 +125,7 @@ const adopting = (
   };
 };
 
-const sessionChanges = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.SessionChanges().pipe(Stream.orDie)),
-);
+const sessionChanges = ShellClient.stream((shell) => shell.SessionChanges());
 
 const deviceChanged = (session: ReadySession, change: Parameters<typeof deviceChangeOf>[0]) =>
   recordFor(session.device, deviceChangeOf(change, session.snapshot));

@@ -84,7 +84,7 @@ export const makeRendererPorts = Effect.fnUntraced(function* (options: {
     yield* lost;
   }).pipe(
     Effect.scoped,
-    Effect.tapError(() => Effect.logWarning("RendererPorts.insights_failed")),
+    Effect.tapError((cause) => Effect.logWarning("RendererPorts.insights_failed", cause)),
     Effect.retry({
       schedule: Schedule.min([
         Schedule.exponential("500 millis"),
@@ -112,7 +112,7 @@ export const makeRendererPorts = Effect.fnUntraced(function* (options: {
       yield* Effect.never;
     },
     Effect.scoped,
-    Effect.tapError(() => Effect.logWarning("RendererPorts.attach_failed")),
+    Effect.tapError((cause) => Effect.logWarning("RendererPorts.attach_failed", cause)),
     Effect.retry({
       schedule: Schedule.min([
         Schedule.exponential("250 millis"),

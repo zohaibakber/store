@@ -1,5 +1,9 @@
-import type { AccessClaims, AccessTokenVerifier } from "@store/auth";
-import { decodeUserId, unauthenticatedWorkspace, WorkspaceSnapshot } from "@store/contracts";
+import {
+  sessionWorkspaceFromClaims,
+  type AccessClaims,
+  type AccessTokenVerifier,
+} from "@store/auth";
+import { unauthenticatedWorkspace, type WorkspaceSnapshot } from "@store/contracts";
 import { failureLabel } from "@store/contracts/diagnostics";
 import * as Effect from "effect/Effect";
 
@@ -18,23 +22,7 @@ export const authenticateToken = (
       )
     : Effect.succeed(null);
 
-export const workspaceSnapshotOf = (claims: AccessClaims | null): WorkspaceSnapshot => {
-  if (claims === null) return unauthenticatedWorkspace({ isOnline: true });
-  const organization = {
-    id: claims.activeOrganizationId,
-    name: claims.organizationName,
-    role: claims.role,
-  };
-  return WorkspaceSnapshot.make({
-    status: "authenticated",
-    user: {
-      id: decodeUserId(claims.subject),
-      name: claims.name,
-      email: claims.email,
-      image: claims.image,
-    },
-    activeOrganization: organization,
-    organizations: [organization],
-    isOnline: true,
-  });
-};
+export const workspaceSnapshotOf = (claims: AccessClaims | null): WorkspaceSnapshot =>
+  claims === null
+    ? unauthenticatedWorkspace({ isOnline: true })
+    : sessionWorkspaceFromClaims(claims);

@@ -49,6 +49,7 @@ const makeSqliteHarness = Effect.fn("enqueue.sqlite")(function* () {
     }),
   ).pipe(Effect.orDie);
   const store = yield* makeSqliteReplicaStore(handle, "sqlite-enqueue").pipe(
+    Scope.provide(scope),
     Effect.provide(Digest.layerWebCrypto),
   );
   return { store, sql: handle.sql, close: Scope.close(scope, Exit.void) } satisfies Harness;

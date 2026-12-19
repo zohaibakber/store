@@ -90,7 +90,12 @@ export const registerDesktopProtocolHandler = (input: {
       return withContentSecurityPolicy(response, input.contentSecurityPolicy);
     }
 
-    const requestedPath = decodeURIComponent(requestUrl.pathname);
+    let requestedPath: string;
+    try {
+      requestedPath = decodeURIComponent(requestUrl.pathname);
+    } catch {
+      return new Response(null, { status: 400 });
+    }
     const relativePath =
       requestedPath === "/" || requestedPath === ""
         ? "index.html"

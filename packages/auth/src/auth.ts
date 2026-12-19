@@ -1,10 +1,12 @@
 export { AuthClient, AuthClientError } from "./client";
 export { EmailDeliveryError, EmailProvider } from "./email";
 export { Authorization, CurrentAccessToken, presentedCredential } from "./http-authorization";
-export { AuthHttpApi, MalformedRequest } from "./http-api";
+export { AuthHttpApi, CallerRateLimit, MalformedRequest } from "./http-api";
 export {
   AuthBadRequest,
   AuthErrorCode,
+  AuthServiceUnavailable,
+  AuthTooManyRequests,
   AuthUnauthenticated,
   authHttpErrorStatus,
   sessionEndingCodes,

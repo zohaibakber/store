@@ -32,10 +32,10 @@ export const FirstSyncGateNoDeps = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { status } = syncIssueOf(h.reads.status, h.queries.activity);
-    const pending = Option.match(AsyncResult.value(h.queries.activity), {
-      onNone: () => false,
-      onSome: (read) => read.activity.firstSyncPending,
-    });
+    const pending = AsyncResult.value(h.queries.activity).pipe(
+      Option.map((read) => read.activity.firstSyncPending),
+      Option.getOrElse(() => false),
+    );
     if (!pending || isHalted(status)) return h.slots.content;
     const transfer =
       h.reads.status.sync._tag === "running" ? h.reads.status.sync.transfer : undefined;

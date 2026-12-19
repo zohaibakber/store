@@ -14,12 +14,10 @@ import { unauthenticatedWorkspace, withWorkspaceOnline, WorkspaceSnapshot } from
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as LayerRef from "effect/LayerRef";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -124,7 +122,10 @@ const persistence = (files: PrivateFiles["Service"], pathService: Path.Path) => 
       );
       if (shouldReEncrypt) yield* Effect.ignore(store(result));
       return Option.some(yield* decodePersistedAuth(result));
-    }).pipe(Effect.orElseSucceed(Option.none<PersistedAuth>)),
+    }).pipe(
+      Effect.tapError((cause) => Effect.logWarning("DesktopAuth.readPersisted_failed", cause)),
+      Effect.orElseSucceed(Option.none<PersistedAuth>),
+    ),
     writePersisted: Effect.fnUntraced(function* (value: PersistedAuth) {
       const text = yield* encodePersistedAuth(value);
       yield* (yield* canPersistEncryptedSession) ? store(text) : files.remove(storagePath());
@@ -162,7 +163,7 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
       Effect.mapError(writePersisted({ snapshot: workspace, tokens }), persistenceError),
   };
 
-  const sessionHttp = yield* LayerRef.make(
+  const sessionHttpContext = yield* Layer.build(
     SessionHttp.layer({
       apiBaseUrl: options.apiBaseUrl,
       authBaseUrl: options.authBaseUrl,
@@ -174,21 +175,17 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
         .publish(unauthenticated(true))
         .pipe(Effect.andThen(PubSub.publish(accessTokens, null)), Effect.andThen(forgetPersisted)),
     }).pipe(Layer.provide(netHttp)),
-    { idleTimeToLive: Duration.infinity },
   );
 
   const withSession = <A, E>(effect: Effect.Effect<A, E, SessionHttp>): Effect.Effect<A, E> =>
-    Effect.scoped(
-      Effect.flatMap(sessionHttp.contextEffect, (context) =>
-        Effect.provideContext(effect, context),
-      ),
-    );
+    Effect.provideContext(effect, sessionHttpContext);
 
-  const authClient = yield* LayerRef.make(
-    AuthClient.layer({ baseUrl: options.authBaseUrl }).pipe(Layer.provide(netHttp)),
-    { idleTimeToLive: Duration.infinity },
+  const authClient = Context.get(
+    yield* Layer.build(
+      AuthClient.layer({ baseUrl: options.authBaseUrl }).pipe(Layer.provide(netHttp)),
+    ),
+    AuthClient,
   );
-  const signIn = Effect.scoped(Effect.map(authClient.contextEffect, Context.get(AuthClient)));
 
   const restored = yield* Effect.cached(
     Effect.tap(readPersisted, (persisted) =>
@@ -204,12 +201,7 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
     transitions.withPermit(withSession(adoptSessionTokens(hooks, issued)));
 
   const takeGoogleVerifier = Ref.getAndSet(googleVerifier, Option.none()).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.fail(googleSignInNotStarted()),
-        onSome: (verifier) => Effect.succeed(verifier),
-      }),
-    ),
+    Effect.flatMap(Effect.fromOption(googleSignInNotStarted)),
   );
 
   return DesktopAuth.of({
@@ -222,18 +214,15 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
       }),
     ).pipe(Effect.tap((initial) => PubSub.publish(events.session, initial))),
     identify: Effect.fn("DesktopAuth.identify")(function* (input: IdentifyInput) {
-      const client = yield* signIn;
-      return yield* client.identify(input);
+      return yield* authClient.identify(input);
     }),
     authenticate: Effect.fn("DesktopAuth.authenticate")(function* (credentials: SignInCredentials) {
-      const client = yield* signIn;
-      const issued = yield* client.authenticate({ ...credentials, client: desktopClient });
+      const issued = yield* authClient.authenticate({ ...credentials, client: desktopClient });
       return yield* adopt(issued);
     }),
     beginGoogle: Effect.fn("DesktopAuth.beginGoogle")(function* (redirectUri: string) {
-      const client = yield* signIn;
       const { verifier, codeChallenge } = yield* proofKey(random, digest);
-      const authorization = yield* client.beginGoogle({
+      const authorization = yield* authClient.beginGoogle({
         redirectUri,
         codeChallenge,
         client: desktopClient,
@@ -246,8 +235,7 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
         Effect.mapError(googleCallbackInvalid),
       );
       const verifier = yield* takeGoogleVerifier;
-      const client = yield* signIn;
-      const issued = yield* client.exchangeGoogle({
+      const issued = yield* authClient.exchangeGoogle({
         code: authorizationCode,
         codeVerifier: Redacted.value(verifier),
         client: desktopClient,

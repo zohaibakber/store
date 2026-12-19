@@ -5,15 +5,11 @@ import {
   withWorkspaceOnline,
   type WorkspaceSnapshot as WorkspaceSnapshotType,
 } from "@store/contracts";
+import { isAuthStatus } from "@store/contracts/http-errors";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  SessionHttp,
-  isRejectedStatus,
-  isSupersededSession,
-  type RequestError,
-} from "./session-http";
+import { SessionHttp, isSupersededSession, type RequestError } from "./session-http";
 
 const SESSION_REJECTED = "You signed in, but the server rejected the session.";
 
@@ -88,7 +84,7 @@ const settleSnapshot = <R>(
         if (isSupersededSession(error) || error.refresh === "succeeded") {
           return hooks.current;
         }
-        if (isRejectedStatus(error.status) && error.refresh === undefined) {
+        if (isAuthStatus(error.status) && error.refresh === undefined) {
           return confirmRejection(hooks, error.message);
         }
         return publishUnreachable(hooks, error.message);

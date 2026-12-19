@@ -1,8 +1,7 @@
 import { StaffId, StaffState } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import { Command, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "@/routes";
@@ -16,7 +15,6 @@ import {
   WRITTEN_DOWN,
 } from "@/staff/StaffScreen";
 import { Button } from "@/ui/Button";
-import { fromWorkspace } from "@/workspace/fromWorkspace";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 const StaffGateMessage = UiSchema.TaggedEnum({
@@ -25,8 +23,6 @@ const StaffGateMessage = UiSchema.TaggedEnum({
   RecoveredOwner: { recoveryCode: Secret },
   ClickedWrittenDown: {},
 });
-
-const staffChanges = fromWorkspace((workspace) => workspace.staffState);
 
 export const StaffGate = Html.component({
   name: "StaffGate",
@@ -38,7 +34,13 @@ export const StaffGate = Html.component({
   }),
   message: StaffGateMessage,
   slots: ["content"],
-  reads: { status: WorkspaceStatus },
+  reads: {
+    status: {
+      provider: WorkspaceStatus,
+      onChange: ({ staff }) =>
+        Option.isSome(staff) ? StaffGateMessage.ChangedStaff({ staff: staff.value }) : undefined,
+    },
+  },
   restore: false,
 }).make({
   init: () => ({ recoveryCode: null, settled: null, viaLock: false, arriving: null }),
@@ -62,12 +64,6 @@ export const StaffGate = Html.component({
     RecoveredOwner: ($, { recoveryCode }) => $.evolve({ recoveryCode }),
     ClickedWrittenDown: ($) => $.evolve({ recoveryCode: null }),
   },
-  subscriptions: () => [
-    Subscription.make(
-      "staff",
-      staffChanges.pipe(Stream.map((staff) => StaffGateMessage.ChangedStaff({ staff }))),
-    ),
-  ],
   view: (h, model) => {
     if (model.recoveryCode !== null) {
       return StaffScreen(h).children(

@@ -24,11 +24,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { decideLocalCommand } from "../../local-authority";
 import { admitAuthorityWithin, applyAdmission } from "../apply";
@@ -126,11 +127,6 @@ type WindowSettings = {
   readonly cacheSize: number;
 };
 
-type CheckpointWindow = {
-  readonly holders: ReadonlySet<string>;
-  readonly prior: WindowSettings | undefined;
-};
-
 export type SqliteReplicaStoreOptions = {
   readonly decidesLocally?: boolean;
 };
@@ -154,7 +150,7 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
   handle: SqliteReplicaHandle,
   databaseIdentity: string,
   options: SqliteReplicaStoreOptions,
-): Effect.fn.Return<SqliteReplicaStoreInternals, never, Digest.Digest> {
+): Effect.fn.Return<SqliteReplicaStoreInternals, never, Digest.Digest | Scope.Scope> {
   const digest = yield* Digest.Digest;
   const { publish, commits } = yield* makeReplicaCommitHub();
   const publication = yield* Semaphore.make(1);
@@ -434,11 +430,6 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
       (status, after) => status && noticeFromState(databaseIdentity, after),
     );
 
-  const checkpointWindow = yield* SynchronizedRef.make<CheckpointWindow>({
-    holders: new Set(),
-    prior: undefined,
-  });
-
   const readPragma = (name: string, fallback: number) =>
     handle.sql
       .unsafe<Record<string, number>>(`pragma ${name}`)
@@ -449,43 +440,31 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
       .unsafe(`pragma wal_autocheckpoint = ${settings.checkpointPages}`)
       .pipe(Effect.andThen(handle.sql.unsafe(`pragma cache_size = ${settings.cacheSize}`)));
 
-  const widenCheckpoints = (holder: string) =>
-    SynchronizedRef.updateEffect(checkpointWindow, (window) =>
-      Effect.gen(function* () {
-        const holders = new Set([...window.holders, holder]);
-        if (window.prior !== undefined) return { holders, prior: window.prior };
-        const prior = {
-          checkpointPages: yield* readPragma("wal_autocheckpoint", 1_000),
-          cacheSize: yield* readPragma("cache_size", -2_000),
-        };
-        yield* applyWindow({
-          checkpointPages: IMPORT_WAL_CHECKPOINT_PAGES,
-          cacheSize: IMPORT_CACHE_SIZE,
-        });
-        return { holders, prior };
-      }),
-    ).pipe(Effect.uninterruptible, Effect.mapError(mapReplicaStoreFailure));
+  const widenCheckpoints = Effect.gen(function* () {
+    const prior: WindowSettings = {
+      checkpointPages: yield* readPragma("wal_autocheckpoint", 1_000),
+      cacheSize: yield* readPragma("cache_size", -2_000),
+    };
+    yield* applyWindow({
+      checkpointPages: IMPORT_WAL_CHECKPOINT_PAGES,
+      cacheSize: IMPORT_CACHE_SIZE,
+    });
+    return prior;
+  }).pipe(Effect.mapError(mapReplicaStoreFailure));
 
-  const restoreCheckpoints = (holder: string) =>
-    SynchronizedRef.updateEffect(checkpointWindow, (window) => {
-      if (!window.holders.has(holder)) return Effect.succeed(window);
-      const holders = new Set([...window.holders].filter((entry) => entry !== holder));
-      if (holders.size > 0 || window.prior === undefined) {
-        return Effect.succeed({ holders, prior: window.prior });
-      }
-      return applyWindow(window.prior).pipe(
-        Effect.as({ holders, prior: undefined }),
-        Effect.tapError((error) =>
-          Effect.logWarning("replica.checkpoint_restore_failed").pipe(
-            Effect.annotateLogs({ reason: failureLabel(error) }),
-          ),
+  const restoreCheckpoints = (prior: WindowSettings) =>
+    applyWindow(prior).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("replica.checkpoint_restore_failed").pipe(
+          Effect.annotateLogs({ reason: failureLabel(error) }),
         ),
-        Effect.orElseSucceed(() => ({ holders, prior: window.prior })),
-      );
-    }).pipe(Effect.uninterruptible);
+      ),
+      Effect.ignore,
+    );
 
-  const holdCheckpoints = (holder: string) =>
-    Effect.acquireRelease(widenCheckpoints(holder), () => restoreCheckpoints(holder));
+  const checkpointWindow = yield* RcRef.make({
+    acquire: Effect.acquireRelease(widenCheckpoints, restoreCheckpoints),
+  });
 
   const bufferedParts = yield* Ref.make<BufferedParts | undefined>(undefined);
   const importRowBudget = yield* Ref.make(IMPORT_TURN_INITIAL_ROWS);
@@ -575,7 +554,7 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
   ).pipe(Effect.asVoid);
 
   const cleanup = Effect.gen(function* () {
-    yield* holdCheckpoints("cleanup").pipe(Effect.andThen(clearRetiredWhenIdle), Effect.scoped);
+    yield* RcRef.get(checkpointWindow).pipe(Effect.andThen(clearRetiredWhenIdle), Effect.scoped);
     yield* withTx("SqliteReplicaStore.refreshPlannerStats", refreshPlannerStats);
   }).pipe(
     Effect.tapError((error) =>
@@ -595,9 +574,11 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
             ? withTx("SqliteReplicaStore.abandonFullSnapshot", (tx) =>
                 abandonSnapshotCandidate(tx, snapshotId),
               ).pipe(
-                Effect.andThen(restoreCheckpoints("import")),
                 Effect.andThen(requestCleanup),
-                Effect.ignore,
+                Effect.ignore({
+                  log: "Warn",
+                  message: "replica.abandon_full_snapshot_failed",
+                }),
               )
             : Effect.void,
         ),
@@ -617,9 +598,7 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
     ).pipe(
       storageFullGuard(snapshotId),
       Effect.tap((committed) =>
-        committed.value._tag === "activated"
-          ? restoreCheckpoints("import").pipe(Effect.andThen(requestCleanup))
-          : Effect.void,
+        committed.value._tag === "activated" ? requestCleanup : Effect.void,
       ),
       Effect.map((committed): Committed<SnapshotActivation> => ({
         value: committed.value._tag === "needsAuthority" ? committed.value : { _tag: "activated" },
@@ -627,8 +606,44 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
       })),
     );
 
-  const activateSnapshot = (snapshotId: SnapshotId) =>
-    drainBufferedParts.pipe(Effect.andThen(activateDrained(snapshotId)));
+  const activateSnapshot = Effect.fn("SqliteReplicaStore.activateSnapshot")(function* (
+    snapshotId: SnapshotId,
+  ) {
+    yield* drainBufferedParts;
+    return yield* activateDrained(snapshotId);
+  });
+
+  const beginImport = Effect.fn("SqliteReplicaStore.beginSnapshotImport")(
+    function* (manifest: SnapshotManifest) {
+      yield* Ref.update(bufferedParts, (buffered) =>
+        buffered?.manifest.snapshotId === manifest.snapshotId ? buffered : undefined,
+      );
+      yield* drainBufferedParts;
+      yield* withTx("SqliteReplicaStore.prepareSnapshotImport", (tx) =>
+        prepareSnapshotImport(tx, manifest.snapshotId),
+      );
+      yield* clearRetired;
+      yield* RcRef.get(checkpointWindow);
+      return yield* withTx("SqliteReplicaStore.beginSnapshotImport", (tx) =>
+        beginSnapshotImport(tx, manifest).pipe(
+          Effect.map((stage) => ({
+            partsImported: stage._tag === "importing" ? stage.partsImported : manifest.parts.length,
+          })),
+        ),
+      );
+    },
+    (effect, manifest) => storageFullGuard(manifest.snapshotId)(effect),
+  );
+
+  const abandonSnapshot = Effect.fn("SqliteReplicaStore.abandonSnapshot")(function* (
+    snapshotId: SnapshotId,
+  ) {
+    yield* Ref.set(bufferedParts, undefined);
+    yield* withTx("SqliteReplicaStore.abandonSnapshot", (tx) =>
+      abandonSnapshotCandidate(tx, snapshotId),
+    );
+    yield* requestCleanup;
+  });
 
   const recordCaughtUpAt = (caughtUpAt: number) =>
     commitAndPublish("SqliteReplicaStore.recordCaughtUp", (tx) =>
@@ -662,30 +677,7 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
     settleUploadClaim: settleClaim,
     releaseUploadClaim: releaseClaim,
     integrateAuthority,
-    beginSnapshotImport: (manifest: SnapshotManifest) =>
-      Ref.update(bufferedParts, (buffered) =>
-        buffered?.manifest.snapshotId === manifest.snapshotId ? buffered : undefined,
-      ).pipe(
-        Effect.andThen(drainBufferedParts),
-        Effect.andThen(
-          withTx("SqliteReplicaStore.prepareSnapshotImport", (tx) =>
-            prepareSnapshotImport(tx, manifest.snapshotId),
-          ),
-        ),
-        Effect.andThen(clearRetired),
-        Effect.andThen(holdCheckpoints("import")),
-        Effect.andThen(
-          withTx("SqliteReplicaStore.beginSnapshotImport", (tx) =>
-            beginSnapshotImport(tx, manifest).pipe(
-              Effect.map((stage) => ({
-                partsImported:
-                  stage._tag === "importing" ? stage.partsImported : manifest.parts.length,
-              })),
-            ),
-          ),
-        ),
-        storageFullGuard(manifest.snapshotId),
-      ),
+    beginSnapshotImport: beginImport,
     importSnapshotPart: (manifest: SnapshotManifest, part: SnapshotPartPayload) =>
       bufferPart(manifest, part),
     applyCandidateAuthority: (snapshotId: SnapshotId, page: SyncPullResult) =>
@@ -695,16 +687,7 @@ const makeSqliteReplicaStoreInternals = Effect.fnUntraced(function* (
         storageFullGuard(snapshotId),
         Effect.tap(() => Effect.yieldNow),
       ),
-    abandonSnapshot: (snapshotId: SnapshotId) =>
-      Ref.set(bufferedParts, undefined).pipe(
-        Effect.andThen(
-          withTx("SqliteReplicaStore.abandonSnapshot", (tx) =>
-            abandonSnapshotCandidate(tx, snapshotId),
-          ),
-        ),
-        Effect.andThen(restoreCheckpoints("import")),
-        Effect.andThen(requestCleanup),
-      ),
+    abandonSnapshot,
     activateSnapshot,
     markCoverageRepair: (subscription: SyncSubscription) =>
       withTx("SqliteReplicaStore.markCoverageRepair", (tx) => markCoverageRepair(tx, subscription)),
@@ -738,7 +721,7 @@ export const makeSqliteReplicaStore = (
   handle: SqliteReplicaHandle,
   databaseIdentity: string,
   options: SqliteReplicaStoreOptions = {},
-): Effect.Effect<ReplicaStore["Service"], never, Digest.Digest> =>
+): Effect.Effect<ReplicaStore["Service"], never, Digest.Digest | Scope.Scope> =>
   makeSqliteReplicaStoreInternals(handle, databaseIdentity, options).pipe(
     Effect.map((internals) => internals.store),
   );

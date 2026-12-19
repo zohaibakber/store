@@ -130,7 +130,7 @@ const linkRemoteAuthority = Effect.fnUntraced(function* (
       Stream.zipLatest(health, http.refreshing).pipe(
         Stream.map(([current, refreshing]) => withAuthRefreshing(current, refreshing)),
       ),
-    imports: makeImportClient(http.client, config.apiBaseUrl),
+    imports: yield* makeImportClient(http.client, config.apiBaseUrl),
   } satisfies AuthorityLink;
 });
 
@@ -200,7 +200,9 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
         Effect.map(Option.some),
         Effect.catchCause((cause) =>
           Cause.hasInterrupts(cause)
-            ? Effect.interrupt
+            ? Effect.failCause(
+                Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason)),
+              )
             : Effect.logError("ReplicaWorker.open_failed", cause).pipe(
                 Effect.andThen(Scope.close(sessionScope, Exit.void)),
                 Effect.as(Option.none<Session>()),
@@ -296,7 +298,9 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
           ).pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
-                ? Effect.interrupt
+                ? Effect.failCause(
+                    Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason)),
+                  )
                 : Effect.logWarning("ReplicaWorker.backup_unopenable").pipe(
                     Effect.annotateLogs(causeDiagnostics(cause)),
                     Effect.andThen(
@@ -346,16 +350,23 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
       };
 
       return ReplicaWorkerRpcs.of({
-        Engine: () => Effect.succeed(Option.isNone(opened) ? "unavailable" : "sqlite"),
+        Engine: () =>
+          Ref.get(live).pipe(
+            Effect.map((current) => (Option.isNone(current) ? "unavailable" : "sqlite")),
+          ),
         AttachRenderer: ({ port }) => renderers.attach(port),
         Stamp: () => stamp,
         Resume: () => wake("reconnect"),
         SetForeground: ({ visible }) =>
-          Option.isNone(opened)
-            ? Effect.void
-            : withSession((session) =>
-                link.setForeground(Context.get(session, SyncScheduler), visible),
-              ),
+          Ref.get(live).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (session) =>
+                  link.setForeground(Context.get(session, SyncScheduler), visible),
+              }),
+            ),
+          ),
         BackUp: ({ destinationPath }) =>
           Effect.andThen(
             ownerOnly,
@@ -408,36 +419,41 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
           ),
         PublishStatus: ({ importId }) => readPublishStatus({ importId, client: link.imports }),
         Commits: () =>
-          Option.match(opened, {
-            onNone: () => Stream.empty,
-            onSome: (session) =>
-              Stream.callback<ReplicaCommitNotice>(
-                (queue) =>
-                  Context.get(session, ReplicaStore).commits.pipe(
-                    Stream.runForEach((notice) =>
-                      offerCoalescing(queue, toClientNotice(config.databasePath, notice)),
+          Stream.unwrap(
+            Effect.map(
+              Ref.get(live),
+              Option.match({
+                onNone: () => Stream.empty,
+                onSome: (session) =>
+                  Stream.callback<ReplicaCommitNotice>(
+                    (queue) =>
+                      Context.get(session, ReplicaStore).commits.pipe(
+                        Stream.runForEach((notice) =>
+                          offerCoalescing(queue, toClientNotice(config.databasePath, notice)),
+                        ),
+                        Effect.forkScoped({ startImmediately: true }),
+                      ),
+                    { bufferSize: NOTICE_BUFFER_CAPACITY, strategy: "suspend" },
+                  ).pipe(
+                    Stream.map((notice) =>
+                      Object.assign(
+                        {
+                          ...commitStampOf(notice),
+                          touchedEntities: notice.touchedEntities,
+                          touchedKeys: notice.touchedKeys,
+                        },
+                        notice.fullInvalidation === undefined
+                          ? undefined
+                          : { fullInvalidation: notice.fullInvalidation },
+                        notice.overflowedEntities === undefined
+                          ? undefined
+                          : { overflowedEntities: notice.overflowedEntities },
+                      ),
                     ),
-                    Effect.forkScoped({ startImmediately: true }),
                   ),
-                { bufferSize: NOTICE_BUFFER_CAPACITY, strategy: "suspend" },
-              ).pipe(
-                Stream.map((notice) =>
-                  Object.assign(
-                    {
-                      ...commitStampOf(notice),
-                      touchedEntities: notice.touchedEntities,
-                      touchedKeys: notice.touchedKeys,
-                    },
-                    notice.fullInvalidation === undefined
-                      ? undefined
-                      : { fullInvalidation: notice.fullInvalidation },
-                    notice.overflowedEntities === undefined
-                      ? undefined
-                      : { overflowedEntities: notice.overflowedEntities },
-                  ),
-                ),
-              ),
-          }),
+              }),
+            ),
+          ),
         SyncHealth: () => health,
         SetAccessToken: ({ token }) =>
           link

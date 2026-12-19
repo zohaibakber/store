@@ -35,8 +35,9 @@ export const asRefusal = ({ message, now, until }: typeof RefusalFailure.Type): 
   now,
 });
 
-export const throttleTicks = Stream.fromSchedule(Schedule.spaced("1 second")).pipe(
-  Stream.mapEffect(() => Clock.currentTimeMillis),
+export const throttleTicks = Stream.fromEffectSchedule(
+  Clock.currentTimeMillis,
+  Schedule.spaced("1 second"),
 );
 
 export const refusalOf = (failure: InventoryFailure) =>

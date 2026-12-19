@@ -113,9 +113,7 @@ class DiscardPublishOffer extends Command.Service<DiscardPublishOffer>()(
   );
 }
 
-const progressStream = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.PublishProgress().pipe(Stream.orDie)),
-);
+const progressStream = ShellClient.stream((shell) => shell.PublishProgress());
 
 export const publishTarget = (session: WorkspaceSession) =>
   session.workspace._tag === "Organization" &&

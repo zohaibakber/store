@@ -326,7 +326,7 @@ export class AuthRepository extends Context.Service<
         };
       });
 
-      const findUserWhere = Effect.fn("AuthRepository.findUserWhere")(function* (
+      const findUserWhere = Effect.fnUntraced(function* (
         operation: string,
         rows: Effect.Effect<ReadonlyArray<unknown>, unknown>,
       ) {
@@ -335,17 +335,19 @@ export class AuthRepository extends Context.Service<
       });
 
       return AuthRepository.of({
-        findUserByEmail: (email) =>
+        findUserByEmail: Effect.fn("AuthRepository.findUserByEmail")((email) =>
           findUserWhere(
             "findUserByEmail",
             database.select(userColumns).from(user).where(eq(user.email, email)),
           ),
-        findUserById: (userId) =>
+        ),
+        findUserById: Effect.fn("AuthRepository.findUserById")((userId) =>
           findUserWhere(
             "findUserById",
             database.select(userColumns).from(user).where(eq(user.id, userId)),
           ),
-        findUserByGoogleId: (providerAccountId) =>
+        ),
+        findUserByGoogleId: Effect.fn("AuthRepository.findUserByGoogleId")((providerAccountId) =>
           findUserWhere(
             "findUserByGoogleId",
             database
@@ -359,6 +361,7 @@ export class AuthRepository extends Context.Service<
                 ),
               ),
           ),
+        ),
         createPasswordUser: Effect.fn("AuthRepository.createPasswordUser")(function* (input) {
           const account = yield* newAccount({
             email: input.email,

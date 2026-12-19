@@ -70,9 +70,7 @@ class SaveSidebarOpen extends Command.Service<SaveSidebarOpen>()("shell/SaveSide
   );
 }
 
-const newSaleRequests = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.NewSale().pipe(Stream.orDie)),
-);
+const newSaleRequests = ShellClient.stream((shell) => shell.NewSale());
 
 export const AppShellNoDeps = Html.component({
   name: "AppShell",

@@ -1,7 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -30,7 +30,7 @@ export type ReplicaBackupDialogs = Pick<Dialogs, "chooseBackupDestination" | "ch
 type StagedRestores = {
   readonly stage: (workspaceToken: string, intent: RestoreIntent) => Effect.Effect<void>;
   readonly take: (workspaceToken: string) => Effect.Effect<Option.Option<RestoreIntent>>;
-  readonly discard: (workspaceToken: string) => Effect.Effect<void, never, FileSystem.FileSystem>;
+  readonly discard: (workspaceToken: string) => Effect.Effect<void>;
 };
 
 export type ReplicaBackup = {
@@ -39,18 +39,18 @@ export type ReplicaBackup = {
   ) => Effect.Effect<typeof BackupSaved.Type, ReplicaFileRefused>;
   readonly chooseRestore: (
     session: OpenWorkspace | undefined,
-  ) => Effect.Effect<typeof RestoreStaged.Type, ReplicaFileRefused, FileSystem.FileSystem>;
+  ) => Effect.Effect<typeof RestoreStaged.Type, ReplicaFileRefused>;
   readonly applyRestore: (
     session: OpenWorkspace | undefined,
-  ) => Effect.Effect<typeof RestoreApplied.Type, ReplicaFileRefused, FileSystem.FileSystem>;
-  readonly discardRestore: (
-    session: OpenWorkspace | undefined,
-  ) => Effect.Effect<void, never, FileSystem.FileSystem>;
+  ) => Effect.Effect<typeof RestoreApplied.Type, ReplicaFileRefused>;
+  readonly discardRestore: (session: OpenWorkspace | undefined) => Effect.Effect<void>;
 };
 
 const RELEASE_LIMIT = "50 seconds";
 
 export const makeStagedRestores = Effect.fn("StagedRestores.make")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const provideFs = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const staged = yield* Ref.make(HashMap.empty<string, RestoreIntent>());
 
   const take = (workspaceToken: string) =>
@@ -67,7 +67,7 @@ export const makeStagedRestores = Effect.fn("StagedRestores.make")(function* () 
         take(workspaceToken),
         Option.match({
           onNone: () => Effect.void,
-          onSome: (intent) => removeReplicaFile(intent.stagedPath),
+          onSome: (intent) => removeReplicaFile(intent.stagedPath).pipe(provideFs),
         }),
       ),
   } satisfies StagedRestores;
@@ -79,6 +79,8 @@ export const makeReplicaBackup = Effect.fn("ReplicaBackup.make")(function* (deps
   readonly dialogs: ReplicaBackupDialogs;
 }) {
   const { sessions, stagedRestores, dialogs } = deps;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const provideFs = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const files = yield* PrivateFiles;
   const pathService = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -150,50 +152,51 @@ export const makeReplicaBackup = Effect.fn("ReplicaBackup.make")(function* (deps
     };
   }, Effect.mapError(asFileRefusal));
 
-  const replaceWorkspace = Effect.fnUntraced(function* (
-    session: OpenWorkspace,
-    intent: RestoreIntent,
-  ) {
-    const { stagedPath } = intent;
-    yield* Effect.acquireRelease(session.gate.close, () => session.gate.open);
-    yield* sessions.ownership.hold(session.databasePath);
-    const released = yield* session.supervisor
-      .use((worker) => worker.client.ReleaseForRestore({ stagedPath }))
-      .pipe(
-        Effect.timeoutOrElse({
-          duration: RELEASE_LIMIT,
-          orElse: () => Effect.fail(new ReplicaFileRefused({ reason: "release-too-long" })),
-        }),
-        Effect.ensuring(sessions.closeWorkers(session)),
+  const replaceWorkspace = Effect.fnUntraced(
+    function* (session: OpenWorkspace, intent: RestoreIntent) {
+      const { stagedPath } = intent;
+      yield* Effect.acquireRelease(session.gate.close, () => session.gate.open);
+      yield* sessions.ownership.hold(session.databasePath);
+      const released = yield* session.supervisor
+        .use((worker) => worker.client.ReleaseForRestore({ stagedPath }))
+        .pipe(
+          Effect.timeoutOrElse({
+            duration: RELEASE_LIMIT,
+            orElse: () => Effect.fail(new ReplicaFileRefused({ reason: "release-too-long" })),
+          }),
+          Effect.ensuring(sessions.closeWorkers(session)),
+          Effect.result,
+        );
+      if (Result.isFailure(released)) {
+        yield* removeReplicaFile(stagedPath);
+        return yield* resumeUnchanged(session, asFileRefusal(released.failure));
+      }
+      const restored = yield* swapReplicaFile(files, intent).pipe(
+        Effect.mapError(asFileRefusal),
+        Effect.andThen(
+          sessions
+            .reopen(session)
+            .pipe(Effect.mapError(() => new ReplicaFileRefused({ reason: "backup-not-opened" }))),
+        ),
         Effect.result,
       );
-    if (Result.isFailure(released)) {
-      yield* removeReplicaFile(stagedPath);
-      return yield* resumeUnchanged(session, asFileRefusal(released.failure));
-    }
-    const restored = yield* swapReplicaFile(files, intent).pipe(
-      Effect.mapError(asFileRefusal),
-      Effect.andThen(
-        sessions
-          .reopen(session)
-          .pipe(Effect.mapError(() => new ReplicaFileRefused({ reason: "backup-not-opened" }))),
-      ),
-      Effect.result,
-    );
-    if (Result.isFailure(restored)) {
-      const putBack = yield* restorePreviousReplicaFile(files, intent).pipe(Effect.result);
-      if (Result.isSuccess(putBack)) return yield* resumeUnchanged(session, restored.failure);
-      yield* sessions.forget(session);
-      return yield* new ReplicaFileRefused({
-        reason: "backup-not-opened",
-        standing: "previous-saved",
-        savedAs: pathService.basename(intent.backupPath),
-      });
-    }
-    yield* markRestoreCommitted(files, intent).pipe(Effect.ignore({ log: true }));
-    yield* finishRestore(files, intent).pipe(Effect.ignore({ log: true }));
-    return { _tag: "restored" as const };
-  }, Effect.scoped);
+      if (Result.isFailure(restored)) {
+        const putBack = yield* restorePreviousReplicaFile(files, intent).pipe(Effect.result);
+        if (Result.isSuccess(putBack)) return yield* resumeUnchanged(session, restored.failure);
+        yield* sessions.forget(session);
+        return yield* new ReplicaFileRefused({
+          reason: "backup-not-opened",
+          standing: "previous-saved",
+          savedAs: pathService.basename(intent.backupPath),
+        });
+      }
+      yield* markRestoreCommitted(files, intent).pipe(Effect.ignore({ log: true }));
+      yield* finishRestore(files, intent).pipe(Effect.ignore({ log: true }));
+      return { _tag: "restored" as const };
+    },
+    Effect.scoped,
+    provideFs,
+  );
 
   return {
     backUp: (session) =>

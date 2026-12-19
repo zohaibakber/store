@@ -4,12 +4,12 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as FiberMap from "effect/FiberMap";
+import * as Exit from "effect/Exit";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -68,7 +68,9 @@ export const defaultHttpPollPolicy: SyncSchedulerPolicy = {
 
 export type SyncSchedulerOptions = { readonly recovers?: boolean };
 
-type Incoming = { readonly event: SessionEvent; readonly run?: number };
+type Completion = Extract<SessionEvent, { readonly _tag: "stepEnded" | "timer" }>;
+
+type Incoming = Exclude<SessionEvent, Completion> | (Completion & { readonly generation: number });
 
 type RunCommand = Extract<SessionCommand, { readonly _tag: "run" }>;
 
@@ -78,8 +80,6 @@ const PHASE_OF_STEP = {
   catchUp: "catchingUp",
   recover: "recovering",
 } as const satisfies Record<SessionStep, SyncPhase>;
-
-const TIMER: Incoming = { event: { _tag: "timer" } };
 
 const projectSession =
   (before: SessionState, after: SessionState) =>
@@ -132,10 +132,14 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
 ) {
   const engine = yield* SyncEngine;
   const state = yield* SyncStateRef;
+  const lifetime = yield* Scope.fork(yield* Effect.scope);
+  const task = yield* FiberHandle.make<void, never>().pipe(Scope.provide(lifetime));
   const events = yield* Queue.unbounded<Incoming>();
+  yield* Scope.addFinalizer(lifetime, Queue.shutdown(events));
   const session = yield* Ref.make(initialSessionState);
-  const currentRun = yield* Ref.make(0);
-  const fibers = yield* FiberMap.make<"step" | "timer", void, never>();
+  const generation = yield* Ref.make(0);
+  const nextGeneration = Ref.updateAndGet(generation, (n) => n + 1);
+  const cancelTask = Effect.andThen(nextGeneration, FiberHandle.clear(task));
   const cadences = yield* makeCadences(policy);
   const reduce = step({
     canRecover: recovers,
@@ -173,25 +177,15 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
 
   const failedOutcome = Effect.fn("SyncScheduler.failedOutcome")(function* (
     stepName: SessionStep,
-    cause: Cause.Cause<SyncCycleFailure>,
+    error: SyncCycleFailure,
   ) {
-    const error = Cause.findErrorOption(cause);
-    if (Option.isNone(error)) {
-      yield* Effect.logError("sync.step_defect", cause).pipe(
-        Effect.annotateLogs({ step: stepName }),
-      );
-      return {
-        _tag: "failed",
-        disposition: { _tag: "retry", delayMillis: undefined },
-      } satisfies StepOutcome;
-    }
-    const disposition = dispositionFor(error.value);
+    const disposition = dispositionFor(error);
     if (disposition._tag === "suspend" || (disposition._tag === "retry" && disposition.suspect)) {
       yield* Effect.logWarning("sync.step_failed").pipe(
         Effect.annotateLogs({
           step: stepName,
-          failure: error.value._tag,
-          message: error.value.message,
+          failure: error._tag,
+          message: error.message,
         }),
       );
     }
@@ -199,27 +193,43 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
   });
 
   const runStep = Effect.fn("SyncScheduler.runStep")(function* (command: RunCommand) {
-    const run = yield* Ref.updateAndGet(currentRun, (n) => n + 1);
+    const current = yield* nextGeneration;
+    const report = (outcome: StepOutcome) =>
+      offer({ _tag: "stepEnded", generation: current, step: command.step, outcome });
     const reported = handlerFor(command).pipe(
-      Effect.matchCauseEffect({
+      Effect.matchEffect({
         onSuccess: (advanced): Effect.Effect<StepOutcome> =>
           Effect.succeed({ _tag: "done", advanced }),
-        onFailure: (cause) => failedOutcome(command.step, cause),
+        onFailure: (error) => failedOutcome(command.step, error),
       }),
-      Effect.flatMap((outcome) =>
-        offer({ run, event: { _tag: "stepEnded", step: command.step, outcome } }),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterrupts(cause),
+        (cause) =>
+          Effect.logError("sync.step_defect", cause).pipe(
+            Effect.annotateLogs({ step: command.step }),
+            Effect.as({
+              _tag: "failed",
+              disposition: { _tag: "retry", delayMillis: undefined },
+            } satisfies StepOutcome),
+          ),
       ),
+      Effect.flatMap(report),
+      Effect.onInterrupt(() => report({ _tag: "interrupted" })),
     );
-    yield* FiberMap.run(fibers, "step", reported);
+    yield* FiberHandle.run(task, reported);
   });
 
-  const cancelSleep = FiberMap.remove(fibers, "timer").pipe(
+  const cancelSleep = cancelTask.pipe(
     Effect.andThen(SubscriptionRef.update(state, withRetryAt(undefined))),
   );
 
   const arm = Effect.fn("SyncScheduler.arm")(function* (delay: Duration.Duration) {
     if (!Duration.isFinite(delay)) return yield* cancelSleep;
-    yield* FiberMap.run(fibers, "timer", Effect.delay(offer(TIMER), delay));
+    const current = yield* nextGeneration;
+    yield* FiberHandle.run(
+      task,
+      Effect.delay(offer({ _tag: "timer", generation: current }), delay),
+    );
     const retryAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(delay);
     yield* SubscriptionRef.update(state, withRetryAt(retryAt));
   });
@@ -228,19 +238,12 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
     discard: true,
   });
 
-  const recheck = Effect.fn("SyncScheduler.recheck")(function* (hint: SyncLiveWakeHint) {
-    if (!(yield* hintApplied(hint)))
-      yield* offer({ event: { _tag: "wake", reason: "live", hint } });
-  });
-
   const execute = (command: SessionCommand): Effect.Effect<void> => {
     switch (command._tag) {
       case "run":
         return runStep(command);
       case "interrupt":
-        return Ref.update(currentRun, (n) => n + 1).pipe(
-          Effect.andThen(FiberMap.remove(fibers, "step")),
-        );
+        return cancelTask;
       case "sleep":
         return (command.reset ? resetCadences : Effect.void).pipe(
           Effect.andThen(cadences[command.cadence].next),
@@ -251,12 +254,13 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
       case "cancelSleep":
         return cancelSleep;
       case "recheck":
-        return recheck(command.hint);
+        return offer({ _tag: "wake", reason: "live", hint: command.hint });
     }
   };
 
-  const isStale = Effect.fn("SyncScheduler.isStale")(function* ({ event, run }: Incoming) {
-    if (run !== undefined) return run !== (yield* Ref.get(currentRun));
+  const isStale = Effect.fn("SyncScheduler.isStale")(function* (event: Incoming) {
+    if (event._tag === "stepEnded" || event._tag === "timer")
+      return event.generation !== (yield* Ref.get(generation));
     if (event._tag !== "wake" || event.reason !== "live" || event.hint === undefined) return false;
     return yield* hintApplied(event.hint);
   });
@@ -264,11 +268,11 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
   const handle = Effect.fn("SyncScheduler.handle")(function* (incoming: Incoming) {
     if (yield* isStale(incoming)) return;
     const { project, commands } = yield* Ref.modify(session, (before) => {
-      const [after, commands] = reduce(before, incoming.event);
+      const [after, commands] = reduce(before, incoming);
       return [{ project: projectSession(before, after), commands }, after];
     });
     yield* SubscriptionRef.update(state, project);
-    if (incoming.event._tag === "timer") {
+    if (incoming._tag === "timer") {
       yield* SubscriptionRef.update(state, withRetryAt(undefined));
     }
     yield* Effect.forEach(commands, (command) => supervised(execute(command), undefined), {
@@ -279,18 +283,16 @@ const makeScheduler = Effect.fn("SyncScheduler.make")(function* (
   const loop = Effect.forever(
     Queue.take(events).pipe(Effect.flatMap((incoming) => supervised(handle(incoming), undefined))),
   );
-  const fiber = yield* Effect.forkScoped(loop);
+  yield* Effect.forkIn(loop, lifetime);
 
   return SyncScheduler.of({
     state: SubscriptionRef.changes(state),
     wake: (reason, hint) =>
-      offer({
-        event: hint === undefined ? { _tag: "wake", reason } : { _tag: "wake", reason, hint },
-      }),
-    setVisible: (visible) => offer({ event: { _tag: "visible", visible } }),
-    setNetworkOwner: (owned) => offer({ event: { _tag: "owner", owned } }),
-    setLiveConnected: (connected) => offer({ event: { _tag: "live", connected } }),
-    shutdown: Fiber.interrupt(fiber).pipe(Effect.andThen(FiberMap.clear(fibers))),
+      offer(hint === undefined ? { _tag: "wake", reason } : { _tag: "wake", reason, hint }),
+    setVisible: (visible) => offer({ _tag: "visible", visible }),
+    setNetworkOwner: (owned) => offer({ _tag: "owner", owned }),
+    setLiveConnected: (connected) => offer({ _tag: "live", connected }),
+    shutdown: Scope.close(lifetime, Exit.void),
   });
 });
 

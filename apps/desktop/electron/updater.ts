@@ -67,30 +67,29 @@ const versionFromPendingFileName = (fileName: string) => {
   return match?.[1];
 };
 
-const clearStalePendingUpdate = Effect.fn("Updater.clearStalePendingUpdate")(
-  function* (currentVersion: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cacheHome = yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(""));
-    const cacheRoot = cacheHome || path.join(homedir(), ".cache");
-    const pendingDirectory = path.join(cacheRoot, "@storedesktop-updater", "pending");
-    const text = yield* fs.readFileString(path.join(pendingDirectory, "update-info.json"));
-    const info = decodePendingUpdateInfo(text);
-    if (Option.isNone(info) || !info.value.fileName) return;
-    const pendingVersion = versionFromPendingFileName(info.value.fileName);
-    if (!pendingVersion) return;
-    const pending = SemVer.parse(pendingVersion);
-    const current = SemVer.parse(currentVersion);
-    const pendingIsNewerThanCurrent =
-      Result.isSuccess(pending) && Result.isSuccess(current)
-        ? SemVer.isGreaterThan(pending.success, current.success)
-        : false;
-    if (!pendingIsNewerThanCurrent) {
-      yield* fs.remove(pendingDirectory, { force: true, recursive: true });
-    }
-  },
-  (effect) => Effect.ignore(effect),
-);
+const clearStalePendingUpdate = Effect.fn("Updater.clearStalePendingUpdate")(function* (
+  currentVersion: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cacheHome = yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(""));
+  const cacheRoot = cacheHome || path.join(homedir(), ".cache");
+  const pendingDirectory = path.join(cacheRoot, "@storedesktop-updater", "pending");
+  const text = yield* fs.readFileString(path.join(pendingDirectory, "update-info.json"));
+  const info = decodePendingUpdateInfo(text);
+  if (Option.isNone(info) || !info.value.fileName) return;
+  const pendingVersion = versionFromPendingFileName(info.value.fileName);
+  if (!pendingVersion) return;
+  const pending = SemVer.parse(pendingVersion);
+  const current = SemVer.parse(currentVersion);
+  const pendingIsNewerThanCurrent =
+    Result.isSuccess(pending) && Result.isSuccess(current)
+      ? SemVer.isGreaterThan(pending.success, current.success)
+      : false;
+  if (!pendingIsNewerThanCurrent) {
+    yield* fs.remove(pendingDirectory, { force: true, recursive: true });
+  }
+}, Effect.ignore());
 
 const clampPercent = (percent: number) => Math.min(100, Math.max(0, Math.round(percent)));
 
@@ -189,7 +188,7 @@ const makeUpdaterWorkflow = Effect.fnUntraced(function* (
 
   const schedulePendingReleaseRetry = FiberHandle.run(
     pendingReleaseRetry,
-    Effect.sleep(RETRY_CHECK_DELAY).pipe(Effect.andThen(check)),
+    Effect.delay(check, RETRY_CHECK_DELAY),
     { onlyIfMissing: true },
   );
 

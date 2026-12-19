@@ -20,7 +20,7 @@ export const buildOncePerIsolate = Effect.fnUntraced(function* <A, E, R>(
   return yield* build.pipe(
     Scope.provide(isolateScope),
     Effect.onError((cause) => Scope.close(isolateScope, Exit.failCause(cause))),
-    Effect.updateContext<never, R>(() => isolateServices),
+    Effect.provideContext(isolateServices),
   );
 });
 

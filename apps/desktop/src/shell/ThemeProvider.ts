@@ -58,7 +58,10 @@ class SyncNativeTheme extends Command.Service<SyncNativeTheme>()("theme/SyncNati
       ShellClient,
       (shell) =>
         ({ source }) =>
-          Effect.ignore(shell.ThemeSetSource({ source })),
+          Effect.ignore(shell.ThemeSetSource({ source }), {
+            log: "Warn",
+            message: "theme.sync_native_failed",
+          }),
     ),
   );
 }

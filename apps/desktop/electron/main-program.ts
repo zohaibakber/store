@@ -139,12 +139,14 @@ const watchApp = Effect.fn("Main.watchApp")(function* (
  * Opens the main window and ties its listeners and shell port to a scope that
  * closes with the window.
  */
-const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgramConfig) {
+const openMainWindow = Effect.fn("Main.openWindow")(function* (
+  config: MainProgramConfig,
+  closeWindowScope: (effect: Effect.Effect<void>) => void,
+) {
   const mainWindow = yield* MainWindow;
   const replicas = yield* ReplicaHost;
   const server = yield* ShellServer;
   const programScope = yield* Effect.scope;
-  const closeWindowScope = yield* FiberSet.makeRuntime<never>();
   const windowScope = yield* Scope.fork(programScope);
 
   const { maximize, ...bounds } = initialWindowBounds();
@@ -302,11 +304,11 @@ const runReady = Effect.fn("Main.ready")(function* (
   );
 
   nativeTheme.themeSource = yield* readThemeSource(app.getPath("userData"));
-  yield* openMainWindow(config);
+  yield* openMainWindow(config, run);
 
   const onActivate = () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      run(openMainWindow(config).pipe(reported("window-open")));
+      run(openMainWindow(config, run).pipe(reported("window-open")));
     }
   };
   yield* listen(

@@ -1,12 +1,12 @@
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 
 import type { AuthRepository } from "./repository";
 
 export const SESSION_PRUNE_POLICY = {
   cronExpression: "23 * * * *",
-  retainAfterExpiryMillis: 7 * 24 * 60 * 60 * 1_000,
+  retainAfterExpiryMillis: Duration.toMillis(Duration.days(7)),
   batchRows: 500,
   maxBatches: 20,
 } as const;
@@ -22,23 +22,18 @@ export const pruneExpiredSessions = Effect.fn("AuthMaintenance.pruneExpiredSessi
 ) {
   const { retainAfterExpiryMillis, batchRows, maxBatches } = SESSION_PRUNE_POLICY;
   const expiredBefore = (yield* Clock.currentTimeMillis) - retainAfterExpiryMillis;
-  const progress = yield* Ref.make({ deleted: 0, batches: 0 });
-  const lastBatch = yield* repository
-    .pruneExpiredSessions({ expiredBefore, limit: batchRows })
-    .pipe(
-      Effect.tap((pruned) =>
-        Ref.update(progress, ({ deleted, batches }) => ({
-          deleted: deleted + pruned,
-          batches: batches + 1,
-        })),
-      ),
-      Effect.repeat({
-        while: (pruned) => pruned >= batchRows,
-        times: maxBatches - 1,
-      }),
-    );
+  let deleted = 0;
+  let batches = 0;
+  let lastBatch = 0;
+  while (batches < maxBatches) {
+    lastBatch = yield* repository.pruneExpiredSessions({ expiredBefore, limit: batchRows });
+    deleted += lastBatch;
+    batches += 1;
+    if (lastBatch < batchRows) break;
+  }
   return {
-    ...(yield* Ref.get(progress)),
+    deleted,
+    batches,
     more: lastBatch >= batchRows,
   } satisfies SessionPruneProgress;
 });

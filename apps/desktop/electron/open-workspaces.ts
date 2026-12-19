@@ -19,7 +19,6 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import type * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -113,6 +112,7 @@ export type OpenWorkspace = {
 };
 
 type ReplicaWorkers = Pick<OpenWorkspace, "scope" | "supervisor" | "reader">;
+type WorkspaceSession = Omit<OpenWorkspace, keyof ReplicaWorkers | "analytics">;
 
 export type OpenWorkspacesTuning = {
   readonly spawnWorker?: SpawnReplicaWorker;
@@ -136,7 +136,7 @@ type OpenWorkspacesOptions = OpenWorkspacesTuning & {
   readonly deviceLabel?: DeviceLabel | undefined;
   readonly accessTokens: AccessTokenSource;
   readonly rendererChannel?: (() => MessageChannelMain) | undefined;
-  readonly onDispose: (session: OpenWorkspace) => Effect.Effect<void, never, FileSystem.FileSystem>;
+  readonly onDispose: (session: OpenWorkspace) => Effect.Effect<void>;
 };
 
 export type OpenWorkspaces = {
@@ -147,8 +147,7 @@ export type OpenWorkspaces = {
     identity: typeof ReplicaOpenInput.Type,
   ) => Effect.Effect<
     { readonly workspaceToken: WorkspaceToken; readonly engine: ReplicaSupervisor["engine"] },
-    ReplicaWorkerFailure | ReplicaWorkspaceRefused,
-    FileSystem.FileSystem
+    ReplicaWorkerFailure | ReplicaWorkspaceRefused
   >;
   readonly latestFor: (senderId: number) => Effect.Effect<OpenWorkspace | undefined>;
   readonly holdsDatabase: (databasePath: string) => Effect.Effect<boolean>;
@@ -163,15 +162,13 @@ export type OpenWorkspaces = {
     use: (session: OpenWorkspace) => Effect.Effect<A, E>,
   ) => Effect.Effect<A, E>;
   readonly closeWorkers: (workers: ReplicaWorkers) => Effect.Effect<void>;
-  readonly reopen: (
-    session: OpenWorkspace,
-  ) => Effect.Effect<OpenWorkspace, ReplicaWorkerFailure, FileSystem.FileSystem>;
+  readonly reopen: (session: OpenWorkspace) => Effect.Effect<OpenWorkspace, ReplicaWorkerFailure>;
   readonly forget: (session: OpenWorkspace) => Effect.Effect<void>;
   readonly close: (
     senderId: number,
     workspaceToken: string,
-  ) => Effect.Effect<void, ReplicaWorkspaceRefused, FileSystem.FileSystem>;
-  readonly disposeAll: Effect.Effect<void, never, FileSystem.FileSystem>;
+  ) => Effect.Effect<void, ReplicaWorkspaceRefused>;
+  readonly disposeAll: Effect.Effect<void>;
   readonly resume: Effect.Effect<void>;
   readonly setForeground: (visible: boolean) => Effect.Effect<void>;
 };
@@ -310,7 +307,9 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
 ) {
   const crypto = yield* SecureRandom.SecureRandom;
   const files = yield* PrivateFiles;
+  const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const provideFs = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const providePath = Effect.provideService(Path.Path, pathService);
   const spawnWorker = options.spawnWorker ?? spawnNodeReplicaWorker;
   const spawnReader = options.spawnReader ?? spawnNodeReplicaReader;
@@ -330,7 +329,7 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
   const workspaces = yield* Ref.make<ReadonlyArray<OpenWorkspace>>([]);
   const foreground = yield* Ref.make(true);
   const disposals = yield* FiberSet.make();
-  const runDisposal = yield* FiberSet.runtime(disposals)<FileSystem.FileSystem>();
+  const runDisposal = yield* FiberSet.runtime(disposals)<never>();
 
   const find = (workspaceToken: string) =>
     Effect.map(
@@ -341,31 +340,45 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
   const forget = (session: OpenWorkspace) =>
     Ref.update(
       workspaces,
-      Arr.filter((workspace) => workspace.workspaceToken !== session.workspaceToken),
+      Arr.filter((workspace) => workspace !== session),
     );
 
-  const closeWorkers = Effect.fnUntraced(function* (workers: ReplicaWorkers) {
-    const closing = yield* Effect.forkDetach(Scope.close(workers.scope, Exit.void));
-    yield* Fiber.await(closing).pipe(
+  const closeWorkers = Effect.fn("OpenWorkspaces.closeWorkers")(function* (
+    workers: ReplicaWorkers,
+  ) {
+    const closing = yield* Effect.forkChild(Scope.close(workers.scope, Exit.void), {
+      uninterruptible: true,
+    });
+    yield* Fiber.join(closing).pipe(
       Effect.timeoutOrElse({
         duration: closeGrace,
         orElse: () =>
           Effect.all([workers.supervisor.terminate, workers.reader.terminate], {
             discard: true,
             concurrency: "unbounded",
-          }).pipe(Effect.andThen(Fiber.await(closing))),
+          }).pipe(Effect.ensuring(Fiber.join(closing))),
       }),
-      Effect.asVoid,
     );
-  });
+  }, Effect.uninterruptible);
 
-  const dispose = Effect.fnUntraced(function* (session: OpenWorkspace) {
-    yield* forget(session);
-    yield* options.onDispose(session);
-    yield* ownership.hold(session.databasePath);
-    yield* closeWorkers(session);
-    yield* session.gate.open;
-  }, Effect.scoped);
+  const dispose = Effect.fn("OpenWorkspaces.dispose")(
+    function* (session: OpenWorkspace) {
+      yield* ownership.hold(session.databasePath);
+      // A restore may have replaced the workers since the caller looked up the token.
+      const current = yield* Ref.modify(workspaces, (all) => {
+        const index = all.findIndex(
+          (workspace) => workspace.workspaceToken === session.workspaceToken,
+        );
+        return index < 0 ? [undefined, all] : [all[index], Arr.remove(all, index)];
+      });
+      if (current === undefined) return;
+      yield* options
+        .onDispose(current)
+        .pipe(Effect.ensuring(closeWorkers(current)), Effect.ensuring(current.gate.open));
+    },
+    Effect.scoped,
+    Effect.uninterruptible,
+  );
 
   const owned = Effect.fn("OpenWorkspaces.owned")(function* (
     senderId: number,
@@ -432,62 +445,80 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
         yield* ports.workerUp("writer", (port) => client.AttachRenderer({ port }));
       });
 
-  const startWorkers = Effect.fnUntraced(
-    function* (
-      sender: ReplicaSender,
-      identity: typeof ReplicaOpenInput.Type,
-      workspaceToken: WorkspaceToken,
-      databasePath: string,
-      state: SubscriptionRef.SubscriptionRef<WorkspaceState>,
-      _scope: Scope.Closeable,
-      release: () => void,
-    ) {
-      yield* releaseWithSender(sender, release);
-      yield* prepareReplicaDirectory(pathService.dirname(databasePath)).pipe(providePath);
-      const analytics = yield* makeAnalyticsController({
-        launch: {
-          workerPath: analyticsWorkerPath,
-          boot: {
-            replicaDatabasePath: databasePath,
-            analyticsDatabasePath: analyticsDatabasePath(databasePath),
-          },
+  const startWorkers = Effect.fn("OpenWorkspaces.startWorkers")(function* ({
+    sender,
+    identity,
+    workspaceToken,
+    databasePath,
+    state,
+    release,
+  }: WorkspaceSession) {
+    yield* releaseWithSender(sender, release);
+    yield* prepareReplicaDirectory(pathService.dirname(databasePath)).pipe(provideFs, providePath);
+    const analytics = yield* makeAnalyticsController({
+      launch: {
+        workerPath: analyticsWorkerPath,
+        boot: {
+          replicaDatabasePath: databasePath,
+          analyticsDatabasePath: analyticsDatabasePath(databasePath),
         },
-      });
-      const ports: RendererPorts = yield* rendererPorts(sender, workspaceToken, analytics);
-      const supervisor = yield* startReplicaSupervisor({
-        spawn: spawnWorker,
-        launch: {
-          workerPath: options.workerPath,
-          boot: bootFor(options, identity, databasePath),
-        },
-        policy,
-        attach: attachWriter(analytics, identity.authority, ports),
-      });
-      const reader = yield* startReplicaSupervisor({
-        spawn: spawnReader,
-        launch: { workerPath: readerPath, boot: { databasePath } },
-        policy,
-        attach: (worker) =>
-          ports.workerUp("reader", (port) => worker.client.AttachRenderer({ port })),
-      });
-      yield* trackPhases(state, "writer", supervisor.phases);
-      yield* trackPhases(state, "reader", reader.phases);
-      return { supervisor, reader, analytics };
-    },
-    (effect, _sender, _identity, _workspaceToken, _databasePath, _state, scope) =>
-      effect.pipe(
-        Scope.provide(scope),
-        Effect.onError(() => Scope.close(scope, Exit.void)),
-      ),
-  );
+      },
+    });
+    const ports: RendererPorts = yield* rendererPorts(sender, workspaceToken, analytics);
+    const supervisor = yield* startReplicaSupervisor({
+      spawn: spawnWorker,
+      launch: {
+        workerPath: options.workerPath,
+        boot: bootFor(options, identity, databasePath),
+      },
+      policy,
+      attach: attachWriter(analytics, identity.authority, ports),
+    });
+    const reader = yield* startReplicaSupervisor({
+      spawn: spawnReader,
+      launch: { workerPath: readerPath, boot: { databasePath } },
+      policy,
+      attach: (worker) =>
+        ports.workerUp("reader", (port) => worker.client.AttachRenderer({ port })),
+    });
+    yield* trackPhases(state, "writer", supervisor.phases);
+    yield* trackPhases(state, "reader", reader.phases);
+    return { supervisor, reader, analytics };
+  });
 
-  const verifyStarted = (started: {
-    readonly supervisor: ReplicaSupervisor;
-    readonly reader: ReplicaSupervisor<ReplicaReaderClient>;
-  }) =>
-    started.supervisor.engine === "sqlite" && started.reader.engine === "sqlite"
-      ? started.supervisor.use((worker) => worker.client.Stamp()).pipe(Effect.option)
-      : Effect.succeed(Option.none());
+  const verifyStarted = Effect.fn("OpenWorkspaces.verifyStarted")(function* (
+    session: OpenWorkspace,
+  ) {
+    if (session.supervisor.engine === "sqlite" && session.reader.engine === "sqlite") {
+      const stamp = yield* session.supervisor
+        .use((worker) => worker.client.Stamp())
+        .pipe(Effect.option);
+      if (Option.isSome(stamp)) return;
+    }
+    return yield* new ReplicaWorkerFailure({ message: "The workspace could not be opened." });
+  });
+
+  // Startup and verification can be cancelled. Only the final handoff to the
+  // workspace registry is masked so a published session always owns live workers.
+  const installWorkers = <E>(
+    session: WorkspaceSession,
+    prepare: (next: OpenWorkspace) => Effect.Effect<void, ReplicaWorkerFailure>,
+    publish: (next: OpenWorkspace) => Effect.Effect<void, E>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const started = yield* restore(startWorkers(session).pipe(Scope.provide(scope))).pipe(
+          Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+        );
+        const next = { ...session, ...started, scope };
+        yield* restore(prepare(next)).pipe(
+          Effect.andThen(() => publish(next)),
+          Effect.onError(() => closeWorkers(next)),
+        );
+        return next;
+      }),
+    );
 
   const open = Effect.fn("OpenWorkspaces.open")(function* (
     sender: ReplicaSender,
@@ -512,128 +543,70 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
     yield* ownership.claim(databasePath);
     const pendingRestore =
       identity.authority === "local"
-        ? yield* reconcileRestore(files, databasePath).pipe(providePath)
+        ? yield* reconcileRestore(files, databasePath).pipe(provideFs, providePath)
         : Option.none<RestoreIntent>();
 
-    const boot = Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const started = yield* startWorkers(
-        sender,
-        identity,
-        workspaceToken,
-        databasePath,
-        state,
-        scope,
-        release,
+    const session = {
+      senderId: sender.id,
+      sender,
+      identity,
+      release,
+      gate: yield* Latch.make(true),
+      state,
+      workspaceToken,
+      databasePath,
+    };
+    const publish = Effect.fnUntraced(function* (next: OpenWorkspace) {
+      const added = yield* Ref.modify(workspaces, (all) =>
+        Deferred.isDoneUnsafe(gone) || sender.isDestroyed()
+          ? [false, all]
+          : [true, Arr.append(all, next)],
       );
-      return { scope, started };
-    });
-
-    const booted = yield* Option.match(pendingRestore, {
-      onNone: () => boot,
-      onSome: (intent) =>
-        Effect.gen(function* () {
-          const attempt = yield* boot.pipe(Effect.result);
-          if (Result.isSuccess(attempt)) {
-            const verified = yield* verifyStarted(attempt.success.started).pipe(
-              Effect.onInterrupt(() => Scope.close(attempt.success.scope, Exit.void)),
-            );
-            if (Option.isSome(verified)) {
-              yield* markRestoreCommitted(files, intent).pipe(
-                Effect.ignore({ log: true }),
-                Effect.onInterrupt(() => Scope.close(attempt.success.scope, Exit.void)),
-              );
-              yield* finishRestore(files, intent).pipe(
-                Effect.ignore({ log: true }),
-                Effect.onInterrupt(() => Scope.close(attempt.success.scope, Exit.void)),
-              );
-              return attempt.success;
-            }
-            yield* closeWorkers({
-              scope: attempt.success.scope,
-              supervisor: attempt.success.started.supervisor,
-              reader: attempt.success.started.reader,
-            });
-          }
-          yield* Effect.logWarning("OpenWorkspaces.restore_rollback");
-          yield* restorePreviousReplicaFile(files, intent);
-          yield* SubscriptionRef.set(state, {
-            writer: "starting" as const,
-            reader: "starting" as const,
-          });
-          return yield* boot;
-        }),
-    });
-
-    const { scope, started } = booted;
-    return yield* Effect.gen(function* () {
-      if (Deferred.isDoneUnsafe(gone) || sender.isDestroyed()) {
-        yield* Scope.close(scope, Exit.void);
+      if (!added) {
         return yield* new ReplicaWorkspaceRefused({ reason: "rendererGone", action: "open" });
       }
-      const gate = yield* Latch.make(true);
-      yield* Ref.update(
-        workspaces,
-        Arr.append<OpenWorkspace>({
-          senderId: sender.id,
-          sender,
-          identity,
-          release,
-          gate,
-          state,
-          workspaceToken,
-          databasePath,
-          supervisor: started.supervisor,
-          reader: started.reader,
-          analytics: started.analytics,
-          scope,
-        }),
-      );
-      return { workspaceToken, engine: started.supervisor.engine };
-    }).pipe(Effect.onInterrupt(() => Scope.close(scope, Exit.void)));
+    });
+    const boot = installWorkers(session, () => Effect.void, publish);
+    const opened = yield* Option.match(pendingRestore, {
+      onNone: () => boot,
+      onSome: (intent) => {
+        const verifyRestore = Effect.fnUntraced(function* (next: OpenWorkspace) {
+          yield* verifyStarted(next);
+          yield* markRestoreCommitted(files, intent).pipe(Effect.ignore({ log: true }));
+          yield* finishRestore(files, intent).pipe(provideFs, Effect.ignore({ log: true }));
+        });
+        return installWorkers(session, verifyRestore, publish).pipe(
+          Effect.catchTag("ReplicaWorkerFailure", () =>
+            Effect.gen(function* () {
+              yield* Effect.logWarning("OpenWorkspaces.restore_rollback");
+              yield* restorePreviousReplicaFile(files, intent).pipe(provideFs);
+              yield* SubscriptionRef.set(state, {
+                writer: "starting" as const,
+                reader: "starting" as const,
+              });
+              return yield* boot;
+            }),
+          ),
+        );
+      },
+    });
+    return { workspaceToken, engine: opened.supervisor.engine };
   }, Effect.scoped);
 
   const reopen = Effect.fn("OpenWorkspaces.reopen")(function* (session: OpenWorkspace) {
-    const scope = yield* Scope.make();
-    const started = yield* startWorkers(
-      session.sender,
-      session.identity,
-      session.workspaceToken,
-      session.databasePath,
-      session.state,
-      scope,
-      session.release,
-    );
-    const workers = { scope, supervisor: started.supervisor, reader: started.reader };
-    return yield* Effect.gen(function* () {
-      const stamp = yield* verifyStarted(started);
-      if (Option.isNone(stamp)) {
-        yield* closeWorkers(workers);
-        return yield* new ReplicaWorkerFailure({
-          message: "The workspace could not be opened.",
-        });
-      }
-      const reopened: OpenWorkspace = { ...session, ...started, scope };
-      const replaced =
-        !session.sender.isDestroyed() &&
-        (yield* Ref.modify(workspaces, (all) =>
-          all.some((workspace) => workspace.workspaceToken === session.workspaceToken)
-            ? [
-                true,
-                all.map((workspace) =>
-                  workspace.workspaceToken === session.workspaceToken ? reopened : workspace,
-                ),
-              ]
-            : [false, all],
-        ));
+    const replace = Effect.fnUntraced(function* (next: OpenWorkspace) {
+      const replaced = yield* Ref.modify(workspaces, (all) =>
+        session.sender.isDestroyed() || !all.includes(session)
+          ? [false, all]
+          : [true, all.map((workspace) => (workspace === session ? next : workspace))],
+      );
       if (!replaced) {
-        yield* closeWorkers(workers);
         return yield* new ReplicaWorkerFailure({
           message: "The window closed before the workspace reopened.",
         });
       }
-      return reopened;
-    }).pipe(Effect.onInterrupt(() => Scope.close(scope, Exit.void)));
+    });
+    return yield* installWorkers(session, verifyStarted, replace);
   });
 
   return {
@@ -666,7 +639,19 @@ export const makeOpenWorkspaces = Effect.fn("OpenWorkspaces.make")(function* (
     forget,
     close: Effect.fn("OpenWorkspaces.close")(function* (senderId, workspaceToken) {
       if (Option.isNone(yield* find(workspaceToken))) return;
-      yield* dispose(yield* owned(senderId, workspaceToken, "close"));
+      const session = yield* owned(senderId, workspaceToken, "close");
+      // Shutdown waits through the grace period, but termination can hang
+      // indefinitely. Keep the database claim until the actual close completes,
+      // even when the caller or the host stops waiting.
+      const closing = yield* dispose(session).pipe(
+        Effect.tapCause((cause) => Effect.logError("OpenWorkspaces.close_failed", cause)),
+        Effect.forkDetach({ uninterruptible: true }),
+        Effect.tap((fiber) =>
+          FiberSet.run(disposals, Fiber.join(fiber).pipe(Effect.timeoutOption(closeGrace))),
+        ),
+        Effect.uninterruptible,
+      );
+      yield* Fiber.join(closing);
     }),
     disposeAll: Effect.gen(function* () {
       yield* Effect.forEach(yield* Ref.get(workspaces), dispose, {

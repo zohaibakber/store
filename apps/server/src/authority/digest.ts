@@ -15,8 +15,8 @@ import { and, asc, count, eq, gt, sql } from "drizzle-orm";
 import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { scanById } from "./scan-by-id";
 
@@ -117,77 +117,68 @@ const sameCacheKey = (left: AuthorityDigestCacheKey, right: AuthorityDigestCache
   left.commitSequence === right.commitSequence &&
   left.digestVersion === right.digestVersion;
 
-type DigestCacheLookup =
-  | { readonly _tag: "hit"; readonly json: string }
-  | { readonly _tag: "miss" }
-  | { readonly _tag: "forced"; readonly previousDigest: string };
-
 export const makeAuthorityDigestCache = Effect.fnUntraced(function* (
   db: ReplicaDb,
   options?: AuthorityDigestCacheOptions,
 ) {
-  const state = yield* Ref.make<DigestCacheState>(EMPTY_CACHE_STATE);
+  const state = yield* SynchronizedRef.make<DigestCacheState>(EMPTY_CACHE_STATE);
   const maxHits = options?.maxHits ?? DEFAULT_DIGEST_CACHE_MAX_HITS;
   const maxAgeMillis = options?.maxAgeMillis ?? DEFAULT_DIGEST_CACHE_MAX_AGE_MILLIS;
 
   const getJson = Effect.fn("Authority.digestCache.resolve")(function* (
     key: AuthorityDigestCacheKey,
   ) {
-    const now = yield* Clock.currentTimeMillis;
-    const lookup = yield* Ref.modify(
-      state,
-      (current): readonly [DigestCacheLookup, DigestCacheState] => {
+    return yield* SynchronizedRef.modifyEffect(state, (current) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
         const entry = current.entry;
-        if (entry === undefined || !sameCacheKey(entry.key, key)) {
-          return [{ _tag: "miss" }, current];
+        const hit =
+          entry !== undefined &&
+          sameCacheKey(entry.key, key) &&
+          entry.hits < maxHits &&
+          now >= entry.computedAt &&
+          now - entry.computedAt < maxAgeMillis;
+        if (hit) {
+          return [
+            entry.json,
+            {
+              entry: { ...entry, hits: entry.hits + 1 },
+              stats: { ...current.stats, hits: current.stats.hits + 1 },
+            },
+          ] as const;
         }
-        if (
-          entry.hits >= maxHits ||
-          now < entry.computedAt ||
-          now - entry.computedAt >= maxAgeMillis
-        ) {
-          return [{ _tag: "forced", previousDigest: entry.digest }, current];
+        const forced = entry !== undefined && sameCacheKey(entry.key, key);
+        const report = yield* partitionDigest(db, key.organizationId);
+        const json = JSON.stringify(report);
+        if (forced && entry.digest !== report.digest) {
+          yield* Effect.logWarning("authority.digest_cache_mismatch").pipe(
+            Effect.annotateLogs({
+              epoch: key.epoch,
+              incarnation: key.incarnation,
+              commitSequence: key.commitSequence,
+              cachedDigest: entry.digest,
+              recomputedDigest: report.digest,
+            }),
+          );
         }
         return [
-          { _tag: "hit", json: entry.json },
+          json,
           {
-            entry: { ...entry, hits: entry.hits + 1 },
-            stats: { ...current.stats, hits: current.stats.hits + 1 },
+            entry: { key, digest: report.digest, json, computedAt: now, hits: 0 },
+            stats: {
+              hits: current.stats.hits,
+              misses: current.stats.misses + (forced ? 0 : 1),
+              forcedRecomputations: current.stats.forcedRecomputations + (forced ? 1 : 0),
+            },
           },
-        ];
-      },
+        ] as const;
+      }),
     );
-
-    if (lookup._tag === "hit") return lookup.json;
-
-    const report = yield* partitionDigest(db, key.organizationId);
-    const json = JSON.stringify(report);
-    if (lookup._tag === "forced" && lookup.previousDigest !== report.digest) {
-      yield* Effect.logWarning("authority.digest_cache_mismatch").pipe(
-        Effect.annotateLogs({
-          epoch: key.epoch,
-          incarnation: key.incarnation,
-          commitSequence: key.commitSequence,
-          cachedDigest: lookup.previousDigest,
-          recomputedDigest: report.digest,
-        }),
-      );
-    }
-    yield* Ref.update(state, (current) => ({
-      entry: { key, digest: report.digest, json, computedAt: now, hits: 0 },
-      stats: {
-        hits: current.stats.hits,
-        misses: current.stats.misses + (lookup._tag === "miss" ? 1 : 0),
-        forcedRecomputations:
-          current.stats.forcedRecomputations + (lookup._tag === "forced" ? 1 : 0),
-      },
-    }));
-    return json;
   });
 
   return {
     getJson,
-    invalidate: Ref.update(state, (current) => ({ ...current, entry: undefined })),
-    stats: Effect.map(Ref.get(state), (current) => current.stats),
+    invalidate: SynchronizedRef.update(state, (current) => ({ ...current, entry: undefined })),
+    stats: Effect.map(SynchronizedRef.get(state), (current) => current.stats),
   };
 });

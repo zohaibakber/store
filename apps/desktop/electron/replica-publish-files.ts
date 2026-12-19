@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { PrivateFiles } from "./private-files";
-import { detachReplicaFile } from "./replica-restore-files";
+import { detachReplicaFile, replicaFileSize } from "./replica-restore-files";
 import { ReplicaWorkerFailure } from "./replica-rpc";
 
 const MARKER_SUFFIX = ".publishing";
@@ -24,27 +24,20 @@ export const PublishMarker = Schema.Struct({
 export type PublishMarker = typeof PublishMarker.Type;
 
 const PublishMarkerJson = Schema.fromJsonString(PublishMarker);
-const decodeMarker = Schema.decodeUnknownOption(PublishMarkerJson);
-const encodeMarker = Schema.encodeSync(PublishMarkerJson);
+const decodeMarker = Schema.decodeEffect(PublishMarkerJson);
+const encodeMarker = Schema.encodeEffect(PublishMarkerJson);
 
 const markerPath = (databasePath: string) => `${databasePath}${MARKER_SUFFIX}`;
 
 const failure = (message: string) => new ReplicaWorkerFailure({ message });
 
-export const replicaFileExists = Effect.fn("ReplicaPublish.exists")(function* (
-  databasePath: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.stat(databasePath).pipe(
-    Effect.map((file) => file.type === "File"),
-    Effect.orElseSucceed(() => false),
-  );
-});
+export const replicaFileExists = (databasePath: string) =>
+  Effect.map(replicaFileSize(databasePath), Option.isSome);
 
 export type PublishMarkers = {
-  readonly read: Effect.Effect<Option.Option<PublishMarker>>;
+  readonly read: Effect.Effect<Option.Option<PublishMarker>, ReplicaWorkerFailure>;
   readonly write: (marker: PublishMarker) => Effect.Effect<void, ReplicaWorkerFailure>;
-  readonly remove: Effect.Effect<void>;
+  readonly remove: Effect.Effect<void, ReplicaWorkerFailure>;
 };
 
 export const publishMarkers = (
@@ -54,14 +47,18 @@ export const publishMarkers = (
   const file = markerPath(databasePath);
   return {
     read: files.readText(file).pipe(
-      Effect.map(Option.flatMap(decodeMarker)),
-      Effect.orElseSucceed(() => Option.none<PublishMarker>()),
+      Effect.map(Option.map(decodeMarker)),
+      Effect.flatMap(Effect.transposeOption),
+      Effect.mapError(() => failure("This device could not read the previous move record.")),
     ),
     write: Effect.fn("ReplicaPublish.writeMarker")(
-      (marker: PublishMarker) => files.replaceText(file, encodeMarker(marker)),
+      (marker: PublishMarker) =>
+        Effect.flatMap(encodeMarker(marker), (text) => files.replaceText(file, text)),
       Effect.mapError(() => failure("This device could not record the move. Nothing was moved.")),
     ),
-    remove: Effect.ignore(files.remove(file)),
+    remove: files
+      .remove(file)
+      .pipe(Effect.mapError(() => failure("This device could not clear the move record."))),
   };
 };
 

@@ -1,11 +1,12 @@
 import { OtpChallengeId } from "@store/auth";
+import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const OTP_TTL_MS = 10 * 60 * 1_000;
+export const OTP_TTL_MS = Duration.toMillis(Duration.minutes(10));
 export const OTP_FAILURE_BUDGET = 5;
-const REISSUE_COOLDOWN_MS = 30_000;
-const ISSUE_WINDOW_MS = 60 * 60 * 1_000;
+const REISSUE_COOLDOWN_MS = Duration.toMillis(Duration.seconds(30));
+const ISSUE_WINDOW_MS = Duration.toMillis(Duration.hours(1));
 const ISSUES_PER_WINDOW = 5;
 
 export const OtpIssuance = Schema.Struct({

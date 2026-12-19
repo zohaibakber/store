@@ -11,11 +11,8 @@ const PRIVATE_FILE = 0o600;
 
 const orNone = <A>(read: Effect.Effect<A, PlatformError.PlatformError>) =>
   read.pipe(
-    Effect.map(Option.some),
-    Effect.catchIf(
-      (failure) => failure.reason._tag === "NotFound",
-      () => Effect.succeed(Option.none<A>()),
-    ),
+    Effect.asSome,
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
   );
 
 export class PrivateFiles extends Context.Service<

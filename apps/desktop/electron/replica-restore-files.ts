@@ -30,20 +30,26 @@ const sidecarsOf = (file: string) => SIDECAR_SUFFIXES.map((suffix) => `${file}${
 
 export const removeReplicaFile = (file: string) => removeAll([file, ...sidecarsOf(file)]);
 
-const closedUncleanly = Effect.fn("ReplicaRestore.closedUncleanly")(function* (
-  databasePath: string,
-) {
+export const replicaFileSize = Effect.fn("ReplicaRestore.fileSize")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
-  return yield* fs.stat(`${databasePath}-wal`).pipe(
-    Effect.map((wal) => !ByteSize.isZero(wal.size)),
-    Effect.orElseSucceed(() => false),
+  const info = yield* fs.stat(file).pipe(
+    Effect.map(Option.some),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(Option.none()),
+    ),
+    Effect.mapError(() => failure("The workspace file could not be checked.")),
   );
+  if (Option.isNone(info)) return Option.none<ByteSize.ByteSize>();
+  if (info.value.type !== "File") return yield* failure("The workspace path is not a file.");
+  return Option.some(info.value.size);
 });
 
 export const detachReplicaFile = Effect.fn("ReplicaRestore.detach")(function* (
   databasePath: string,
 ) {
-  if (yield* closedUncleanly(databasePath)) {
+  const wal = yield* replicaFileSize(`${databasePath}-wal`);
+  if (Option.isSome(wal) && !ByteSize.isZero(wal.value)) {
     return yield* failure("The workspace did not close cleanly.");
   }
   const fs = yield* FileSystem.FileSystem;

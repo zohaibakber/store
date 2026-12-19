@@ -51,16 +51,18 @@ export const SiteBreadcrumbsNoDeps = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { route } = h.props;
-    const product = Option.flatMap(AsyncResult.value(h.queries.product), Option.fromNullishOr);
-    const invoice = Option.flatMap(AsyncResult.value(h.queries.invoice), Option.fromNullishOr);
-    const leaf = Option.match(product, {
-      onNone: () =>
-        Option.match(invoice, {
-          onNone: () => undefined,
-          onSome: (found) => `#${formatInvoiceNumber(found.invoiceNumber)}`,
-        }),
-      onSome: (found) => found.name,
-    });
+    const product = AsyncResult.value(h.queries.product).pipe(
+      Option.flatMap(Option.fromNullishOr),
+      Option.map((found) => found.name),
+    );
+    const invoice = AsyncResult.value(h.queries.invoice).pipe(
+      Option.flatMap(Option.fromNullishOr),
+      Option.map((found) => `#${formatInvoiceNumber(found.invoiceNumber)}`),
+    );
+    const leaf = product.pipe(
+      Option.orElse(() => invoice),
+      Option.getOrUndefined,
+    );
     return Crumbs(h, route, leaf);
   },
 });

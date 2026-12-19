@@ -1,10 +1,11 @@
+import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 
 import { AuthRefusal } from "./failures";
 import type { MembershipRecord, RefreshContext, SessionRecord, UserRecord } from "./repository";
 
-export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
-const REUSE_WINDOW_MS = 90_000;
+export const REFRESH_TTL_MS = Duration.toMillis(Duration.days(30));
+const REUSE_WINDOW_MS = Duration.toMillis(Duration.seconds(90));
 export const REPLAY_HOPS = 4;
 
 interface PresentedSession {

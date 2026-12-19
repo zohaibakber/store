@@ -1,6 +1,6 @@
 import {
   AuthHttpApi,
-  TokenSet,
+  type TokenSet,
   authHttpErrorStatus,
   sessionEndingCodes,
   type AuthHttpError,
@@ -10,25 +10,33 @@ import {
   type RefreshInput,
   type UpdateOrganizationInput,
 } from "@store/auth";
-import type { OrganizationId, UserId } from "@store/contracts";
-import { AuthenticatedWorkspaceSnapshot, WorkspaceSnapshot } from "@store/contracts";
+import type {
+  AuthenticatedWorkspaceSnapshot,
+  OrganizationId,
+  UserId,
+  WorkspaceSnapshot,
+} from "@store/contracts";
+import { isAuthStatus } from "@store/contracts/http-errors";
+import { WorkspaceHttpApi } from "@store/contracts/workspace-api";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
@@ -60,28 +68,16 @@ export class RequestError extends Schema.TaggedError<RequestError>()("RequestErr
   refresh: Schema.optionalKey(Schema.Literals(["failed", "succeeded"])),
 }) {}
 
-const RefreshedTokenSet = TokenSet.pipe(
-  Schema.fieldsAssign({ workspace: AuthenticatedWorkspaceSnapshot }),
-);
-interface RefreshedTokenSet extends Schema.Schema.Type<typeof RefreshedTokenSet> {}
-
 type UnrefreshedTokenSet = TokenSet & { readonly workspace?: undefined };
 
-type SessionAccess = RefreshedTokenSet | UnrefreshedTokenSet | null;
+type SessionAccess = RefreshedSession | UnrefreshedTokenSet | null;
 
 const refreshedTokens = (refreshed: TokenSet): TokenSet =>
   Struct.pick(refreshed, ["accessToken", "accessExpiresAt", "refreshToken", "refreshExpiresAt"]);
 
-const isAccessTokenFresh = (tokens: TokenSet | null, now: number) =>
-  tokens != null && tokens.accessExpiresAt > now + ACCESS_TOKEN_REFRESH_SKEW_MS;
-
-const needsRefresh = (tokens: TokenSet | null, force: boolean, now: number) =>
-  !!tokens?.refreshToken && (force || !isAccessTokenFresh(tokens, now));
-
-const refreshInput = (tokens: TokenSet | null): RefreshInput | undefined =>
-  tokens?.refreshToken === undefined
-    ? undefined
-    : { refreshToken: Redacted.make(tokens.refreshToken) };
+const refreshInput = (tokens: TokenSet): RefreshInput => ({
+  refreshToken: Redacted.make(tokens.refreshToken),
+});
 
 const decodeRequestFailure = Schema.decodeUnknownOption(RequestFailure);
 
@@ -132,8 +128,6 @@ const withRefresh = (error: RequestError, refresh: "failed" | "succeeded") => {
 
 const isSuccessStatus = (status: number) => status >= 200 && status < 300;
 
-export const isRejectedStatus = (status: number) => status === 401 || status === 403;
-
 const failedResponse = (response: HttpClientResponse.HttpClientResponse) =>
   response.json.pipe(
     Effect.option,
@@ -179,13 +173,6 @@ const toRequestError = (failure: SessionFailure): Effect.Effect<RequestError> =>
 const asRequestError = <A, R>(effect: Effect.Effect<A, SessionFailure, R>) =>
   effect.pipe(Effect.catch((failure) => Effect.flatMap(toRequestError(failure), Effect.fail)));
 
-const workspaceBody = HttpIncomingMessage.schemaBodyJson(WorkspaceSnapshot);
-
-const decodeWorkspaceResponse = (response: HttpClientResponse.HttpClientResponse) =>
-  isSuccessStatus(response.status)
-    ? asRequestError(workspaceBody(response))
-    : Effect.flatMap(failedResponse(response), Effect.fail);
-
 const normalizeApiBaseUrl = (baseUrl: string) =>
   baseUrl.replace(/\/api\/?$/, "").replace(/\/$/, "");
 
@@ -194,22 +181,19 @@ const normalizeAuthBaseUrl = (baseUrl: string) => baseUrl.replace(/\/$/, "");
 interface SessionHttpOptions {
   readonly apiBaseUrl: string;
   readonly authBaseUrl: string;
-  readonly onRefreshed: (refreshed: RefreshedTokenSet, tokens: TokenSet) => Effect.Effect<void>;
+  readonly onRefreshed: (refreshed: RefreshedSession, tokens: TokenSet) => Effect.Effect<void>;
   readonly onRejected: Effect.Effect<void>;
 }
 
 export class SessionHttp extends Context.Service<
   SessionHttp,
   {
-    readonly apiBaseUrl: string;
-    readonly authBaseUrl: string;
     readonly tokens: Effect.Effect<TokenSet | null>;
     readonly setTokens: (tokens: TokenSet | null) => Effect.Effect<void>;
     readonly adopt: (issued: IssuedSession) => Effect.Effect<WorkspaceSnapshot, RequestError>;
     readonly ensureFreshAccess: (force?: boolean) => Effect.Effect<SessionAccess, RequestError>;
-    readonly renewAccess: Effect.Effect<RefreshedTokenSet | null, RequestError>;
+    readonly renewAccess: Effect.Effect<RefreshedSession | null, RequestError>;
     readonly settled: Effect.Effect<void>;
-    readonly http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | RequestError>;
     readonly workspace: Effect.Effect<WorkspaceSnapshot, RequestError>;
     readonly updateOrganization: (
       input: UpdateOrganizationInput,
@@ -221,13 +205,6 @@ export class SessionHttp extends Context.Service<
     Layer.effect(SessionHttp, makeSessionHttp(options));
 }
 
-type Rotation =
-  | { readonly _tag: "Skipped" }
-  | { readonly _tag: "Rejected" }
-  | { readonly _tag: "Refreshed"; readonly refreshed: RefreshedTokenSet };
-
-type Flight = Fiber.Fiber<RefreshedTokenSet | null, RequestError>;
-
 interface Principal {
   readonly user: UserId;
   readonly organization: OrganizationId | null;
@@ -237,28 +214,9 @@ interface SessionState {
   readonly owner: number;
   readonly principal: Principal | undefined;
   readonly tokens: TokenSet | null;
-  readonly flight: Flight | undefined;
 }
 
-interface Grant {
-  readonly owner: number;
-  readonly tokens: TokenSet | null;
-}
-
-const skipped: Rotation = { _tag: "Skipped" };
-const rejected: Rotation = { _tag: "Rejected" };
-
-const decodeWorkspace = Schema.decodeUnknownEffect(AuthenticatedWorkspaceSnapshot);
-
-const issuedWorkspace = Schema.decodeUnknownOption(AuthenticatedWorkspaceSnapshot);
-
-const refreshedSession = (session: RefreshedSession) =>
-  decodeWorkspace(session.workspace).pipe(
-    Effect.map((workspace): Rotation => ({
-      _tag: "Refreshed",
-      refreshed: Struct.assign(refreshedTokens(session), { workspace }),
-    })),
-  );
+type Grant = Pick<SessionState, "owner" | "tokens">;
 
 const principalOf = (workspace: AuthenticatedWorkspaceSnapshot): Principal => ({
   user: workspace.user.id,
@@ -273,14 +231,13 @@ const withAccess = (request: HttpClientRequest.HttpClientRequest, tokens: TokenS
 
 const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions) {
   const base = yield* HttpClient.HttpClient;
-  const scope = yield* Effect.scope;
+  const flights = yield* FiberMap.make<number, RefreshedSession | null, RequestError>();
   const apiBaseUrl = normalizeApiBaseUrl(options.apiBaseUrl);
   const authBaseUrl = normalizeAuthBaseUrl(options.authBaseUrl);
   const state = yield* SynchronizedRef.make<SessionState>({
     owner: 0,
     principal: undefined,
     tokens: null,
-    flight: undefined,
   });
 
   const sessionApi = yield* HttpApiClient.group(AuthHttpApi, {
@@ -291,117 +248,103 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
 
   const tokens = Effect.map(SynchronizedRef.get(state), (current) => current.tokens);
 
-  const rotate = Effect.flatMap(tokens, (current) => {
-    const payload = refreshInput(current);
-    if (payload === undefined) return Effect.succeed(skipped);
-    return sessionApi.refresh({ payload }).pipe(
+  const rotate = Effect.fn("SessionHttp.rotate")(function* (owner: number, granted: TokenSet) {
+    const refreshed = yield* sessionApi.refresh({ payload: refreshInput(granted) }).pipe(
       Effect.timeoutOrElse({
         duration: REFRESH_TIMEOUT,
         orElse: () => Effect.fail(refreshTimedOut()),
       }),
-      Effect.flatMap(refreshedSession),
       Effect.catchTag("Unauthenticated", (failure) =>
-        sessionEndingCodes.has(failure.error.code)
-          ? Effect.succeed(rejected)
-          : Effect.fail(failure),
+        sessionEndingCodes.has(failure.error.code) ? Effect.succeed(null) : Effect.fail(failure),
       ),
       asRequestError,
       Effect.mapError((error) => withRefresh(error, "failed")),
     );
+
+    return yield* SynchronizedRef.modifyEffect(
+      state,
+      (current): Effect.Effect<readonly [RefreshedSession | null, SessionState]> => {
+        if (current.owner !== owner) return Effect.succeed([null, current] as const);
+        if (refreshed === null) {
+          return Effect.as(options.onRejected, [
+            null,
+            { owner, principal: undefined, tokens: null },
+          ] as const);
+        }
+        const principal = principalOf(refreshed.workspace);
+        const continues =
+          current.principal === undefined || samePrincipal(current.principal, principal);
+        const next = {
+          owner: continues ? owner : owner + 1,
+          principal,
+          tokens: refreshedTokens(refreshed),
+        };
+        return Effect.as(options.onRefreshed(refreshed, next.tokens), [refreshed, next] as const);
+      },
+    );
   });
 
-  const commit = (
-    current: SessionState,
-    flight: Fiber.Fiber<unknown, unknown>,
-    rotation: Rotation,
-  ): Effect.Effect<readonly [RefreshedTokenSet | null, SessionState]> => {
-    if (current.flight !== flight) {
-      return Effect.succeed([null, current] as const);
-    }
-    switch (rotation._tag) {
-      case "Skipped":
-        return Effect.succeed([null, { ...current, flight: undefined }] as const);
-      case "Rejected":
-        return Effect.as(options.onRejected, [
-          null,
-          { ...current, principal: undefined, tokens: null, flight: undefined },
-        ] as const);
-      case "Refreshed": {
-        const principal = principalOf(rotation.refreshed.workspace);
-        const continues =
-          current.tokens !== null &&
-          (current.principal === undefined || samePrincipal(current.principal, principal));
-        const granted = refreshedTokens(rotation.refreshed);
-        const next: SessionState = {
-          owner: continues ? current.owner : current.owner + 1,
-          principal,
-          tokens: granted,
-          flight: undefined,
-        };
-        return Effect.as(options.onRefreshed(rotation.refreshed, granted), [
-          rotation.refreshed,
-          next,
-        ] as const);
-      }
-    }
-  };
-
-  const runFlight = Effect.withFiber((flight) =>
-    rotate.pipe(
-      Effect.flatMap((rotation) =>
-        SynchronizedRef.modifyEffect(state, (current) => commit(current, flight, rotation)),
-      ),
-      Effect.onError(() =>
-        SynchronizedRef.update(state, (current) =>
-          current.flight === flight ? { ...current, flight: undefined } : current,
-        ),
-      ),
-    ),
-  );
-
-  const refresh = SynchronizedRef.modifyEffect(state, (current) =>
-    current.flight === undefined
-      ? Effect.map(
-          Effect.forkIn(runFlight, scope),
-          (flight) => [flight, { ...current, flight }] as const,
-        )
-      : Effect.succeed([current.flight, current] as const),
-  ).pipe(
-    Effect.uninterruptible,
-    Effect.flatMap(Fiber.await),
-    Effect.flatMap((exit) => (Exit.hasInterrupts(exit) ? Effect.succeed(null) : exit)),
-  );
+  const refresh = Effect.fnUntraced(function* (grant: Grant) {
+    const flight = yield* SynchronizedRef.modifyEffect(
+      state,
+      Effect.fnUntraced(function* (current) {
+        if (
+          current.owner !== grant.owner ||
+          current.tokens === null ||
+          current.tokens !== grant.tokens
+        ) {
+          return [undefined, current] as const;
+        }
+        const running = yield* FiberMap.get(flights, current.owner);
+        const fiber = Option.isSome(running)
+          ? running.value
+          : yield* FiberMap.run(flights, current.owner, rotate(current.owner, current.tokens), {
+              startImmediately: false,
+            });
+        return [fiber, current] as const;
+      }),
+    );
+    if (flight === undefined) return null;
+    const exit = yield* Fiber.await(flight);
+    if (
+      Exit.isFailure(exit) &&
+      Cause.hasInterruptsOnly(exit.cause) &&
+      (yield* SynchronizedRef.get(state)).owner !== grant.owner
+    )
+      return null;
+    return yield* exit;
+  });
 
   const ensureFreshAccess = Effect.fnUntraced(function* (
     force = false,
   ): Effect.fn.Return<SessionAccess, RequestError> {
     const now = yield* Clock.currentTimeMillis;
-    const current = yield* tokens;
-    return needsRefresh(current, force, now) ? yield* refresh : current;
+    const current = yield* SynchronizedRef.get(state);
+    if (
+      current.tokens === null ||
+      (!force && current.tokens.accessExpiresAt > now + ACCESS_TOKEN_REFRESH_SKEW_MS)
+    ) {
+      return current.tokens;
+    }
+    return yield* refresh(current);
   });
 
-  const settled = SynchronizedRef.get(state).pipe(
-    Effect.flatMap(({ flight }) =>
-      flight === undefined ? Effect.void : Effect.asVoid(Fiber.await(flight)),
-    ),
+  const settled = Effect.ignore(FiberMap.awaitEmpty(flights));
+  const renewAccess = settled.pipe(
+    Effect.andThen(SynchronizedRef.get(state)),
+    Effect.flatMap(refresh),
   );
 
-  const renewAccess = Effect.andThen(settled, refresh);
-
   const replaceTokens = (next: TokenSet | null, principal: Principal | undefined) =>
-    SynchronizedRef.modify(state, (current): readonly [Flight | undefined, SessionState] => [
-      current.flight,
-      { owner: current.owner + 1, principal, tokens: next, flight: undefined },
-    ]).pipe(
-      Effect.flatMap((flight) => (flight === undefined ? Effect.void : Fiber.interrupt(flight))),
-    );
+    SynchronizedRef.getAndUpdate(state, (current) => ({
+      owner: current.owner + 1,
+      principal,
+      tokens: next,
+    })).pipe(Effect.flatMap(({ owner }) => FiberMap.remove(flights, owner)));
 
   const setTokens = (next: TokenSet | null) => replaceTokens(next, undefined);
 
-  const currentGrant = Effect.map(SynchronizedRef.get(state), (current): Grant => ({
-    owner: current.owner,
-    tokens: current.tokens,
-  }));
+  const currentGrant = SynchronizedRef.get(state);
 
   const rotatedFrom = (grant: Grant, current: Grant) =>
     current.tokens !== null && current.tokens.accessToken !== grant.tokens?.accessToken;
@@ -413,7 +356,7 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
   ): Effect.fn.Return<TokenSet | null, RequestError> {
     const current = yield* currentGrant;
     if (current.owner !== grant.owner || current.tokens === null) return null;
-    if (!rotatedFrom(grant, current)) yield* ensureFreshAccess(true);
+    if (!rotatedFrom(grant, current)) yield* refresh(grant);
     const next = yield* currentGrant;
     return next.owner === grant.owner && rotatedFrom(grant, next) ? next.tokens : null;
   });
@@ -438,48 +381,44 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
     ),
   );
 
-  const admit = (owner: number, live: boolean, exit: Exit.Exit<WorkspaceSnapshot, RequestError>) =>
-    SynchronizedRef.modify(
-      state,
-      (current): readonly [Exit.Exit<WorkspaceSnapshot, RequestError>, SessionState] => {
-        if (current.owner !== owner) return [Exit.fail(superseded()), current];
-        if (Exit.isFailure(exit)) return [exit, current];
-        if (live && current.tokens === null) return [Exit.fail(superseded()), current];
-        const snapshot = exit.value;
-        return snapshot.status === "authenticated" && current.principal === undefined
-          ? [exit, { ...current, principal: principalOf(snapshot) }]
-          : [exit, current];
-      },
-    );
+  const getWorkspace = yield* HttpApiClient.endpoint(WorkspaceHttpApi, {
+    group: "auth",
+    endpoint: "session",
+    httpClient: http,
+    baseUrl: apiBaseUrl,
+  });
 
   const workspace = Effect.gen(function* () {
     const start = yield* currentGrant;
-    const exit = yield* http.get(`${apiBaseUrl}/api/auth/session`).pipe(
-      asRequestError,
-      Effect.flatMap(decodeWorkspaceResponse),
-      Effect.catch((error) =>
-        Effect.flatMap(currentGrant, (end) =>
-          Effect.fail(
-            isRejectedStatus(error.status) &&
-              error.refresh === undefined &&
-              end.owner === start.owner &&
-              rotatedFrom(start, end)
+    const response = yield* getWorkspace({}).pipe(asRequestError, Effect.result);
+    return yield* SynchronizedRef.modifyEffect(
+      state,
+      (current): Effect.Effect<readonly [WorkspaceSnapshot, SessionState], RequestError> => {
+        if (current.owner !== start.owner) return Effect.fail(superseded());
+        if (Result.isFailure(response)) {
+          const error = response.failure;
+          return Effect.fail(
+            isAuthStatus(error.status) && error.refresh === undefined && rotatedFrom(start, current)
               ? withRefresh(error, "succeeded")
               : error,
-          ),
-        ),
-      ),
-      Effect.exit,
+          );
+        }
+        if (start.tokens !== null && current.tokens === null) return Effect.fail(superseded());
+        const snapshot = response.success;
+        const next =
+          snapshot.status === "authenticated" && current.principal === undefined
+            ? { ...current, principal: principalOf(snapshot) }
+            : current;
+        return Effect.succeed([snapshot, next] as const);
+      },
     );
-    return yield* yield* admit(start.owner, start.tokens !== null, exit);
-  });
+  }).pipe(Effect.withSpan("SessionHttp.workspace"));
 
-  const adopt = (issued: IssuedSession): Effect.Effect<WorkspaceSnapshot, RequestError> => {
+  const adopt = (issued: IssuedSession) => {
     const granted = refreshedTokens(issued);
-    return Option.match(issuedWorkspace(issued.workspace), {
-      onNone: () => Effect.andThen(setTokens(granted), workspace),
-      onSome: (snapshot) => Effect.as(replaceTokens(granted, principalOf(snapshot)), snapshot),
-    });
+    return issued.workspace === undefined
+      ? Effect.andThen(setTokens(granted), workspace)
+      : Effect.as(replaceTokens(granted, principalOf(issued.workspace)), issued.workspace);
   };
 
   const organizationApi = yield* HttpApiClient.group(AuthHttpApi, {
@@ -489,23 +428,17 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
   });
 
   return SessionHttp.of({
-    apiBaseUrl,
-    authBaseUrl,
     tokens,
     setTokens,
     adopt,
     ensureFreshAccess,
     renewAccess,
     settled,
-    http,
     workspace,
     updateOrganization: (payload) => asRequestError(organizationApi.update({ payload })),
     logout: (granted) =>
-      Effect.suspend(() => {
-        const payload = refreshInput(granted);
-        return payload === undefined
-          ? Effect.void
-          : asRequestError(sessionApi.logout({ payload })).pipe(Effect.asVoid);
-      }),
+      granted === null
+        ? Effect.void
+        : asRequestError(sessionApi.logout({ payload: refreshInput(granted) })).pipe(Effect.asVoid),
   });
 });

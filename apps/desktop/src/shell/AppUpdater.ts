@@ -127,9 +127,7 @@ const toastsFor = (event: UpdaterEvent, checking: boolean) =>
       ? [checkToastFor(event)]
       : [];
 
-const updaterEvents = Stream.unwrap(
-  Effect.map(ShellClient, (shell) => shell.UpdaterEvents().pipe(Stream.orDie)),
-);
+const updaterEvents = ShellClient.stream((shell) => shell.UpdaterEvents());
 
 export const AppUpdater = Html.component({
   name: "AppUpdater",

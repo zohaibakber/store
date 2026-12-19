@@ -30,7 +30,7 @@ export const chartTooltip = <TDatum>(
   content,
 });
 
-const HostChart = Mount.makeStream(
+const HostChart = Mount.make(
   "HostChart",
   {
     args: {
@@ -40,15 +40,14 @@ const HostChart = Mount.makeStream(
     },
   },
   (node: HTMLElement, first, changes) =>
-    Stream.callback<typeof Component.noop>(
-      Effect.fnUntraced(function* () {
+    Effect.scoped(
+      Effect.gen(function* () {
         const host = yield* Effect.acquireRelease(
           Effect.sync(() => mountChart(node, first)),
           (mounted) => Effect.sync(() => mounted.destroy()),
         );
-        yield* Stream.runForEach(changes, (next) => Effect.sync(() => host.update(next))).pipe(
-          Effect.forkScoped,
-        );
+        yield* Stream.runForEach(changes, (next) => Effect.sync(() => host.update(next)));
+        return Component.noop;
       }),
     ),
 );

@@ -17,7 +17,11 @@ const entriesOf = <Id extends string>(
   targets: (id: Id) => ReadonlyArray<Query.EntryTarget>,
 ) => {
   const decode = Schema.decodeUnknownOption(id);
-  return (raw: string) => Option.match(decode(raw), { onNone: () => [], onSome: targets });
+  return (raw: string) =>
+    decode(raw).pipe(
+      Option.map(targets),
+      Option.getOrElse(() => []),
+    );
 };
 
 const ROW_ENTRIES = {
@@ -28,8 +32,8 @@ const ROW_ENTRIES = {
 
 export const rowEntries = (keys: ReadonlyArray<ReplicaKey>): ReadonlyArray<Query.EntryTarget> =>
   Arr.flatMap(keys, (key) =>
-    Option.match(detailRowOf(key), {
-      onNone: () => [],
-      onSome: ({ entity, id }) => ROW_ENTRIES[entity](id),
-    }),
+    detailRowOf(key).pipe(
+      Option.map(({ entity, id }) => ROW_ENTRIES[entity](id)),
+      Option.getOrElse(() => []),
+    ),
   );

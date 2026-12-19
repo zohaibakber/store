@@ -23,13 +23,11 @@ import {
   stockMovements,
   suppliers,
 } from "@store/db/authority.schema";
-import type { ReplicaDb } from "@store/sync/authority";
+import { constraintViolationOf, type ReplicaDb } from "@store/sync/authority";
 import { and, eq, gt, isNotNull, ne, or, sql as drizzleSql } from "drizzle-orm";
 import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql/SqlClient";
@@ -172,26 +170,8 @@ const checkStockMovement = (movement: SyncEntityRow<"stockMovement">) => {
   return checkBounds(movement.packDelta, movement.unitDelta);
 };
 
-const isConstraintFailure = (error: EffectDrizzleQueryError) => {
-  const cause = error.cause;
-  const detail = Cause.isCause(cause)
-    ? Option.match(Cause.findErrorOption(cause), {
-        onNone: () => Cause.pretty(cause),
-        onSome: (unwrapped) =>
-          Predicate.isObject(unwrapped)
-            ? `${"message" in unwrapped && Predicate.isString(unwrapped.message) ? unwrapped.message : ""} ${"cause" in unwrapped && Predicate.isObject(unwrapped.cause) && "message" in unwrapped.cause && Predicate.isString(unwrapped.cause.message) ? unwrapped.cause.message : ""}`
-            : Predicate.isString(unwrapped)
-              ? unwrapped
-              : "",
-      })
-    : Predicate.isObject(cause) && "message" in cause && Predicate.isString(cause.message)
-      ? cause.message
-      : Predicate.isString(cause)
-        ? cause
-        : "";
-  const text = `${error.message} ${detail}`.toLowerCase();
-  return text.includes("unique") || text.includes("constraint");
-};
+const isConstraintFailure = (error: EffectDrizzleQueryError) =>
+  constraintViolationOf(error) !== undefined;
 
 const catalogProblemInDb = Effect.fn("AuthorityImports.catalogProblem")(function* (
   db: ReplicaDb,

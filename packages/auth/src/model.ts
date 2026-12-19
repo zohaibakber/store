@@ -1,10 +1,10 @@
-import { OrganizationId } from "@store/contracts/ids";
+import { OrganizationId, UserId as SharedUserId } from "@store/contracts/ids";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 const Identifier = NonEmptyString.check(Schema.isMaxLength(128));
 
-export const UserId = Identifier.pipe(Schema.brand("AuthUserId"));
+export const UserId = SharedUserId.check(Schema.isMaxLength(128));
 export type UserId = typeof UserId.Type;
 
 const AuthOrganizationId = OrganizationId.check(Schema.isMaxLength(128));
