@@ -175,57 +175,56 @@ const textSearchMatch = (predicate: SubsetPredicate, index: TextSearchIndex) => 
   return `{${[...new Set(columns)].join(" ")}} : "${text.replaceAll('"', '""')}"`;
 };
 
-const lowerPredicate = (
+const lowerPredicate = Effect.fnUntraced(function* (
   predicate: SubsetPredicate,
   columns: ReadonlySet<string>,
   lookup: Record<string, SQLiteColumn>,
   search?: TextSearchIndex,
-): Effect.Effect<SQL, UnsupportedSubsetQuery> =>
-  Effect.gen(function* () {
-    const match = search ? textSearchMatch(predicate, search) : undefined;
-    if (search && match !== undefined) {
-      const exact = yield* lowerPredicate(predicate, columns, lookup);
-      const table = sql.identifier(search.table);
-      return sql`(${search.rowid} in (select rowid from ${table} where ${table} match ${match}) and ${exact})`;
-    }
-    const column = (name: string) =>
-      allowlisted(name, columns).pipe(
-        Effect.flatMap((allowed) => {
-          const found = lookup[allowed];
-          return found ? Effect.succeed(found) : Effect.fail(rejectColumn(allowed));
-        }),
+): Effect.fn.Return<SQL, UnsupportedSubsetQuery> {
+  const match = search ? textSearchMatch(predicate, search) : undefined;
+  if (search && match !== undefined) {
+    const exact = yield* lowerPredicate(predicate, columns, lookup);
+    const table = sql.identifier(search.table);
+    return sql`(${search.rowid} in (select rowid from ${table} where ${table} match ${match}) and ${exact})`;
+  }
+  const column = (name: string) =>
+    allowlisted(name, columns).pipe(
+      Effect.flatMap((allowed) => {
+        const found = lookup[allowed];
+        return found ? Effect.succeed(found) : Effect.fail(rejectColumn(allowed));
+      }),
+    );
+  switch (predicate._tag) {
+    case "and":
+    case "or": {
+      const inner = yield* Effect.forEach(predicate.predicates, (nested) =>
+        lowerPredicate(nested, columns, lookup, search),
       );
-    switch (predicate._tag) {
-      case "and":
-      case "or": {
-        const inner = yield* Effect.forEach(predicate.predicates, (nested) =>
-          lowerPredicate(nested, columns, lookup, search),
-        );
-        if (predicate._tag === "and") return and(...inner) ?? sql`1`;
-        return or(...inner) ?? sql`0`;
-      }
-      case "not":
-        return not(yield* lowerPredicate(predicate.predicate, columns, lookup)) ?? sql`0`;
-      case "isNull":
-        return isNull(yield* column(predicate.column));
-      case "in": {
-        const target = yield* column(predicate.column);
-        if (predicate.values.length === 0) return sql`0`;
-        return inArray(target, predicate.values.map(toSqliteParameter));
-      }
-      case "compare":
-        return COMPARISONS[predicate.op](
-          yield* column(predicate.column),
-          toSqliteParameter(predicate.value),
-        );
-      case "like": {
-        const target = yield* column(predicate.column);
-        return predicate.escape === undefined
-          ? like(target, predicate.pattern)
-          : sql`${target} like ${predicate.pattern} escape ${predicate.escape}`;
-      }
+      if (predicate._tag === "and") return and(...inner) ?? sql`1`;
+      return or(...inner) ?? sql`0`;
     }
-  });
+    case "not":
+      return not(yield* lowerPredicate(predicate.predicate, columns, lookup)) ?? sql`0`;
+    case "isNull":
+      return isNull(yield* column(predicate.column));
+    case "in": {
+      const target = yield* column(predicate.column);
+      if (predicate.values.length === 0) return sql`0`;
+      return inArray(target, predicate.values.map(toSqliteParameter));
+    }
+    case "compare":
+      return COMPARISONS[predicate.op](
+        yield* column(predicate.column),
+        toSqliteParameter(predicate.value),
+      );
+    case "like": {
+      const target = yield* column(predicate.column);
+      return predicate.escape === undefined
+        ? like(target, predicate.pattern)
+        : sql`${target} like ${predicate.pattern} escape ${predicate.escape}`;
+    }
+  }
+});
 
 const SqliteParameterSchema = Schema.Union([
   Schema.String,
@@ -245,52 +244,51 @@ export const toStatement = (query: { toSQL: () => { sql: string; params: Array<u
   };
 };
 
-export const lowerSqliteSubset = (
+export const lowerSqliteSubset = Effect.fnUntraced(function* (
   spec: InventorySubsetSpec,
-): Effect.Effect<SqliteSubsetStatement, UnsupportedSubsetQuery> =>
-  Effect.gen(function* () {
-    const relation = spec.source === "batches" ? visibleBatches : SOURCE_TABLES[spec.source];
-    const lookup: Record<string, SQLiteColumn> =
-      spec.source === "batches"
-        ? {
-            id: visibleBatches.id,
-            organizationId: visibleBatches.organizationId,
-            productId: visibleBatches.productId,
-            expiresAt: visibleBatches.expiresAt,
-          }
-        : getTableColumns(SOURCE_TABLES[spec.source]);
-    const where = spec.where
-      ? yield* lowerPredicate(
-          spec.where,
-          FILTER_COLUMNS[spec.source],
-          lookup,
-          textSearchIndex(spec.source),
-        )
-      : undefined;
-    const orderBy = yield* Effect.forEach(resolveSubsetOrder(spec), (clause) =>
-      allowlisted(clause.column, ORDER_COLUMNS[spec.source]).pipe(
-        Effect.flatMap((name) => {
-          const target = lookup[name];
-          return target ? Effect.succeed(target) : Effect.fail(rejectColumn(name));
-        }),
-        Effect.map((target) => {
-          const collated = clause.collation === "nocase" ? sql`${target} COLLATE NOCASE` : target;
-          const directed = clause.direction === "desc" ? desc(collated) : asc(collated);
-          const defaultNulls = clause.direction === "asc" ? "first" : "last";
-          if (clause.nulls === defaultNulls) return directed;
-          return sql`${directed} ${clause.nulls === "first" ? sql`NULLS FIRST` : sql`NULLS LAST`}`;
-        }),
-      ),
-    );
-    const base = queryBuilder
-      .with(...(spec.source === "batches" ? [visibleBatches] : []))
-      .select()
-      .from(relation)
-      .where(where)
-      .orderBy(...orderBy)
-      .limit(spec.limit);
-    return toStatement(spec.offset > 0 ? base.offset(spec.offset) : base);
-  });
+): Effect.fn.Return<SqliteSubsetStatement, UnsupportedSubsetQuery> {
+  const relation = spec.source === "batches" ? visibleBatches : SOURCE_TABLES[spec.source];
+  const lookup: Record<string, SQLiteColumn> =
+    spec.source === "batches"
+      ? {
+          id: visibleBatches.id,
+          organizationId: visibleBatches.organizationId,
+          productId: visibleBatches.productId,
+          expiresAt: visibleBatches.expiresAt,
+        }
+      : getTableColumns(SOURCE_TABLES[spec.source]);
+  const where = spec.where
+    ? yield* lowerPredicate(
+        spec.where,
+        FILTER_COLUMNS[spec.source],
+        lookup,
+        textSearchIndex(spec.source),
+      )
+    : undefined;
+  const orderBy = yield* Effect.forEach(resolveSubsetOrder(spec), (clause) =>
+    allowlisted(clause.column, ORDER_COLUMNS[spec.source]).pipe(
+      Effect.flatMap((name) => {
+        const target = lookup[name];
+        return target ? Effect.succeed(target) : Effect.fail(rejectColumn(name));
+      }),
+      Effect.map((target) => {
+        const collated = clause.collation === "nocase" ? sql`${target} COLLATE NOCASE` : target;
+        const directed = clause.direction === "desc" ? desc(collated) : asc(collated);
+        const defaultNulls = clause.direction === "asc" ? "first" : "last";
+        if (clause.nulls === defaultNulls) return directed;
+        return sql`${directed} ${clause.nulls === "first" ? sql`NULLS FIRST` : sql`NULLS LAST`}`;
+      }),
+    ),
+  );
+  const base = queryBuilder
+    .with(...(spec.source === "batches" ? [visibleBatches] : []))
+    .select()
+    .from(relation)
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(spec.limit);
+  return toStatement(spec.offset > 0 ? base.offset(spec.offset) : base);
+});
 
 type SqliteSummaryStatements = {
   readonly count: SqliteSubsetStatement;
@@ -300,47 +298,46 @@ type SqliteSummaryStatements = {
   }>;
 };
 
-export const lowerSqliteSummary = (
+export const lowerSqliteSummary = Effect.fnUntraced(function* (
   spec: InventorySubsetSummarySpec,
-): Effect.Effect<SqliteSummaryStatements, UnsupportedSubsetQuery> =>
-  Effect.gen(function* () {
-    const table = SOURCE_TABLES[spec.source];
-    const lookup: Record<string, SQLiteColumn> = getTableColumns(table);
-    const where = spec.where
-      ? yield* lowerPredicate(
-          spec.where,
-          FILTER_COLUMNS[spec.source],
-          lookup,
-          textSearchIndex(spec.source),
-        )
-      : undefined;
-    const distinct = yield* Effect.forEach(spec.distinct, (column) =>
-      allowlisted(column, DISTINCT_COLUMNS[spec.source]).pipe(
-        Effect.flatMap((name) => {
-          const target = lookup[name];
-          return target ? Effect.succeed(target) : Effect.fail(rejectColumn(name));
-        }),
-        Effect.map((target) => ({
-          column,
-          statement: toStatement(
-            queryBuilder
-              .select({ value: sql<string>`min(trim(${target}))`.as("value") })
-              .from(table)
-              .where(and(where, isNotNull(target), sql`trim(${target}) <> ''`))
-              .groupBy(sql`lower(trim(${target}))`)
-              .orderBy(sql`value COLLATE NOCASE`)
-              .limit(MAX_DISTINCT_VALUES),
-          ),
-        })),
-      ),
-    );
-    return {
-      count: toStatement(
-        queryBuilder
-          .select({ count: count().as("count") })
-          .from(table)
-          .where(where),
-      ),
-      distinct,
-    };
-  });
+): Effect.fn.Return<SqliteSummaryStatements, UnsupportedSubsetQuery> {
+  const table = SOURCE_TABLES[spec.source];
+  const lookup: Record<string, SQLiteColumn> = getTableColumns(table);
+  const where = spec.where
+    ? yield* lowerPredicate(
+        spec.where,
+        FILTER_COLUMNS[spec.source],
+        lookup,
+        textSearchIndex(spec.source),
+      )
+    : undefined;
+  const distinct = yield* Effect.forEach(spec.distinct, (column) =>
+    allowlisted(column, DISTINCT_COLUMNS[spec.source]).pipe(
+      Effect.flatMap((name) => {
+        const target = lookup[name];
+        return target ? Effect.succeed(target) : Effect.fail(rejectColumn(name));
+      }),
+      Effect.map((target) => ({
+        column,
+        statement: toStatement(
+          queryBuilder
+            .select({ value: sql<string>`min(trim(${target}))`.as("value") })
+            .from(table)
+            .where(and(where, isNotNull(target), sql`trim(${target}) <> ''`))
+            .groupBy(sql`lower(trim(${target}))`)
+            .orderBy(sql`value COLLATE NOCASE`)
+            .limit(MAX_DISTINCT_VALUES),
+        ),
+      })),
+    ),
+  );
+  return {
+    count: toStatement(
+      queryBuilder
+        .select({ count: count().as("count") })
+        .from(table)
+        .where(where),
+    ),
+    distinct,
+  };
+});

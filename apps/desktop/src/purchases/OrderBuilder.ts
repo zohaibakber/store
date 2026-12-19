@@ -113,19 +113,16 @@ const OrderBuilderMessage = UiSchema.TaggedEnum({
   FailedSaveOrderDrafts: { message: Schema.String, created: Schema.Array(Created) },
 });
 
-export const OrderBuilderEvents = UiSchema.TaggedEnum({
+const OrderBuilderEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   Created: { orderIds: Schema.Array(PurchaseOrderId), productIds: Schema.Array(ProductId) },
 });
 
-export class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()(
-  "purchases/SaveOrderDrafts",
-  {
-    args: { drafts: Schema.Array(Draft) },
-    success: OrderBuilderMessage,
-    invalidates: () => invalidationTags(entityKey("purchaseOrder"), entityKey("purchaseOrderItem")),
-  },
-) {
+class SaveOrderDrafts extends Command.Service<SaveOrderDrafts>()("purchases/SaveOrderDrafts", {
+  args: { drafts: Schema.Array(Draft) },
+  success: OrderBuilderMessage,
+  invalidates: () => invalidationTags(entityKey("purchaseOrder"), entityKey("purchaseOrderItem")),
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       InventoryWorkspace,

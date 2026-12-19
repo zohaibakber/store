@@ -45,7 +45,7 @@ type ReplicaCommitHub = {
 
 type SequencedNotice = { readonly sequence: number; readonly notice: ReplicaCommitNotice };
 
-export const COMMIT_HUB_CAPACITY = 256;
+const COMMIT_HUB_CAPACITY = 256;
 
 const withoutGaps = (
   subscription: PubSub.Subscription<SequencedNotice>,
@@ -73,8 +73,8 @@ const withoutGaps = (
     ),
   );
 
-export const makeReplicaCommitHub = (): Effect.Effect<ReplicaCommitHub> =>
-  Effect.gen(function* () {
+export const makeReplicaCommitHub = Effect.fnUntraced(
+  function* (): Effect.fn.Return<ReplicaCommitHub> {
     const hub = yield* PubSub.sliding<SequencedNotice>(COMMIT_HUB_CAPACITY);
     const publishing = yield* Semaphore.make(1);
     const sequence = yield* Ref.make(0);
@@ -96,7 +96,8 @@ export const makeReplicaCommitHub = (): Effect.Effect<ReplicaCommitHub> =>
         }),
       ),
     } satisfies ReplicaCommitHub;
-  });
+  },
+);
 
 export type TouchedSet = {
   readonly touchedEntities: ReadonlyArray<SyncEntity>;

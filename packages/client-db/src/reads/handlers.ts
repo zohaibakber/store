@@ -87,13 +87,18 @@ const historyWindow = <Row extends { readonly createdAt: number; readonly id: st
   };
 };
 
+const decodeCategoryProductCounts = Schema.decodeUnknownEffect(Schema.Array(CategoryProductCount));
+const decodeIssuedInvoices = Schema.decodeUnknownEffect(Schema.Array(IssuedInvoice));
+const decodeLearnedSuppliers = Schema.decodeUnknownEffect(Schema.Array(LearnedSupplier));
+const decodeStaffNames = Schema.decodeUnknownEffect(Schema.Array(StaffNameRow));
+
 export const layerInventoryReads = InventoryReads.toLayer(
   Effect.gen(function* () {
     const { snapshot, rows, decoded, counted, facetValues } = makeReplicaReads(yield* SqlClient);
-    const categoryProductCounts = decoded(CategoryProductCount);
-    const issuedInvoices = decoded(IssuedInvoice);
-    const learnedSuppliers = decoded(LearnedSupplier);
-    const staffNames = decoded(StaffNameRow);
+    const categoryProductCounts = decoded(decodeCategoryProductCounts);
+    const issuedInvoices = decoded(decodeIssuedInvoices);
+    const learnedSuppliers = decoded(decodeLearnedSuppliers);
+    const staffNames = decoded(decodeStaffNames);
 
     const batchesOf = (productIds: ReadonlyArray<string>) =>
       productIds.length === 0

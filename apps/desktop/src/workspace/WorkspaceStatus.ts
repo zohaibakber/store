@@ -37,13 +37,12 @@ export const WorkspaceStatus = Html.component({
     staff: Option.none(),
     storageFull: false,
   }),
-  update: ($, message) =>
-    WorkspaceStatusMessage.match(message, {
-      ChangedSync: ({ sync }) => $.evolve({ sync }),
-      ChangedUnavailable: ({ unavailable }) => $.evolve({ unavailable }),
-      ChangedStaff: ({ staff }) => $.evolve({ staff: Option.some(staff) }),
-      ChangedStorageFull: ({ full }) => $.evolve({ storageFull: full }),
-    }),
+  update: {
+    ChangedSync: ($, { sync }) => $.evolve({ sync }),
+    ChangedUnavailable: ($, { unavailable }) => $.evolve({ unavailable }),
+    ChangedStaff: ($, { staff }) => $.evolve({ staff: Option.some(staff) }),
+    ChangedStorageFull: ($, { full }) => $.evolve({ storageFull: full }),
+  },
   subscriptions: () => [
     Subscription.make(
       "sync",

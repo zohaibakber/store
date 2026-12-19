@@ -48,49 +48,49 @@ const singleIncarnation = (
       ),
   });
 
-const makeNodeWorkerIncarnation = (workerPath: string) =>
-  Effect.gen(function* () {
-    const lost = yield* Deferred.make<void>();
-    const created = yield* Deferred.make<Worker>();
-    const platform = Layer.effect(WorkerPlatform.WorkerPlatform)(
-      WorkerPlatform.WorkerPlatform.use((base) => Effect.succeed(singleIncarnation(base, lost))),
-    ).pipe(Layer.provide(NodeWorker.layerPlatform));
-    const spawner = WorkerPlatform.layerSpawner(() => {
-      const worker = new Worker(workerPath);
-      Deferred.doneUnsafe(created, Exit.succeed(worker));
-      return worker;
-    });
-    return {
-      layer: Layer.merge(platform, spawner),
-      lost: Deferred.await(lost),
-      terminate: Effect.flatMap(Deferred.isDone(created), (spawned) =>
-        spawned
-          ? Effect.flatMap(Deferred.await(created), (worker) =>
-              Effect.promise(() => worker.terminate()),
-            )
-          : Effect.void,
-      ).pipe(Effect.asVoid),
-    };
+const makeNodeWorkerIncarnation = Effect.fnUntraced(function* (workerPath: string) {
+  const lost = yield* Deferred.make<void>();
+  const created = yield* Deferred.make<Worker>();
+  const platform = Layer.effect(WorkerPlatform.WorkerPlatform)(
+    WorkerPlatform.WorkerPlatform.use((base) => Effect.succeed(singleIncarnation(base, lost))),
+  ).pipe(Layer.provide(NodeWorker.layerPlatform));
+  const spawner = WorkerPlatform.layerSpawner(() => {
+    const worker = new Worker(workerPath);
+    Deferred.doneUnsafe(created, Exit.succeed(worker));
+    return worker;
   });
+  return {
+    layer: Layer.merge(platform, spawner),
+    lost: Deferred.await(lost),
+    terminate: Effect.flatMap(Deferred.isDone(created), (spawned) =>
+      spawned
+        ? Effect.flatMap(Deferred.await(created), (worker) =>
+            Effect.promise(() => worker.terminate()),
+          )
+        : Effect.void,
+    ).pipe(Effect.asVoid),
+  };
+});
 
-const spawnNodeRpcWorker =
-  <Rpcs extends Rpc.Any, Boot extends Schema.Constraint>(protocol: {
-    readonly rpcs: RpcGroup.RpcGroup<Rpcs>;
-    readonly boot: Boot;
-    readonly concurrency: number;
-  }) =>
-  (launch: { readonly workerPath: string; readonly boot: Boot["Type"] }) =>
-    Effect.gen(function* () {
-      const incarnation = yield* makeNodeWorkerIncarnation(launch.workerPath);
-      const transport = yield* Layer.build(
-        RpcClient.layerProtocolWorker({ size: 1, concurrency: protocol.concurrency }).pipe(
-          Layer.provide(incarnation.layer),
-          Layer.provide(RpcWorker.layerInitialMessage(protocol.boot, Effect.succeed(launch.boot))),
-        ),
-      );
-      const client = yield* RpcClient.make(protocol.rpcs).pipe(Effect.provideContext(transport));
-      return { client, lost: incarnation.lost, terminate: incarnation.terminate };
-    }).pipe(Effect.orDie);
+const spawnNodeRpcWorker = <Rpcs extends Rpc.Any, Boot extends Schema.Constraint>(protocol: {
+  readonly rpcs: RpcGroup.RpcGroup<Rpcs>;
+  readonly boot: Boot;
+  readonly concurrency: number;
+}) =>
+  Effect.fnUntraced(function* (launch: {
+    readonly workerPath: string;
+    readonly boot: Boot["Type"];
+  }) {
+    const incarnation = yield* makeNodeWorkerIncarnation(launch.workerPath);
+    const transport = yield* Layer.build(
+      RpcClient.layerProtocolWorker({ size: 1, concurrency: protocol.concurrency }).pipe(
+        Layer.provide(incarnation.layer),
+        Layer.provide(RpcWorker.layerInitialMessage(protocol.boot, Effect.succeed(launch.boot))),
+      ),
+    );
+    const client = yield* RpcClient.make(protocol.rpcs).pipe(Effect.provideContext(transport));
+    return { client, lost: incarnation.lost, terminate: incarnation.terminate };
+  }, Effect.orDie);
 
 export const spawnNodeReplicaWorker: SpawnReplicaWorker = spawnNodeRpcWorker({
   rpcs: ReplicaWorkerRpcs,

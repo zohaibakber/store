@@ -40,10 +40,9 @@ export const StockTilesNoDeps = Html.component({
   },
 }).make({
   init: () => ({ valueVisible: false }),
-  update: ($, message) =>
-    StockTilesMessage.match(message, {
-      ClickedToggleStockValue: () => $.evolve({ valueVisible: (visible) => !visible }),
-    }),
+  update: {
+    ClickedToggleStockValue: ($) => $.evolve({ valueVisible: (visible) => !visible }),
+  },
   view: (h, model) => {
     const summary = AsyncResult.isSuccess(h.queries.summary)
       ? h.queries.summary.value.summary

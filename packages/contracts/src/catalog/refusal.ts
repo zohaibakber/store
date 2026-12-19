@@ -90,14 +90,16 @@ export class CatalogRefusal extends Schema.TaggedError<CatalogRefusal>()("Catalo
   readonly [ErrorReporter.ignore] = true;
 }
 
-export const decideField = <S extends Schema.Decoder<unknown>>(
-  schema: S,
-  value: S["Encoded"],
-  refusal: { readonly message?: string; readonly field?: string | undefined },
-): Result.Result<S["Type"], CatalogRefusal> =>
-  Result.mapError(Schema.decodeResult(schema)(value), (error) => {
-    const message = refusal.message ?? error.message;
-    return refusal.field === undefined
-      ? new CatalogRefusal({ reason: "invalidInput", message })
-      : new CatalogRefusal({ reason: "invalidInput", message, field: refusal.field });
-  });
+export const fieldDecider = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  const decode = Schema.decodeResult(schema);
+  return (
+    value: S["Encoded"],
+    refusal: { readonly message?: string; readonly field?: string | undefined },
+  ): Result.Result<S["Type"], CatalogRefusal> =>
+    Result.mapError(decode(value), (error) => {
+      const message = refusal.message ?? error.message;
+      return refusal.field === undefined
+        ? new CatalogRefusal({ reason: "invalidInput", message })
+        : new CatalogRefusal({ reason: "invalidInput", message, field: refusal.field });
+    });
+};

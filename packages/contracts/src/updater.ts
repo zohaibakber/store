@@ -45,8 +45,7 @@ export const forwardsToRenderer = (phase: UpdatePhase, event: UpdaterEvent): boo
 const CONNECTIVITY_FAILURE =
   /net::ERR_(INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ADDRESS_UNREACHABLE|CONNECTION_|TIMED_OUT|NETWORK_IO_SUSPENDED|NETWORK_ACCESS_DENIED)|Failed to fetch|Network request failed|Load failed|The Internet connection appears to be offline|ENOTFOUND|ENETUNREACH|ENETDOWN|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH/i;
 
-export const isConnectivityFailure = (message: string): boolean =>
-  CONNECTIVITY_FAILURE.test(message);
+const isConnectivityFailure = (message: string): boolean => CONNECTIVITY_FAILURE.test(message);
 
 export const classifyUpdateFailure = (message: string): UpdateFailure => {
   if (isConnectivityFailure(message)) return "network";

@@ -68,18 +68,17 @@ export const SignInPageNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => ({ completing: false, error: null }),
-  update: ($, message) =>
-    SignInPageMessage.match(message, {
-      ReceivedGoogleCallback: ({ callbackUrl }) =>
-        $.set({ completing: true, error: null }).run(CompleteGoogle.make({ callbackUrl })),
-      CompletedGoogleSignIn: ({ completed }) =>
-        completed ? $.model : $.evolve({ completing: false }),
-      FailedGoogleSignIn: ({ message: error }) => $.set({ completing: false, error }),
-      ClickedContinueWithoutAccount: () =>
-        $.emit(SignInPageEvents.RequestedSelectWorkspace({ active: "local" })).run(
-          Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
-        ),
-    }),
+  update: {
+    ReceivedGoogleCallback: ($, { callbackUrl }) =>
+      $.set({ completing: true, error: null }).run(CompleteGoogle.make({ callbackUrl })),
+    CompletedGoogleSignIn: ($, { completed }) =>
+      completed ? $.model : $.evolve({ completing: false }),
+    FailedGoogleSignIn: ($, { message: error }) => $.set({ completing: false, error }),
+    ClickedContinueWithoutAccount: ($) =>
+      $.emit(SignInPageEvents.RequestedSelectWorkspace({ active: "local" })).run(
+        Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
+      ),
+  },
   subscriptions: () => [
     Subscription.make(
       "google-callbacks",

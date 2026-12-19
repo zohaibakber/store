@@ -41,21 +41,20 @@ export const HomePageNoDeps = Html.component({
   queries: { products: { query: ProductSummary, args: () => ({ filters: {}, distinct: [] }) } },
 }).make({
   init: () => ({ planning: false }),
-  update: ($, message) =>
-    HomePageMessage.match(message, {
-      PickedRange: ({ value }) => {
-        const range = rangeOf(value);
-        return range === undefined
-          ? $.model
-          : $.run(
-              Router.patchSearch(AppRoute, $.props.route, {
-                range: range === DEFAULT_RANGE ? undefined : range,
-              }).pipe(Command.asNoop),
-            );
-      },
-      RequestedOpenPlanning: () => $.evolve({ planning: true }),
-      RequestedClosePlanning: () => $.evolve({ planning: false }),
-    }),
+  update: {
+    PickedRange: ($, { value }) => {
+      const range = rangeOf(value);
+      return range === undefined
+        ? $.model
+        : $.run(
+            Router.patchSearch(AppRoute, $.props.route, {
+              range: range === DEFAULT_RANGE ? undefined : range,
+            }).pipe(Command.asNoop),
+          );
+    },
+    RequestedOpenPlanning: ($) => $.evolve({ planning: true }),
+    RequestedClosePlanning: ($) => $.evolve({ planning: false }),
+  },
   head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const range = h.props.route.search.range ?? DEFAULT_RANGE;

@@ -11,7 +11,7 @@ import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
-export const CHART_HEIGHT = 224;
+const CHART_HEIGHT = 224;
 
 export const chartTheme = {
   background: "transparent",

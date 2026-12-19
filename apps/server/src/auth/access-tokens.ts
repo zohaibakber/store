@@ -26,7 +26,9 @@ export class AccessTokens extends Context.Service<
       const publicKey = yield* Config.option(Config.String("AUTH_JWT_PUBLIC_KEY"));
       if (Option.isNone(publicKey)) {
         if (globalThis.__ALCHEMY_RUNTIME__) {
-          return yield* Effect.die(new Error("The auth public key is not bound."));
+          return yield* Effect.die(
+            new JwtError({ reason: "NoKey", message: "The auth public key is not bound." }),
+          );
         }
         return AccessTokens.of({ verify: unbound });
       }

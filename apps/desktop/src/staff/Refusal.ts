@@ -15,7 +15,7 @@ export type Refusal = typeof Refusal.Type;
 
 export const NO_REFUSAL: Refusal = { error: null, until: null, now: 0 };
 
-export const remainingMillis = (refusal: Refusal): number =>
+const remainingMillis = (refusal: Refusal): number =>
   refusal.until === null ? 0 : Math.max(0, refusal.until - refusal.now);
 
 export const isThrottled = (refusal: Refusal): boolean => remainingMillis(refusal) > 0;

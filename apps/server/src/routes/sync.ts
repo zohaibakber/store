@@ -84,6 +84,10 @@ const publishOwnerRequired = ownerRefusal(
   "Only an owner can move a device's data into this organization.",
 );
 
+const receiptNotFound = SyncNotFound.make({
+  error: { code: "RECEIPT_NOT_FOUND", message: "No receipt for that command." },
+});
+
 const asOwner = <A, R>(
   refusal: SyncForbidden,
   run: (actor: Actor) => Effect.Effect<A, InventoryError, R>,
@@ -135,11 +139,7 @@ export const SyncHandlers = HttpApiBuilder.group(
         Effect.fn("SyncHandlers.getReceipt")(function* ({ params }) {
           const receipt = yield* asActor((actor) => authority.receipt(actor, params.operationId));
           if (!receipt) {
-            return yield* Effect.fail(
-              SyncNotFound.make({
-                error: { code: "RECEIPT_NOT_FOUND", message: "No receipt for that command." },
-              }),
-            );
+            return yield* Effect.fail(receiptNotFound);
           }
           return receipt;
         }),

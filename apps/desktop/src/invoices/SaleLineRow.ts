@@ -52,7 +52,7 @@ const SaleLineRowMessage = UiSchema.TaggedEnum({
   UpdatedPrice: { value: Schema.NullOr(Schema.Number) },
 });
 
-export const SaleLineRowEvents = UiSchema.TaggedEnum({
+const SaleLineRowEvents = UiSchema.TaggedEnum({
   Changed: { change: SaleDraftChange },
   Removed: { key: SaleDraftLine.fields.key },
   RequestedFocusSearch: {},
@@ -110,7 +110,7 @@ const fieldKeys = HtmlKeyboard.shortcuts([
   },
 ]);
 
-export const LineNumber = <M>(h: Html.H<M>, index: number) =>
+const LineNumber = <M>(h: Html.H<M>, index: number) =>
   TableCell(h).children(
     h.span
       .class("block text-end text-xs text-muted-foreground tabular-nums")

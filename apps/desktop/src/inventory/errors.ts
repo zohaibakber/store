@@ -9,6 +9,8 @@ import type {
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Schema from "effect/Schema";
 
+import type { WorkspaceOpenFailed } from "@/host/shell-rpcs";
+
 export const CATALOG_STORAGE_UNAVAILABLE = "Catalog storage is unavailable.";
 
 export class CatalogOpenFailure extends Schema.TaggedError<CatalogOpenFailure>()(
@@ -39,25 +41,17 @@ export class CatalogOpenFailure extends Schema.TaggedError<CatalogOpenFailure>()
   }
 }
 
-export class InventoryProviderMissing extends Schema.TaggedError<InventoryProviderMissing>()(
-  "InventoryProviderMissing",
-  {},
-) {}
-
-export class InventoryNotReady extends Schema.TaggedError<InventoryNotReady>()(
-  "InventoryNotReady",
-  {},
-) {}
-
 export class RestockExportStale extends Schema.TaggedError<RestockExportStale>()(
   "RestockExportStale",
   {},
 ) {}
 
-export const catalogOpenRefused = (cause: unknown) =>
+export const catalogOpenRefused = (
+  failure: WorkspaceOpenFailed | RpcClientError | Schema.SchemaError,
+) =>
   new CatalogOpenFailure(
-    cause instanceof Error && cause.message !== ""
-      ? { reason: "openRefused", detail: cause.message }
+    failure._tag === "WorkspaceOpenFailed" && failure.message !== ""
+      ? { reason: "openRefused", detail: failure.message }
       : { reason: "openRefused" },
   );
 

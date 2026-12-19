@@ -114,14 +114,13 @@ const openConfigured = Effect.fnUntraced(function* (file: string) {
   return db;
 });
 
-const attempt = <A, R>(open: Effect.Effect<A, AnalyticsFailure, R>) =>
-  Effect.gen(function* () {
-    const scope = yield* Scope.fork(yield* Effect.scope);
-    return yield* open.pipe(
-      Scope.provide(scope),
-      Effect.onError(() => Scope.close(scope, Exit.void)),
-    );
-  });
+const attempt = Effect.fnUntraced(function* <A, R>(open: Effect.Effect<A, AnalyticsFailure, R>) {
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  return yield* open.pipe(
+    Scope.provide(scope),
+    Effect.onError(() => Scope.close(scope, Exit.void)),
+  );
+});
 
 const openCurrent = (file: string) =>
   attempt(

@@ -1,7 +1,6 @@
 import { Alert02Icon, CloudUploadIcon } from "@hugeicons/core-free-icons";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -9,6 +8,7 @@ import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { catalogContents } from "@/lib/catalog-counts";
+import { schemaStore } from "@/lib/kv";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { SupplierCount } from "@/queries/SupplierCount";
 import { SessionProvider } from "@/session/SessionProvider";
@@ -18,8 +18,9 @@ import { Button } from "@/ui/Button";
 import { PublishProvider, PublishProviderMessage } from "@/workspace/PublishProvider";
 
 const DISMISSED_KEY = "store.publish-offer-dismissed";
+const DismissedIds = Schema.Array(Schema.String);
 const PublishOfferMessage = UiSchema.TaggedEnum({
-  CompletedLoadDismissed: { dismissed: Schema.Array(Schema.String) },
+  CompletedLoadDismissed: { dismissed: DismissedIds },
   ClickedMoveData: {},
   ClickedDismissOffer: {},
   ClickedCancelElsewhere: {},
@@ -30,33 +31,29 @@ class LoadDismissedOffers extends Command.Service<LoadDismissedOffers>()(
   { success: PublishOfferMessage },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const store = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        Schema.Array(Schema.String),
-      );
-      return () =>
-        store.get(DISMISSED_KEY).pipe(
-          Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
-          Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          Effect.map((dismissed) => PublishOfferMessage.CompletedLoadDismissed({ dismissed })),
-        );
-    }),
+    Effect.map(
+      schemaStore(DismissedIds),
+      (store) => () =>
+        store
+          .readOr(DISMISSED_KEY, [])
+          .pipe(
+            Effect.map((dismissed) => PublishOfferMessage.CompletedLoadDismissed({ dismissed })),
+          ),
+    ),
   );
 }
 
 class SaveDismissedOffers extends Command.Service<SaveDismissedOffers>()(
   "publish/SaveDismissedOffers",
-  { args: { dismissed: Schema.Array(Schema.String) } },
+  { args: { dismissed: DismissedIds } },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const store = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        Schema.Array(Schema.String),
-      );
-      return ({ dismissed }) => Effect.ignore(store.set(DISMISSED_KEY, dismissed));
-    }),
+    Effect.map(
+      schemaStore(DismissedIds),
+      (store) =>
+        ({ dismissed }) =>
+          store.write(DISMISSED_KEY, dismissed),
+    ),
   );
 }
 
@@ -72,20 +69,19 @@ export const PublishOfferNoDeps = Html.component({
   },
 }).make({
   init: ($) => $.set({ dismissed: [] }).run(LoadDismissedOffers.make()),
-  update: ($, message) =>
-    PublishOfferMessage.match(message, {
-      CompletedLoadDismissed: ({ dismissed }) => $.evolve({ dismissed }),
-      ClickedMoveData: () => $.send(PublishProvider, PublishProviderMessage.RequestedMoveData()),
-      ClickedCancelElsewhere: () =>
-        $.send(PublishProvider, PublishProviderMessage.RequestedCancelElsewhere()),
-      ClickedDismissOffer: () => {
-        const id = $.props.organization.id;
-        const dismissed = $.model.dismissed.includes(id)
-          ? $.model.dismissed
-          : [...$.model.dismissed, id];
-        return $.evolve({ dismissed }).run(SaveDismissedOffers.make({ dismissed }));
-      },
-    }),
+  update: {
+    CompletedLoadDismissed: ($, { dismissed }) => $.evolve({ dismissed }),
+    ClickedMoveData: ($) => $.send(PublishProvider, PublishProviderMessage.RequestedMoveData()),
+    ClickedCancelElsewhere: ($) =>
+      $.send(PublishProvider, PublishProviderMessage.RequestedCancelElsewhere()),
+    ClickedDismissOffer: ($) => {
+      const id = $.props.organization.id;
+      const dismissed = $.model.dismissed.includes(id)
+        ? $.model.dismissed
+        : [...$.model.dismissed, id];
+      return $.evolve({ dismissed }).run(SaveDismissedOffers.make({ dismissed }));
+    },
+  },
   view: (h, model) => {
     const { name } = h.props.organization;
     const { offer, phase } = h.reads.publish;
@@ -118,10 +114,8 @@ export const PublishOfferNoDeps = Html.component({
     }
     if (offer._tag === "none") return h.div.class("contents");
     const holdsNothing =
-      AsyncResult.value(h.queries.products).pipe(
-        Option.map((read) => read.count),
-        Option.getOrElse(() => 1),
-      ) === 0 && Option.getOrElse(AsyncResult.value(h.queries.suppliers), () => 1) === 0;
+      Option.exists(AsyncResult.value(h.queries.products), (read) => read.count === 0) &&
+      Option.exists(AsyncResult.value(h.queries.suppliers), (count) => count === 0);
     if (offer._tag === "available") {
       if (!holdsNothing || offer.resuming || dismissed) {
         return h.div.class("contents");

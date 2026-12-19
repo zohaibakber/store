@@ -26,7 +26,7 @@ const VisibilitySelectMessage = UiSchema.TaggedEnum({
   FailedSetVisibility: { message: Schema.String },
 });
 
-export class SetProductVisibility extends Command.Service<SetProductVisibility>()(
+class SetProductVisibility extends Command.Service<SetProductVisibility>()(
   "products/SetProductVisibility",
   {
     args: { id: ProductId, ...ProductFields, visible: Schema.Boolean },
@@ -66,42 +66,41 @@ export const VisibilitySelectNoDeps = Html.component({
   message: VisibilitySelectMessage,
 }).make({
   init: () => ({ open: false }),
-  update: ($, message) =>
-    VisibilitySelectMessage.match(message, {
-      RequestedOpenVisibility: () => $.evolve({ open: true }),
-      RequestedCloseVisibility: () => $.evolve({ open: false }),
-      PickedVisibility: ({ value }) => {
-        const closed = $.evolve({ open: false });
-        const { product } = $.props;
-        const visible = value === "visible";
-        if (visible === product.visible) return closed;
-        return closed.run(
-          SetProductVisibility.make({
-            id: product.id,
-            name: product.name,
-            categoryId: product.categoryId,
-            aisle: product.aisle,
-            composition: product.composition,
-            strength: product.strength,
-            unitsPerPack: product.unitsPerPack,
-            purchasePrice: product.purchasePrice,
-            retailPrice: product.retailPrice,
-            unitPrice: product.unitPrice,
-            visible,
-          }),
-        );
-      },
-      SucceededSetVisibility: ({ visible }) =>
-        $.send(
-          ToastProvider,
-          Toast.success({
-            id: "visibility-changed",
-            title: visible ? "Product is visible to customers" : "Product hidden from customers",
-          }),
-        ),
-      FailedSetVisibility: ({ message }) =>
-        $.send(ToastProvider, Toast.error({ id: "visibility-failed", title: message })),
-    }),
+  update: {
+    RequestedOpenVisibility: ($) => $.evolve({ open: true }),
+    RequestedCloseVisibility: ($) => $.evolve({ open: false }),
+    PickedVisibility: ($, { value }) => {
+      const closed = $.evolve({ open: false });
+      const { product } = $.props;
+      const visible = value === "visible";
+      if (visible === product.visible) return closed;
+      return closed.run(
+        SetProductVisibility.make({
+          id: product.id,
+          name: product.name,
+          categoryId: product.categoryId,
+          aisle: product.aisle,
+          composition: product.composition,
+          strength: product.strength,
+          unitsPerPack: product.unitsPerPack,
+          purchasePrice: product.purchasePrice,
+          retailPrice: product.retailPrice,
+          unitPrice: product.unitPrice,
+          visible,
+        }),
+      );
+    },
+    SucceededSetVisibility: ($, { visible }) =>
+      $.send(
+        ToastProvider,
+        Toast.success({
+          id: "visibility-changed",
+          title: visible ? "Product is visible to customers" : "Product hidden from customers",
+        }),
+      ),
+    FailedSetVisibility: ($, { message }) =>
+      $.send(ToastProvider, Toast.error({ id: "visibility-failed", title: message })),
+  },
   view: (h, model) =>
     Select(h, {
       key: "select",

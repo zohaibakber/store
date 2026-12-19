@@ -166,8 +166,8 @@ export const ShellHandlersLive = ShellRpcs.toLayer(
           ? shell.openExternal(new URL(url).href).pipe(Effect.orDie)
           : Effect.fail(new ExternalLinkRefused()),
       ShareCopyText: ({ text }) => shell.writeClipboardText(text),
-      ShareSavePdf: ({ fileStem }) =>
-        Effect.gen(function* () {
+      ShareSavePdf: Effect.fn("Shell.ShareSavePdf")(
+        function* ({ fileStem }: { readonly fileStem: string }) {
           const chosen = yield* shell.dialogs.choosePdfDestination(`${fileStem}.pdf`);
           if (Option.isNone(chosen)) return { _tag: "cancelled" as const };
           const filePath = chosen.value;
@@ -186,11 +186,11 @@ export const ShellHandlersLive = ShellRpcs.toLayer(
               ),
             ),
           );
-        }).pipe(
-          Effect.catchTag("DialogFailed", () =>
-            Effect.succeed({ _tag: "failed" as const, message: PDF_FAILED }),
-          ),
+        },
+        Effect.catchTag("DialogFailed", () =>
+          Effect.succeed({ _tag: "failed" as const, message: PDF_FAILED }),
         ),
+      ),
       SharePrint: ({ page }) =>
         Effect.callback<PrintOutcome>((resume) => {
           sender.print(printOptions(page), (success, failureReason) =>

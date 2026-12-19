@@ -1,4 +1,5 @@
 import * as ByteSize from "effect/ByteSize";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -10,10 +11,8 @@ import { ReplicaWorkerFailure } from "./replica-rpc";
 
 const SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"];
 
-const twoDigits = (value: number) => String(value).padStart(2, "0");
-
-export const backupFileName = (now: Date): string =>
-  `tabaaq-backup-${now.getFullYear()}-${twoDigits(now.getMonth() + 1)}-${twoDigits(now.getDate())}.sqlite`;
+export const backupFileName = (now: DateTime.DateTime): string =>
+  `tabaaq-backup-${DateTime.formatIsoDate(now)}.sqlite`;
 
 const failure = (message: string) => new ReplicaWorkerFailure({ message });
 

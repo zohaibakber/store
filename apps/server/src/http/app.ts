@@ -12,7 +12,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 
 import { AccessTokens } from "../auth/access-tokens";
-import { OrganizationAuthLive } from "../auth/organization";
+import { OrganizationAuth } from "../auth/organization";
 import { OrgAuthorities, OrganizationAuthority } from "../inventory/organization-authority";
 import { LiveRoutes } from "../live/route";
 import { SyncHandlers } from "../routes/sync";
@@ -47,7 +47,7 @@ const MalformedRequestLive = HttpApiMiddleware.layerSchemaErrorTransform(
   },
 );
 
-const ProtectedHandlers = SyncHandlers.pipe(Layer.provide(OrganizationAuthLive));
+const ProtectedHandlers = SyncHandlers.pipe(Layer.provide(OrganizationAuth.layer));
 
 const ApiRoutes = HttpApiBuilder.layer(StoreApi).pipe(
   Layer.provide(

@@ -39,6 +39,9 @@ import { Input } from "@/ui/Input";
 const PinField = Html.ref("LockPinField", "input");
 const MemberRow = Html.ref("LockMember", "button");
 
+const focusMember = (id: StaffId) =>
+  HtmlCommand.focus(MemberRow.at(id), () => undefined).pipe(Command.asNoop);
+
 const focusedMember = (staff: ReadonlyArray<StaffMember>, lastActorId: StaffId | null) =>
   ownerFirst(staff).find((member) => member.id === lastActorId)?.id ?? ownerFirst(staff)[0]?.id;
 
@@ -108,27 +111,26 @@ const PinEntryNoDeps = Html.component({
     $.set({ pin: EMPTY_SECRET, busy: false, refusal: NO_REFUSAL }).run(
       HtmlCommand.focus(PinField, () => undefined).pipe(Command.asNoop),
     ),
-  update: ($, message) =>
-    PinEntryMessage.match(message, {
-      UpdatedPin: ({ pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
-      SubmittedPin: () =>
-        $.model.busy || isThrottled($.model.refusal) || !isPin($.model.pin)
-          ? $.model
-          : $.evolve({
-              pin: EMPTY_SECRET,
-              busy: true,
-              refusal: (refusal) => ({ ...refusal, error: null }),
-            }).run(Unlock.make({ staffId: $.props.member.id, pin: $.model.pin })),
-      PressedFormKey: ({ key }) =>
-        key === "Escape" && $.props.canGoBack ? $.emit(PinEntryEvents.RequestedBack()) : $.model,
-      ClickedBack: () => $.emit(PinEntryEvents.RequestedBack()),
-      ChangedNow: ({ now }) => $.evolve({ refusal: (refusal) => ({ ...refusal, now }) }),
-      SucceededUnlock: () => $.evolve({ busy: false }),
-      FailedUnlock: (failure) =>
-        $.evolve({ busy: false, refusal: asRefusal(failure) }).run(
-          HtmlCommand.focus(PinField, () => undefined).pipe(Command.asNoop),
-        ),
-    }),
+  update: {
+    UpdatedPin: ($, { pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
+    SubmittedPin: ($) =>
+      $.model.busy || isThrottled($.model.refusal) || !isPin($.model.pin)
+        ? $.model
+        : $.evolve({
+            pin: EMPTY_SECRET,
+            busy: true,
+            refusal: (refusal) => ({ ...refusal, error: null }),
+          }).run(Unlock.make({ staffId: $.props.member.id, pin: $.model.pin })),
+    PressedFormKey: ($, { key }) =>
+      key === "Escape" && $.props.canGoBack ? $.emit(PinEntryEvents.RequestedBack()) : $.model,
+    ClickedBack: ($) => $.emit(PinEntryEvents.RequestedBack()),
+    ChangedNow: ($, { now }) => $.evolve({ refusal: (refusal) => ({ ...refusal, now }) }),
+    SucceededUnlock: ($) => $.evolve({ busy: false }),
+    FailedUnlock: ($, failure) =>
+      $.evolve({ busy: false, refusal: asRefusal(failure) }).run(
+        HtmlCommand.focus(PinField, () => undefined).pipe(Command.asNoop),
+      ),
+  },
   subscriptions: ({ model }) => [
     throttle(model.refusal, (now) => PinEntryMessage.ChangedNow({ now })),
   ],
@@ -255,41 +257,40 @@ const OwnerRecoveryNoDeps = Html.component({
     busy: false,
     refusal: NO_REFUSAL,
   }),
-  update: ($, message) =>
-    OwnerRecoveryMessage.match(message, {
-      UpdatedCode: ({ code }) => ($.model.busy ? $.model : $.evolve({ code })),
-      UpdatedPin: ({ pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
-      UpdatedAgain: ({ again }) => ($.model.busy ? $.model : $.evolve({ again })),
-      SubmittedRecovery: () => {
-        if (
-          $.model.busy ||
-          isThrottled($.model.refusal) ||
-          !Str.hasNonWhitespace(Redacted.value($.model.code))
-        ) {
-          return $.model;
-        }
-        const problem = newPinProblem($.model.pin, $.model.again);
-        return problem !== null
-          ? $.evolve({ pinError: problem })
-          : $.evolve({
-              pinError: null,
-              busy: true,
-              refusal: (refusal) => ({ ...refusal, error: null }),
-            }).run(
-              RecoverOwner.make({
-                recoveryCode: Redacted.make(Redacted.value($.model.code).trim()),
-                pin: $.model.pin,
-              }),
-            );
-      },
-      PressedFormKey: ({ key }) =>
-        key === "Escape" ? $.emit(OwnerRecoveryEvents.RequestedBack()) : $.model,
-      ClickedBack: () => $.emit(OwnerRecoveryEvents.RequestedBack()),
-      ChangedNow: ({ now }) => $.evolve({ refusal: (refusal) => ({ ...refusal, now }) }),
-      SucceededRecoverOwner: ({ recoveryCode }) =>
-        $.evolve({ busy: false }).emit(OwnerRecoveryEvents.Recovered({ recoveryCode })),
-      FailedRecoverOwner: (failure) => $.evolve({ busy: false, refusal: asRefusal(failure) }),
-    }),
+  update: {
+    UpdatedCode: ($, { code }) => ($.model.busy ? $.model : $.evolve({ code })),
+    UpdatedPin: ($, { pin }) => ($.model.busy ? $.model : $.evolve({ pin })),
+    UpdatedAgain: ($, { again }) => ($.model.busy ? $.model : $.evolve({ again })),
+    SubmittedRecovery: ($) => {
+      if (
+        $.model.busy ||
+        isThrottled($.model.refusal) ||
+        !Str.hasNonWhitespace(Redacted.value($.model.code))
+      ) {
+        return $.model;
+      }
+      const problem = newPinProblem($.model.pin, $.model.again);
+      return problem !== null
+        ? $.evolve({ pinError: problem })
+        : $.evolve({
+            pinError: null,
+            busy: true,
+            refusal: (refusal) => ({ ...refusal, error: null }),
+          }).run(
+            RecoverOwner.make({
+              recoveryCode: Redacted.make(Redacted.value($.model.code).trim()),
+              pin: $.model.pin,
+            }),
+          );
+    },
+    PressedFormKey: ($, { key }) =>
+      key === "Escape" ? $.emit(OwnerRecoveryEvents.RequestedBack()) : $.model,
+    ClickedBack: ($) => $.emit(OwnerRecoveryEvents.RequestedBack()),
+    ChangedNow: ($, { now }) => $.evolve({ refusal: (refusal) => ({ ...refusal, now }) }),
+    SucceededRecoverOwner: ($, { recoveryCode }) =>
+      $.evolve({ busy: false }).emit(OwnerRecoveryEvents.Recovered({ recoveryCode })),
+    FailedRecoverOwner: ($, failure) => $.evolve({ busy: false, refusal: asRefusal(failure) }),
+  },
   subscriptions: ({ model }) => [
     throttle(model.refusal, (now) => OwnerRecoveryMessage.ChangedNow({ now })),
   ],
@@ -392,7 +393,7 @@ const LockScreenMessage = UiSchema.TaggedEnum({
   RecoveredOwner: { recoveryCode: Secret },
 });
 
-export const LockScreenEvents = UiSchema.TaggedEnum({
+const LockScreenEvents = UiSchema.TaggedEnum({
   Recovered: { recoveryCode: Secret },
 });
 
@@ -410,29 +411,22 @@ export const LockScreen = Html.component({
   init: ($) => {
     const first = focusedMember($.props.staff, $.props.lastActorId);
     const list = $.set({ view: LockView.List() });
-    return first === undefined || $.props.staff.length === 1
-      ? list
-      : list.run(HtmlCommand.focus(MemberRow.at(first), () => undefined).pipe(Command.asNoop));
+    return first === undefined || $.props.staff.length === 1 ? list : list.run(focusMember(first));
   },
-  update: ($, message) =>
-    LockScreenMessage.match(message, {
-      PickedMember: ({ id }) => $.evolve({ view: LockView.Pin({ id }) }),
-      PressedMemberKey: ({ id, key }) => {
-        const target = memberAfterKey(ownerFirst($.props.staff), id, key);
-        return target === undefined
-          ? $.model
-          : $.run(HtmlCommand.focus(MemberRow.at(target), () => undefined).pipe(Command.asNoop));
-      },
-      ReturnedToList: () => {
-        const first = focusedMember($.props.staff, $.props.lastActorId);
-        const list = $.evolve({ view: LockView.List() });
-        return first === undefined
-          ? list
-          : list.run(HtmlCommand.focus(MemberRow.at(first), () => undefined).pipe(Command.asNoop));
-      },
-      ClickedForgotPin: () => $.evolve({ view: LockView.Recover() }),
-      RecoveredOwner: ({ recoveryCode }) => $.emit(LockScreenEvents.Recovered({ recoveryCode })),
-    }),
+  update: {
+    PickedMember: ($, { id }) => $.evolve({ view: LockView.Pin({ id }) }),
+    PressedMemberKey: ($, { id, key }) => {
+      const target = memberAfterKey(ownerFirst($.props.staff), id, key);
+      return target === undefined ? $.model : $.run(focusMember(target));
+    },
+    ReturnedToList: ($) => {
+      const first = focusedMember($.props.staff, $.props.lastActorId);
+      const list = $.evolve({ view: LockView.List() });
+      return first === undefined ? list : list.run(focusMember(first));
+    },
+    ClickedForgotPin: ($) => $.evolve({ view: LockView.Recover() }),
+    RecoveredOwner: ($, { recoveryCode }) => $.emit(LockScreenEvents.Recovered({ recoveryCode })),
+  },
   view: (h, model) => {
     const members = ownerFirst(h.props.staff);
     const only = members.length === 1 ? members[0] : undefined;

@@ -30,11 +30,8 @@ export type ChangeFeed = {
   readonly since: (from: InventoryStamp, through: InventoryStamp) => Effect.Effect<ChangeWindow>;
 };
 
-export type ChangeJournal = {
+export type ChangeJournal = ChangeFeed & {
   readonly record: (notice: ReplicaCommitNotice) => Effect.Effect<void>;
-  readonly track: <A, E, R>(
-    use: (feed: ChangeFeed) => Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, R>;
 };
 
 type JournalState = {
@@ -146,49 +143,43 @@ const readWindow = Effect.fnUntraced(function* (
   return { kind: "keys", keys } satisfies ChangeWindow;
 });
 
-export const makeChangeJournal = (
+export const makeChangeJournal = Effect.fnUntraced(function* (
   maxTrackedKeys = MAX_TRACKED_KEYS,
-): Effect.Effect<ChangeJournal> =>
-  Effect.gen(function* () {
-    const entries = yield* TxHashMap.empty<string, number>();
-    const state = yield* TxRef.make<JournalState>({
-      generation: undefined,
-      head: 0,
-      coverageFloor: Number.POSITIVE_INFINITY,
-    });
+): Effect.fn.Return<ChangeJournal> {
+  const entries = yield* TxHashMap.empty<string, number>();
+  const state = yield* TxRef.make<JournalState>({
+    generation: undefined,
+    head: 0,
+    coverageFloor: Number.POSITIVE_INFINITY,
+  });
 
-    const since = Effect.fn("AnalyticsChanges.since")(
-      function* (from: InventoryStamp, through: InventoryStamp): Effect.fn.Return<ChangeWindow> {
-        if (through.generation !== from.generation) return RESET;
-        if (through.version <= from.version) return { kind: "keys", keys: new Set<string>() };
-        return yield* Effect.tx(
-          Effect.gen(function* () {
-            const current = yield* TxRef.get(state);
-            if (!covers(current, from, through)) return yield* Effect.txRetry;
-            return yield* readWindow(current, entries, from);
-          }),
-        );
-      },
-      Effect.timeoutOrElse({
-        duration: COVERAGE_TIMEOUT,
-        orElse: () => Effect.succeed(RESET),
-      }),
-    );
-
-    const record = Effect.fn("AnalyticsChanges.record")(function* (notice: ReplicaCommitNotice) {
-      yield* Effect.tx(
+  const since = Effect.fn("AnalyticsChanges.since")(
+    function* (from: InventoryStamp, through: InventoryStamp): Effect.fn.Return<ChangeWindow> {
+      if (through.generation !== from.generation) return RESET;
+      if (through.version <= from.version) return { kind: "keys", keys: new Set<string>() };
+      return yield* Effect.tx(
         Effect.gen(function* () {
           const current = yield* TxRef.get(state);
-          const next = yield* applyNotice(current, entries, notice, maxTrackedKeys);
-          yield* TxRef.set(state, next);
+          if (!covers(current, from, through)) return yield* Effect.txRetry;
+          return yield* readWindow(current, entries, from);
         }),
       );
-    });
+    },
+    Effect.timeoutOrElse({
+      duration: COVERAGE_TIMEOUT,
+      orElse: () => Effect.succeed(RESET),
+    }),
+  );
 
-    const feed: ChangeFeed = { since };
-
-    return {
-      record,
-      track: (use) => use(feed),
-    } satisfies ChangeJournal;
+  const record = Effect.fn("AnalyticsChanges.record")(function* (notice: ReplicaCommitNotice) {
+    yield* Effect.tx(
+      Effect.gen(function* () {
+        const current = yield* TxRef.get(state);
+        const next = yield* applyNotice(current, entries, notice, maxTrackedKeys);
+        yield* TxRef.set(state, next);
+      }),
+    );
   });
+
+  return { record, since } satisfies ChangeJournal;
+});

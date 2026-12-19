@@ -16,14 +16,14 @@ import { ClearSaleDrafts } from "@/workspace/SaleDraftsProvider";
 
 const MOVE_FAILED = "The move did not finish.";
 
-export const PublishPhase = UiSchema.TaggedEnum({
+const PublishPhase = UiSchema.TaggedEnum({
   Idle: {},
   Moving: { progress: Schema.NullOr(PublishProgress) },
   Failed: { message: Schema.String },
 });
 
-export const PublishState = Schema.Struct({ offer: PublishOffer, phase: PublishPhase });
-export type PublishState = typeof PublishState.Type;
+const PublishState = Schema.Struct({ offer: PublishOffer, phase: PublishPhase });
+type PublishState = typeof PublishState.Type;
 
 export const PublishProviderMessage = UiSchema.TaggedEnum({
   CompletedLoadPublishOffer: { offer: PublishOffer },
@@ -49,13 +49,10 @@ const NO_OFFER: typeof PublishOffer.Type = { _tag: "none" };
 
 const decodeOrganizationId = Schema.decodeUnknownEffect(OrganizationId);
 
-export class LoadPublishOffer extends Command.Service<LoadPublishOffer>()(
-  "workspace/LoadPublishOffer",
-  {
-    args: { organizationId: Schema.String },
-    success: PublishProviderMessage,
-  },
-) {
+class LoadPublishOffer extends Command.Service<LoadPublishOffer>()("workspace/LoadPublishOffer", {
+  args: { organizationId: Schema.String },
+  success: PublishProviderMessage,
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       ShellClient,
@@ -70,13 +67,10 @@ export class LoadPublishOffer extends Command.Service<LoadPublishOffer>()(
   );
 }
 
-export class StartPublishMove extends Command.Service<StartPublishMove>()(
-  "workspace/StartPublishMove",
-  {
-    args: { organizationId: Schema.String },
-    success: PublishProviderMessage,
-  },
-) {
+class StartPublishMove extends Command.Service<StartPublishMove>()("workspace/StartPublishMove", {
+  args: { organizationId: Schema.String },
+  success: PublishProviderMessage,
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       ShellClient,
@@ -98,7 +92,7 @@ export class StartPublishMove extends Command.Service<StartPublishMove>()(
   );
 }
 
-export class DiscardPublishOffer extends Command.Service<DiscardPublishOffer>()(
+class DiscardPublishOffer extends Command.Service<DiscardPublishOffer>()(
   "workspace/DiscardPublishOffer",
   {
     args: { organizationId: Schema.String },
@@ -205,3 +199,9 @@ export const PublishProvider = Html.component({
       ),
   ],
 });
+
+export const PublishCommands = [
+  LoadPublishOffer.layer,
+  StartPublishMove.layer,
+  DiscardPublishOffer.layer,
+] as const;

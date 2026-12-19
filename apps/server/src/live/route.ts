@@ -21,7 +21,7 @@ import { admissionHeaders, withoutAdmissionHeaders } from "../authority/live-soc
 import { publicError } from "../http/errors";
 import { OrgAuthorities } from "../inventory/organization-authority";
 
-export interface LiveRouteDependencies {
+interface LiveRouteDependencies {
   readonly authorities: {
     readonly getByName: (
       organizationId: string,
@@ -53,7 +53,7 @@ const freshUpgradeResponse = (
   );
 };
 
-export const liveSocketHandler = Effect.fn("LiveRoutes.socket")(function* (
+const liveSocketHandler = Effect.fn("LiveRoutes.socket")(function* (
   dependencies: LiveRouteDependencies,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;

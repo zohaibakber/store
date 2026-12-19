@@ -32,7 +32,6 @@ export const ClockProvider = Html.component({
   restore: false,
 }).make({
   init: ($) => ({ now: $.props.now }),
-  update: ($, message) =>
-    ClockProviderMessage.match(message, { Ticked: ({ now }) => $.evolve({ now }) }),
+  update: { Ticked: ($, { now }) => $.evolve({ now }) },
   subscriptions: () => [Subscription.make("clock", ticks)],
 });

@@ -14,11 +14,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-export const MAX_REQUEST_BODY_BYTES = 1_048_576;
+const MAX_REQUEST_BODY_BYTES = 1_048_576;
 
-export const REQUEST_CONCURRENCY = 4;
+const REQUEST_CONCURRENCY = 4;
 
-export const SNAPSHOT_DOWNLOAD_CONCURRENCY = 2;
+const SNAPSHOT_DOWNLOAD_CONCURRENCY = 2;
 
 const LIVE_TOKEN_LIMIT = Duration.seconds(30);
 
@@ -70,7 +70,9 @@ const admitBody = (request: HttpClientRequest.HttpClientRequest) => {
               `The request body exceeds the ${MAX_REQUEST_BODY_BYTES / 1_048_576} MiB limit.`,
             ),
           );
-    default:
+    case "Raw":
+    case "FormData":
+    case "Stream":
       return Effect.fail(unsendable(request, "The API client carries buffered bodies only."));
   }
 };
@@ -110,12 +112,19 @@ export const makePinnedHttp = Effect.fn("PinnedHttp.make")(function* (apiBaseUrl
     );
 
   const pinnedFetch =
-    (base: typeof fetch, held: Settled): typeof fetch =>
+    (
+      base: typeof fetch,
+      request: HttpClientRequest.HttpClientRequest,
+      held: Settled,
+    ): typeof fetch =>
     (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
       if (url.origin !== apiOrigin || url.username !== "" || url.password !== "") {
         return Promise.reject(
-          new TypeError("The request is outside the configured API origin and was not sent."),
+          new HttpClientError.InvalidUrlError({
+            request,
+            description: "The request is outside the configured API origin and was not sent.",
+          }),
         );
       }
       const headers = new Headers(init?.headers);
@@ -133,7 +142,7 @@ export const makePinnedHttp = Effect.fn("PinnedHttp.make")(function* (apiBaseUrl
   ) {
     const base = yield* FetchHttpClient.Fetch;
     const response = yield* turns.withPermits(1)(
-      Effect.provideService(send, FetchHttpClient.Fetch, pinnedFetch(base, held)),
+      Effect.provideService(send, FetchHttpClient.Fetch, pinnedFetch(base, request, held)),
     );
     if (isRedirect(response.status)) {
       return yield* new HttpClientError.HttpClientError({

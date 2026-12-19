@@ -33,11 +33,11 @@ const SupplierPickerMessage = UiSchema.TaggedEnum({
   FailedCreateSupplier: { message: Schema.String },
 });
 
-export const SupplierPickerEvents = UiSchema.TaggedEnum({
+const SupplierPickerEvents = UiSchema.TaggedEnum({
   Picked: { supplierId: SupplierId },
 });
 
-export class CreateSupplier extends Command.Service<CreateSupplier>()("purchases/CreateSupplier", {
+class CreateSupplier extends Command.Service<CreateSupplier>()("purchases/CreateSupplier", {
   args: { name: Schema.String },
   success: SupplierPickerMessage,
   invalidates: () => invalidationTags(entityKey("supplier")),
@@ -84,35 +84,34 @@ export const SupplierPickerNoDeps = Html.component({
   events: SupplierPickerEvents,
 }).make({
   init: () => ({ open: false, text: "", creating: false }),
-  update: ($, message) =>
-    SupplierPickerMessage.match(message, {
-      RequestedOpenCombobox: () => $.evolve({ open: true }),
-      RequestedCloseCombobox: () => $.evolve({ open: false }),
-      RequestedInputValueCombobox: ({ text }) => $.evolve({ text }),
-      PickedComboboxChoice: ({ value }) => {
-        if (value === null) return $.model;
-        if (value.startsWith(CREATE_PREFIX)) {
-          return $.evolve({ open: false, text: "", creating: true }).run(
-            CreateSupplier.make({ name: value.slice(CREATE_PREFIX.length) }),
+  update: {
+    RequestedOpenCombobox: ($) => $.evolve({ open: true }),
+    RequestedCloseCombobox: ($) => $.evolve({ open: false }),
+    RequestedInputValueCombobox: ($, { text }) => $.evolve({ text }),
+    PickedComboboxChoice: ($, { value }) => {
+      if (value === null) return $.model;
+      if (value.startsWith(CREATE_PREFIX)) {
+        return $.evolve({ open: false, text: "", creating: true }).run(
+          CreateSupplier.make({ name: value.slice(CREATE_PREFIX.length) }),
+        );
+      }
+      const supplier = $.props.suppliers.find((candidate) => candidate.id === value);
+      return supplier === undefined
+        ? $.model
+        : $.evolve({ open: false, text: supplier.name }).emit(
+            SupplierPickerEvents.Picked({ supplierId: supplier.id }),
           );
-        }
-        const supplier = $.props.suppliers.find((candidate) => candidate.id === value);
-        return supplier === undefined
-          ? $.model
-          : $.evolve({ open: false, text: supplier.name }).emit(
-              SupplierPickerEvents.Picked({ supplierId: supplier.id }),
-            );
-      },
-      SucceededCreateSupplier: ({ id, name }) =>
-        $.evolve({ creating: false })
-          .send(ToastProvider, Toast.success({ id: "supplier-created", title: `${name} added` }))
-          .emit(SupplierPickerEvents.Picked({ supplierId: id })),
-      FailedCreateSupplier: ({ message }) =>
-        $.evolve({ creating: false }).send(
-          ToastProvider,
-          Toast.error({ id: "supplier-create-failed", title: message }),
-        ),
-    }),
+    },
+    SucceededCreateSupplier: ($, { id, name }) =>
+      $.evolve({ creating: false })
+        .send(ToastProvider, Toast.success({ id: "supplier-created", title: `${name} added` }))
+        .emit(SupplierPickerEvents.Picked({ supplierId: id })),
+    FailedCreateSupplier: ($, { message }) =>
+      $.evolve({ creating: false }).send(
+        ToastProvider,
+        Toast.error({ id: "supplier-create-failed", title: message }),
+      ),
+  },
   view: (h, model) => {
     const { canCreate, label, placeholder = "Choose a supplier…", suppliers, value } = h.props;
     const selected = suppliers.find((supplier) => supplier.id === value);

@@ -65,7 +65,7 @@ import type {
 import * as Schema from "effect/Schema";
 
 import type { AnalyticsDatabase } from "./database";
-import { guardAll } from "./errors";
+import { AnalyticsFailure, guardAll } from "./errors";
 
 const ALERT_TIE_CAP = 2_000;
 
@@ -220,7 +220,9 @@ const placeholderKeys = (query: Query, placeholders: ReadonlyMap<unknown, string
       const key = placeholders.get(param.value);
       if (key !== undefined) return key;
     }
-    throw new Error("Analytics upserts bind only placeholders of unencoded columns.");
+    throw new AnalyticsFailure({
+      message: "Analytics upserts bind only placeholders of unencoded columns.",
+    });
   });
 
 const upsert = <T extends SQLiteTable>(

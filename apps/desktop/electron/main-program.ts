@@ -214,11 +214,23 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (config: MainProgr
   });
   window.webContents.on("console-message", (event) => {
     if (event.level === "debug" || event.level === "info") return;
-    const location = event.sourceId ? ` (${event.sourceId}:${event.lineNumber})` : "";
-    console.error(`[renderer ${event.level}] ${event.message}${location}`);
+    const log =
+      event.level === "error"
+        ? Effect.logError("Renderer.console_message")
+        : Effect.logWarning("Renderer.console_message");
+    run(
+      log.pipe(
+        Effect.annotateLogs({
+          level: event.level,
+          message: event.message,
+          sourceId: event.sourceId,
+          lineNumber: event.lineNumber,
+        }),
+      ),
+    );
   });
   window.webContents.on("unresponsive", () => {
-    console.error("Renderer became unresponsive.");
+    run(Effect.logError("Renderer.unresponsive"));
   });
   window.on("closed", () => {
     closeWindowScope(
@@ -310,14 +322,13 @@ const runReady = Effect.fn("Main.ready")(function* (
  * The whole main process as one program: everything it opens lives in its
  * scope, and the first quit request closes that scope before the app exits.
  */
-export const mainProgram = (config: MainProgramConfig) =>
-  Effect.gen(function* () {
+export const mainProgram = Effect.fn("Main.program")(
+  function* (config: MainProgramConfig) {
     const quitRequested = yield* Deferred.make<void>();
     yield* watchApp(config, quitRequested);
     yield* Effect.promise(() => app.whenReady());
     yield* runReady(config, quitRequested).pipe(Effect.provide(layerDesktopHost(config)));
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([ShellEvents.layer, MainWindow.layer]),
-    Effect.withSpan("Main.program"),
-  );
+  },
+  Effect.scoped,
+  Effect.provide([ShellEvents.layer, MainWindow.layer]),
+);

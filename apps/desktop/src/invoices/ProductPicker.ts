@@ -39,7 +39,7 @@ const ProductPickerMessage = UiSchema.TaggedEnum({
   PressedSlashKey: {},
 });
 
-export const ProductPickerEvents = UiSchema.TaggedEnum({
+const ProductPickerEvents = UiSchema.TaggedEnum({
   Picked: { recent: RecentProduct, quantity: Schema.Number },
 });
 
@@ -131,33 +131,30 @@ export const ProductPickerNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => ({ query: "", open: false, highlighted: null }),
-  update: ($, message) =>
-    ProductPickerMessage.match(message, {
-      RequestedOpenProductSuggestions: () => $.evolve({ open: true }),
-      RequestedCloseProductSuggestions: () => $.evolve({ open: false }),
-      HighlightedProductSuggestion: ({ value }) => $.evolve({ highlighted: value }),
-      PressedSlashKey: () =>
-        $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedFocusSaleSearch()),
-      UpdatedProductQuery: ({ reason, value }) => {
-        if (reason !== "item-press") return $.evolve({ query: value });
-        const { quantity, term } = parseSaleQuery($.model.query);
-        if (AsyncResult.isWaiting($.queries.found)) return $.model;
-        const named = suggestionsOf(
-          term,
-          AsyncResult.value($.queries.found),
-          $.reads.recents,
-        ).filter(({ recent }) => recent.name === value);
-        const picked =
-          named.length === 1
-            ? named[0]
-            : named.find(({ recent }) => recent.id === $.model.highlighted);
-        return picked === undefined
-          ? $.model
-          : $.evolve({ query: "", open: false }).emit(
-              ProductPickerEvents.Picked({ recent: picked.recent, quantity }),
-            );
-      },
-    }),
+  update: {
+    RequestedOpenProductSuggestions: ($) => $.evolve({ open: true }),
+    RequestedCloseProductSuggestions: ($) => $.evolve({ open: false }),
+    HighlightedProductSuggestion: ($, { value }) => $.evolve({ highlighted: value }),
+    PressedSlashKey: ($) =>
+      $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedFocusSaleSearch()),
+    UpdatedProductQuery: ($, { reason, value }) => {
+      if (reason !== "item-press") return $.evolve({ query: value });
+      const { quantity, term } = parseSaleQuery($.model.query);
+      if (AsyncResult.isWaiting($.queries.found)) return $.model;
+      const named = suggestionsOf(term, AsyncResult.value($.queries.found), $.reads.recents).filter(
+        ({ recent }) => recent.name === value,
+      );
+      const picked =
+        named.length === 1
+          ? named[0]
+          : named.find(({ recent }) => recent.id === $.model.highlighted);
+      return picked === undefined
+        ? $.model
+        : $.evolve({ query: "", open: false }).emit(
+            ProductPickerEvents.Picked({ recent: picked.recent, quantity }),
+          );
+    },
+  },
   subscriptions: () => [
     HtmlSubscription.shortcuts([{ key: "/", message: ProductPickerMessage.PressedSlashKey() }]),
   ],

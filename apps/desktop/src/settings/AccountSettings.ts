@@ -23,8 +23,7 @@ export const AccountSettingsNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($, message) =>
-    AccountSettingsMessage.match(message, { ClickedLogOut: () => $.run(SignOut.make()) }),
+  update: { ClickedLogOut: ($) => $.run(SignOut.make()) },
   view: (h) => {
     const { snapshot } = h.reads.session;
     if (snapshot.status !== "authenticated") {

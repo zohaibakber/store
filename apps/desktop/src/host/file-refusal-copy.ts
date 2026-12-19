@@ -21,7 +21,9 @@ const reasonCopy = (refusal: ReplicaFileRefused): string => {
     case "backup-not-opened":
       return "The backup could not be opened.";
     case "backup-write-failed":
-      return `The backup could not be written. ${refusal.detail ?? ""}`;
+      return refusal.detail
+        ? `The backup could not be written. ${refusal.detail}`
+        : "The backup could not be written.";
     case "publish-needs-sign-in":
       return "Sign in to an organization to move this device's data.";
     case "publish-needs-organization":

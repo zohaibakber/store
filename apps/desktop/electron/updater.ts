@@ -150,81 +150,82 @@ const checkForUpdates = Effect.tryPromise({
   catch: (cause) => new UpdaterCheckFailed({ cause }),
 });
 
-const makeUpdaterWorkflow = (publish: (event: UpdaterEvent) => Effect.Effect<void>) =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make<WorkflowState>({ phase: "idle", version: null });
-    const checkPermit = yield* Semaphore.make(1);
-    const pendingReleaseRetry = yield* FiberHandle.make<void>();
+const makeUpdaterWorkflow = Effect.fnUntraced(function* (
+  publish: (event: UpdaterEvent) => Effect.Effect<void>,
+) {
+  const state = yield* Ref.make<WorkflowState>({ phase: "idle", version: null });
+  const checkPermit = yield* Semaphore.make(1);
+  const pendingReleaseRetry = yield* FiberHandle.make<void>();
 
-    const transition = (event: UpdaterEvent) =>
-      Ref.modify(
-        state,
-        (current) =>
-          [
-            forwardsToRenderer(current.phase, event),
-            {
-              ...current,
-              phase: nextUpdatePhase(current.phase, event),
-              version:
-                event.type === "available" || event.type === "downloaded"
-                  ? event.version
-                  : current.version,
-            },
-          ] as const,
-      ).pipe(
-        Effect.tap((shouldPublish) => (shouldPublish ? publish(event) : Effect.void)),
-        Effect.asVoid,
-      );
-
-    const check = Effect.gen(function* () {
-      const { phase } = yield* Ref.get(state);
-      if (phase !== "idle") return;
-      yield* checkForUpdates.pipe(Effect.ignore);
-    }).pipe(
-      checkPermit.withPermitsIfAvailable(1),
+  const transition = (event: UpdaterEvent) =>
+    Ref.modify(
+      state,
+      (current) =>
+        [
+          forwardsToRenderer(current.phase, event),
+          {
+            ...current,
+            phase: nextUpdatePhase(current.phase, event),
+            version:
+              event.type === "available" || event.type === "downloaded"
+                ? event.version
+                : current.version,
+          },
+        ] as const,
+    ).pipe(
+      Effect.tap((shouldPublish) => (shouldPublish ? publish(event) : Effect.void)),
       Effect.asVoid,
-      Effect.withSpan("UpdaterWorkflow.check"),
     );
 
-    const schedulePendingReleaseRetry = FiberHandle.run(
-      pendingReleaseRetry,
-      Effect.sleep(RETRY_CHECK_DELAY).pipe(Effect.andThen(check)),
-      { onlyIfMissing: true },
+  const check = Effect.gen(function* () {
+    const { phase } = yield* Ref.get(state);
+    if (phase !== "idle") return;
+    yield* checkForUpdates.pipe(Effect.ignore);
+  }).pipe(
+    checkPermit.withPermitsIfAvailable(1),
+    Effect.asVoid,
+    Effect.withSpan("UpdaterWorkflow.check"),
+  );
+
+  const schedulePendingReleaseRetry = FiberHandle.run(
+    pendingReleaseRetry,
+    Effect.sleep(RETRY_CHECK_DELAY).pipe(Effect.andThen(check)),
+    { onlyIfMissing: true },
+  );
+
+  const handleUpdaterEvent = (event: AutoUpdaterEvent) =>
+    event.type === "error"
+      ? Effect.gen(function* () {
+          yield* Effect.logError("updater.failed", event.error);
+          const failure = classifyUpdateFailure(event.error.message);
+          yield* transition({
+            type: "error",
+            message: updateFailureMessage(event.error.message),
+            retrying: failure === "pending-release",
+            failure,
+          });
+          if (failure === "pending-release") yield* schedulePendingReleaseRetry;
+        })
+      : transition(event);
+
+  yield* updaterEvents.pipe(Stream.runForEach(handleUpdaterEvent), Effect.forkScoped);
+
+  yield* clearStalePendingUpdate(app.getVersion()).pipe(
+    Effect.andThen(check.pipe(Effect.repeat(Schedule.spaced(CHECK_INTERVAL)))),
+    Effect.delay(INITIAL_CHECK_DELAY),
+    Effect.forkScoped,
+  );
+
+  const checkNow = Effect.gen(function* () {
+    const { phase, version } = yield* Ref.get(state);
+    if (phase === "idle" || version === null) return yield* check;
+    yield* publish(
+      phase === "downloaded" ? { type: "downloaded", version } : { type: "available", version },
     );
+  }).pipe(Effect.withSpan("UpdaterWorkflow.checkNow"));
 
-    const handleUpdaterEvent = (event: AutoUpdaterEvent) =>
-      event.type === "error"
-        ? Effect.gen(function* () {
-            yield* Effect.logError("updater.failed", event.error);
-            const failure = classifyUpdateFailure(event.error.message);
-            yield* transition({
-              type: "error",
-              message: updateFailureMessage(event.error.message),
-              retrying: failure === "pending-release",
-              failure,
-            });
-            if (failure === "pending-release") yield* schedulePendingReleaseRetry;
-          })
-        : transition(event);
-
-    yield* updaterEvents.pipe(Stream.runForEach(handleUpdaterEvent), Effect.forkScoped);
-
-    yield* clearStalePendingUpdate(app.getVersion()).pipe(
-      Effect.andThen(check.pipe(Effect.repeat(Schedule.spaced(CHECK_INTERVAL)))),
-      Effect.delay(INITIAL_CHECK_DELAY),
-      Effect.forkScoped,
-    );
-
-    const checkNow = Effect.gen(function* () {
-      const { phase, version } = yield* Ref.get(state);
-      if (phase === "idle" || version === null) return yield* check;
-      yield* publish(
-        phase === "downloaded" ? { type: "downloaded", version } : { type: "available", version },
-      );
-    }).pipe(Effect.withSpan("UpdaterWorkflow.checkNow"));
-
-    return { checkNow };
-  });
+  return { checkNow };
+});
 
 export class Updater extends Context.Service<
   Updater,

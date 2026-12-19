@@ -85,25 +85,24 @@ const IdentifierStep = Html.component({
   restore: false,
 }).make({
   init: () => EmailValidation.init({ email: "" }),
-  update: ($, message) =>
-    IdentifierMessage.match(message, {
-      UpdatedEmail: ({ email }) => $.set(EmailValidation.change($.model, "email", email)),
-      SubmittedIdentifier: () => {
-        const form = EmailValidation.submit($.model);
-        const values = EmailValidation.validate(form).value;
-        return Option.match(values, {
-          onNone: () => $.set(form),
-          onSome: ({ email }) =>
-            $.props.emailBusy || $.props.googleBusy
-              ? $.set(form)
-              : $.set(form).emit(IdentifierEvents.Continued({ email })),
-        });
-      },
-      ClickedGoogle: () =>
-        $.props.emailBusy || $.props.googleBusy
-          ? $.model
-          : $.emit(IdentifierEvents.RequestedGoogle()),
-    }),
+  update: {
+    UpdatedEmail: ($, { email }) => $.set(EmailValidation.change($.model, "email", email)),
+    SubmittedIdentifier: ($) => {
+      const form = EmailValidation.submit($.model);
+      const values = EmailValidation.validate(form).value;
+      return Option.match(values, {
+        onNone: () => $.set(form),
+        onSome: ({ email }) =>
+          $.props.emailBusy || $.props.googleBusy
+            ? $.set(form)
+            : $.set(form).emit(IdentifierEvents.Continued({ email })),
+      });
+    },
+    ClickedGoogle: ($) =>
+      $.props.emailBusy || $.props.googleBusy
+        ? $.model
+        : $.emit(IdentifierEvents.RequestedGoogle()),
+  },
   view: (h, model) => {
     const { emailBusy, googleBusy } = h.props;
     const error = firstError(EmailValidation.validate(model).fields.email);
@@ -179,23 +178,22 @@ const PasswordStep = Html.component({
   restore: false,
 }).make({
   init: () => ({ form: PasswordValidation.init({ password: "" }), visible: false }),
-  update: ($, message) =>
-    PasswordStepMessage.match(message, {
-      UpdatedPassword: ({ password }) =>
-        $.evolve({ form: (form) => PasswordValidation.change(form, "password", password) }),
-      ToggledVisible: () => $.evolve({ visible: (visible) => !visible }),
-      SubmittedPassword: () => {
-        const form = PasswordValidation.submit($.model.form);
-        return Option.match(PasswordValidation.validate(form).value, {
-          onNone: () => $.evolve({ form }),
-          onSome: ({ password }) =>
-            $.props.busy
-              ? $.evolve({ form })
-              : $.evolve({ form }).emit(PasswordStepEvents.Submitted({ password })),
-        });
-      },
-      ClickedAnotherEmail: () => $.emit(PasswordStepEvents.RequestedAnotherEmail()),
-    }),
+  update: {
+    UpdatedPassword: ($, { password }) =>
+      $.evolve({ form: (form) => PasswordValidation.change(form, "password", password) }),
+    ToggledVisible: ($) => $.evolve({ visible: (visible) => !visible }),
+    SubmittedPassword: ($) => {
+      const form = PasswordValidation.submit($.model.form);
+      return Option.match(PasswordValidation.validate(form).value, {
+        onNone: () => $.evolve({ form }),
+        onSome: ({ password }) =>
+          $.props.busy
+            ? $.evolve({ form })
+            : $.evolve({ form }).emit(PasswordStepEvents.Submitted({ password })),
+      });
+    },
+    ClickedAnotherEmail: ($) => $.emit(PasswordStepEvents.RequestedAnotherEmail()),
+  },
   view: (h, model) => {
     const { busy, email } = h.props;
     const error = firstError(PasswordValidation.validate(model.form).fields.password);
@@ -258,21 +256,20 @@ const OtpStep = Html.component({
   restore: false,
 }).make({
   init: () => OtpValidation.init({ code: "" }),
-  update: ($, message) =>
-    OtpStepMessage.match(message, {
-      UpdatedCode: ({ code }) => $.set(OtpValidation.change($.model, "code", code)),
-      SubmittedCode: () => {
-        const form = OtpValidation.submit($.model);
-        return Option.match(OtpValidation.validate(form).value, {
-          onNone: () => $.set(form),
-          onSome: ({ code }) =>
-            $.props.busy
-              ? $.set(form)
-              : $.set(form).emit(OtpStepEvents.Submitted({ code: code.trim() })),
-        });
-      },
-      ClickedAnotherEmail: () => $.emit(OtpStepEvents.RequestedAnotherEmail()),
-    }),
+  update: {
+    UpdatedCode: ($, { code }) => $.set(OtpValidation.change($.model, "code", code)),
+    SubmittedCode: ($) => {
+      const form = OtpValidation.submit($.model);
+      return Option.match(OtpValidation.validate(form).value, {
+        onNone: () => $.set(form),
+        onSome: ({ code }) =>
+          $.props.busy
+            ? $.set(form)
+            : $.set(form).emit(OtpStepEvents.Submitted({ code: code.trim() })),
+      });
+    },
+    ClickedAnotherEmail: ($) => $.emit(OtpStepEvents.RequestedAnotherEmail()),
+  },
   view: (h, model) => {
     const { busy, developmentCode, email } = h.props;
     const error = firstError(OtpValidation.validate(model).fields.code);
@@ -332,25 +329,24 @@ const RegistrationStep = Html.component({
   restore: false,
 }).make({
   init: () => ({ form: RegistrationValidation.init({ name: "", password: "" }), visible: false }),
-  update: ($, message) =>
-    RegistrationMessage.match(message, {
-      UpdatedField: ({ name, value }) =>
-        $.evolve({ form: (form) => RegistrationValidation.change(form, name, value) }),
-      ToggledVisible: () => $.evolve({ visible: (visible) => !visible }),
-      SubmittedRegistration: () => {
-        const form = RegistrationValidation.submit($.model.form);
-        return Option.match(RegistrationValidation.validate(form).value, {
-          onNone: () => $.evolve({ form }),
-          onSome: ({ name, password }) =>
-            $.props.busy
-              ? $.evolve({ form })
-              : $.evolve({ form }).emit(
-                  RegistrationEvents.Submitted({ name: name.trim(), password }),
-                ),
-        });
-      },
-      ClickedAnotherEmail: () => $.emit(RegistrationEvents.RequestedAnotherEmail()),
-    }),
+  update: {
+    UpdatedField: ($, { name, value }) =>
+      $.evolve({ form: (form) => RegistrationValidation.change(form, name, value) }),
+    ToggledVisible: ($) => $.evolve({ visible: (visible) => !visible }),
+    SubmittedRegistration: ($) => {
+      const form = RegistrationValidation.submit($.model.form);
+      return Option.match(RegistrationValidation.validate(form).value, {
+        onNone: () => $.evolve({ form }),
+        onSome: ({ name, password }) =>
+          $.props.busy
+            ? $.evolve({ form })
+            : $.evolve({ form }).emit(
+                RegistrationEvents.Submitted({ name: name.trim(), password }),
+              ),
+      });
+    },
+    ClickedAnotherEmail: ($) => $.emit(RegistrationEvents.RequestedAnotherEmail()),
+  },
   view: (h, model) => {
     const { busy, email } = h.props;
     const { fields } = RegistrationValidation.validate(model.form);
@@ -432,7 +428,7 @@ const AuthFormMessage = UiSchema.TaggedEnum({
 type SignInFailure = SignInFailed | RpcClientError | Schema.SchemaError;
 
 const messageOf = (failure: SignInFailure, fallback: string): string =>
-  failure instanceof SignInFailed
+  failure._tag === "SignInFailed"
     ? failure.unreachable
       ? SERVER_UNREACHABLE
       : failure.message.trim() || fallback

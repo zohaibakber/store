@@ -73,7 +73,7 @@ export const latestWithoutPurchasing = <
         right.lastSeenAt - left.lastSeenAt || (left.replicaId < right.replicaId ? -1 : 1),
     )[0];
 
-export const PULL_PAGE_GROUPS = 100;
+const PULL_PAGE_GROUPS = 100;
 
 const STATE_ID = 1;
 

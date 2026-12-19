@@ -23,7 +23,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { replicaUnavailableCopy, STORAGE_FAILED, STORAGE_FULL } from "@/inventory/errors";
 
-export const syncStatusOf = (input: {
+const syncStatusOf = (input: {
   readonly unavailable: Option.Option<ReplicaUnavailableReason>;
   readonly snapshot: Option.Option<ReplicaSyncActivity>;
   readonly failed: boolean;
@@ -46,9 +46,7 @@ export const syncStatusOf = (input: {
   return syncStatusWithHealth(syncStatusFromOutbox(statuses), input.health);
 };
 
-export const syncActivityOf = (
-  snapshot: Option.Option<ReplicaSyncActivity>,
-): InventorySyncActivity =>
+const syncActivityOf = (snapshot: Option.Option<ReplicaSyncActivity>): InventorySyncActivity =>
   Option.match(snapshot, {
     onNone: () => EMPTY_SYNC_ACTIVITY,
     onSome: (read) => read.activity,
@@ -85,7 +83,7 @@ export const isRetryable = (status: InventorySyncStatus): boolean => {
   }
 };
 
-export const syncStatusLabel = (status: InventorySyncStatus): string => {
+const syncStatusLabel = (status: InventorySyncStatus): string => {
   switch (status._tag) {
     case "savedLocally":
       return "Saved locally";
@@ -112,18 +110,15 @@ const rejectionLabel = (activity: InventorySyncActivity): string | undefined => 
   return others > 0 ? `${reason} ${others} more not saved.` : reason;
 };
 
-export const syncIssueLabel = (
-  status: InventorySyncStatus,
-  activity: InventorySyncActivity,
-): string =>
+const syncIssueLabel = (status: InventorySyncStatus, activity: InventorySyncActivity): string =>
   status._tag === "rejected"
     ? (rejectionLabel(activity) ?? syncStatusLabel(status))
     : syncStatusLabel(status);
 
-export const rejectionKey = (activity: InventorySyncActivity): string =>
+const rejectionKey = (activity: InventorySyncActivity): string =>
   activity.rejected[0]?.operationId ?? `unnamed:${activity.rejectedCount}`;
 
-export const syncAttention = (status: InventorySyncStatus) => {
+const syncAttention = (status: InventorySyncStatus) => {
   switch (status._tag) {
     case "rejected":
       return { icon: Alert02Icon, tone: "text-destructive-foreground" };
@@ -157,10 +152,11 @@ export const syncIssueOf = (
     full: shared.storageFull,
     health: shared.sync,
   });
+  const activityState = syncActivityOf(snapshot);
   return {
     status,
     issue: syncAttention(status),
-    label: syncIssueLabel(status, syncActivityOf(snapshot)),
-    key: rejectionKey(syncActivityOf(snapshot)),
+    label: syncIssueLabel(status, activityState),
+    key: rejectionKey(activityState),
   };
 };

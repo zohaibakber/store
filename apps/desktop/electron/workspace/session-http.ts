@@ -27,6 +27,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -52,7 +53,7 @@ const RequestFailure = Schema.Struct({
   ),
 });
 
-export class RequestError extends Schema.TaggedError<RequestError>()("Workspace.RequestError", {
+export class RequestError extends Schema.TaggedError<RequestError>()("RequestError", {
   message: Schema.String,
   status: Schema.Number,
   code: Schema.optionalKey(Schema.String),
@@ -83,16 +84,15 @@ const refreshInput = (tokens: TokenSet | null): RefreshInput | undefined =>
     : { refreshToken: Redacted.make(tokens.refreshToken) };
 
 const decodeRequestFailure = Schema.decodeUnknownOption(RequestFailure);
-const isString = Schema.is(Schema.String);
 
 const requestErrorFromPayload = (payload: Schema.Json | null, status: number): RequestError => {
   const failure = decodeRequestFailure(payload).pipe(Option.getOrNull);
   const nested = failure?.error;
   const message =
     failure?.message ??
-    (isString(nested) ? nested : nested?.message) ??
+    (Predicate.isString(nested) ? nested : nested?.message) ??
     `Request failed (${status})`;
-  const code = nested !== undefined && !isString(nested) ? nested.code : undefined;
+  const code = nested !== undefined && !Predicate.isString(nested) ? nested.code : undefined;
   if (code !== undefined) return new RequestError({ message, status, code });
   return new RequestError({ message, status });
 };
@@ -147,13 +147,12 @@ const fromClientError = (error: HttpClientError.HttpClientError): Effect.Effect<
       ? Effect.succeed(invalidResponse())
       : failedResponse(response);
   }
-  const reason = error.reason;
-  const cause = "cause" in reason ? reason.cause : undefined;
+  const unreachable = error.reason._tag === "TransportError";
   return Effect.succeed(
     new RequestError({
-      message: cause instanceof Error ? cause.message : error.message,
+      message: unreachable ? "Could not reach the server." : "The request could not be sent.",
       status: 0,
-      code: reason._tag === "TransportError" ? NETWORK_ERROR : "INVALID_REQUEST",
+      code: unreachable ? NETWORK_ERROR : "INVALID_REQUEST",
     }),
   );
 };
@@ -199,26 +198,28 @@ interface SessionHttpOptions {
   readonly onRejected: Effect.Effect<void>;
 }
 
-interface SessionHttpApi {
-  readonly apiBaseUrl: string;
-  readonly authBaseUrl: string;
-  readonly tokens: Effect.Effect<TokenSet | null>;
-  readonly setTokens: (tokens: TokenSet | null) => Effect.Effect<void>;
-  readonly adopt: (issued: IssuedSession) => Effect.Effect<WorkspaceSnapshot, RequestError>;
-  readonly ensureFreshAccess: (force?: boolean) => Effect.Effect<SessionAccess, RequestError>;
-  readonly renewAccess: Effect.Effect<RefreshedTokenSet | null, RequestError>;
-  readonly settled: Effect.Effect<void>;
-  readonly http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | RequestError>;
-  readonly workspace: Effect.Effect<WorkspaceSnapshot, RequestError>;
-  readonly updateOrganization: (
-    input: UpdateOrganizationInput,
-  ) => Effect.Effect<AuthOrganizationMembership, RequestError>;
-  readonly logout: (tokens: TokenSet | null) => Effect.Effect<void, RequestError>;
+export class SessionHttp extends Context.Service<
+  SessionHttp,
+  {
+    readonly apiBaseUrl: string;
+    readonly authBaseUrl: string;
+    readonly tokens: Effect.Effect<TokenSet | null>;
+    readonly setTokens: (tokens: TokenSet | null) => Effect.Effect<void>;
+    readonly adopt: (issued: IssuedSession) => Effect.Effect<WorkspaceSnapshot, RequestError>;
+    readonly ensureFreshAccess: (force?: boolean) => Effect.Effect<SessionAccess, RequestError>;
+    readonly renewAccess: Effect.Effect<RefreshedTokenSet | null, RequestError>;
+    readonly settled: Effect.Effect<void>;
+    readonly http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | RequestError>;
+    readonly workspace: Effect.Effect<WorkspaceSnapshot, RequestError>;
+    readonly updateOrganization: (
+      input: UpdateOrganizationInput,
+    ) => Effect.Effect<AuthOrganizationMembership, RequestError>;
+    readonly logout: (tokens: TokenSet | null) => Effect.Effect<void, RequestError>;
+  }
+>()("@store/desktop/SessionHttp") {
+  static readonly layer = (options: SessionHttpOptions) =>
+    Layer.effect(SessionHttp, makeSessionHttp(options));
 }
-
-export class SessionHttp extends Context.Service<SessionHttp, SessionHttpApi>()(
-  "@store/desktop/SessionHttp",
-) {}
 
 type Rotation =
   | { readonly _tag: "Skipped" }
@@ -407,14 +408,15 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
 
   const authorize = Effect.andThen(ensureFreshAccess(), currentGrant);
 
-  const replayAccess = (grant: Grant): Effect.Effect<TokenSet | null, RequestError> =>
-    Effect.gen(function* () {
-      const current = yield* currentGrant;
-      if (current.owner !== grant.owner || current.tokens === null) return null;
-      if (!rotatedFrom(grant, current)) yield* ensureFreshAccess(true);
-      const next = yield* currentGrant;
-      return next.owner === grant.owner && rotatedFrom(grant, next) ? next.tokens : null;
-    });
+  const replayAccess = Effect.fnUntraced(function* (
+    grant: Grant,
+  ): Effect.fn.Return<TokenSet | null, RequestError> {
+    const current = yield* currentGrant;
+    if (current.owner !== grant.owner || current.tokens === null) return null;
+    if (!rotatedFrom(grant, current)) yield* ensureFreshAccess(true);
+    const next = yield* currentGrant;
+    return next.owner === grant.owner && rotatedFrom(grant, next) ? next.tokens : null;
+  });
 
   const exchange = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
     const grant = yield* authorize;
@@ -507,6 +509,3 @@ const makeSessionHttp = Effect.fnUntraced(function* (options: SessionHttpOptions
       }),
   });
 });
-
-export const layerSessionHttp = (options: SessionHttpOptions) =>
-  Layer.effect(SessionHttp, makeSessionHttp(options));

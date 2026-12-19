@@ -3,6 +3,7 @@ import type { WorkspaceState, WorkspaceToken } from "@store/contracts/replica";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { MessageChannelMain } from "electron";
@@ -86,7 +87,10 @@ export class ReplicaHost extends Context.Service<
     readonly resume: Effect.Effect<void>;
     readonly setForeground: (visible: boolean) => Effect.Effect<void>;
   }
->()("@store/desktop/ReplicaHost") {}
+>()("@store/desktop/ReplicaHost") {
+  static readonly layer = (options: ReplicaHostOptions) =>
+    Layer.effect(ReplicaHost, makeReplicaHost(options));
+}
 
 export const makeReplicaHost = Effect.fn("ReplicaHost.make")(function* (
   options: ReplicaHostOptions,

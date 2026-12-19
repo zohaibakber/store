@@ -419,24 +419,23 @@ export const makeAuthorityImports = (
       createdByUserId: actor.userId,
       updatedByUserId: actor.userId,
     };
-    const conflictFor = (
+    const conflictFor = Effect.fnUntraced(function* (
       table: (typeof syncEntityRows)[ImportEntity]["table"],
       id: string,
       secondaryMessage?: string,
-    ) =>
-      Effect.gen(function* () {
-        const existing = yield* db
-          .select({ id: table.id })
-          .from(table)
-          .where(and(eq(table.organizationId, actor.organizationId), eq(table.id, id)))
-          .limit(1)
-          .get();
-        if (existing !== undefined) return yield* duplicateRecord();
-        if (secondaryMessage !== undefined) {
-          return yield* refuse("ENTITY_CONFLICT", secondaryMessage);
-        }
-        return yield* duplicateRecord();
-      });
+    ) {
+      const existing = yield* db
+        .select({ id: table.id })
+        .from(table)
+        .where(and(eq(table.organizationId, actor.organizationId), eq(table.id, id)))
+        .limit(1)
+        .get();
+      if (existing !== undefined) return yield* duplicateRecord();
+      if (secondaryMessage !== undefined) {
+        return yield* refuse("ENTITY_CONFLICT", secondaryMessage);
+      }
+      return yield* duplicateRecord();
+    });
 
     switch (entity) {
       case "category": {

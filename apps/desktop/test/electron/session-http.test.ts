@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
 
 import { loadSessionSnapshot } from "../../electron/workspace/session-broker";
-import { SessionHttp, layerSessionHttp } from "../../electron/workspace/session-http";
+import { SessionHttp } from "../../electron/workspace/session-http";
 
 const API = "https://api.example.test";
 const AUTH = "https://auth.example.test";
@@ -56,7 +56,7 @@ const harness = (routes: Readonly<Record<string, Route>>) =>
       return respond();
     };
     const context = yield* Layer.build(
-      layerSessionHttp({
+      SessionHttp.layer({
         apiBaseUrl: API,
         authBaseUrl: AUTH,
         onRefreshed: (refreshed) =>

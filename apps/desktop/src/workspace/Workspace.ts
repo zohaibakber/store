@@ -73,47 +73,20 @@ import { WindowTitleBar } from "@/shell/TitleBar";
 import { Button } from "@/ui/Button";
 import { fromWorkspace } from "@/workspace/fromWorkspace";
 import { IdleLock } from "@/workspace/IdleLock";
-import { LocalCatalogWitness, ReadLocalCatalog } from "@/workspace/LocalCatalogWitness";
-import {
-  DiscardPublishOffer,
-  LoadPublishOffer,
-  PublishProvider,
-  publishTarget,
-  StartPublishMove,
-} from "@/workspace/PublishProvider";
-import {
-  LoadReceiptFormat,
-  ReceiptFormatProvider,
-  SaveReceiptFormat,
-} from "@/workspace/ReceiptFormatProvider";
-import {
-  LoadRecentProducts,
-  RecentProductsProvider,
-  SaveRecentProducts,
-} from "@/workspace/RecentProductsProvider";
+import { LocalCatalogWitness } from "@/workspace/LocalCatalogWitness";
+import { PublishCommands, PublishProvider, publishTarget } from "@/workspace/PublishProvider";
+import { ReceiptFormatCommands, ReceiptFormatProvider } from "@/workspace/ReceiptFormatProvider";
+import { RecentProductsCommands, RecentProductsProvider } from "@/workspace/RecentProductsProvider";
 import { RoutePrefetcher } from "@/workspace/RoutePrefetcher";
-import {
-  ClearSaleDrafts,
-  GenerateSaleDraftId,
-  LoadParkedSaleDrafts,
-  ReleaseSaleDrafts,
-  TakeOverSaleDraft,
-  LoadSaleDrafts,
-  SaleDraftsProvider,
-  SaveSaleDrafts,
-} from "@/workspace/SaleDraftsProvider";
+import { SaleDraftsCommands, SaleDraftsProvider } from "@/workspace/SaleDraftsProvider";
 import { LockStaff } from "@/workspace/StaffCommands";
-import {
-  LoadStockPolicy,
-  SaveStockPolicy,
-  StockPolicyProvider,
-} from "@/workspace/StockPolicyProvider";
-import { RetrySync, WakeSync } from "@/workspace/SyncCommands";
+import { StockPolicyCommands, StockPolicyProvider } from "@/workspace/StockPolicyProvider";
+import { RetrySync } from "@/workspace/SyncCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-export const WorkspaceScope = Schema.Struct({ organizationId: OrganizationId, userId: UserId });
+const WorkspaceScope = Schema.Struct({ organizationId: OrganizationId, userId: UserId });
 
-export const WorkspaceMessage = UiSchema.TaggedEnum({
+const WorkspaceMessage = UiSchema.TaggedEnum({
   LandedCommit: { touchedKeys: Schema.Array(ReplicaKey) },
   ChangedInsights: {},
   ChangedHealth: {},
@@ -124,7 +97,7 @@ export const WorkspaceMessage = UiSchema.TaggedEnum({
   ClickedRetryPage: {},
 });
 
-export class InvalidateTouched extends Command.Service<InvalidateTouched>()(
+class InvalidateTouched extends Command.Service<InvalidateTouched>()(
   "inventory/InvalidateTouched",
   {
     args: { keys: Schema.Array(ReplicaKey) },
@@ -134,7 +107,7 @@ export class InvalidateTouched extends Command.Service<InvalidateTouched>()(
   static readonly layer = this.toLayer(() => Effect.void);
 }
 
-export class InvalidateSyncActivity extends Command.Service<InvalidateSyncActivity>()(
+class InvalidateSyncActivity extends Command.Service<InvalidateSyncActivity>()(
   "inventory/InvalidateSyncActivity",
   { invalidates: () => [SyncActivityTag] },
 ) {
@@ -183,19 +156,18 @@ export const WorkspaceNoDeps = Html.component({
   message: WorkspaceMessage,
 }).make({
   init: () => ({ attempt: 0, pageAttempt: 0, opened: false, failure: null }),
-  update: ($, message) =>
-    WorkspaceMessage.match(message, {
-      LandedCommit: ({ touchedKeys }) => $.run(invalidate(touchedKeys)),
-      ChangedInsights: () => $.run(invalidate([INSIGHTS_KEY])),
-      ChangedHealth: () => $.run(InvalidateSyncActivity.make()),
-      MovedGeneration: () =>
-        $.model.opened ? $.run(invalidate([FULL_INVALIDATION_KEY])) : $.evolve({ opened: true }),
-      FailedOpenWorkspace: ({ message }) => $.evolve({ failure: message }),
-      FailedPreloadModule: () => $.run(ReloadWindow.make()),
-      ClickedRetryOpenWorkspace: () =>
-        $.evolve({ failure: null, attempt: (attempt) => attempt + 1 }),
-      ClickedRetryPage: () => $.evolve({ pageAttempt: (attempt) => attempt + 1 }),
-    }),
+  update: {
+    LandedCommit: ($, { touchedKeys }) => $.run(invalidate(touchedKeys)),
+    ChangedInsights: ($) => $.run(invalidate([INSIGHTS_KEY])),
+    ChangedHealth: ($) => $.run(InvalidateSyncActivity.make()),
+    MovedGeneration: ($) =>
+      $.model.opened ? $.run(invalidate([FULL_INVALIDATION_KEY])) : $.evolve({ opened: true }),
+    FailedOpenWorkspace: ($, { message }) => $.evolve({ failure: message }),
+    FailedPreloadModule: ($) => $.run(ReloadWindow.make()),
+    ClickedRetryOpenWorkspace: ($) =>
+      $.evolve({ failure: null, attempt: (attempt) => attempt + 1 }),
+    ClickedRetryPage: ($) => $.evolve({ pageAttempt: (attempt) => attempt + 1 }),
+  },
   subscriptions: () => [
     Subscription.make(
       "commits",
@@ -394,25 +366,12 @@ export const Workspace = Component.provide(
         InvalidateSyncActivity.layer,
         ReloadWindow.layer,
         RetrySync.layer,
-        WakeSync.layer,
         LockStaff.layer,
-        ReadLocalCatalog.layer,
-        LoadSaleDrafts.layer,
-        GenerateSaleDraftId.layer,
-        LoadParkedSaleDrafts.layer,
-        TakeOverSaleDraft.layer,
-        ReleaseSaleDrafts.layer,
-        SaveSaleDrafts.layer,
-        ClearSaleDrafts.layer,
-        LoadPublishOffer.layer,
-        StartPublishMove.layer,
-        DiscardPublishOffer.layer,
-        LoadStockPolicy.layer,
-        SaveStockPolicy.layer,
-        LoadReceiptFormat.layer,
-        SaveReceiptFormat.layer,
-        LoadRecentProducts.layer,
-        SaveRecentProducts.layer,
+        ...SaleDraftsCommands,
+        ...PublishCommands,
+        ...StockPolicyCommands,
+        ...ReceiptFormatCommands,
+        ...RecentProductsCommands,
       ).pipe(Layer.provideMerge(InventoryWorkspace.layer(scope))),
   },
   {

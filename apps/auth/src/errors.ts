@@ -16,7 +16,7 @@ export class AuthCryptoError extends Schema.TaggedError<AuthCryptoError>()("Auth
   cause: Schema.Defect(),
 }) {}
 
-export const storageFailureMessage = (cause: unknown): string => {
+const storageFailureMessage = (cause: unknown): string => {
   if (cause instanceof EffectDrizzleQueryError) {
     return `${storageFailureMessage(cause.cause)} in ${cause.query}`;
   }

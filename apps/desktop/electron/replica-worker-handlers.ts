@@ -61,10 +61,8 @@ import {
   type ReplicaWorkerBoot,
 } from "./replica-rpc";
 
-const workerFailure = (cause: unknown) =>
-  new ReplicaWorkerFailure({
-    message: cause instanceof Error ? cause.message : "Replica worker failed.",
-  });
+const workerFailure = (cause: { readonly message: string }) =>
+  new ReplicaWorkerFailure({ message: cause.message });
 
 type WorkerBoot = typeof ReplicaWorkerBoot.Type;
 
@@ -240,7 +238,9 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
           ),
       });
 
-      const withSession = <A, E>(use: (session: Session) => Effect.Effect<A, E>) =>
+      const withSession = <A, E extends { readonly message: string }>(
+        use: (session: Session) => Effect.Effect<A, E>,
+      ) =>
         Ref.get(live).pipe(
           Effect.flatMap(
             Option.match({
@@ -273,12 +273,12 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
           Effect.ignore,
         );
 
-      const stageRestore = (
-        local: Extract<WorkerBoot, { readonly authority: "local" }>,
-        sourcePath: string,
-        stagedPath: string,
-      ) =>
-        Effect.gen(function* () {
+      const stageRestore = Effect.fnUntraced(
+        function* (
+          local: Extract<WorkerBoot, { readonly authority: "local" }>,
+          sourcePath: string,
+          stagedPath: string,
+        ) {
           const backup = yield* stageReplicaBackup({ sourcePath, stagedPath });
           if (backup.organizationId !== local.organizationId || backup.userId !== local.userId) {
             return yield* new ReplicaFileRefused({ reason: "organization-backup" });
@@ -307,31 +307,33 @@ export const makeReplicaWorkerHandlers = <E, R>(boot: Effect.Effect<WorkerBoot, 
           );
           const current = yield* readReplicaFileSummary(local.databasePath);
           return { current: catalogCountsOf(current), backup: catalogCountsOf(backup) };
-        }).pipe(
-          Effect.onError(() => discardReplicaFile(stagedPath)),
-          Effect.mapError(fileFailure),
-        );
+        },
+        (effect, _local, _sourcePath, stagedPath) =>
+          effect.pipe(
+            Effect.onError(() => discardReplicaFile(stagedPath)),
+            Effect.mapError(fileFailure),
+          ),
+      );
 
-      const releaseForRestore = (
+      const releaseForRestore = Effect.fnUntraced(function* (
         local: Extract<WorkerBoot, { readonly authority: "local" }>,
         stagedPath: string,
-      ) =>
-        Effect.gen(function* () {
-          const sealed = yield* withSession((session) =>
-            Context.get(session, CommandAdmission).exclusive(
-              Effect.gen(function* () {
-                yield* renderers.shutdown;
-                yield* Context.get(session, SyncScheduler).shutdown;
-                const final = yield* Context.get(session, ReplicaStore).readStamp;
-                yield* Ref.set(live, Option.none());
-                yield* Scope.close(sessionScope, Exit.void);
-                return final;
-              }),
-            ),
-          );
-          yield* settleReplicaFile(local.databasePath);
-          yield* sealReplicaFile(stagedPath, sealed.localCommitVersion);
-        }).pipe(Effect.mapError(fileFailure));
+      ) {
+        const sealed = yield* withSession((session) =>
+          Context.get(session, CommandAdmission).exclusive(
+            Effect.gen(function* () {
+              yield* renderers.shutdown;
+              yield* Context.get(session, SyncScheduler).shutdown;
+              const final = yield* Context.get(session, ReplicaStore).readStamp;
+              yield* Ref.set(live, Option.none());
+              yield* Scope.close(sessionScope, Exit.void);
+              return final;
+            }),
+          ),
+        );
+        yield* settleReplicaFile(local.databasePath);
+        yield* sealReplicaFile(stagedPath, sealed.localCommitVersion);
+      }, Effect.mapError(fileFailure));
 
       const afterPublish = (sourcePath: string, outcome: ReplicaPublishCommit) => {
         switch (outcome._tag) {

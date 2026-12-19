@@ -205,7 +205,7 @@ const scanUnderFence = Effect.fn("ReplicaCoverage.scanUnderFence")(function* (
           scannedThrough: fence.appliedCommitSequence,
           currentThrough: moved.current.appliedCommitSequence,
         }),
-        Effect.as(undefined),
+        Effect.asVoid,
       ),
     ),
   );

@@ -94,122 +94,118 @@ const endOf = (error: SessionFailure): SessionEnd => {
   return reason._tag === "SocketOpenError" && reason.kind === "Unknown" ? "refused" : "closed";
 };
 
-export const makeLiveSocket = (
+export const makeLiveSocket = Effect.fnUntraced(function* (
   host: LiveSocketHost,
   handlers: LiveSocketHandlers,
-): Effect.Effect<LiveSocket, never, Socket.WebSocketConstructor> =>
-  Effect.gen(function* () {
-    const webSocketConstructor = yield* Socket.WebSocketConstructor;
-    const nudges = yield* Queue.sliding<void>(1);
-    const reconnect = yield* makeBackoff({
-      base: Duration.millis(LIVE_SOCKET_POLICY.reconnectBaseMillis),
-      max: Duration.millis(LIVE_SOCKET_POLICY.reconnectMaxMillis),
-    });
-    const forceRefresh = yield* Ref.make(false);
-    const refusalRefreshSpent = yield* Ref.make(false);
-
-    const nearExpiry = (token: string) =>
-      Effect.zipWith(
-        accessTokenExpiresAt(token),
-        Clock.currentTimeMillis,
-        (expiresAt, now) =>
-          expiresAt !== undefined && expiresAt - now <= LIVE_SOCKET_POLICY.renewBeforeExpiryMillis,
-      );
-
-    const backOff = Effect.raceFirst(reconnect.wait, Queue.take(nudges));
-
-    const session = (token: string) =>
-      Effect.gen(function* () {
-        const maxBytes = yield* handlers.maxBytes;
-        const socket = yield* Socket.makeWebSocket(
-          liveSocketUrl(host.apiBaseUrl, host.replicaId, maxBytes),
-          {
-            protocols: [LIVE_SOCKET_PROTOCOL, liveBearerProtocol(token)],
-            openTimeout: Duration.millis(LIVE_SOCKET_POLICY.openTimeoutMillis),
-            highWaterMark: LIVE_SOCKET_POLICY.inboundHighWaterMarkBytes,
-          },
-        );
-        const pull = yield* Socket.readerString(socket);
-        const writer = yield* socket.writer;
-        const heardAt = yield* Ref.make(yield* Clock.currentTimeMillis);
-        yield* Effect.forkScoped(
-          Effect.delay(reconnect.reset, Duration.millis(LIVE_SOCKET_POLICY.stableAfterMillis)),
-        );
-        yield* handlers.setConnected(true);
-
-        const receive = (text: string) =>
-          Effect.gen(function* () {
-            yield* Ref.set(heardAt, yield* Clock.currentTimeMillis);
-            yield* Ref.set(refusalRefreshSpent, false);
-            if (text === LIVE_SOCKET_PONG) return;
-            const frame = decodeSyncLiveServerFrame(text);
-            if (Option.isSome(frame)) yield* handlers.onFrame(frame.value);
-          });
-
-        const probe = Effect.gen(function* () {
-          const sentAt = yield* Clock.currentTimeMillis;
-          yield* writer.write(LIVE_SOCKET_PING);
-          yield* Effect.sleep(Duration.millis(LIVE_SOCKET_POLICY.pongTimeoutMillis));
-          if ((yield* Ref.get(heardAt)) < sentAt) {
-            return yield* new LiveSocketStale({
-              message: "The live socket stopped answering pings.",
-            });
-          }
-        });
-
-        const reading: Effect.Effect<SessionEnd, Socket.SocketError> = Effect.forever(
-          pull.pipe(Effect.flatMap((chunk) => Effect.forEach(chunk, receive))),
-        );
-        const keepalive: Effect.Effect<SessionEnd, Socket.SocketError | LiveSocketStale> =
-          Effect.forever(
-            Effect.sleep(Duration.millis(LIVE_SOCKET_POLICY.keepaliveMillis)).pipe(
-              Effect.andThen(probe),
-            ),
-          );
-        const probes: Effect.Effect<SessionEnd, Socket.SocketError | LiveSocketStale> =
-          Effect.forever(Queue.take(nudges).pipe(Effect.andThen(probe)));
-        const expiresAt = yield* accessTokenExpiresAt(token);
-        const now = yield* Clock.currentTimeMillis;
-        const renewIn =
-          expiresAt === undefined
-            ? undefined
-            : expiresAt - now - LIVE_SOCKET_POLICY.renewBeforeExpiryMillis;
-        const renewal: Effect.Effect<SessionEnd> =
-          renewIn === undefined || renewIn <= 0
-            ? Effect.never
-            : Effect.sleep(Duration.millis(renewIn)).pipe(Effect.as("renew" as const));
-
-        return yield* Effect.raceAllFirst([reading, keepalive, probes, renewal]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-        Effect.ensuring(handlers.setConnected(false)),
-      );
-
-    const pass = Effect.gen(function* () {
-      const force = yield* Ref.getAndSet(forceRefresh, false);
-      const requestToken = (refresh: boolean) => host.accessToken({ force: refresh });
-      const offered = yield* requestToken(force);
-      const token =
-        offered !== null && !force && (yield* nearExpiry(offered))
-          ? yield* requestToken(true)
-          : offered;
-      if (token === null) return yield* backOff;
-      const ended = yield* session(token).pipe(
-        Effect.catch((error) => Effect.succeed(endOf(error))),
-      );
-      if (ended === "renew") return;
-      if (ended === "reauthenticate") yield* Ref.set(forceRefresh, true);
-      if (ended === "refused" && !(yield* Ref.getAndSet(refusalRefreshSpent, true))) {
-        yield* Ref.set(forceRefresh, true);
-      }
-      yield* backOff;
-    });
-
-    const run = Effect.forever(pass);
-
-    return {
-      run,
-      nudge: Queue.offer(nudges, undefined).pipe(Effect.asVoid),
-    };
+): Effect.fn.Return<LiveSocket, never, Socket.WebSocketConstructor> {
+  const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const nudges = yield* Queue.sliding<void>(1);
+  const reconnect = yield* makeBackoff({
+    base: Duration.millis(LIVE_SOCKET_POLICY.reconnectBaseMillis),
+    max: Duration.millis(LIVE_SOCKET_POLICY.reconnectMaxMillis),
   });
+  const forceRefresh = yield* Ref.make(false);
+  const refusalRefreshSpent = yield* Ref.make(false);
+
+  const nearExpiry = (token: string) =>
+    Effect.zipWith(
+      accessTokenExpiresAt(token),
+      Clock.currentTimeMillis,
+      (expiresAt, now) =>
+        expiresAt !== undefined && expiresAt - now <= LIVE_SOCKET_POLICY.renewBeforeExpiryMillis,
+    );
+
+  const backOff = Effect.raceFirst(reconnect.wait, Queue.take(nudges));
+
+  const session = Effect.fnUntraced(
+    function* (token: string) {
+      const maxBytes = yield* handlers.maxBytes;
+      const socket = yield* Socket.makeWebSocket(
+        liveSocketUrl(host.apiBaseUrl, host.replicaId, maxBytes),
+        {
+          protocols: [LIVE_SOCKET_PROTOCOL, liveBearerProtocol(token)],
+          openTimeout: Duration.millis(LIVE_SOCKET_POLICY.openTimeoutMillis),
+          highWaterMark: LIVE_SOCKET_POLICY.inboundHighWaterMarkBytes,
+        },
+      );
+      const pull = yield* Socket.readerString(socket);
+      const writer = yield* socket.writer;
+      const heardAt = yield* Ref.make(yield* Clock.currentTimeMillis);
+      yield* Effect.forkScoped(
+        Effect.delay(reconnect.reset, Duration.millis(LIVE_SOCKET_POLICY.stableAfterMillis)),
+      );
+      yield* handlers.setConnected(true);
+
+      const receive = Effect.fnUntraced(function* (text: string) {
+        yield* Ref.set(heardAt, yield* Clock.currentTimeMillis);
+        yield* Ref.set(refusalRefreshSpent, false);
+        if (text === LIVE_SOCKET_PONG) return;
+        const frame = decodeSyncLiveServerFrame(text);
+        if (Option.isSome(frame)) yield* handlers.onFrame(frame.value);
+      });
+
+      const probe = Effect.gen(function* () {
+        const sentAt = yield* Clock.currentTimeMillis;
+        yield* writer.write(LIVE_SOCKET_PING);
+        yield* Effect.sleep(Duration.millis(LIVE_SOCKET_POLICY.pongTimeoutMillis));
+        if ((yield* Ref.get(heardAt)) < sentAt) {
+          return yield* new LiveSocketStale({
+            message: "The live socket stopped answering pings.",
+          });
+        }
+      });
+
+      const reading: Effect.Effect<SessionEnd, Socket.SocketError> = Effect.forever(
+        pull.pipe(Effect.flatMap((chunk) => Effect.forEach(chunk, receive))),
+      );
+      const keepalive: Effect.Effect<SessionEnd, Socket.SocketError | LiveSocketStale> =
+        Effect.forever(
+          Effect.sleep(Duration.millis(LIVE_SOCKET_POLICY.keepaliveMillis)).pipe(
+            Effect.andThen(probe),
+          ),
+        );
+      const probes: Effect.Effect<SessionEnd, Socket.SocketError | LiveSocketStale> =
+        Effect.forever(Queue.take(nudges).pipe(Effect.andThen(probe)));
+      const expiresAt = yield* accessTokenExpiresAt(token);
+      const now = yield* Clock.currentTimeMillis;
+      const renewIn =
+        expiresAt === undefined
+          ? undefined
+          : expiresAt - now - LIVE_SOCKET_POLICY.renewBeforeExpiryMillis;
+      const renewal: Effect.Effect<SessionEnd> =
+        renewIn === undefined || renewIn <= 0
+          ? Effect.never
+          : Effect.sleep(Duration.millis(renewIn)).pipe(Effect.as("renew" as const));
+
+      return yield* Effect.raceAllFirst([reading, keepalive, probes, renewal]);
+    },
+    Effect.scoped,
+    Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+    Effect.ensuring(handlers.setConnected(false)),
+  );
+
+  const pass = Effect.gen(function* () {
+    const force = yield* Ref.getAndSet(forceRefresh, false);
+    const requestToken = (refresh: boolean) => host.accessToken({ force: refresh });
+    const offered = yield* requestToken(force);
+    const token =
+      offered !== null && !force && (yield* nearExpiry(offered))
+        ? yield* requestToken(true)
+        : offered;
+    if (token === null) return yield* backOff;
+    const ended = yield* session(token).pipe(Effect.catch((error) => Effect.succeed(endOf(error))));
+    if (ended === "renew") return;
+    if (ended === "reauthenticate") yield* Ref.set(forceRefresh, true);
+    if (ended === "refused" && !(yield* Ref.getAndSet(refusalRefreshSpent, true))) {
+      yield* Ref.set(forceRefresh, true);
+    }
+    yield* backOff;
+  });
+
+  const run = Effect.forever(pass);
+
+  return {
+    run,
+    nudge: Queue.offer(nudges, undefined).pipe(Effect.asVoid),
+  };
+});

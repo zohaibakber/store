@@ -96,9 +96,7 @@ export const storageErrorOf = (cause: unknown): ReplicaStorageError => {
   if (isStorageFull(cause)) {
     return new ReplicaStorageError({ message: "Replica storage is full.", full: true });
   }
-  return new ReplicaStorageError({
-    message: cause instanceof Error ? cause.message : "Replica storage failed.",
-  });
+  return new ReplicaStorageError({ message: "Replica storage failed." });
 };
 
 export const mapReplicaStoreFailure = (cause: unknown): ReplicaStoreError =>

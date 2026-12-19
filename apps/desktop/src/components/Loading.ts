@@ -26,7 +26,7 @@ export const Loading = <M>(h: Html.H<M>, label = "Loading") =>
         .children(Brand(h, "size-16 rounded-xl object-contain")),
     );
 
-export const LoadingSpinner = <M>(
+const LoadingSpinner = <M>(
   h: Html.H<M>,
   options: { readonly class?: string; readonly label?: string } = {},
 ) =>

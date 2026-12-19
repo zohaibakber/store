@@ -41,7 +41,7 @@ import {
   SessionPersistFailed,
   type SessionSnapshotHooks,
 } from "./workspace/session-broker";
-import { SessionHttp, layerSessionHttp, type RequestError } from "./workspace/session-http";
+import { SessionHttp, type RequestError } from "./workspace/session-http";
 
 const canPersistEncryptedSession = Effect.promise(() =>
   safeStorage.isAsyncEncryptionAvailable(),
@@ -125,11 +125,10 @@ const persistence = (files: PrivateFiles["Service"], pathService: Path.Path) => 
       if (shouldReEncrypt) yield* Effect.ignore(store(result));
       return Option.some(yield* decodePersistedAuth(result));
     }).pipe(Effect.orElseSucceed(Option.none<PersistedAuth>)),
-    writePersisted: (value: PersistedAuth) =>
-      Effect.gen(function* () {
-        const text = yield* encodePersistedAuth(value);
-        yield* (yield* canPersistEncryptedSession) ? store(text) : files.remove(storagePath());
-      }),
+    writePersisted: Effect.fnUntraced(function* (value: PersistedAuth) {
+      const text = yield* encodePersistedAuth(value);
+      yield* (yield* canPersistEncryptedSession) ? store(text) : files.remove(storagePath());
+    }),
   };
 };
 
@@ -164,7 +163,7 @@ const makeDesktopAuth = Effect.fnUntraced(function* (options: DesktopAuthOptions
   };
 
   const sessionHttp = yield* LayerRef.make(
-    layerSessionHttp({
+    SessionHttp.layer({
       apiBaseUrl: options.apiBaseUrl,
       authBaseUrl: options.authBaseUrl,
       onRefreshed: (refreshed, tokens) =>

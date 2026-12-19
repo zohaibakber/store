@@ -2,9 +2,6 @@ import * as Schema from "effect/Schema";
 
 export const REPLICA_PORTS_CHANNEL = "replica:ports";
 
-export const REPLICA_PORT_ROLES = ["reads", "store", "insights"] as const;
-export type ReplicaPortRole = (typeof REPLICA_PORT_ROLES)[number];
-
 export const WorkspaceToken = Schema.NonEmptyString.pipe(Schema.brand("WorkspaceToken"));
 export type WorkspaceToken = typeof WorkspaceToken.Type;
 

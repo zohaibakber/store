@@ -1,11 +1,11 @@
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+
+import { schemaStore } from "@/lib/kv";
 
 const STOCK_POLICY_KEY = "tabaaq.stock-policy.v2";
 
@@ -14,32 +14,32 @@ export const StockPolicyProviderMessage = UiSchema.TaggedEnum({
   RequestedStockPolicy: { policy: StockPolicy },
 });
 
-export class LoadStockPolicy extends Command.Service<LoadStockPolicy>()(
-  "workspace/LoadStockPolicy",
-  { success: StockPolicyProviderMessage },
-) {
+class LoadStockPolicy extends Command.Service<LoadStockPolicy>()("workspace/LoadStockPolicy", {
+  success: StockPolicyProviderMessage,
+}) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const policies = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, StockPolicy);
-      return () =>
-        policies.get(STOCK_POLICY_KEY).pipe(
-          Effect.map(Option.getOrElse(() => DEFAULT_STOCK_POLICY)),
-          Effect.orElseSucceed(() => DEFAULT_STOCK_POLICY),
-          Effect.map((policy) => StockPolicyProviderMessage.CompletedLoadStockPolicy({ policy })),
-        );
-    }),
+    Effect.map(
+      schemaStore(StockPolicy),
+      (policies) => () =>
+        policies
+          .readOr(STOCK_POLICY_KEY, DEFAULT_STOCK_POLICY)
+          .pipe(
+            Effect.map((policy) => StockPolicyProviderMessage.CompletedLoadStockPolicy({ policy })),
+          ),
+    ),
   );
 }
 
-export class SaveStockPolicy extends Command.Service<SaveStockPolicy>()(
-  "workspace/SaveStockPolicy",
-  { args: { policy: StockPolicy } },
-) {
+class SaveStockPolicy extends Command.Service<SaveStockPolicy>()("workspace/SaveStockPolicy", {
+  args: { policy: StockPolicy },
+}) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const policies = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, StockPolicy);
-      return ({ policy }) => Effect.ignore(policies.set(STOCK_POLICY_KEY, policy));
-    }),
+    Effect.map(
+      schemaStore(StockPolicy),
+      (policies) =>
+        ({ policy }) =>
+          policies.write(STOCK_POLICY_KEY, policy),
+    ),
   );
 }
 
@@ -55,11 +55,12 @@ export const StockPolicyProvider = Html.component({
   restore: false,
 }).make({
   init: ($) => $.set({ policy: DEFAULT_STOCK_POLICY, loaded: false }).run(LoadStockPolicy.make()),
-  update: ($, message) =>
-    StockPolicyProviderMessage.match(message, {
-      CompletedLoadStockPolicy: ({ policy }) => $.evolve({ policy, loaded: true }),
-      RequestedStockPolicy: ({ policy }) =>
-        $.evolve({ policy }).run(SaveStockPolicy.make({ policy })),
-    }),
+  update: {
+    CompletedLoadStockPolicy: ($, { policy }) => $.evolve({ policy, loaded: true }),
+    RequestedStockPolicy: ($, { policy }) =>
+      $.evolve({ policy }).run(SaveStockPolicy.make({ policy })),
+  },
   parts: (_, model) => ({ ready: model.loaded }),
 });
+
+export const StockPolicyCommands = [LoadStockPolicy.layer, SaveStockPolicy.layer] as const;

@@ -2,6 +2,7 @@ import { PlusSignCircleIcon } from "@hugeicons/core-free-icons";
 import { CategoryId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -38,7 +39,7 @@ const CategoryFieldEvents = UiSchema.TaggedEnum({
   Changed: { categoryId: CategoryId },
 });
 
-export class CreateProductCategory extends Command.Service<CreateProductCategory>()(
+class CreateProductCategory extends Command.Service<CreateProductCategory>()(
   "products/CreateProductCategory",
   {
     args: { name: Schema.String },
@@ -70,7 +71,7 @@ export class CreateProductCategory extends Command.Service<CreateProductCategory
 
 const noop = () => undefined;
 
-const decodeCategoryId = Schema.decodeUnknownSync(CategoryId);
+const decodeCategoryId = Schema.decodeUnknownOption(CategoryId);
 
 export const CategoryFieldNoDeps = Html.component({
   name: "CategoryField",
@@ -90,36 +91,35 @@ export const CategoryFieldNoDeps = Html.component({
   queries: { categories: { query: Categories, args: () => ({}) } },
 }).make({
   init: () => ({ open: false, text: null, creating: false }),
-  update: ($, message) =>
-    CategoryFieldMessage.match(message, {
-      RequestedOpenCategories: () => $.evolve({ open: true }),
-      RequestedCloseCategories: () => $.evolve({ open: false, text: null }),
-      RequestedCategoryText: ({ text }) => $.evolve({ text }),
-      PickedCategoryOption: ({ value }) => {
-        const settled = $.evolve({ open: false, text: null });
-        if (value === null) return settled;
-        if (value.startsWith(CREATE_PREFIX)) {
-          return $.model.creating
-            ? settled
-            : $.evolve({ open: false, text: null, creating: true }).run(
-                CreateProductCategory.make({ name: value.slice(CREATE_PREFIX.length) }),
-              );
-        }
-        return settled.emit(CategoryFieldEvents.Changed({ categoryId: decodeCategoryId(value) }));
-      },
-      SucceededCreateProductCategory: ({ id, name }) =>
-        $.evolve({ creating: false })
-          .send(
-            ToastProvider,
-            Toast.success({ id: `category-added-${id}`, title: `${name} added` }),
-          )
-          .emit(CategoryFieldEvents.Changed({ categoryId: id })),
-      FailedCreateProductCategory: ({ message }) =>
-        $.evolve({ creating: false }).send(
-          ToastProvider,
-          Toast.error({ id: "category-create-failed", title: message }),
-        ),
-    }),
+  update: {
+    RequestedOpenCategories: ($) => $.evolve({ open: true }),
+    RequestedCloseCategories: ($) => $.evolve({ open: false, text: null }),
+    RequestedCategoryText: ($, { text }) => $.evolve({ text }),
+    PickedCategoryOption: ($, { value }) => {
+      const settled = $.evolve({ open: false, text: null });
+      if (value === null) return settled;
+      if (value.startsWith(CREATE_PREFIX)) {
+        return $.model.creating
+          ? settled
+          : $.evolve({ open: false, text: null, creating: true }).run(
+              CreateProductCategory.make({ name: value.slice(CREATE_PREFIX.length) }),
+            );
+      }
+      return Option.match(decodeCategoryId(value), {
+        onNone: () => settled,
+        onSome: (categoryId) => settled.emit(CategoryFieldEvents.Changed({ categoryId })),
+      });
+    },
+    SucceededCreateProductCategory: ($, { id, name }) =>
+      $.evolve({ creating: false })
+        .send(ToastProvider, Toast.success({ id: `category-added-${id}`, title: `${name} added` }))
+        .emit(CategoryFieldEvents.Changed({ categoryId: id })),
+    FailedCreateProductCategory: ($, { message }) =>
+      $.evolve({ creating: false }).send(
+        ToastProvider,
+        Toast.error({ id: "category-create-failed", title: message }),
+      ),
+  },
   view: (h, model) => {
     const { describedBy, id, invalid, value } = h.props;
     const categories = AsyncResult.getOrElse(h.queries.categories, () => []);

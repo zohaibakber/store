@@ -25,22 +25,21 @@ export const SyncActionNoDeps = Html.component({
   queries: { activity: { query: SyncActivity, args: () => ({}) } },
 }).make({
   init: () => ({}),
-  update: ($, message) =>
-    SyncActionMessage.match(message, {
-      ClickedSyncAction: () => {
-        const { status, key } = syncIssueOf($.reads.status, $.queries.activity);
-        if (status._tag === "rejected") {
-          return $.send(
-            RejectionAcknowledgements,
-            RejectionAcknowledgementsRequests.RequestedAcknowledgeRejection({ key }),
-          );
-        }
-        if (status._tag === "updateRequired") {
-          return $.send(AppUpdater, AppUpdaterRequests.RequestedCheckForUpdate());
-        }
-        return $.run(RetrySync.make());
-      },
-    }),
+  update: {
+    ClickedSyncAction: ($) => {
+      const { status, key } = syncIssueOf($.reads.status, $.queries.activity);
+      if (status._tag === "rejected") {
+        return $.send(
+          RejectionAcknowledgements,
+          RejectionAcknowledgementsRequests.RequestedAcknowledgeRejection({ key }),
+        );
+      }
+      if (status._tag === "updateRequired") {
+        return $.send(AppUpdater, AppUpdaterRequests.RequestedCheckForUpdate());
+      }
+      return $.run(RetrySync.make());
+    },
+  },
   view: (h) => {
     const { status, issue, label, key } = syncIssueOf(h.reads.status, h.queries.activity);
     if (issue === null || (status._tag === "rejected" && h.reads.acknowledged.includes(key))) {

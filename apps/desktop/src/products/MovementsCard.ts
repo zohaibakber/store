@@ -63,11 +63,10 @@ export const MovementsCardNoDeps = Html.component({
   },
 }).make({
   init: () => ({ expanded: false }),
-  update: ($, message) =>
-    MovementsCardMessage.match(message, {
-      ClickedToggleMovements: () => $.evolve({ expanded: (expanded) => !expanded }),
-      ClickedLoadOlderMovements: () => $.loadMore("movements"),
-    }),
+  update: {
+    ClickedToggleMovements: ($) => $.evolve({ expanded: (expanded) => !expanded }),
+    ClickedLoadOlderMovements: ($) => $.loadMore("movements"),
+  },
   view: (h, model) => {
     const { product } = h.props;
     const result = h.queries.movements;

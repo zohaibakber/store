@@ -96,23 +96,22 @@ export const NavUserNoDeps = Html.component({
   queries: { activity: { query: SyncActivity, args: () => ({}) } },
 }).make({
   init: () => ({ open: false }),
-  update: ($, message) =>
-    NavUserMessage.match(message, {
-      RequestedOpenAccountMenu: () => $.evolve({ open: true }),
-      RequestedCloseAccountMenu: () => $.evolve({ open: false }),
-      PickedAccountItem: ({ value }) => {
-        const closed = $.evolve({ open: false });
-        if (value === "lock") return closed.run(LockStaff.make());
-        if (value === "sign-out") return closed.run(SignOut.make());
-        const preference = THEME_OPTIONS.find((option) => option.value === value);
-        return preference === undefined
-          ? closed
-          : $.send(
-              ThemeProvider,
-              ThemeProviderMessage.RequestedThemePreference({ preference: preference.value }),
-            );
-      },
-    }),
+  update: {
+    RequestedOpenAccountMenu: ($) => $.evolve({ open: true }),
+    RequestedCloseAccountMenu: ($) => $.evolve({ open: false }),
+    PickedAccountItem: ($, { value }) => {
+      const closed = $.evolve({ open: false });
+      if (value === "lock") return closed.run(LockStaff.make());
+      if (value === "sign-out") return closed.run(SignOut.make());
+      const preference = THEME_OPTIONS.find((option) => option.value === value);
+      return preference === undefined
+        ? closed
+        : $.send(
+            ThemeProvider,
+            ThemeProviderMessage.RequestedThemePreference({ preference: preference.value }),
+          );
+    },
+  },
   view: (h, model) => {
     const { snapshot, workspace } = h.reads.session;
     const staff = Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const);

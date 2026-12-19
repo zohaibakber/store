@@ -35,12 +35,11 @@ export const PublishSettingsNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($, message) =>
-    PublishSettingsMessage.match(message, {
-      ClickedMoveData: () => $.send(PublishProvider, PublishProviderMessage.RequestedMoveData()),
-      ClickedCancelElsewhere: () =>
-        $.send(PublishProvider, PublishProviderMessage.RequestedCancelElsewhere()),
-    }),
+  update: {
+    ClickedMoveData: ($) => $.send(PublishProvider, PublishProviderMessage.RequestedMoveData()),
+    ClickedCancelElsewhere: ($) =>
+      $.send(PublishProvider, PublishProviderMessage.RequestedCancelElsewhere()),
+  },
   view: (h) => {
     const organization = publishTarget(h.reads.session);
     if (organization === null) return h.div.class("contents");

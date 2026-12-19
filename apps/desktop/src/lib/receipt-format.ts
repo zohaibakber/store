@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { ROLL_WIDTHS_MM } from "@/host/share";
 
-export const RECEIPT_PAPERS = ["a4", "thermal"] as const;
+const RECEIPT_PAPERS = ["a4", "thermal"] as const;
 
 export const ReceiptPaper = Schema.Literals(RECEIPT_PAPERS);
 export type ReceiptPaper = typeof ReceiptPaper.Type;

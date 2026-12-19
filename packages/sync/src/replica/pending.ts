@@ -47,15 +47,14 @@ import {
 
 const nameCandidate = (name: string, suffix: number): string => `${name} (${suffix})`;
 
-const nextFreeName = <E, R>(
+const nextFreeName = Effect.fnUntraced(function* <E, R>(
   name: string,
   isTaken: (candidate: string) => Effect.Effect<boolean, E, R>,
-): Effect.Effect<string, E, R> =>
-  Effect.gen(function* () {
-    let suffix = 2;
-    while (yield* isTaken(nameCandidate(name, suffix))) suffix += 1;
-    return nameCandidate(name, suffix);
-  });
+): Effect.fn.Return<string, E, R> {
+  let suffix = 2;
+  while (yield* isTaken(nameCandidate(name, suffix))) suffix += 1;
+  return nameCandidate(name, suffix);
+});
 
 type PendingJournalEntry = {
   readonly operationId: string;
@@ -126,67 +125,70 @@ export type PendingRowStore<E> = {
   ) => Effect.Effect<unknown, E>;
 };
 
-const freeName = <E>(rows: PendingRowStore<E>, entity: NamedEntity, row: NamedImage) =>
-  Effect.gen(function* () {
-    const holder = yield* rows.nameHolder(entity, row.name, row.id);
-    if (!holder) return row.name;
-    return yield* nextFreeName(row.name, (candidate) =>
-      rows.nameHolder(entity, candidate, row.id).pipe(Effect.map((other) => other !== undefined)),
-    );
-  });
+const freeName = Effect.fnUntraced(function* <E>(
+  rows: PendingRowStore<E>,
+  entity: NamedEntity,
+  row: NamedImage,
+) {
+  const holder = yield* rows.nameHolder(entity, row.name, row.id);
+  if (!holder) return row.name;
+  return yield* nextFreeName(row.name, (candidate) =>
+    rows.nameHolder(entity, candidate, row.id).pipe(Effect.map((other) => other !== undefined)),
+  );
+});
 
-const freeInvoiceNumber = <E>(rows: PendingRowStore<E>, row: NumberedImage) =>
-  Effect.gen(function* () {
-    const holder = yield* rows.numberHolder("invoice", row.number, row.id);
-    if (!holder) return row.number;
-    return freeDocumentNumber(row.number, yield* rows.highestNumber("invoice", row.id));
-  });
+const freeInvoiceNumber = Effect.fnUntraced(function* <E>(
+  rows: PendingRowStore<E>,
+  row: NumberedImage,
+) {
+  const holder = yield* rows.numberHolder("invoice", row.number, row.id);
+  if (!holder) return row.number;
+  return freeDocumentNumber(row.number, yield* rows.highestNumber("invoice", row.id));
+});
 
-const withoutCollisions = <E>(
+const withoutCollisions = Effect.fnUntraced(function* <E>(
   rows: PendingRowStore<E>,
   projected: ProjectedUpsert,
-): Effect.Effect<ReplicaEntityRowImage, E> =>
-  Effect.gen(function* () {
-    switch (projected.entity) {
-      case "category":
-      case "supplier":
-        return {
-          ...projected.row,
-          name: yield* freeName(rows, projected.entity, projected.row),
-        };
-      case "invoice":
-        return {
-          ...projected.row,
-          invoiceNumber: yield* freeInvoiceNumber(rows, {
-            id: projected.row.id,
-            number: projected.row.invoiceNumber,
-          }),
-        };
-      case "product":
-      case "batch":
-      case "invoiceItem":
-      case "stockMovement":
-      case "purchaseOrder":
-      case "purchaseOrderItem":
-        return projected.row;
-    }
-  });
+): Effect.fn.Return<ReplicaEntityRowImage, E> {
+  switch (projected.entity) {
+    case "category":
+    case "supplier":
+      return {
+        ...projected.row,
+        name: yield* freeName(rows, projected.entity, projected.row),
+      };
+    case "invoice":
+      return {
+        ...projected.row,
+        invoiceNumber: yield* freeInvoiceNumber(rows, {
+          id: projected.row.id,
+          number: projected.row.invoiceNumber,
+        }),
+      };
+    case "product":
+    case "batch":
+    case "invoiceItem":
+    case "stockMovement":
+    case "purchaseOrder":
+    case "purchaseOrderItem":
+      return projected.row;
+  }
+});
 
-const journalPriorImage = <E>(
+const journalPriorImage = Effect.fnUntraced(function* <E>(
   rows: PendingRowStore<E>,
   operationId: string,
   projected: ProjectedRow,
-) =>
-  Effect.gen(function* () {
-    if (yield* rows.isJournaled(operationId, projected.entity, projected.entityId)) return;
-    const prior = yield* rows.readRow(projected.entity, projected.entityId);
-    yield* rows.putJournalEntry({
-      operationId,
-      entity: projected.entity,
-      entityId: projected.entityId,
-      priorRowJson: prior ? encodeRowJson(prior) : null,
-    });
+) {
+  if (yield* rows.isJournaled(operationId, projected.entity, projected.entityId)) return;
+  const prior = yield* rows.readRow(projected.entity, projected.entityId);
+  yield* rows.putJournalEntry({
+    operationId,
+    entity: projected.entity,
+    entityId: projected.entityId,
+    priorRowJson: prior ? encodeRowJson(prior) : null,
   });
+});
 
 export const writePendingProjection = Effect.fn("ReplicaPending.writePendingProjection")(function* <
   E,
@@ -214,17 +216,16 @@ export const writePendingProjection = Effect.fn("ReplicaPending.writePendingProj
   return projection;
 });
 
-const pendingShadowOf = <E>(
+const pendingShadowOf = Effect.fnUntraced(function* <E>(
   rows: PendingRowStore<E>,
   entity: SyncEntity,
   holder: { readonly id: string } | undefined,
   operationId: string,
-) =>
-  Effect.gen(function* () {
-    if (!holder) return undefined;
-    const mark = yield* rows.markOf(entity, holder.id);
-    return mark === undefined || mark === operationId ? undefined : holder.id;
-  });
+) {
+  if (!holder) return undefined;
+  const mark = yield* rows.markOf(entity, holder.id);
+  return mark === undefined || mark === operationId ? undefined : holder.id;
+});
 
 const renumberCollidingShadow = Effect.fn("ReplicaPending.renumberCollidingShadow")(function* <E>(
   rows: PendingRowStore<E>,

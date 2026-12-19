@@ -32,29 +32,30 @@ export interface SessionSnapshotHooks {
   ) => Effect.Effect<void, SessionPersistFailed>;
 }
 
-export const adoptAuthenticatedSnapshot = (
+export const adoptAuthenticatedSnapshot = Effect.fnUntraced(function* (
   hooks: SessionSnapshotHooks,
   snapshot: WorkspaceSnapshotType,
   tokens: TokenSet | null,
-): Effect.Effect<WorkspaceSnapshotType> =>
-  Effect.gen(function* () {
-    const online = yield* hooks.publish(withWorkspaceOnline(snapshot, true));
-    if (tokens === null) return online;
-    return yield* hooks.persistAuthenticated(online, tokens).pipe(
-      Effect.as(online),
-      Effect.catchTag("SessionPersistFailed", (error) =>
-        hooks.publish(withWorkspaceError(online, error.message)),
-      ),
-    );
-  });
+): Effect.fn.Return<WorkspaceSnapshotType> {
+  const online = yield* hooks.publish(withWorkspaceOnline(snapshot, true));
+  if (tokens === null) return online;
+  return yield* hooks.persistAuthenticated(online, tokens).pipe(
+    Effect.as(online),
+    Effect.catchTag("SessionPersistFailed", (error) =>
+      hooks.publish(withWorkspaceError(online, error.message)),
+    ),
+  );
+});
 
-const clearSession = (hooks: SessionSnapshotHooks, workspaceError: string | null = null) =>
-  Effect.gen(function* () {
-    const session = yield* SessionHttp;
-    yield* session.setTokens(null);
-    yield* hooks.clearAuthenticated;
-    return yield* hooks.publish(unauthenticatedWorkspace({ isOnline: true, workspaceError }));
-  });
+const clearSession = Effect.fnUntraced(function* (
+  hooks: SessionSnapshotHooks,
+  workspaceError: string | null = null,
+) {
+  const session = yield* SessionHttp;
+  yield* session.setTokens(null);
+  yield* hooks.clearAuthenticated;
+  return yield* hooks.publish(unauthenticatedWorkspace({ isOnline: true, workspaceError }));
+});
 
 const publishUnreachable = (hooks: SessionSnapshotHooks, workspaceError: string) =>
   Effect.flatMap(hooks.current, (local) =>
@@ -102,30 +103,28 @@ const settleSnapshot = <R>(
     }),
   );
 
-export const loadSessionSnapshot = (
+export const loadSessionSnapshot = Effect.fnUntraced(function* (
   hooks: SessionSnapshotHooks,
-): Effect.Effect<WorkspaceSnapshotType, never, SessionHttp> =>
-  Effect.gen(function* () {
-    const session = yield* SessionHttp;
-    if ((yield* session.tokens) === null) return yield* clearSession(hooks);
-    return yield* settleSnapshot(hooks, session.workspace);
-  });
+): Effect.fn.Return<WorkspaceSnapshotType, never, SessionHttp> {
+  const session = yield* SessionHttp;
+  if ((yield* session.tokens) === null) return yield* clearSession(hooks);
+  return yield* settleSnapshot(hooks, session.workspace);
+});
 
-export const resumeSessionSnapshot = (
+export const resumeSessionSnapshot = Effect.fnUntraced(function* (
   hooks: SessionSnapshotHooks,
   tokens: TokenSet,
-): Effect.Effect<WorkspaceSnapshotType, never, SessionHttp> =>
-  Effect.gen(function* () {
-    const session = yield* SessionHttp;
-    yield* session.setTokens(tokens);
-    return yield* session.ensureFreshAccess().pipe(
-      Effect.matchEffect({
-        onFailure: (error) => publishUnreachable(hooks, error.message),
-        onSuccess: (access) =>
-          access?.workspace === undefined ? loadSessionSnapshot(hooks) : hooks.current,
-      }),
-    );
-  });
+): Effect.fn.Return<WorkspaceSnapshotType, never, SessionHttp> {
+  const session = yield* SessionHttp;
+  yield* session.setTokens(tokens);
+  return yield* session.ensureFreshAccess().pipe(
+    Effect.matchEffect({
+      onFailure: (error) => publishUnreachable(hooks, error.message),
+      onSuccess: (access) =>
+        access?.workspace === undefined ? loadSessionSnapshot(hooks) : hooks.current,
+    }),
+  );
+});
 
 export const adoptSessionTokens = (
   hooks: SessionSnapshotHooks,
@@ -133,11 +132,10 @@ export const adoptSessionTokens = (
 ): Effect.Effect<WorkspaceSnapshotType, never, SessionHttp> =>
   Effect.flatMap(SessionHttp, (session) => settleSnapshot(hooks, session.adopt(issued)));
 
-export const renewSessionSnapshot = (
+export const renewSessionSnapshot = Effect.fnUntraced(function* (
   hooks: SessionSnapshotHooks,
-): Effect.Effect<WorkspaceSnapshotType, RequestError, SessionHttp> =>
-  Effect.gen(function* () {
-    const session = yield* SessionHttp;
-    const refreshed = yield* session.renewAccess;
-    return yield* refreshed === null ? loadSessionSnapshot(hooks) : hooks.current;
-  });
+): Effect.fn.Return<WorkspaceSnapshotType, RequestError, SessionHttp> {
+  const session = yield* SessionHttp;
+  const refreshed = yield* session.renewAccess;
+  return yield* refreshed === null ? loadSessionSnapshot(hooks) : hooks.current;
+});

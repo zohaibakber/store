@@ -4,20 +4,20 @@ import { AuthRefusal } from "./failures";
 import type { MembershipRecord, RefreshContext, SessionRecord, UserRecord } from "./repository";
 
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
-export const REUSE_WINDOW_MS = 90_000;
+const REUSE_WINDOW_MS = 90_000;
 export const REPLAY_HOPS = 4;
 
 interface PresentedSession {
   readonly revokedAt: number | null;
 }
 
-export interface LiveRefresh {
+interface LiveRefresh {
   readonly session: SessionRecord;
   readonly user: UserRecord;
   readonly activeMembership: MembershipRecord | null;
 }
 
-export type RefreshDisposition = "live" | "replay";
+type RefreshDisposition = "live" | "replay";
 
 export const decidePresentedRefresh = (
   session: PresentedSession,

@@ -94,8 +94,7 @@ export const activeSaleDraft = (state: SaleDrafts): SaleDraft =>
   state.drafts[0] ??
   emptyDraft(state.activeId, 1);
 
-export const hasHeldSale = (state: SaleDrafts) =>
-  state.drafts.some((draft) => !isBlankDraft(draft));
+const hasHeldSale = (state: SaleDrafts) => state.drafts.some((draft) => !isBlankDraft(draft));
 
 export const heldSaleDrafts = (state: SaleDrafts): ReadonlyArray<SaleDraft> =>
   state.drafts.filter((draft) => !isBlankDraft(draft));
@@ -172,12 +171,12 @@ export const receiveSaleDraft = (state: SaleDrafts, draft: SaleDraft): SaleDraft
 export const adoptSaleDrafts = (own: SaleDrafts, unowned: SaleDrafts): SaleDrafts =>
   hasHeldSale(own) || !hasHeldSale(unowned) ? own : unowned;
 
-export type SaleDraftOwner = {
+type SaleDraftOwner = {
   readonly workspace: string;
   readonly member: StaffMember | null;
 };
 
-export type SaleDraftMember = SaleDraftOwner & { readonly member: StaffMember };
+type SaleDraftMember = SaleDraftOwner & { readonly member: StaffMember };
 
 export const otherSaleDraftOwners = (
   workspace: string,

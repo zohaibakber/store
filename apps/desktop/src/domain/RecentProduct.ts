@@ -16,7 +16,7 @@ export const recentProductOf = (product: Product): RecentProduct => ({
   categoryName: product.category.name,
 });
 
-export const RECENT_PRODUCT_LIMIT = 8;
+const RECENT_PRODUCT_LIMIT = 8;
 
 export const rememberRecentProduct = (
   recents: ReadonlyArray<RecentProduct>,

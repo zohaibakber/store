@@ -266,10 +266,12 @@ const seedLocalReplica = Effect.fn("SmokeDesktop.seedLocalReplica")(function* (
 const ciFlagConfig = Config.withDefault(Config.String("CI"), "");
 const disableSandboxConfig = Config.withDefault(Config.String("ELECTRON_DISABLE_SANDBOX"), "");
 
-const readConfigFlag = (config: Config.Config<string>) =>
-  Effect.gen(function* () {
+const readConfigFlag = Effect.fnUntraced(
+  function* (config: Config.Config<string>) {
     return yield* config;
-  }).pipe(Effect.orElseSucceed(() => ""));
+  },
+  Effect.orElseSucceed(() => ""),
+);
 
 const needsNoSandboxOnLinux = Effect.fn("SmokeDesktop.needsNoSandbox")(function* (
   executablePath: string,
@@ -349,56 +351,54 @@ const connectCdp = Effect.fn("SmokeDesktop.connectCdp")(function* (
   const consoleErrorsRef = yield* Ref.make<ReadonlyArray<string>>([]);
   const decoder = new TextDecoder();
 
-  const failAllPending = (reason: string) =>
-    Effect.gen(function* () {
-      const inflight = yield* Ref.getAndSet(pending, new Map());
-      for (const deferred of inflight.values()) {
-        yield* Deferred.fail(deferred, failStep("DevTools protocol", reason));
-      }
-    });
+  const failAllPending = Effect.fnUntraced(function* (reason: string) {
+    const inflight = yield* Ref.getAndSet(pending, new Map());
+    for (const deferred of inflight.values()) {
+      yield* Deferred.fail(deferred, failStep("DevTools protocol", reason));
+    }
+  });
 
-  const handleMessage = (raw: string) =>
-    Effect.gen(function* () {
-      const parsed = decodeCdpMessage(raw);
-      if (Option.isNone(parsed)) return;
-      const msg: CdpIncomingMessage = parsed.value;
-      if (msg.id !== undefined) {
-        const messageId = msg.id;
-        const entry = yield* Ref.modify(pending, (current) => {
-          const found = current.get(messageId);
-          if (found === undefined) return [undefined, current] as const;
-          const next = new Map(current);
-          next.delete(messageId);
-          return [found, next] as const;
-        });
-        if (entry === undefined) return;
-        if (msg.error !== undefined) {
-          yield* Deferred.fail(
-            entry,
-            failStep("DevTools command", `CDP error: ${msg.error.message}`),
-          );
-          return;
-        }
-        yield* Deferred.succeed(entry, msg.result ?? {});
+  const handleMessage = Effect.fnUntraced(function* (raw: string) {
+    const parsed = decodeCdpMessage(raw);
+    if (Option.isNone(parsed)) return;
+    const msg: CdpIncomingMessage = parsed.value;
+    if (msg.id !== undefined) {
+      const messageId = msg.id;
+      const entry = yield* Ref.modify(pending, (current) => {
+        const found = current.get(messageId);
+        if (found === undefined) return [undefined, current] as const;
+        const next = new Map(current);
+        next.delete(messageId);
+        return [found, next] as const;
+      });
+      if (entry === undefined) return;
+      if (msg.error !== undefined) {
+        yield* Deferred.fail(
+          entry,
+          failStep("DevTools command", `CDP error: ${msg.error.message}`),
+        );
         return;
       }
+      yield* Deferred.succeed(entry, msg.result ?? {});
+      return;
+    }
 
-      if (msg.method === "Runtime.exceptionThrown" && msg.params !== undefined) {
-        const payload = decodeCdpExceptionParams(msg.params);
-        if (Option.isSome(payload)) {
-          const formatted = formatExceptionDetails(payload.value.exceptionDetails);
-          yield* Ref.update(pageErrorsRef, (all) => [...all, formatted]);
-        }
-      } else if (msg.method === "Runtime.consoleAPICalled" && msg.params !== undefined) {
-        const payload = decodeCdpConsoleParams(msg.params);
-        if (Option.isSome(payload) && payload.value.type === "error") {
-          const args = payload.value.args ?? [];
-          const formatted =
-            args.length > 0 ? args.map(formatRemoteObject).join(" ") : "console.error()";
-          yield* Ref.update(consoleErrorsRef, (all) => [...all, formatted]);
-        }
+    if (msg.method === "Runtime.exceptionThrown" && msg.params !== undefined) {
+      const payload = decodeCdpExceptionParams(msg.params);
+      if (Option.isSome(payload)) {
+        const formatted = formatExceptionDetails(payload.value.exceptionDetails);
+        yield* Ref.update(pageErrorsRef, (all) => [...all, formatted]);
       }
-    });
+    } else if (msg.method === "Runtime.consoleAPICalled" && msg.params !== undefined) {
+      const payload = decodeCdpConsoleParams(msg.params);
+      if (Option.isSome(payload) && payload.value.type === "error") {
+        const args = payload.value.args ?? [];
+        const formatted =
+          args.length > 0 ? args.map(formatRemoteObject).join(" ") : "console.error()";
+        yield* Ref.update(consoleErrorsRef, (all) => [...all, formatted]);
+      }
+    }
+  });
 
   yield* Effect.forever(
     Effect.gen(function* () {

@@ -11,7 +11,7 @@ const SessionProviderMessage = UiSchema.TaggedEnum({
   RequestedWitnessLocalCatalog: { state: DeviceWorkspace.fields.localCatalog },
 });
 
-export const SessionProviderEvents = UiSchema.TaggedEnum({
+const SessionProviderEvents = UiSchema.TaggedEnum({
   RequestedSelectWorkspace: { active: DeviceWorkspace.fields.active },
   RequestedWitnessLocalCatalog: { state: DeviceWorkspace.fields.localCatalog },
 });
@@ -29,13 +29,12 @@ export const SessionProvider = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($, message) =>
-    SessionProviderMessage.match(message, {
-      RequestedSelectWorkspace: ({ active }) =>
-        $.emit(SessionProviderEvents.RequestedSelectWorkspace({ active })),
-      RequestedWitnessLocalCatalog: ({ state }) =>
-        $.emit(SessionProviderEvents.RequestedWitnessLocalCatalog({ state })),
-    }),
+  update: {
+    RequestedSelectWorkspace: ($, { active }) =>
+      $.emit(SessionProviderEvents.RequestedSelectWorkspace({ active })),
+    RequestedWitnessLocalCatalog: ($, { state }) =>
+      $.emit(SessionProviderEvents.RequestedWitnessLocalCatalog({ state })),
+  },
 });
 
 export const SessionProviderRequests = SessionProviderMessage;

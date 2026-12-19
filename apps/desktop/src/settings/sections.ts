@@ -2,7 +2,7 @@ import type { StaffState } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const settingsSections = [
+const settingsSections = [
   "staff",
   "account",
   "organization",

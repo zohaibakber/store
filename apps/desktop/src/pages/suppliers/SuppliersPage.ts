@@ -7,7 +7,6 @@ import {
 import { SupplierId } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, UiSchema } from "effect/ui";
@@ -105,21 +104,20 @@ export const SuppliersPageNoDeps = Html.component({
   },
 }).make({
   init: () => ({ sheet: null, deleting: null }),
-  update: ($, message) =>
-    SuppliersPageMessage.match(message, {
-      ClickedAddSupplier: () => $.evolve({ sheet: { editing: null } }),
-      ClickedEditSupplier: ({ id }) => $.evolve({ sheet: { editing: id } }),
-      ClickedDeleteSupplier: ({ id }) => $.evolve({ deleting: id }),
-      RequestedCloseSheet: () => $.evolve({ sheet: null }),
-      SavedSupplier: () => $.evolve({ sheet: null }),
-      RequestedCloseDeleteDialog: () => $.evolve({ deleting: null }),
-      ClickedConfirmDelete: ({ id, name }) =>
-        $.evolve({ deleting: null }).run(DeleteSupplier.make({ id, name })),
-      SucceededDeleteSupplier: ({ name }) =>
-        $.send(ToastProvider, Toast.success({ id: "supplier-deleted", title: `${name} deleted` })),
-      FailedDeleteSupplier: ({ message }) =>
-        $.send(ToastProvider, Toast.error({ id: "supplier-delete-failed", title: message })),
-    }),
+  update: {
+    ClickedAddSupplier: ($) => $.evolve({ sheet: { editing: null } }),
+    ClickedEditSupplier: ($, { id }) => $.evolve({ sheet: { editing: id } }),
+    ClickedDeleteSupplier: ($, { id }) => $.evolve({ deleting: id }),
+    RequestedCloseSheet: ($) => $.evolve({ sheet: null }),
+    SavedSupplier: ($) => $.evolve({ sheet: null }),
+    RequestedCloseDeleteDialog: ($) => $.evolve({ deleting: null }),
+    ClickedConfirmDelete: ($, { id, name }) =>
+      $.evolve({ deleting: null }).run(DeleteSupplier.make({ id, name })),
+    SucceededDeleteSupplier: ($, { name }) =>
+      $.send(ToastProvider, Toast.success({ id: "supplier-deleted", title: `${name} deleted` })),
+    FailedDeleteSupplier: ($, { message }) =>
+      $.send(ToastProvider, Toast.error({ id: "supplier-delete-failed", title: message })),
+  },
   head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
@@ -338,5 +336,5 @@ export const SuppliersPageNoDeps = Html.component({
 });
 
 export const SuppliersPage = SuppliersPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(Suppliers.layer, SyncActivity.layer, DeleteSupplier.layer)),
+  Component.provide([Suppliers.layer, SyncActivity.layer, DeleteSupplier.layer]),
 );

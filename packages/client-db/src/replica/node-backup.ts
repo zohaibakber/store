@@ -48,11 +48,12 @@ const WAL_SUFFIXES = ["-wal", "-shm"];
 
 const FILE_SUFFIXES = ["", ...WAL_SUFFIXES, "-journal"];
 
-const causeMessage = (cause: unknown) =>
-  cause instanceof Error ? cause.message : "The file could not be read.";
-
 const storageFailure = (cause: unknown) =>
-  new ReplicaFileFailure({ reason: "storage", message: causeMessage(cause), cause });
+  new ReplicaFileFailure({
+    reason: "storage",
+    message: "The file could not be read or written.",
+    cause,
+  });
 
 const notBackup = () =>
   new ReplicaFileFailure({ reason: "notBackup", message: "This file is not a Tabaaq backup." });

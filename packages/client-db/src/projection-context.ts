@@ -1,5 +1,5 @@
 import { Money, PositiveInt, CatalogName, type CatalogRowWrite } from "@store/contracts";
-import { CatalogRefusal, decideField } from "@store/contracts/catalog-refusal";
+import { CatalogRefusal, fieldDecider } from "@store/contracts/catalog-refusal";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -34,13 +34,11 @@ export const requiredRow = <Row>(
   row: Row | undefined,
   label: string,
 ): Result.Result<Row, CatalogRefusal> =>
-  Result.gen(function* () {
-    if (!row)
-      return yield* Result.fail(
+  row === undefined
+    ? Result.fail(
         new CatalogRefusal({ reason: "missingReference", message: `${label} no longer exists.` }),
-      );
-    return row;
-  });
+      )
+    : Result.succeed(row);
 
 export const commandIds = (context: ProjectionContext<unknown>) => ({
   now: () => context.occurredAt,
@@ -52,24 +50,29 @@ export type Projected<Row = void> = {
   readonly row: Row;
 };
 
+const decideNatural = fieldDecider(Schema.Natural);
+const decideMoney = fieldDecider(Money);
+const decidePositive = fieldDecider(PositiveInt);
+const decideCatalogName = fieldDecider(CatalogName);
+
 export const naturalField = (value: number, message: string, field?: string) =>
-  decideField(Schema.Natural, value, { message, field });
+  decideNatural(value, { message, field });
 
 export const moneyField = (value: number, message: string, field?: string) =>
-  decideField(Money, value, { message, field });
+  decideMoney(value, { message, field });
 
 export const positiveField = (value: number, message: string, field?: string) =>
-  decideField(PositiveInt, value, { message, field });
+  decidePositive(value, { message, field });
 
 export const nameField = (
   value: string,
   messages: { readonly empty: string; readonly tooLong?: string },
-) =>
-  Result.gen(function* () {
-    const name = value.trim();
-    if (!name)
-      return yield* Result.fail(
-        new CatalogRefusal({ reason: "invalidInput", message: messages.empty, field: "name" }),
-      );
-    return yield* decideField(CatalogName, name, { message: messages.tooLong, field: "name" });
-  });
+) => {
+  const name = value.trim();
+  if (!name) {
+    return Result.fail(
+      new CatalogRefusal({ reason: "invalidInput", message: messages.empty, field: "name" }),
+    );
+  }
+  return decideCatalogName(name, { message: messages.tooLong, field: "name" });
+};

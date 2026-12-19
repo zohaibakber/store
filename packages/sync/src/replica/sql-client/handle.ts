@@ -13,14 +13,13 @@ export type SqliteReplicaHandle = {
   readonly db: ReplicaDb;
 };
 
-export const openReplicaStoreFromClient = (
+export const openReplicaStoreFromClient = Effect.fnUntraced(function* (
   sql: SqlClient,
-): Effect.Effect<SqliteReplicaHandle, SqlError> =>
-  Effect.gen(function* () {
-    yield* runMigrations(sql, replicaMigrations);
-    const db = yield* makeReplicaDb(sql);
-    return { sql, db } satisfies SqliteReplicaHandle;
-  });
+): Effect.fn.Return<SqliteReplicaHandle, SqlError> {
+  yield* runMigrations(sql, replicaMigrations);
+  const db = yield* makeReplicaDb(sql);
+  return { sql, db } satisfies SqliteReplicaHandle;
+});
 
 export const runReplicaTransaction = <A, E, R>(
   handle: SqliteReplicaHandle,

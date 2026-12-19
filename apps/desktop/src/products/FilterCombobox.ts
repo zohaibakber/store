@@ -38,14 +38,13 @@ export const FilterCombobox = Html.component({
   events: FilterComboboxEvents,
 }).make({
   init: () => ({ open: false, text: null }),
-  update: ($, message) =>
-    FilterComboboxMessage.match(message, {
-      RequestedOpenFilterCombobox: () => $.evolve({ open: true }),
-      RequestedCloseFilterCombobox: () => $.evolve({ open: false, text: null }),
-      RequestedFilterInputValue: ({ text }) => $.evolve({ text }),
-      PickedFilterOption: ({ value }) =>
-        $.evolve({ open: false, text: null }).emit(FilterComboboxEvents.PickedOption({ value })),
-    }),
+  update: {
+    RequestedOpenFilterCombobox: ($) => $.evolve({ open: true }),
+    RequestedCloseFilterCombobox: ($) => $.evolve({ open: false, text: null }),
+    RequestedFilterInputValue: ($, { text }) => $.evolve({ text }),
+    PickedFilterOption: ($, { value }) =>
+      $.evolve({ open: false, text: null }).emit(FilterComboboxEvents.PickedOption({ value })),
+  },
   view: (h, model) => {
     const { label, options, value } = h.props;
     return h.div.class("flex flex-col gap-1.5").children(

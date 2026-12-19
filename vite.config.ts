@@ -78,6 +78,7 @@ export default defineConfig({
       {
         files: ["**/test/**/*.{ts,tsx}", "**/*.test.{ts,tsx}"],
         rules: {
+          "anti-slop/no-effect-gen-wrapper": "off",
           "anti-slop/no-effect-run-outside-edge": "off",
           "anti-slop/no-global-crypto": "off",
           "anti-slop/no-date-now-in-effect": "off",
@@ -91,63 +92,6 @@ export default defineConfig({
           "anti-slop/no-test-timeout-or-unreasoned-skip": "error",
         },
       },
-      {
-        files: ["packages/client-db/src/replica/pinned-http.ts"],
-        rules: {
-          "anti-slop/no-absorbing-default-on-tag": "off",
-        },
-      },
-      {
-        files: ["apps/desktop/electron/host.ts"],
-        rules: {
-          "anti-slop/no-effect-run-outside-edge": "off",
-        },
-      },
-      {
-        files: [
-          "apps/desktop/electron/replica-worker-handlers.ts",
-          "packages/client-db/src/replica/node-backup.ts",
-          "packages/sync/src/replica/errors.ts",
-          "apps/desktop/electron/workspace/session-http.ts",
-        ],
-        rules: {
-          "anti-slop/no-error-message-from-cause": "off",
-        },
-      },
-      {
-        files: ["packages/auth/src/web-crypto.ts"],
-        rules: {
-          "anti-slop/no-global-crypto": "off",
-        },
-      },
-      {
-        files: [
-          "apps/desktop/electron/auth.ts",
-          "apps/server/src/auth/access-tokens.ts",
-          "packages/worker-runtime/src/isolate.ts",
-          "packages/client-db/src/analytics/store.ts",
-          "packages/client-db/src/replica/pinned-http.ts",
-        ],
-        rules: {
-          "anti-slop/no-plain-error-in-effect": "off",
-        },
-      },
-      {
-        files: [
-          "apps/auth/src/http.ts",
-          "apps/server/src/auth/organization.ts",
-          "apps/server/src/routes/sync.ts",
-        ],
-        rules: {
-          "anti-slop/no-yield-effect-fail": "off",
-        },
-      },
-      {
-        files: ["apps/desktop/electron/workspace/session-http.ts"],
-        rules: {
-          "anti-slop/tagged-error-tag-matches-class": "off",
-        },
-      },
     ],
     options: {
       typeAware: true,
@@ -157,6 +101,7 @@ export default defineConfig({
     rules: {
       "anti-slop/no-absorbing-default-on-tag": "error",
       "anti-slop/no-date-now-in-effect": "error",
+      "anti-slop/no-effect-gen-wrapper": "error",
       "anti-slop/no-effect-run-outside-edge": "error",
       "anti-slop/no-error-message-from-cause": "error",
       "anti-slop/no-global-crypto": "error",
@@ -177,6 +122,7 @@ export default defineConfig({
       "anti-slop/no-known-value-widening": "error",
       "anti-slop/no-object-parameters": "error",
       "anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true }],
+      "anti-slop/no-schema-primitive-is": "error",
       "anti-slop/no-shape-in-symbol-names": "error",
       "anti-slop/no-unknown-parameters": "error",
       "anti-slop/no-unknown-returns": "error",

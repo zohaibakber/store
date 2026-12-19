@@ -38,10 +38,9 @@ export const RoutePrefetcher = Html.component({
   },
 }).make({
   init: () => ({ staff: Option.none() }),
-  update: ($, message) =>
-    RoutePrefetcherMessage.match(message, {
-      ChangedStaff: ({ staff }) => $.evolve({ staff }),
-    }),
+  update: {
+    ChangedStaff: ($, { staff }) => $.evolve({ staff }),
+  },
   subscriptions: ({ model }) => {
     const staff = Option.getOrElse(model.staff, () => ({ _tag: "disabled" }) as const);
     const allow = <R extends AppRoute, P>(route: R, build: (allowed: R) => ReadonlyArray<P>) =>

@@ -104,7 +104,7 @@ const ReceiveFormMessage = UiSchema.TaggedEnum({
   FailedReceiveDelivery: { message: Schema.String },
 });
 
-export const ReceiveDeliveryEvents = UiSchema.TaggedEnum({
+const ReceiveDeliveryEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   Received: {},
 });
@@ -573,7 +573,7 @@ const ReceiveSheetMessage = UiSchema.TaggedEnum({
   RequestedCloseSheet: {},
 });
 
-export const ReceiveDeliverySheetEvents = UiSchema.TaggedEnum({
+const ReceiveDeliverySheetEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 
@@ -596,10 +596,9 @@ export const ReceiveDeliverySheetNoDeps = Html.component({
   },
 }).make({
   init: () => ({}),
-  update: ($, message) =>
-    ReceiveSheetMessage.match(message, {
-      RequestedCloseSheet: () => $.emit(ReceiveDeliverySheetEvents.RequestedClose()),
-    }),
+  update: {
+    RequestedCloseSheet: ($) => $.emit(ReceiveDeliverySheetEvents.RequestedClose()),
+  },
   view: (h) => {
     const { order, supplier } = h.props;
     return Sheet(h, {

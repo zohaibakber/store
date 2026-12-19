@@ -158,18 +158,17 @@ export const layerNodeStaffGate = (options?: {
         replica.db.select().from(staffSettings).where(eq(staffSettings.id, SETTINGS_ID)).all(),
       ).pipe(Effect.map((rows) => Option.fromNullishOr(rows[0])));
 
-      const readState = (actorId: Option.Option<StaffId>) =>
-        Effect.gen(function* () {
-          const settings = yield* readSettings;
-          return stateOf(
-            yield* readRows,
-            actorId,
-            Option.match(settings, {
-              onNone: () => DEFAULT_AUTO_LOCK_MINUTES,
-              onSome: (row) => row.autoLockMinutes,
-            }),
-          );
-        });
+      const readState = Effect.fnUntraced(function* (actorId: Option.Option<StaffId>) {
+        const settings = yield* readSettings;
+        return stateOf(
+          yield* readRows,
+          actorId,
+          Option.match(settings, {
+            onNone: () => DEFAULT_AUTO_LOCK_MINUTES,
+            onSome: (row) => row.autoLockMinutes,
+          }),
+        );
+      });
 
       const state = yield* SubscriptionRef.make(yield* readState(Option.none()));
 

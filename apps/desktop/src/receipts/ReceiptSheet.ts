@@ -147,7 +147,7 @@ const ThermalReceipt = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutO
     Str.hasNonWhitespace(format.footer) && [Rule(h), Block(h, format.footer, "text-center")],
   );
 
-export const sheetOf = (paper: ReceiptPaper, format: Pick<ReceiptFormat, "rollWidth">) =>
+const sheetOf = (paper: ReceiptPaper, format: Pick<ReceiptFormat, "rollWidth">) =>
   paper === "a4" ? "a4" : (`roll-${format.rollWidth}` as const);
 
 export const ReceiptSheet = <M>(

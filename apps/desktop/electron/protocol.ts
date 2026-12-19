@@ -52,7 +52,7 @@ const stripHopByHopHeaders = (headers: Headers) => {
   return next;
 };
 
-export const developmentRendererTarget = (developmentServerUrl: string, requestUrl: URL) => {
+const developmentRendererTarget = (developmentServerUrl: string, requestUrl: URL) => {
   if (requestUrl.pathname.startsWith("//")) return null;
   const target = new URL(developmentServerUrl);
   target.pathname = requestUrl.pathname;

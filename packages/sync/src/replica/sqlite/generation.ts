@@ -82,12 +82,11 @@ export const loadGenerationState = Effect.fn("ReplicaGeneration.loadState")(func
 const rename = (tx: ReplicaDb, from: string, to: string) =>
   tx.run(sql`alter table ${sql.identifier(from)} rename to ${sql.identifier(to)}`);
 
-const swapNames = (tx: ReplicaDb, table: string) =>
-  Effect.gen(function* () {
-    yield* rename(tx, table, `${table}${SWAP_SUFFIX}`);
-    yield* rename(tx, standbyTable(table), table);
-    yield* rename(tx, `${table}${SWAP_SUFFIX}`, standbyTable(table));
-  });
+const swapNames = Effect.fnUntraced(function* (tx: ReplicaDb, table: string) {
+  yield* rename(tx, table, `${table}${SWAP_SUFFIX}`);
+  yield* rename(tx, standbyTable(table), table);
+  yield* rename(tx, `${table}${SWAP_SUFFIX}`, standbyTable(table));
+});
 
 export const swapGenerationRoles = Effect.fn("ReplicaGeneration.swapRoles")(function* (
   tx: ReplicaDb,

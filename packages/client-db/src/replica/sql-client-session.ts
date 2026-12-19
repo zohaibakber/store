@@ -51,7 +51,7 @@ const seedReplicaIdentity = Effect.fn("ReplicaNodeSqlite.seedIdentity")(function
   });
 });
 
-export const layerSeededReplica = <E, R>(
+const layerSeededReplica = <E, R>(
   replica: Layer.Layer<SqliteReplica, E, R>,
   identity: SqliteReplicaIdentity,
 ) =>

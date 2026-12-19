@@ -38,14 +38,14 @@ const decodeCategorySqliteRows = sqliteRowsDecoder<CategoryRow>(
   Schema.Struct({ ...CategoryRow.fields, tracksPacks: SqliteBoolean }),
 );
 
-export const decodeProductSqliteRows = sqliteRowsDecoder<ProductRow>(
+const decodeProductSqliteRows = sqliteRowsDecoder<ProductRow>(
   "products",
   Schema.Struct({ ...ProductRow.fields, visible: SqliteBoolean }),
 );
 
-export const decodeBatchSqliteRows = sqliteRowsDecoder("batches", BatchRow);
+const decodeBatchSqliteRows = sqliteRowsDecoder("batches", BatchRow);
 
-export const decodeInvoiceSqliteRows = sqliteRowsDecoder("invoices", InvoiceRow);
+const decodeInvoiceSqliteRows = sqliteRowsDecoder("invoices", InvoiceRow);
 
 type SourceDecoders = {
   readonly [Source in InventoryCollectionSource]: DecodeRows<CatalogRows[Source]>;

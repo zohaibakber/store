@@ -6,6 +6,7 @@ import { noConditionalEmptyObjectSpreadRule } from "./rules/no-conditional-empty
 import { noKnownValueWideningRule } from "./rules/no-known-value-widening.ts";
 import { noObjectParametersRule } from "./rules/no-object-parameters.ts";
 import { noRuntimeTypeofRule } from "./rules/no-runtime-typeof.ts";
+import { noSchemaPrimitiveIsRule } from "./rules/no-schema-primitive-is.ts";
 import { noForbiddenTermInSymbolNamesRule } from "./rules/no-shape-in-symbol-names.ts";
 import { noUnknownParametersRule } from "./rules/no-unknown-parameters.ts";
 import { noUnknownReturnsRule } from "./rules/no-unknown-returns.ts";
@@ -15,6 +16,7 @@ import { noWidenThenAssertRule } from "./rules/no-widen-then-assert.ts";
 import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety-comment-for-type-assertion.ts";
 import { noAbsorbingDefaultOnTagRule } from "./rules/no-absorbing-default-on-tag.ts";
 import { noDateNowInEffectRule } from "./rules/no-date-now-in-effect.ts";
+import { noEffectGenWrapperRule } from "./rules/no-effect-gen-wrapper.ts";
 import { noEffectRunOutsideEdgeRule } from "./rules/no-effect-run-outside-edge.ts";
 import { noErrorMessageFromCauseRule } from "./rules/no-error-message-from-cause.ts";
 import { noGlobalCryptoRule } from "./rules/no-global-crypto.ts";
@@ -44,6 +46,7 @@ const antiSlopPlugin = eslintCompatPlugin({
 		"no-known-value-widening": noKnownValueWideningRule,
 		"no-object-parameters": noObjectParametersRule,
 		"no-runtime-typeof": noRuntimeTypeofRule,
+		"no-schema-primitive-is": noSchemaPrimitiveIsRule,
 		"no-unsafe-dictionary-type": noUnsafeDictionaryTypeRule,
 		"no-shape-in-symbol-names": noForbiddenTermInSymbolNamesRule,
 		"no-unknown-parameters": noUnknownParametersRule,
@@ -53,6 +56,7 @@ const antiSlopPlugin = eslintCompatPlugin({
 		"require-safety-comment-for-type-assertion": requireSafetyCommentForTypeAssertionRule,
 		"no-absorbing-default-on-tag": noAbsorbingDefaultOnTagRule,
 		"no-date-now-in-effect": noDateNowInEffectRule,
+		"no-effect-gen-wrapper": noEffectGenWrapperRule,
 		"no-effect-run-outside-edge": noEffectRunOutsideEdgeRule,
 		"no-error-message-from-cause": noErrorMessageFromCauseRule,
 		"no-global-crypto": noGlobalCryptoRule,

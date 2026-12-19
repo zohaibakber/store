@@ -102,9 +102,8 @@ class SqlClientDatabase extends SQLiteEffectDatabase<
   static readonly [entityKind]: string = "StoreSqlClientDatabase";
 }
 
-export const makeReplicaDb = (client: SqlClient): Effect.Effect<ReplicaDb> =>
-  Effect.gen(function* () {
-    const logger = yield* EffectLogger;
-    const dialect = new SQLiteDialect({ codecs: effectSQLiteDoCodecs, useJitMappers: false });
-    return new SqlClientDatabase(dialect, new SqlClientSession(client, dialect, logger), {});
-  }).pipe(Effect.provide(DefaultServices));
+export const makeReplicaDb = Effect.fnUntraced(function* (client: SqlClient) {
+  const logger = yield* EffectLogger;
+  const dialect = new SQLiteDialect({ codecs: effectSQLiteDoCodecs, useJitMappers: false });
+  return new SqlClientDatabase(dialect, new SqlClientSession(client, dialect, logger), {});
+}, Effect.provide(DefaultServices));

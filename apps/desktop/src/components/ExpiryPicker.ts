@@ -80,36 +80,34 @@ export const ExpiryPicker = Html.component({
   events: ExpiryPickerEvents,
 }).make({
   init: ($) => ({ open: false, typed: null, month: $.props.value ?? $.props.today }),
-  update: ($, message) =>
-    ExpiryPickerMessage.match(message, {
-      UpdatedExpiryText: ({ text }) => {
-        const digits = digitsOf(text);
-        const typed = $.evolve({ typed: slashedMonthYear(digits) });
-        if (digits.length === 0)
-          return typed.emit(ExpiryPickerEvents.ChangedExpiry({ date: null }));
-        return Option.match(lastDayOfTypedMonthYear(digits), {
-          onNone: () => typed,
-          onSome: (date) => typed.emit(ExpiryPickerEvents.ChangedExpiry({ date })),
-        });
-      },
-      BlurredExpiryInput: () => $.evolve({ typed: null }).emit(ExpiryPickerEvents.BlurredExpiry()),
-      RequestedOpenExpiryCalendar: () => $.evolve({ open: true }),
-      RequestedCloseExpiryCalendar: () =>
-        $.evolve({ open: false }).emit(ExpiryPickerEvents.BlurredExpiry()),
-      PickedExpiryDate: ({ date }) =>
-        $.evolve({ open: false, typed: null }).emit(ExpiryPickerEvents.ChangedExpiry({ date })),
-      RequestedExpiryMonth: ({ month }) => $.evolve({ month }),
-      PickedExpiryMonthName: ({ month }) =>
-        $.evolve({
-          month: (current) =>
-            DateTime.makeUnsafe(Date.UTC(DateTime.getPartUtc(current, "year"), month, 1)),
-        }),
-      PickedExpiryYear: ({ year }) =>
-        $.evolve({
-          month: (current) =>
-            DateTime.makeUnsafe(Date.UTC(year, DateTime.getPartUtc(current, "month") - 1, 1)),
-        }),
-    }),
+  update: {
+    UpdatedExpiryText: ($, { text }) => {
+      const digits = digitsOf(text);
+      const typed = $.evolve({ typed: slashedMonthYear(digits) });
+      if (digits.length === 0) return typed.emit(ExpiryPickerEvents.ChangedExpiry({ date: null }));
+      return Option.match(lastDayOfTypedMonthYear(digits), {
+        onNone: () => typed,
+        onSome: (date) => typed.emit(ExpiryPickerEvents.ChangedExpiry({ date })),
+      });
+    },
+    BlurredExpiryInput: ($) => $.evolve({ typed: null }).emit(ExpiryPickerEvents.BlurredExpiry()),
+    RequestedOpenExpiryCalendar: ($) => $.evolve({ open: true }),
+    RequestedCloseExpiryCalendar: ($) =>
+      $.evolve({ open: false }).emit(ExpiryPickerEvents.BlurredExpiry()),
+    PickedExpiryDate: ($, { date }) =>
+      $.evolve({ open: false, typed: null }).emit(ExpiryPickerEvents.ChangedExpiry({ date })),
+    RequestedExpiryMonth: ($, { month }) => $.evolve({ month }),
+    PickedExpiryMonthName: ($, { month }) =>
+      $.evolve({
+        month: (current) =>
+          DateTime.makeUnsafe(Date.UTC(DateTime.getPartUtc(current, "year"), month, 1)),
+      }),
+    PickedExpiryYear: ($, { year }) =>
+      $.evolve({
+        month: (current) =>
+          DateTime.makeUnsafe(Date.UTC(year, DateTime.getPartUtc(current, "month") - 1, 1)),
+      }),
+  },
   view: (h, model) => {
     const {
       describedBy,

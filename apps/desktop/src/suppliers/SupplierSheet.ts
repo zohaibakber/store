@@ -49,7 +49,7 @@ const SupplierSheetMessage = UiSchema.TaggedEnum({
   FailedSaveSupplier: { message: Schema.String },
 });
 
-export const SupplierSheetEvents = UiSchema.TaggedEnum({
+const SupplierSheetEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   Saved: {},
 });
@@ -111,56 +111,50 @@ export const SupplierSheetNoDeps = Html.component({
     }),
     saving: false,
   }),
-  update: ($, message) => {
-    return SupplierSheetMessage.match(message, {
-      UpdatedField: ({ name, value }) =>
-        $.model.saving
-          ? $.model
-          : $.evolve({
-              form: (form) =>
-                SupplierFormValidation.change(
-                  form,
-                  name,
-                  name === "phone" ? digitsOf(value) : value,
-                ),
-            }),
-      SubmittedForm: () => {
-        const form = SupplierFormValidation.submit($.model.form);
-        const values = SupplierFormValidation.validate(form).value;
-        if (
-          $.model.saving ||
-          Option.isNone(values) ||
-          isDuplicate($.props.taken, $.props.initialSupplier?.name, values.value.name)
-        ) {
-          return $.evolve({ form });
-        }
-        const { name, note, phone } = values.value;
-        const id = $.props.initialSupplier?.id;
-        return $.evolve({ form, saving: true }).run(
-          SaveSupplier.make(
-            id === undefined
-              ? { name: name.trim(), note, phone }
-              : { id, name: name.trim(), note, phone },
-          ),
-        );
-      },
-      RequestedCloseSheet: () => $.emit(SupplierSheetEvents.RequestedClose()),
-      SucceededSaveSupplier: ({ name }) =>
-        $.evolve({ saving: false })
-          .send(
-            ToastProvider,
-            Toast.success({
-              id: "supplier-saved",
-              title: $.props.initialSupplier === null ? `${name} added` : `${name} updated`,
-            }),
-          )
-          .emit(SupplierSheetEvents.Saved()),
-      FailedSaveSupplier: ({ message }) =>
-        $.evolve({ saving: false }).send(
-          ToastProvider,
-          Toast.error({ id: "supplier-save-failed", title: message }),
+  update: {
+    UpdatedField: ($, { name, value }) =>
+      $.model.saving
+        ? $.model
+        : $.evolve({
+            form: (form) =>
+              SupplierFormValidation.change(form, name, name === "phone" ? digitsOf(value) : value),
+          }),
+    SubmittedForm: ($) => {
+      const form = SupplierFormValidation.submit($.model.form);
+      const values = SupplierFormValidation.validate(form).value;
+      if (
+        $.model.saving ||
+        Option.isNone(values) ||
+        isDuplicate($.props.taken, $.props.initialSupplier?.name, values.value.name)
+      ) {
+        return $.evolve({ form });
+      }
+      const { name, note, phone } = values.value;
+      const id = $.props.initialSupplier?.id;
+      return $.evolve({ form, saving: true }).run(
+        SaveSupplier.make(
+          id === undefined
+            ? { name: name.trim(), note, phone }
+            : { id, name: name.trim(), note, phone },
         ),
-    });
+      );
+    },
+    RequestedCloseSheet: ($) => $.emit(SupplierSheetEvents.RequestedClose()),
+    SucceededSaveSupplier: ($, { name }) =>
+      $.evolve({ saving: false })
+        .send(
+          ToastProvider,
+          Toast.success({
+            id: "supplier-saved",
+            title: $.props.initialSupplier === null ? `${name} added` : `${name} updated`,
+          }),
+        )
+        .emit(SupplierSheetEvents.Saved()),
+    FailedSaveSupplier: ($, { message }) =>
+      $.evolve({ saving: false }).send(
+        ToastProvider,
+        Toast.error({ id: "supplier-save-failed", title: message }),
+      ),
   },
   view: (h, model) => {
     const { initialSupplier, taken } = h.props;

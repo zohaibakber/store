@@ -9,7 +9,7 @@ import { DesktopAuth, type DesktopAuthOptions } from "./auth";
 import { DesktopShell } from "./desktop-shell";
 import { layerDesktopShell, type DesktopShellConfig } from "./desktop-shell-live";
 import { PrivateFiles } from "./private-files";
-import { makeReplicaHost, ReplicaHost } from "./replica-host";
+import { ReplicaHost } from "./replica-host";
 import { ShellEvents } from "./shell-events";
 import { ShellServer } from "./shell-server";
 import { Updater } from "./updater";
@@ -20,13 +20,12 @@ export interface DesktopHostConfig extends DesktopAuthOptions, DesktopShellConfi
 
 const PlatformLive = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeCrypto.layer);
 
-const ReplicaHostLive = Layer.effect(
-  ReplicaHost,
+const layerReplicaHost = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* DesktopAuth;
     const events = yield* ShellEvents;
     const shell = yield* DesktopShell;
-    return yield* makeReplicaHost({
+    return ReplicaHost.layer({
       userDataPath: shell.userDataPath,
       workerPath: shell.workerPath,
       apiBaseUrl: shell.apiBaseUrl,
@@ -45,7 +44,7 @@ const ReplicaHostLive = Layer.effect(
  */
 export const layerDesktopHost = (config: DesktopHostConfig) =>
   ShellServer.layer.pipe(
-    Layer.provideMerge(ReplicaHostLive),
+    Layer.provideMerge(layerReplicaHost),
     Layer.provideMerge(
       Layer.mergeAll(
         DesktopAuth.layer(config),

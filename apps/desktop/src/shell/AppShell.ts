@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
@@ -9,6 +8,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { CommandMenu } from "@/command-menu/CommandMenu";
 import { CommandMenuProvider } from "@/command-menu/CommandMenuProvider";
 import { Loading } from "@/components/Loading";
+import { schemaStore } from "@/lib/kv";
 import { parkedSaleCount } from "@/lib/sale-drafts";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
@@ -24,9 +24,8 @@ import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
 import { publishTarget } from "@/workspace/PublishProvider";
 import {
-  LoadAcknowledged,
   RejectionAcknowledgements,
-  SaveAcknowledged,
+  RejectionAcknowledgementsCommands,
 } from "@/workspace/RejectionAcknowledgements";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
 import { LockStaff } from "@/workspace/StaffCommands";
@@ -48,15 +47,13 @@ class LoadSidebarOpen extends Command.Service<LoadSidebarOpen>()("shell/LoadSide
   success: AppShellMessage,
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, Schema.Boolean);
-      return () =>
-        store.get(SIDEBAR_OPEN_KEY).pipe(
-          Effect.map(Option.getOrElse(() => false)),
-          Effect.orElseSucceed(() => false),
-          Effect.map((open) => AppShellMessage.CompletedLoadSidebarOpen({ open })),
-        );
-    }),
+    Effect.map(
+      schemaStore(Schema.Boolean),
+      (store) => () =>
+        store
+          .readOr(SIDEBAR_OPEN_KEY, false)
+          .pipe(Effect.map((open) => AppShellMessage.CompletedLoadSidebarOpen({ open }))),
+    ),
   );
 }
 
@@ -64,10 +61,12 @@ class SaveSidebarOpen extends Command.Service<SaveSidebarOpen>()("shell/SaveSide
   args: { open: Schema.Boolean },
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, Schema.Boolean);
-      return ({ open }) => Effect.ignore(store.set(SIDEBAR_OPEN_KEY, open));
-    }),
+    Effect.map(
+      schemaStore(Schema.Boolean),
+      (store) =>
+        ({ open }) =>
+          store.write(SIDEBAR_OPEN_KEY, open),
+    ),
   );
 }
 
@@ -95,22 +94,21 @@ export const AppShellNoDeps = Html.component({
 }).make({
   init: ($) =>
     $.set({ open: false, ready: false, narrow: false, animate: false }).run(LoadSidebarOpen.make()),
-  update: ($, message) =>
-    AppShellMessage.match(message, {
-      CompletedLoadSidebarOpen: ({ open }) =>
-        $.evolve({ ready: true, open: $.model.narrow ? false : open }),
-      ChangedSidebarOpen: ({ open }) =>
-        $.evolve({ open, animate: true }).run(SaveSidebarOpen.make({ open })),
-      ChangedNarrowWindow: ({ narrow }) =>
-        $.evolve({ narrow, open: narrow ? false : $.model.open }),
-      ClickedNavigationLink: () =>
-        $.model.narrow && $.model.open ? $.evolve({ open: false, animate: true }) : $.model,
-      RequestedStartSale: () =>
-        $.props.route._tag === "NewInvoice"
-          ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
-          : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
-      RequestedLockStaff: () => $.run(LockStaff.make()),
-    }),
+  update: {
+    CompletedLoadSidebarOpen: ($, { open }) =>
+      $.evolve({ ready: true, open: $.model.narrow ? false : open }),
+    ChangedSidebarOpen: ($, { open }) =>
+      $.evolve({ open, animate: true }).run(SaveSidebarOpen.make({ open })),
+    ChangedNarrowWindow: ($, { narrow }) =>
+      $.evolve({ narrow, open: narrow ? false : $.model.open }),
+    ClickedNavigationLink: ($) =>
+      $.model.narrow && $.model.open ? $.evolve({ open: false, animate: true }) : $.model,
+    RequestedStartSale: ($) =>
+      $.props.route._tag === "NewInvoice"
+        ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
+        : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
+    RequestedLockStaff: ($) => $.run(LockStaff.make()),
+  },
   subscriptions: () => [
     HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
       AppShellMessage.ChangedNarrowWindow({ narrow }),
@@ -181,16 +179,12 @@ export const AppShellNoDeps = Html.component({
             ),
           ),
     });
-    const content = RejectionAcknowledgements(h, {
-      key: "rejection-acknowledgements",
-      view: () =>
-        CommandMenuProvider(h, {
-          key: "command-menu",
-          view: ({ open }) =>
-            h.div
-              .class("contents")
-              .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
-        }),
+    const content = CommandMenuProvider(h, {
+      key: "command-menu",
+      view: ({ open }) =>
+        h.div
+          .class("contents")
+          .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
     });
     return StaffGate(h, { key: "staff-gate", slots: { content } });
   },
@@ -198,9 +192,9 @@ export const AppShellNoDeps = Html.component({
 
 export const AppShell = AppShellNoDeps.pipe(
   Component.provide([
+    RejectionAcknowledgements,
     LoadSidebarOpen.layer,
     SaveSidebarOpen.layer,
-    LoadAcknowledged.layer,
-    SaveAcknowledged.layer,
+    ...RejectionAcknowledgementsCommands,
   ]),
 );

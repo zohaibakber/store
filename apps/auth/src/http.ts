@@ -60,14 +60,18 @@ const admitCallerAddress = (limiter: AuthLimiter["Service"]) =>
       : limiter.admit("sixtyPerMinute", `address:${addressBucket(address)}`, "request");
   });
 
+const unauthenticatedWire = authFailureWire(new AuthRefusal({ reason: "Unauthenticated" }));
+const unauthenticatedRequest = AuthUnauthenticated.make(
+  publicBody(unauthenticatedWire.code, unauthenticatedWire.message),
+);
+
 const AuthorizationLive = Layer.succeed(
   Authorization,
   Authorization.of({
     bearer: Effect.fn("AuthAuthorization.bearer")(function* (httpEffect, { credential }) {
       const token = presentedCredential(credential);
       if (Option.isNone(token)) {
-        const { code, message } = authFailureWire(new AuthRefusal({ reason: "Unauthenticated" }));
-        return yield* Effect.fail(AuthUnauthenticated.make(publicBody(code, message)));
+        return yield* Effect.fail(unauthenticatedRequest);
       }
       return yield* Effect.provideService(httpEffect, CurrentAccessToken, token.value);
     }),

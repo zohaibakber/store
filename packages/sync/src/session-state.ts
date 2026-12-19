@@ -66,14 +66,14 @@ export type SessionState = {
   readonly suspended: Suspension | undefined;
 };
 
-export type SessionPolicy = {
+type SessionPolicy = {
   readonly maxRetryAfterMillis: number;
   readonly canRecover: boolean;
 };
 
-export type SessionTransition = readonly [SessionState, ReadonlyArray<SessionCommand>];
+type SessionTransition = readonly [SessionState, ReadonlyArray<SessionCommand>];
 
-export const SUSPECT_LIMIT = 3;
+const SUSPECT_LIMIT = 3;
 
 export const initialSessionState: SessionState = {
   owner: false,

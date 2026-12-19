@@ -42,13 +42,12 @@ export const SuggestField = Html.component({
   events: SuggestFieldEvents,
 }).make({
   init: () => ({ open: false }),
-  update: ($, message) =>
-    SuggestFieldMessage.match(message, {
-      RequestedOpenSuggestions: () => $.evolve({ open: true }),
-      RequestedCloseSuggestions: () => $.evolve({ open: false }),
-      UpdatedSuggestionText: ({ value }) => $.emit(SuggestFieldEvents.Changed({ value })),
-      BlurredSuggestionInput: () => $.emit(SuggestFieldEvents.Blurred()),
-    }),
+  update: {
+    RequestedOpenSuggestions: ($) => $.evolve({ open: true }),
+    RequestedCloseSuggestions: ($) => $.evolve({ open: false }),
+    UpdatedSuggestionText: ($, { value }) => $.emit(SuggestFieldEvents.Changed({ value })),
+    BlurredSuggestionInput: ($) => $.emit(SuggestFieldEvents.Blurred()),
+  },
   view: (h, model) => {
     const { autoFocus, describedBy, emptyMessage, id, invalid, placeholder, suggestions, value } =
       h.props;

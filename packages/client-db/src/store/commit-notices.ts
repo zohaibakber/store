@@ -80,14 +80,13 @@ const offerCoalescing = (
     ),
   );
 
-export const coalescedNotices = (
+export const coalescedNotices = Effect.fnUntraced(function* (
   commits: Stream.Stream<ReplicaCommitNotice>,
-): Effect.Effect<Stream.Stream<CommitNotice>, never, Scope.Scope> =>
-  Effect.gen(function* () {
-    const queue = yield* Queue.dropping<CommitNotice>(NOTICE_BUFFER_CAPACITY);
-    yield* commits.pipe(
-      Stream.runForEach((notice) => offerCoalescing(queue, commitNoticeOf(notice))),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-    return Stream.fromQueue(queue);
-  });
+): Effect.fn.Return<Stream.Stream<CommitNotice>, never, Scope.Scope> {
+  const queue = yield* Queue.dropping<CommitNotice>(NOTICE_BUFFER_CAPACITY);
+  yield* commits.pipe(
+    Stream.runForEach((notice) => offerCoalescing(queue, commitNoticeOf(notice))),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return Stream.fromQueue(queue);
+});

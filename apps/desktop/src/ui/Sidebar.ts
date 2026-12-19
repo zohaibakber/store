@@ -59,12 +59,11 @@ export const SidebarProvider = Html.component({
   restore: false,
 }).make({
   init: () => ({ mobile: false }),
-  update: ($, message) =>
-    SidebarProviderMessage.match(message, {
-      ChangedMobile: ({ mobile }) => $.evolve({ mobile }),
-      RequestedToggleSidebar: () =>
-        $.emit(SidebarProviderEvents.RequestedOpen({ open: !$.props.open })),
-    }),
+  update: {
+    ChangedMobile: ($, { mobile }) => $.evolve({ mobile }),
+    RequestedToggleSidebar: ($) =>
+      $.emit(SidebarProviderEvents.RequestedOpen({ open: !$.props.open })),
+  },
   subscriptions: () => [
     HtmlSubscription.onMediaQuery("(width < 48rem)", (mobile) =>
       SidebarProviderMessage.ChangedMobile({ mobile }),

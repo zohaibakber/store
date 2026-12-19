@@ -8,7 +8,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-export type SuspendReason =
+type SuspendReason =
   | "auth"
   | "garbledResponses"
   | "refused"
@@ -55,7 +55,7 @@ export type SyncState = {
   };
 };
 
-export const initialSyncState: SyncState = {
+const initialSyncState: SyncState = {
   phase: "idle",
   cursor: undefined,
   live: false,

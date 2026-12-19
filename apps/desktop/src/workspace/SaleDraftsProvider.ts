@@ -112,7 +112,7 @@ const logFailure =
   (failure: { readonly _tag: string }): Effect.Effect<void> =>
     Effect.logWarning(event).pipe(Effect.annotateLogs({ reason: failure._tag }));
 
-export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace/LoadSaleDrafts", {
+class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace/LoadSaleDrafts", {
   args: { workspace: Schema.String, member: Schema.NullOr(StaffMember) },
   success: SaleDraftsProviderMessage,
 }) {
@@ -133,38 +133,43 @@ export class LoadSaleDrafts extends Command.Service<LoadSaleDrafts>()("workspace
         yield* write(workspace, yield* blank);
         return adopted;
       });
-      return ({ workspace, member }) =>
-        Effect.gen(function* () {
-          const owner = ownerKeyOf(workspace, member);
-          const stored = yield* read(owner).pipe(
-            Effect.map((value) => ({ value, unreadable: false })),
-            Effect.catch((failure) =>
-              logFailure("sale_drafts.read_failed")(failure).pipe(
-                Effect.as({ value: undefined, unreadable: true }),
-              ),
+      return Effect.fnUntraced(function* ({
+        workspace,
+        member,
+      }: {
+        readonly workspace: string;
+        readonly member: StaffMemberType | null;
+      }) {
+        const owner = ownerKeyOf(workspace, member);
+        const stored = yield* read(owner).pipe(
+          Effect.map((value) => ({ value, unreadable: false })),
+          Effect.catch((failure) =>
+            logFailure("sale_drafts.read_failed")(failure).pipe(
+              Effect.as({ value: undefined, unreadable: true }),
             ),
-          );
-          const own = stored.value ?? (yield* blank);
-          const drafts =
-            member?.role === "owner" && !stored.unreadable
-              ? yield* adopt(owner, workspace, own).pipe(
-                  Effect.catch((failure) =>
-                    logFailure("sale_drafts.adopt_failed")(failure).pipe(Effect.as(own)),
-                  ),
-                )
-              : own;
-          return SaleDraftsProviderMessage.CompletedLoadSaleDrafts({
-            owner,
-            drafts,
-            spareId: yield* newSaleId,
-            unreadable: stored.unreadable,
-          });
+          ),
+        );
+        const own = stored.value ?? (yield* blank);
+        const drafts =
+          member?.role === "owner" && !stored.unreadable
+            ? yield* adopt(owner, workspace, own).pipe(
+                Effect.catch((failure) =>
+                  logFailure("sale_drafts.adopt_failed")(failure).pipe(Effect.as(own)),
+                ),
+              )
+            : own;
+        return SaleDraftsProviderMessage.CompletedLoadSaleDrafts({
+          owner,
+          drafts,
+          spareId: yield* newSaleId,
+          unreadable: stored.unreadable,
         });
+      });
     }),
   );
 }
 
-export class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
+class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
   "workspace/GenerateSaleDraftId",
   { success: SaleDraftsProviderMessage },
 ) {
@@ -179,7 +184,7 @@ export class GenerateSaleDraftId extends Command.Service<GenerateSaleDraftId>()(
   );
 }
 
-export class SaveSaleDrafts extends Command.Service<SaveSaleDrafts>()("workspace/SaveSaleDrafts", {
+class SaveSaleDrafts extends Command.Service<SaveSaleDrafts>()("workspace/SaveSaleDrafts", {
   args: { owner: Schema.String, drafts: SaleDrafts },
   success: Schema.Union([SaleDraftsProviderMessage, Component.Noop]),
 }) {
@@ -222,7 +227,7 @@ export class ClearSaleDrafts extends Command.Service<ClearSaleDrafts>()(
   );
 }
 
-export class LoadParkedSaleDrafts extends Command.Service<LoadParkedSaleDrafts>()(
+class LoadParkedSaleDrafts extends Command.Service<LoadParkedSaleDrafts>()(
   "workspace/LoadParkedSaleDrafts",
   {
     args: { workspace: Schema.String, members: Schema.Array(StaffMember) },
@@ -254,7 +259,7 @@ export class LoadParkedSaleDrafts extends Command.Service<LoadParkedSaleDrafts>(
   );
 }
 
-export class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
+class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
   "workspace/TakeOverSaleDraft",
   {
     args: { workspace: Schema.String, from: StaffMember, id: InvoiceId },
@@ -268,9 +273,17 @@ export class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
       const failed = (message: string) =>
         SaleDraftsProviderMessage.FailedTakeOverSaleDraft({ message });
-      return ({ workspace, from, id }) => {
-        const key = saleDraftOwnerKey(workspace, from.id);
-        return Effect.gen(function* () {
+      return Effect.fnUntraced(
+        function* ({
+          workspace,
+          from,
+          id,
+        }: {
+          readonly workspace: string;
+          readonly from: StaffMemberType;
+          readonly id: InvoiceId;
+        }) {
+          const key = saleDraftOwnerKey(workspace, from.id);
           const source = yield* read(key);
           const draft = source && heldSaleDrafts(source).find((held) => held.id === id);
           if (source === undefined || draft === undefined) {
@@ -288,19 +301,18 @@ export class TakeOverSaleDraft extends Command.Service<TakeOverSaleDraft>()(
                 ),
               ),
             );
-        }).pipe(
-          Effect.catch((failure) =>
-            logFailure("sale_drafts.takeover_failed")(failure).pipe(
-              Effect.as(failed(SALE_DRAFTS_STORAGE_MESSAGE)),
-            ),
+        },
+        Effect.catch((failure) =>
+          logFailure("sale_drafts.takeover_failed")(failure).pipe(
+            Effect.as(failed(SALE_DRAFTS_STORAGE_MESSAGE)),
           ),
-        );
-      };
+        ),
+      );
     }),
   );
 }
 
-export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
+class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
   "workspace/ReleaseSaleDrafts",
   { args: { workspace: Schema.String }, success: SaleDraftsProviderMessage },
 ) {
@@ -308,8 +320,8 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
     Effect.gen(function* () {
       const { store, read, write } = yield* draftsStore;
       const newSaleId = saleIdFrom(yield* SecureRandom.SecureRandom);
-      return ({ workspace }) =>
-        Effect.gen(function* () {
+      return Effect.fnUntraced(
+        function* ({ workspace }: { readonly workspace: string }) {
           let unowned = (yield* read(workspace)) ?? initialSaleDrafts(yield* newSaleId);
           let dropped = 0;
           const released: Array<string> = [];
@@ -325,13 +337,13 @@ export class ReleaseSaleDrafts extends Command.Service<ReleaseSaleDrafts>()(
           yield* write(workspace, unowned);
           for (const key of released) yield* write(key, initialSaleDrafts(yield* newSaleId));
           return SaleDraftsProviderMessage.CompletedReleaseSaleDrafts({ dropped });
-        }).pipe(
-          Effect.catch((failure) =>
-            logFailure("sale_drafts.release_failed")(failure).pipe(
-              Effect.as(SaleDraftsProviderMessage.FailedReleaseSaleDrafts()),
-            ),
+        },
+        Effect.catch((failure) =>
+          logFailure("sale_drafts.release_failed")(failure).pipe(
+            Effect.as(SaleDraftsProviderMessage.FailedReleaseSaleDrafts()),
           ),
-        );
+        ),
+      );
     }),
   );
 }
@@ -558,3 +570,13 @@ export const SaleDraftsProvider = Html.component({
   },
   parts: (_, model) => ({ ready: model.drafts !== null }),
 });
+
+export const SaleDraftsCommands = [
+  LoadSaleDrafts.layer,
+  GenerateSaleDraftId.layer,
+  LoadParkedSaleDrafts.layer,
+  TakeOverSaleDraft.layer,
+  ReleaseSaleDrafts.layer,
+  SaveSaleDrafts.layer,
+  ClearSaleDrafts.layer,
+] as const;

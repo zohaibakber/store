@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { ListSearchText, type ListPage } from "@/inventory/list-request";
 import { lenientSearchParam } from "@/lib/search-param";
 
-export const LIST_PAGE_SIZES = [25, 50, 100] as const;
+const LIST_PAGE_SIZES = [25, 50, 100] as const;
 type ListPageSize = (typeof LIST_PAGE_SIZES)[number];
 
 const DEFAULT_LIST_PAGE_SIZE: ListPageSize = 50;

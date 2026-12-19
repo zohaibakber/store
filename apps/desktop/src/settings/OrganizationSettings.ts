@@ -92,38 +92,37 @@ const ProfileFormNoDeps = Html.component({
     form: ProfileValidation.init({ name: $.props.initialName }),
     saving: false,
   }),
-  update: ($, message) =>
-    ProfileFormMessage.match(message, {
-      UpdatedName: ({ name }) =>
-        $.evolve({ form: (form) => ProfileValidation.change(form, "name", name) }),
-      SubmittedProfile: () => {
-        const form = ProfileValidation.submit($.model.form);
-        return Option.match(ProfileValidation.validate(form).value, {
-          onNone: () => $.evolve({ form }),
-          onSome: ({ name }) =>
-            $.model.saving
-              ? $.model
-              : $.set({ form, saving: true }).run(
-                  UpdateOrganization.make({
-                    organizationId: $.props.organizationId,
-                    name: name.trim(),
-                  }),
-                ),
-        });
-      },
-      SucceededUpdateOrganization: () =>
-        $.evolve({ saving: false }).send(
-          ToastProvider,
-          Toast.success({ id: "organization-updated", title: "Organization updated" }),
-        ),
-      FailedUpdateOrganization: ({ message, quiet }) =>
-        quiet
-          ? $.evolve({ saving: false })
-          : $.evolve({ saving: false }).send(
-              ToastProvider,
-              Toast.error({ id: "organization-update-failed", title: message }),
-            ),
-    }),
+  update: {
+    UpdatedName: ($, { name }) =>
+      $.evolve({ form: (form) => ProfileValidation.change(form, "name", name) }),
+    SubmittedProfile: ($) => {
+      const form = ProfileValidation.submit($.model.form);
+      return Option.match(ProfileValidation.validate(form).value, {
+        onNone: () => $.evolve({ form }),
+        onSome: ({ name }) =>
+          $.model.saving
+            ? $.model
+            : $.set({ form, saving: true }).run(
+                UpdateOrganization.make({
+                  organizationId: $.props.organizationId,
+                  name: name.trim(),
+                }),
+              ),
+      });
+    },
+    SucceededUpdateOrganization: ($) =>
+      $.evolve({ saving: false }).send(
+        ToastProvider,
+        Toast.success({ id: "organization-updated", title: "Organization updated" }),
+      ),
+    FailedUpdateOrganization: ($, { message, quiet }) =>
+      quiet
+        ? $.evolve({ saving: false })
+        : $.evolve({ saving: false }).send(
+            ToastProvider,
+            Toast.error({ id: "organization-update-failed", title: message }),
+          ),
+  },
   view: (h, model) => {
     const field = ProfileValidation.validate(model.form).fields.name;
     return FrameCard(h, {

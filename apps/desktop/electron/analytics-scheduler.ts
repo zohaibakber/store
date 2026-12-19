@@ -57,6 +57,8 @@ type SchedulerState = {
 
 const FAILURE_MESSAGE = "The insights could not be recalculated.";
 
+const sameInsightsChange = Schema.toEquivalence(InsightsChange);
+
 const stateOf = (phase: Phase, hasRun: boolean): InsightsChange["state"] =>
   phase._tag === "Idle" ? "idle" : hasRun ? "refreshing" : "building";
 
@@ -135,30 +137,23 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
   const runOnce = Effect.fn("AnalyticsScheduler.runOnce")(function* () {
     const context = (yield* SynchronizedRef.get(state)).desired;
     if (context === undefined) return;
-    const { consumed, verifyStamp, outcome } = yield* journal.track(
-      Effect.fn("AnalyticsScheduler.refresh")(function* (changes) {
-        const { consumed, verifyStamp } = yield* modifyAndPublish((current) => [
-          { consumed: current.pending, verifyStamp: current.verify },
-          {
-            ...current,
-            pending: undefined,
-            verify: false,
-            phase: Phase.Running({ progress: null, step: -1 }),
-          },
-        ]);
-        const outcome = yield* refreshAnalytics(
-          { ...deps, changes, progress: reportProgress },
-          { context, pending: consumed, verifyStamp },
-        ).pipe(
-          Effect.retry({
-            schedule: Schedule.spaced(TIMING.retryDelay).pipe(
-              Schedule.upTo({ times: TIMING.retries }),
-            ),
-          }),
-          Effect.exit,
-        );
-        return { consumed, verifyStamp, outcome };
+    const { consumed, verifyStamp } = yield* modifyAndPublish((current) => [
+      { consumed: current.pending, verifyStamp: current.verify },
+      {
+        ...current,
+        pending: undefined,
+        verify: false,
+        phase: Phase.Running({ progress: null, step: -1 }),
+      },
+    ]);
+    const outcome = yield* refreshAnalytics(
+      { ...deps, changes: journal, progress: reportProgress },
+      { context, pending: consumed, verifyStamp },
+    ).pipe(
+      Effect.retry({
+        schedule: Schedule.spaced(TIMING.retryDelay).pipe(Schedule.upTo({ times: TIMING.retries })),
       }),
+      Effect.exit,
     );
     if (outcome._tag === "Failure") {
       yield* transition((current) => ({
@@ -225,7 +220,7 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
     current.phase._tag === "Idle" ? { ...current, phase: Phase.Scheduled() } : current,
   ).pipe(Effect.andThen(Queue.offer(wake, undefined)));
 
-  yield* Effect.fn("AnalyticsScheduler.checkRollover")(function* () {
+  yield* Effect.gen(function* () {
     const { desired: context, published: run } = yield* SynchronizedRef.get(state);
     const now = yield* Clock.currentTimeMillis;
     if (
@@ -235,7 +230,11 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
     ) {
       yield* schedule;
     }
-  })().pipe(Effect.repeat(Schedule.spaced(ROLLOVER_CHECK)), Effect.forkScoped);
+  }).pipe(
+    Effect.withSpan("AnalyticsScheduler.checkRollover"),
+    Effect.repeat(Schedule.spaced(ROLLOVER_CHECK)),
+    Effect.forkScoped,
+  );
 
   const statusFor = Effect.fn("AnalyticsScheduler.statusFor")(function* (
     context: InsightsContext | undefined,
@@ -290,8 +289,6 @@ export const makeAnalyticsScheduler = Effect.fn("AnalyticsScheduler.make")(funct
       if (stale) yield* schedule;
       return yield* statusFor(context);
     }),
-    events: SubscriptionRef.changes(event).pipe(
-      Stream.changesWith(Schema.toEquivalence(InsightsChange)),
-    ),
+    events: SubscriptionRef.changes(event).pipe(Stream.changesWith(sameInsightsChange)),
   } satisfies AnalyticsScheduler;
 });

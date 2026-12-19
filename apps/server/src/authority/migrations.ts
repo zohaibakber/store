@@ -6,7 +6,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 
 const STATEMENT_SEPARATOR = "--> statement-breakpoint";
 
-export const AUTHORITY_MIGRATIONS_TABLE = "__store_authority_migrations";
+const AUTHORITY_MIGRATIONS_TABLE = "__store_authority_migrations";
 
 const statementsOf = (migration: string): ReadonlyArray<string> =>
   migration

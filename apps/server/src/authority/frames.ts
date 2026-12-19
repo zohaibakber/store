@@ -48,7 +48,7 @@ export const groupByteLength = (operationId: string, changes: ReadonlyArray<Stor
     GROUP_OVERHEAD_BYTES + byteLengthOf(operationId),
   );
 
-export const changeFrame = (change: StoredChange) =>
+const changeFrame = (change: StoredChange) =>
   `{"entity":${JSON.stringify(change.entity)},"action":${JSON.stringify(change.action)},"entityId":${JSON.stringify(change.entityId)},"rowVersion":${change.rowVersion},"row":${change.rowJson}}`;
 
 export const groupFrame = (
@@ -59,7 +59,7 @@ export const groupFrame = (
 ) =>
   `{"commitSequence":"${commitSequence}","operationId":${JSON.stringify(operationId)},"decision":${JSON.stringify(decision)},"changes":[${changes.map(changeFrame).join(",")}]}`;
 
-export type PageFrame = {
+type PageFrame = {
   readonly epoch: string;
   readonly incarnation: string;
   readonly subscription: string;

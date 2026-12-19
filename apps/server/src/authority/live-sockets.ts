@@ -26,14 +26,14 @@ import type { AuthorityFailure } from "./errors";
 import type { LiveHorizonReply } from "./facade";
 import type { CommitFanout } from "./frames";
 
-export const LiveAttachment = Schema.Struct({
+const LiveAttachment = Schema.Struct({
   replicaId: Schema.String,
   userId: Schema.String,
   expiresAt: Schema.Number,
   maxBytes: Schema.NullOr(Schema.Number),
   epoch: Schema.String,
 });
-export type LiveAttachment = typeof LiveAttachment.Type;
+type LiveAttachment = typeof LiveAttachment.Type;
 
 const decodeLiveAttachment = Schema.decodeUnknownOption(LiveAttachment);
 
@@ -268,53 +268,52 @@ export const makeLiveSockets = Effect.fnUntraced(function* (
   const socketsTagged = (tag?: string) =>
     state.getWebSockets(tag).pipe(Effect.map((sockets) => sockets.map(liveSocket)));
 
-  const admit = (
+  const admit = Effect.fn("LiveSockets.admit")(function* (
     horizonOf: (
       actor: Actor,
       replicaId: string,
     ) => Effect.Effect<LiveHorizonReply, AuthorityFailure>,
-  ) =>
-    Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const admission = admissionFromHeaders(request.headers);
-      if (admission === undefined || request.headers.upgrade?.toLowerCase() !== "websocket") {
-        return refuse(400, "INVALID_LIVE_ADMISSION", "The live admission is invalid.");
+  ) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const admission = admissionFromHeaders(request.headers);
+    if (admission === undefined || request.headers.upgrade?.toLowerCase() !== "websocket") {
+      return refuse(400, "INVALID_LIVE_ADMISSION", "The live admission is invalid.");
+    }
+    const answer = yield* Effect.result(
+      horizonOf(
+        { organizationId: admission.organizationId, userId: admission.userId },
+        admission.replicaId,
+      ),
+    );
+    if (Result.isFailure(answer)) {
+      const failure = answer.failure;
+      switch (failure._tag) {
+        case "SyncProtocolError":
+          return refuse(liveStatus(failure.code), failure.code, failure.message);
+        case "AuthorityRequestMalformed":
+          return refuse(503, "SYNC_UNAVAILABLE", "Organization sync is temporarily unavailable.");
       }
-      const answer = yield* Effect.result(
-        horizonOf(
-          { organizationId: admission.organizationId, userId: admission.userId },
-          admission.replicaId,
-        ),
-      );
-      if (Result.isFailure(answer)) {
-        const failure = answer.failure;
-        switch (failure._tag) {
-          case "SyncProtocolError":
-            return refuse(liveStatus(failure.code), failure.code, failure.message);
-          case "AuthorityRequestMalformed":
-            return refuse(503, "SYNC_UNAVAILABLE", "Organization sync is temporarily unavailable.");
-        }
-      }
-      const horizon = answer.success;
-      closeSockets(
-        yield* socketsTagged(replicaTag(admission.replicaId)),
-        LIVE_SOCKET_CLOSE.normal,
-        "replaced",
-      );
-      const { client, server } = platform.pair();
-      yield* state.acceptWebSocket(server, [replicaTag(admission.replicaId)]);
-      server.serializeAttachment<LiveAttachment>({
-        replicaId: admission.replicaId,
-        userId: admission.userId,
-        expiresAt: admission.expiresAt,
-        maxBytes: admission.maxBytes,
-        epoch: horizon.epoch,
-      });
-      yield* scheduleBy(admission.expiresAt);
-      const greeting = yield* advance(horizon);
-      server.ws.send(helloFrame(greeting));
-      return platform.upgrade(client);
-    }).pipe(Effect.withSpan("LiveSockets.admit"));
+    }
+    const horizon = answer.success;
+    closeSockets(
+      yield* socketsTagged(replicaTag(admission.replicaId)),
+      LIVE_SOCKET_CLOSE.normal,
+      "replaced",
+    );
+    const { client, server } = platform.pair();
+    yield* state.acceptWebSocket(server, [replicaTag(admission.replicaId)]);
+    server.serializeAttachment<LiveAttachment>({
+      replicaId: admission.replicaId,
+      userId: admission.userId,
+      expiresAt: admission.expiresAt,
+      maxBytes: admission.maxBytes,
+      epoch: horizon.epoch,
+    });
+    yield* scheduleBy(admission.expiresAt);
+    const greeting = yield* advance(horizon);
+    server.ws.send(helloFrame(greeting));
+    return platform.upgrade(client);
+  });
 
   const publish = Effect.fn("LiveSockets.publish")(function* (input: CommitFanout) {
     const now = yield* Clock.currentTimeMillis;

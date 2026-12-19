@@ -57,7 +57,7 @@ const StockSheetMessage = UiSchema.TaggedEnum({
   FailedSaveStock: { message: Schema.String },
 });
 
-export const StockSheetEvents = UiSchema.TaggedEnum({
+const StockSheetEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   Saved: {},
 });

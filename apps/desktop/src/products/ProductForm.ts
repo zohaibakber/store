@@ -110,7 +110,7 @@ const ProductFormMessage = UiSchema.TaggedEnum({
   FailedSaveProduct: { message: Schema.String },
 });
 
-export const ProductFormEvents = UiSchema.TaggedEnum({
+const ProductFormEvents = UiSchema.TaggedEnum({
   Saved: { id: ProductId },
   Cancelled: {},
 });

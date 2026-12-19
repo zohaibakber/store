@@ -17,34 +17,33 @@ type RendererProtocol = Layer.Layer<RpcServer.Protocol, unknown>;
 const portClosed = (port: MessagePort) =>
   Stream.fromEventListener(port, "close").pipe(Stream.runHead, Effect.asVoid);
 
-export const makeRendererServers = <E>(
+export const makeRendererServers = Effect.fnUntraced(function* <E>(
   serve: (protocol: RendererProtocol) => Layer.Layer<never, E>,
-): Effect.Effect<RendererServers, never, Scope.Scope> =>
-  Effect.gen(function* () {
-    const scope = yield* Scope.fork(yield* Effect.scope);
-    return {
-      attach: (port) =>
-        Layer.launch(
-          Layer.fresh(
-            serve(
-              RpcServer.layerProtocolWorkerRunner.pipe(
-                Layer.provide(BrowserWorkerRunner.layerMessagePort(port)),
-              ),
+): Effect.fn.Return<RendererServers, never, Scope.Scope> {
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  return {
+    attach: (port) =>
+      Layer.launch(
+        Layer.fresh(
+          serve(
+            RpcServer.layerProtocolWorkerRunner.pipe(
+              Layer.provide(BrowserWorkerRunner.layerMessagePort(port)),
             ),
           ),
-        ).pipe(
-          Effect.raceFirst(portClosed(port)),
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.void
-              : Effect.logError("RendererServers.server_failed", cause),
-          ),
-          Effect.forkIn(scope),
-          Effect.asVoid,
         ),
-      shutdown: Scope.close(scope, Exit.void),
-    };
-  });
+      ).pipe(
+        Effect.raceFirst(portClosed(port)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logError("RendererServers.server_failed", cause),
+        ),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      ),
+    shutdown: Scope.close(scope, Exit.void),
+  };
+});
 
 export const noRendererServers: RendererServers = {
   attach: (port) => Effect.sync(() => port.close()),

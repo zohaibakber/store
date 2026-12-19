@@ -42,29 +42,26 @@ export const StaffGate = Html.component({
   restore: false,
 }).make({
   init: () => ({ recoveryCode: null, settled: null, viaLock: false, arriving: null }),
-  update: ($, message) =>
-    StaffGateMessage.match(message, {
-      ChangedStaff: ({ staff }) => {
-        if (staff._tag === "locked") return $.evolve({ viaLock: true });
-        if (staff._tag !== "unlocked") return $.model;
-        const { actor } = staff;
-        const changed = actor.id !== $.model.settled;
-        if (!$.model.viaLock) return changed ? $.evolve({ settled: actor.id }) : $.model;
-        if (!changed) return $.evolve({ viaLock: false });
-        return $.evolve({ arriving: actor.id }).run(
-          Router.push(
-            AppRoute,
-            landingPath(actor.role) === "/" ? AppRoute.Home() : AppRoute.NewInvoice(),
-          ).pipe(Command.map(() => StaffGateMessage.CompletedArrival({ id: actor.id }))),
-        );
-      },
-      CompletedArrival: ({ id }) =>
-        $.model.arriving === id
-          ? $.evolve({ settled: id, viaLock: false, arriving: null })
-          : $.model,
-      RecoveredOwner: ({ recoveryCode }) => $.evolve({ recoveryCode }),
-      ClickedWrittenDown: () => $.evolve({ recoveryCode: null }),
-    }),
+  update: {
+    ChangedStaff: ($, { staff }) => {
+      if (staff._tag === "locked") return $.evolve({ viaLock: true });
+      if (staff._tag !== "unlocked") return $.model;
+      const { actor } = staff;
+      const changed = actor.id !== $.model.settled;
+      if (!$.model.viaLock) return changed ? $.evolve({ settled: actor.id }) : $.model;
+      if (!changed) return $.evolve({ viaLock: false });
+      return $.evolve({ arriving: actor.id }).run(
+        Router.push(
+          AppRoute,
+          landingPath(actor.role) === "/" ? AppRoute.Home() : AppRoute.NewInvoice(),
+        ).pipe(Command.map(() => StaffGateMessage.CompletedArrival({ id: actor.id }))),
+      );
+    },
+    CompletedArrival: ($, { id }) =>
+      $.model.arriving === id ? $.evolve({ settled: id, viaLock: false, arriving: null }) : $.model,
+    RecoveredOwner: ($, { recoveryCode }) => $.evolve({ recoveryCode }),
+    ClickedWrittenDown: ($) => $.evolve({ recoveryCode: null }),
+  },
   subscriptions: () => [
     Subscription.make(
       "staff",

@@ -8,6 +8,12 @@ import { importedEffectModule } from "../shared/effect-source.ts";
 const COMPILER_METHODS = new Set([
   "is",
   "asserts",
+  "toEquivalence",
+  "toOrder",
+  "toFormatter",
+  "toCodecJson",
+  "toCodecIso",
+  "makeSerializerJson",
   "decodeEffect",
   "decodeExit",
   "decodeOption",
@@ -103,7 +109,7 @@ function isNestedStaticSchemaCall(
   if (!isSchemaNamespace(object)) return false;
 
   const method = propertyKeyName(callee.property);
-  if (method === "fromJsonString") {
+  if (method === "fromJsonString" || method === "Array" || method === "NullOr" || method === "Option") {
     const firstArg = expression.arguments[0];
     return (
       isStaticSchemaReference(sourceCode, firstArg) ||
@@ -114,30 +120,12 @@ function isNestedStaticSchemaCall(
   return true;
 }
 
-function isImmediatelyInvoked(node: ESTree.CallExpression): boolean {
-  let current: ESTree.Node = node;
-  let parent = current.parent;
-  while (
-    parent !== null &&
-    parent !== undefined &&
-    (parent.type === "ParenthesizedExpression" ||
-      parent.type === "TSAsExpression" ||
-      parent.type === "TSTypeAssertion" ||
-      parent.type === "TSNonNullExpression" ||
-      parent.type === "ChainExpression")
-  ) {
-    current = parent;
-    parent = parent.parent;
-  }
-  return parent?.type === "CallExpression" && parent.callee === current;
-}
-
 export const noInlineSchemaCompileRule = defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow immediately invoked Schema decoder/encoder/guard compiler calls for static schemas inside function bodies; hoist them to module scope.",
+        "Disallow Schema decoder/encoder/guard/equivalence compiler calls for static schemas inside function bodies; hoist them to module scope.",
     },
     messages: {
       inlineSchema:
@@ -177,7 +165,6 @@ export const noInlineSchemaCompileRule = defineRule({
 
         const method = getSchemaCompilerMethod(node.callee, isSchemaNamespace);
         if (method === null) return;
-        if (!isImmediatelyInvoked(node)) return;
 
         const firstArg = node.arguments[0];
         if (firstArg === undefined || firstArg.type === "SpreadElement") return;

@@ -32,17 +32,14 @@ export const NewProductPageNoDeps = Html.component({
   },
 }).make({
   init: () => null,
-  update: ($, message) =>
-    NewProductPageMessage.match(message, {
-      SavedProduct: ({ id }) =>
-        $.run(
-          Router.push(AppRoute, AppRoute.Product({ params: { productId: id } })).pipe(
-            Command.asNoop,
-          ),
-        ),
-      CancelledProductForm: () =>
-        $.run(Router.push(AppRoute, AppRoute.Products()).pipe(Command.asNoop)),
-    }),
+  update: {
+    SavedProduct: ($, { id }) =>
+      $.run(
+        Router.push(AppRoute, AppRoute.Product({ params: { productId: id } })).pipe(Command.asNoop),
+      ),
+    CancelledProductForm: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.Products()).pipe(Command.asNoop)),
+  },
   head: () => [Head.title(titleOf(AppRoute.NewProduct()))],
   view: (h) => {
     if (AsyncResult.isFailure(h.queries.categories)) {

@@ -98,9 +98,15 @@ const countRows = (source: Exclude<InventoryCollectionSource, "batches">, where:
     .from(RELATIONS[source])
     .where(scopedTo(source, where));
 
-const StampRow = Schema.Struct({ generation: Schema.Number, version: Schema.Number });
-const CountRow = Schema.Struct({ count: Schema.Number });
-const ValueRow = Schema.Struct({ value: Schema.String });
+const decodeStampRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ generation: Schema.Number, version: Schema.Number })),
+);
+const decodeCountRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ count: Schema.Number })),
+);
+const decodeValueRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ value: Schema.String })),
+);
 
 export const makeReplicaReads = (client: SqlClient) => {
   const run = (query: Query) => {
@@ -108,14 +114,18 @@ export const makeReplicaReads = (client: SqlClient) => {
     return client.unsafe<ReplicaRow>(statement.sql, statement.parameters);
   };
 
-  const decoded = <A>(row: Schema.Decoder<A>) => {
-    const decode = Schema.decodeUnknownEffect(Schema.Array(row));
-    return (query: Query) => run(query).pipe(Effect.flatMap(decode));
-  };
+  const decoded =
+    <A>(
+      decode: (
+        rows: ReadonlyArray<ReplicaRow>,
+      ) => Effect.Effect<ReadonlyArray<A>, Schema.SchemaError>,
+    ) =>
+    (query: Query) =>
+      run(query).pipe(Effect.flatMap(decode));
 
-  const stampRows = decoded(StampRow)(replicaStampQuery);
-  const countOf = decoded(CountRow);
-  const valuesOf = decoded(ValueRow);
+  const stampRows = decoded(decodeStampRows)(replicaStampQuery);
+  const countOf = decoded(decodeCountRows);
+  const valuesOf = decoded(decodeValueRows);
 
   const stamp = Effect.gen(function* () {
     const [state] = yield* stampRows;
@@ -282,7 +292,7 @@ const TAB_STATUSES = {
 const statusIn = (statuses: ReadonlyArray<PurchaseOrderStatus>) =>
   inArray(purchaseOrders.status, [...statuses]);
 
-export const OPEN_ORDERS = statusIn(OPEN_PURCHASE_ORDER_STATUSES);
+const OPEN_ORDERS = statusIn(OPEN_PURCHASE_ORDER_STATUSES);
 
 export const purchaseOrderWhere = (filters: PurchaseOrderListFilters) =>
   and(

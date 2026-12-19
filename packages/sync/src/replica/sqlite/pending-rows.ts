@@ -106,16 +106,15 @@ export const sqlitePendingRows = (
       .get()
       .pipe(Effect.map((row) => row?.clientSequence)),
   addOverlay: (overlay) => tx.insert(stockOverlays).values(overlay),
-  takeOverlayBatchIds: (operationId) =>
-    Effect.gen(function* () {
-      const overlays = yield* tx
-        .select({ batchId: stockOverlays.batchId })
-        .from(stockOverlays)
-        .where(eq(stockOverlays.commandId, operationId))
-        .all();
-      yield* tx.delete(stockOverlays).where(eq(stockOverlays.commandId, operationId));
-      return overlays.map((overlay) => overlay.batchId);
-    }),
+  takeOverlayBatchIds: Effect.fnUntraced(function* (operationId: string) {
+    const overlays = yield* tx
+      .select({ batchId: stockOverlays.batchId })
+      .from(stockOverlays)
+      .where(eq(stockOverlays.commandId, operationId))
+      .all();
+    yield* tx.delete(stockOverlays).where(eq(stockOverlays.commandId, operationId));
+    return overlays.map((overlay) => overlay.batchId);
+  }),
   numberHolder: (entity, number, excludedId) => {
     const numbered = numberedTables[entity];
     return tx

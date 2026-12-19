@@ -7,10 +7,9 @@ import { StaffEventsTag } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 
-export class StaffEventsFailed extends Schema.TaggedError<StaffEventsFailed>()(
-  "StaffEventsFailed",
-  { message: Schema.String },
-) {}
+class StaffEventsFailed extends Schema.TaggedError<StaffEventsFailed>()("StaffEventsFailed", {
+  message: Schema.String,
+}) {}
 
 export class StaffEvents extends Query.Service<StaffEvents>()("inventory/StaffEvents", {
   error: StaffEventsFailed,

@@ -29,12 +29,11 @@ export const NavHistory = Html.component({
   message: NavHistoryMessage,
 }).make({
   init: () => ({ canGoBack: false, canGoForward: false }),
-  update: ($, message) =>
-    NavHistoryMessage.match(message, {
-      ChangedHistory: ({ canGoBack, canGoForward }) => $.evolve({ canGoBack, canGoForward }),
-      ClickedGoBack: () => $.run(Router.Back.make().pipe(Command.asNoop)),
-      ClickedGoForward: () => $.run(Router.Forward.make().pipe(Command.asNoop)),
-    }),
+  update: {
+    ChangedHistory: ($, { canGoBack, canGoForward }) => $.evolve({ canGoBack, canGoForward }),
+    ClickedGoBack: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    ClickedGoForward: ($) => $.run(Router.Forward.make().pipe(Command.asNoop)),
+  },
   subscriptions: () => [
     Subscription.make(
       "history",

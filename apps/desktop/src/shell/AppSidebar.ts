@@ -37,7 +37,7 @@ import {
 } from "@/ui/Sidebar";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-export const RestockBadgeNoDeps = Html.component({
+const RestockBadgeNoDeps = Html.component({
   name: "RestockBadge",
   props: Schema.Struct({ policy: StockPolicy }),
   model: Schema.Null,
@@ -74,7 +74,7 @@ export const RestockBadgeNoDeps = Html.component({
   },
 });
 
-export const RestockBadge = RestockBadgeNoDeps.pipe(
+const RestockBadge = RestockBadgeNoDeps.pipe(
   Component.provide([InsightsSummary.layer, SyncActivity.layer]),
 );
 

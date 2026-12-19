@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { LocalCatalogReport } from "@/host/workspace-publish";
@@ -11,10 +11,9 @@ const LocalCatalogWitnessMessage = UiSchema.TaggedEnum({
   CompletedReadLocalCatalog: { report: LocalCatalogReport },
 });
 
-export class ReadLocalCatalog extends Command.Service<ReadLocalCatalog>()(
-  "workspace/ReadLocalCatalog",
-  { success: LocalCatalogWitnessMessage },
-) {
+class ReadLocalCatalog extends Command.Service<ReadLocalCatalog>()("workspace/ReadLocalCatalog", {
+  success: LocalCatalogWitnessMessage,
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       ShellClient,
@@ -27,7 +26,7 @@ export class ReadLocalCatalog extends Command.Service<ReadLocalCatalog>()(
   );
 }
 
-export const LocalCatalogWitness = Html.component({
+const LocalCatalogWitnessNoDeps = Html.component({
   name: "LocalCatalogWitness",
   model: Schema.Null,
   message: LocalCatalogWitnessMessage,
@@ -42,3 +41,7 @@ export const LocalCatalogWitness = Html.component({
         ),
   view: (h) => h.span.class("hidden"),
 });
+
+export const LocalCatalogWitness = LocalCatalogWitnessNoDeps.pipe(
+  Component.provide(ReadLocalCatalog.layer),
+);

@@ -46,14 +46,27 @@ const chunked = <Value>(values: ReadonlyArray<Value>) => Array.chunksOf(values, 
 const byId = <Row extends { readonly id: string }>(rows: Iterable<Row>): ReadonlyMap<string, Row> =>
   new Map(Array.fromIterable(rows).map((row) => [row.id, row]));
 
-const storedView = <Row extends { readonly id: string }, Encoded>(
+const decodeStoredRows = {
+  category: Schema.decodeUnknownEffect(Schema.Array(ReplicaCategoryRow)),
+  product: Schema.decodeUnknownEffect(Schema.Array(ReplicaProductRow)),
+  batch: Schema.decodeUnknownEffect(Schema.Array(ReplicaBatchRow)),
+  invoice: Schema.decodeUnknownEffect(Schema.Array(ReplicaInvoiceRow)),
+  invoiceItem: Schema.decodeUnknownEffect(Schema.Array(ReplicaInvoiceItemRow)),
+  stockMovement: Schema.decodeUnknownEffect(Schema.Array(ReplicaStockMovementRow)),
+  supplier: Schema.decodeUnknownEffect(Schema.Array(ReplicaSupplierRow)),
+  purchaseOrder: Schema.decodeUnknownEffect(Schema.Array(ReplicaPurchaseOrderRow)),
+  purchaseOrderItem: Schema.decodeUnknownEffect(Schema.Array(ReplicaPurchaseOrderItemRow)),
+} as const;
+
+const storedView = <Entity extends SyncEntity, Row extends { readonly id: string }>(
   tx: ReplicaDb,
   organizationId: string,
-  entity: SyncEntity,
-  schema: Schema.Codec<Row, Encoded>,
+  entity: Entity,
+  decodeStored: (
+    rows: ReadonlyArray<(typeof syncEntityRows)[Entity]["table"]["$inferSelect"]>,
+  ) => Effect.Effect<ReadonlyArray<Row>, Schema.SchemaError>,
 ) => {
   const table = syncEntityRows[entity].table;
-  const decodeStored = Schema.decodeUnknownEffect(Schema.Array(schema));
   const settled = (condition: SQL | undefined) =>
     tx
       .select()
@@ -229,9 +242,14 @@ const loadPurchasingRows = Effect.fn("LocalAuthority.loadPurchasingRows")(functi
   organizationId: string,
   footprint: ReturnType<typeof footprintOf>,
 ) {
-  const supplierView = storedView(tx, organizationId, "supplier", ReplicaSupplierRow);
-  const orderView = storedView(tx, organizationId, "purchaseOrder", ReplicaPurchaseOrderRow);
-  const lineView = storedView(tx, organizationId, "purchaseOrderItem", ReplicaPurchaseOrderItemRow);
+  const supplierView = storedView(tx, organizationId, "supplier", decodeStoredRows.supplier);
+  const orderView = storedView(tx, organizationId, "purchaseOrder", decodeStoredRows.purchaseOrder);
+  const lineView = storedView(
+    tx,
+    organizationId,
+    "purchaseOrderItem",
+    decodeStoredRows.purchaseOrderItem,
+  );
   const untouchedOrders = footprint.writtenOrderIds.size + 1;
   const untouchedLines = footprint.writtenLineIds.size + 1;
 
@@ -283,10 +301,15 @@ export const loadCatalogFacts = Effect.fn("LocalAuthority.loadCatalogFacts")(fun
   payload: CatalogPayload,
 ) {
   const footprint = footprintOf(payload);
-  const categoryView = storedView(tx, organizationId, "category", ReplicaCategoryRow);
-  const productView = storedView(tx, organizationId, "product", ReplicaProductRow);
-  const batchView = storedView(tx, organizationId, "batch", ReplicaBatchRow);
-  const movementView = storedView(tx, organizationId, "stockMovement", ReplicaStockMovementRow);
+  const categoryView = storedView(tx, organizationId, "category", decodeStoredRows.category);
+  const productView = storedView(tx, organizationId, "product", decodeStoredRows.product);
+  const batchView = storedView(tx, organizationId, "batch", decodeStoredRows.batch);
+  const movementView = storedView(
+    tx,
+    organizationId,
+    "stockMovement",
+    decodeStoredRows.stockMovement,
+  );
 
   const namedStored = yield* Effect.forEach(chunked([...footprint.categoryNames]), (chunk) =>
     tx
@@ -370,11 +393,16 @@ export const loadInvoiceFacts = Effect.fn("LocalAuthority.loadInvoiceFacts")(fun
   organizationId: string,
   payload: InvoicePayload,
 ) {
-  const productView = storedView(tx, organizationId, "product", ReplicaProductRow);
-  const batchView = storedView(tx, organizationId, "batch", ReplicaBatchRow);
-  const invoiceView = storedView(tx, organizationId, "invoice", ReplicaInvoiceRow);
-  const itemView = storedView(tx, organizationId, "invoiceItem", ReplicaInvoiceItemRow);
-  const movementView = storedView(tx, organizationId, "stockMovement", ReplicaStockMovementRow);
+  const productView = storedView(tx, organizationId, "product", decodeStoredRows.product);
+  const batchView = storedView(tx, organizationId, "batch", decodeStoredRows.batch);
+  const invoiceView = storedView(tx, organizationId, "invoice", decodeStoredRows.invoice);
+  const itemView = storedView(tx, organizationId, "invoiceItem", decodeStoredRows.invoiceItem);
+  const movementView = storedView(
+    tx,
+    organizationId,
+    "stockMovement",
+    decodeStoredRows.stockMovement,
+  );
 
   const settled = eq(invoices.organizationId, organizationId);
   const storedHolder = yield* tx

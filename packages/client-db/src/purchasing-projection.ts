@@ -25,7 +25,7 @@ import {
   type PurchaseOrderId,
   type SupplierId,
 } from "@store/contracts";
-import { CatalogRefusal, decideField } from "@store/contracts/catalog-refusal";
+import { CatalogRefusal, fieldDecider } from "@store/contracts/catalog-refusal";
 import type {
   PurchaseOrderLineInput,
   ReceivedDelivery,
@@ -93,15 +93,18 @@ const supplierPhone = (
     return digits;
   });
 
-const noteOf = (value: string | null | undefined): Result.Result<string | null, CatalogRefusal> =>
-  Result.gen(function* () {
-    const note = (value ?? "").trim();
-    yield* decideField(CatalogNote, note, {
+const decideCatalogNote = fieldDecider(CatalogNote);
+
+const noteOf = (value: string | null | undefined): Result.Result<string | null, CatalogRefusal> => {
+  const note = (value ?? "").trim();
+  return Result.map(
+    decideCatalogNote(note, {
       message: `Keep the note under ${MAX_CATALOG_NOTE_LENGTH} characters.`,
       field: "note",
-    });
-    return note === "" ? null : note;
-  });
+    }),
+    () => (note === "" ? null : note),
+  );
+};
 
 const timestampOf = (
   value: number | null | undefined,

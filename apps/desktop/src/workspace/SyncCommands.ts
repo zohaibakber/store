@@ -13,14 +13,3 @@ export class RetrySync extends Command.Service<RetrySync>()("inventory/RetrySync
     ),
   );
 }
-
-export class WakeSync extends Command.Service<WakeSync>()("inventory/WakeSync") {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      InventoryWorkspace,
-      ({ wake }) =>
-        () =>
-          wake,
-    ),
-  );
-}

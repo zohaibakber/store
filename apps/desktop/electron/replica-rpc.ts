@@ -83,7 +83,7 @@ export const ReplicaWorkerBoot = Schema.Union([
 
 export const ReplicaReaderBoot = Schema.Struct({ databasePath: Schema.String });
 
-export const ReplicaCommitStamp = Stamp;
+const ReplicaCommitStamp = Stamp;
 
 export const commitStampOf = (stamp: typeof ReplicaCommitStamp.Type) =>
   Struct.pick(stamp, ["generationId", "localCommitVersion"]);

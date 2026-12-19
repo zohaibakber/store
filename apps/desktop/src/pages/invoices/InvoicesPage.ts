@@ -1,7 +1,6 @@
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { formatInvoiceNumber, InvoiceId, type Invoice } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
-import * as Layer from "effect/Layer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
@@ -191,5 +190,5 @@ export const InvoicesPageNoDeps = Html.component({
 });
 
 export const InvoicesPage = InvoicesPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(InvoicePageQuery.layer, InvoiceCount.layer)),
+  Component.provide([InvoicePageQuery.layer, InvoiceCount.layer]),
 );

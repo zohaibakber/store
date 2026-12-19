@@ -11,7 +11,7 @@ export type AttemptCounters = {
 
 export const NO_FAILED_ATTEMPTS: AttemptCounters = { failedAttempts: 0, lockedUntil: 0 };
 
-export const throttleWindowMillis = (failedAttempts: number): number =>
+const throttleWindowMillis = (failedAttempts: number): number =>
   failedAttempts < THROTTLE_AFTER_ATTEMPTS
     ? 0
     : Math.min(

@@ -104,23 +104,22 @@ export const RecoveryCodeNoDeps = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($, message) =>
-    RecoveryCodeMessage.match(message, {
-      ClickedCopyCode: () => $.run(CopyRecoveryCode.make({ code: $.props.code })),
-      SucceededCopyCode: () =>
-        $.send(
-          ToastProvider,
-          Toast.success({ id: "recovery-code-copied", title: "Recovery code copied" }),
-        ),
-      FailedCopyCode: () =>
-        $.send(
-          ToastProvider,
-          Toast.error({
-            id: "recovery-code-copy-failed",
-            title: "Could not copy. Write the code down.",
-          }),
-        ),
-    }),
+  update: {
+    ClickedCopyCode: ($) => $.run(CopyRecoveryCode.make({ code: $.props.code })),
+    SucceededCopyCode: ($) =>
+      $.send(
+        ToastProvider,
+        Toast.success({ id: "recovery-code-copied", title: "Recovery code copied" }),
+      ),
+    FailedCopyCode: ($) =>
+      $.send(
+        ToastProvider,
+        Toast.error({
+          id: "recovery-code-copy-failed",
+          title: "Could not copy. Write the code down.",
+        }),
+      ),
+  },
   view: (h) =>
     h.div
       .class("flex flex-col items-center gap-3")

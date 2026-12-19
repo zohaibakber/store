@@ -120,7 +120,7 @@ const PlanningMessage = UiSchema.TaggedEnum({
   RequestedClosePlanning: {},
 });
 
-export const PlanningSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
+const PlanningSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
 
 const FORM_ID = "planning-form";
 
@@ -137,36 +137,35 @@ export const PlanningSheet = Html.component({
   events: PlanningSheetEvents,
 }).make({
   init: ($) => ({ draft: $.props.policy }),
-  update: ($, message) =>
-    PlanningMessage.match(message, {
-      UpdatedWholeField: ({ key, value }) =>
-        value === null ? $.model : $.evolve({ draft: (draft) => ({ ...draft, [key]: value }) }),
-      PickedServiceLevel: ({ level }) =>
-        $.evolve({ draft: (draft) => ({ ...draft, serviceLevel: level }) }),
-      ClickedResetPlanning: () => $.evolve({ draft: DEFAULT_STOCK_POLICY }),
-      SubmittedPlanning: () => {
-        const draft = $.model.draft;
-        const policy = {
-          ...draft,
-          ...Object.fromEntries(
-            WHOLE_FIELDS.map(({ key, min, max }) => [
-              key,
-              Num.clamp(Math.round(draft[key]), { minimum: min, maximum: max }),
-            ]),
-          ),
-        };
-        return $.send(
-          StockPolicyProvider,
-          StockPolicyProviderMessage.RequestedStockPolicy({ policy }),
+  update: {
+    UpdatedWholeField: ($, { key, value }) =>
+      value === null ? $.model : $.evolve({ draft: (draft) => ({ ...draft, [key]: value }) }),
+    PickedServiceLevel: ($, { level }) =>
+      $.evolve({ draft: (draft) => ({ ...draft, serviceLevel: level }) }),
+    ClickedResetPlanning: ($) => $.evolve({ draft: DEFAULT_STOCK_POLICY }),
+    SubmittedPlanning: ($) => {
+      const draft = $.model.draft;
+      const policy = {
+        ...draft,
+        ...Object.fromEntries(
+          WHOLE_FIELDS.map(({ key, min, max }) => [
+            key,
+            Num.clamp(Math.round(draft[key]), { minimum: min, maximum: max }),
+          ]),
+        ),
+      };
+      return $.send(
+        StockPolicyProvider,
+        StockPolicyProviderMessage.RequestedStockPolicy({ policy }),
+      )
+        .send(
+          ToastProvider,
+          Toast.success({ id: "planning-saved", title: "Planning settings saved" }),
         )
-          .send(
-            ToastProvider,
-            Toast.success({ id: "planning-saved", title: "Planning settings saved" }),
-          )
-          .emit(PlanningSheetEvents.RequestedClose());
-      },
-      RequestedClosePlanning: () => $.emit(PlanningSheetEvents.RequestedClose()),
-    }),
+        .emit(PlanningSheetEvents.RequestedClose());
+    },
+    RequestedClosePlanning: ($) => $.emit(PlanningSheetEvents.RequestedClose()),
+  },
   view: (h, model) => {
     const settingRow = <const C extends View.Children<typeof PlanningMessage.Type>>(
       label: string,

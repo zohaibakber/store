@@ -33,18 +33,17 @@ export const WorkspaceLogo = Html.component({
   reads: { publish: PublishProvider, session: SessionProvider },
 }).make({
   init: () => ({ open: false }),
-  update: ($, message) =>
-    WorkspaceLogoMessage.match(message, {
-      RequestedOpenWorkspaceMenu: () => $.evolve({ open: true }),
-      RequestedCloseWorkspaceMenu: () => $.evolve({ open: false }),
-      PickedWorkspace: ({ value }) =>
-        value === "local" || value === "organization"
-          ? $.evolve({ open: false }).send(
-              SessionProvider,
-              SessionProviderRequests.RequestedSelectWorkspace({ active: value }),
-            )
-          : $.evolve({ open: false }),
-    }),
+  update: {
+    RequestedOpenWorkspaceMenu: ($) => $.evolve({ open: true }),
+    RequestedCloseWorkspaceMenu: ($) => $.evolve({ open: false }),
+    PickedWorkspace: ($, { value }) =>
+      value === "local" || value === "organization"
+        ? $.evolve({ open: false }).send(
+            SessionProvider,
+            SessionProviderRequests.RequestedSelectWorkspace({ active: value }),
+          )
+        : $.evolve({ open: false }),
+  },
   view: (h, model) => {
     const { workspace, workspaces } = h.reads.session;
     const moving = isMoving(h.reads.publish);

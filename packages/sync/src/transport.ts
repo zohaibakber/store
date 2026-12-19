@@ -41,7 +41,7 @@ import type { Suspension } from "./sync-state";
 
 const OptionalNumber = Schema.optionalKey(Schema.Number);
 
-export class SyncTransportUnavailable extends Schema.TaggedError<SyncTransportUnavailable>()(
+class SyncTransportUnavailable extends Schema.TaggedError<SyncTransportUnavailable>()(
   "SyncTransportUnavailable",
   {
     message: Schema.String,
@@ -88,7 +88,7 @@ export type SyncTransportError =
   | SyncTransportRefused
   | SyncTransportGarbled;
 
-export type SyncFailure = SyncTransportError | SyncProtocolError;
+type SyncFailure = SyncTransportError | SyncProtocolError;
 
 export type SyncCycleFailure =
   | SyncFailure
@@ -107,7 +107,7 @@ type SyncClientFailure = HttpClientError.HttpClientError | Schema.SchemaError | 
 
 export type RecoverableCode = "EPOCH_MISMATCH" | "INCARNATION_MISMATCH" | "SNAPSHOT_REQUIRED";
 
-export type SyncFailureSuspect = {
+type SyncFailureSuspect = {
   readonly reason: "garbledResponses" | "refused";
   readonly message: string;
   readonly status?: number;
@@ -122,7 +122,7 @@ export type SyncFailureDisposition =
   | { readonly _tag: "recover"; readonly code: RecoverableCode }
   | { readonly _tag: "suspend"; readonly suspension: Suspension };
 
-export const STORAGE_FULL_RETRY_MILLIS = 10 * 60_000;
+const STORAGE_FULL_RETRY_MILLIS = 10 * 60_000;
 
 const AUTH_REQUIRED_MESSAGE =
   "Sign in again to resume syncing. Pending changes are saved on this device.";

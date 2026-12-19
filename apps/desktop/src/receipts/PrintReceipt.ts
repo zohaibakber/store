@@ -1,6 +1,5 @@
 import { InvoiceId } from "@store/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Number from "effect/Number";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -27,7 +26,7 @@ const rollHeight = Number.clamp({ minimum: 20, maximum: 5000 });
 const rollHeightMm = (sheet: HTMLElement) =>
   rollHeight(Math.ceil(sheet.getBoundingClientRect().height * MM_PER_PX) + ROLL_SLACK_MM);
 
-export const MeasureReceiptSheet = Mount.make(
+const MeasureReceiptSheet = Mount.make(
   "MeasureReceiptSheet",
   { args: { paper: ReceiptPaper, rollWidth: RollWidth } },
   (node: HTMLElement, { paper, rollWidth }) =>
@@ -45,24 +44,27 @@ const PrintReceiptMessage = UiSchema.TaggedEnum({
   ChangedReceiptInvoice: { found: Schema.Boolean },
 });
 
-export const PrintReceiptEvents = UiSchema.TaggedEnum({ Finished: {} });
+const PrintReceiptEvents = UiSchema.TaggedEnum({ Finished: {} });
 
 class DeliverReceipt extends Command.Service<DeliverReceipt>()("receipts/DeliverReceipt", {
   args: { output: ReceiptOutput, page: PrintPage, fileStem: Schema.String },
   success: PrintReceiptMessage,
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const shell = yield* ShellClient;
-      return ({ output, page, fileStem }) =>
-        (output === "pdf" ? shell.ShareSavePdf({ fileStem }) : shell.SharePrint({ page })).pipe(
-          Effect.match({
-            onSuccess: (outcome) => PrintReceiptMessage.SucceededDeliverReceipt({ outcome }),
-            onFailure: () =>
-              PrintReceiptMessage.FailedDeliverReceipt({ message: "Could not print the receipt." }),
-          }),
-        );
-    }),
+    Effect.map(
+      ShellClient,
+      (shell) =>
+        ({ output, page, fileStem }) =>
+          (output === "pdf" ? shell.ShareSavePdf({ fileStem }) : shell.SharePrint({ page })).pipe(
+            Effect.match({
+              onSuccess: (outcome) => PrintReceiptMessage.SucceededDeliverReceipt({ outcome }),
+              onFailure: () =>
+                PrintReceiptMessage.FailedDeliverReceipt({
+                  message: "Could not print the receipt.",
+                }),
+            }),
+          ),
+    ),
   );
 }
 
@@ -90,36 +92,35 @@ export const PrintReceiptNoDeps = Html.component({
   reads: { format: ReceiptFormatProvider, session: SessionProvider },
 }).make({
   init: () => null,
-  update: ($, message) =>
-    PrintReceiptMessage.match(message, {
-      CompletedMeasureReceiptSheet: ({ fileStem, page }) =>
-        $.run(DeliverReceipt.make({ output: $.props.output, page, fileStem })),
-      SucceededDeliverReceipt: ({ outcome }) => {
-        const done = $.emit(PrintReceiptEvents.Finished());
-        switch (outcome._tag) {
-          case "saved":
-            return done.send(
-              ToastProvider,
-              Toast.success({ id: "receipt-saved", title: `Saved ${outcome.fileName}` }),
-            );
-          case "failed":
-            return done.send(
-              ToastProvider,
-              Toast.error({ id: "receipt-failed", title: outcome.message }),
-            );
-          case "printed":
-          case "cancelled":
-            return done;
-        }
-      },
-      FailedDeliverReceipt: ({ message: title }) =>
-        $.emit(PrintReceiptEvents.Finished()).send(
-          ToastProvider,
-          Toast.error({ id: "receipt-failed", title }),
-        ),
-      ChangedReceiptInvoice: ({ found }) =>
-        found ? $.model : $.emit(PrintReceiptEvents.Finished()).send(ToastProvider, unavailable),
-    }),
+  update: {
+    CompletedMeasureReceiptSheet: ($, { fileStem, page }) =>
+      $.run(DeliverReceipt.make({ output: $.props.output, page, fileStem })),
+    SucceededDeliverReceipt: ($, { outcome }) => {
+      const done = $.emit(PrintReceiptEvents.Finished());
+      switch (outcome._tag) {
+        case "saved":
+          return done.send(
+            ToastProvider,
+            Toast.success({ id: "receipt-saved", title: `Saved ${outcome.fileName}` }),
+          );
+        case "failed":
+          return done.send(
+            ToastProvider,
+            Toast.error({ id: "receipt-failed", title: outcome.message }),
+          );
+        case "printed":
+        case "cancelled":
+          return done;
+      }
+    },
+    FailedDeliverReceipt: ($, { message: title }) =>
+      $.emit(PrintReceiptEvents.Finished()).send(
+        ToastProvider,
+        Toast.error({ id: "receipt-failed", title }),
+      ),
+    ChangedReceiptInvoice: ($, { found }) =>
+      found ? $.model : $.emit(PrintReceiptEvents.Finished()).send(ToastProvider, unavailable),
+  },
   view: (h) => {
     const invoice = AsyncResult.getOrElse(h.queries.invoice, () => null);
     if (invoice === null) return h.div.class("contents");
@@ -147,5 +148,5 @@ export const PrintReceiptNoDeps = Html.component({
 });
 
 export const PrintReceipt = PrintReceiptNoDeps.pipe(
-  Component.provide(Layer.mergeAll(InvoiceDetail.layer, DeliverReceipt.layer)),
+  Component.provide([InvoiceDetail.layer, DeliverReceipt.layer]),
 );

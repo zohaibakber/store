@@ -38,16 +38,15 @@ export const ParkedElsewhere = Html.component({
   restore: false,
 }).make({
   init: () => ({ open: false }),
-  update: ($, message) =>
-    ParkedElsewhereMessage.match(message, {
-      RequestedOpenParkedSales: () => $.evolve({ open: true }),
-      RequestedCloseParkedSales: () => $.evolve({ open: false }),
-      ClickedTakeOver: ({ from, id }) =>
-        $.evolve({ open: false }).send(
-          SaleDraftsProvider,
-          SaleDraftsProviderMessage.RequestedTakeOverSaleDraft({ from, id }),
-        ),
-    }),
+  update: {
+    RequestedOpenParkedSales: ($) => $.evolve({ open: true }),
+    RequestedCloseParkedSales: ($) => $.evolve({ open: false }),
+    ClickedTakeOver: ($, { from, id }) =>
+      $.evolve({ open: false }).send(
+        SaleDraftsProvider,
+        SaleDraftsProviderMessage.RequestedTakeOverSaleDraft({ from, id }),
+      ),
+  },
   view: (h, model) => {
     const { parked, taking } = h.reads.drafts;
     return Popover(h, {

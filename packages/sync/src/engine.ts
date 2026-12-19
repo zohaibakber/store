@@ -126,412 +126,406 @@ type SyncEngineOptions = {
 const withMaxBytes = <R extends object>(request: R, maxBytes: number | undefined) =>
   maxBytes === undefined ? request : { ...request, maxBytes };
 
-const makeSyncEngine = (options: SyncEngineOptions) =>
-  Effect.gen(function* () {
-    const store = yield* ReplicaStore;
-    const transport = yield* SyncTransport;
-    const crypto = yield* SecureRandom.SecureRandom;
-    const makeClaimId = crypto.uuidV4();
-    const mutex = yield* Semaphore.make(1);
-    const firstClaimAt = yield* Ref.make<number | undefined>(undefined);
-    const digestIntervalMillis =
-      options.digestVerificationIntervalMillis ?? DEFAULT_DIGEST_VERIFICATION_INTERVAL_MILLIS;
-    const believesCaughtUp = yield* Ref.make(true);
-    const uploadReachedHorizon = yield* Ref.make<string | undefined>(undefined);
-    const caughtUpRecordedAt = yield* Ref.make<number | undefined>(undefined);
-    const state = yield* SyncStateRef;
+const makeSyncEngine = Effect.fnUntraced(function* (options: SyncEngineOptions) {
+  const store = yield* ReplicaStore;
+  const transport = yield* SyncTransport;
+  const crypto = yield* SecureRandom.SecureRandom;
+  const makeClaimId = crypto.uuidV4();
+  const mutex = yield* Semaphore.make(1);
+  const firstClaimAt = yield* Ref.make<number | undefined>(undefined);
+  const digestIntervalMillis =
+    options.digestVerificationIntervalMillis ?? DEFAULT_DIGEST_VERIFICATION_INTERVAL_MILLIS;
+  const believesCaughtUp = yield* Ref.make(true);
+  const uploadReachedHorizon = yield* Ref.make<string | undefined>(undefined);
+  const caughtUpRecordedAt = yield* Ref.make<number | undefined>(undefined);
+  const state = yield* SyncStateRef;
 
-    const setCursor = (cursor: SyncCursor) =>
-      SubscriptionRef.update(state, (current) => withCursor(current, cursor));
+  const setCursor = (cursor: SyncCursor) =>
+    SubscriptionRef.update(state, (current) => withCursor(current, cursor));
 
-    const recoverSnapshot = (request: AcquireSnapshotRequest) =>
-      Effect.acquireUseRelease(
-        SubscriptionRef.modify(state, (current) => [current.phase, withRecovering(current)]),
-        () =>
-          recoverRequiredSnapshot(transport, store, request, (transfer) =>
-            SubscriptionRef.update(state, (current) => withTransfer(current, transfer)),
-          ),
-        (previous) =>
-          SubscriptionRef.update(state, (current) => withRecoveryEnded(current, previous)),
-      ).pipe(
-        Effect.andThen(mutex.withPermit(store.readSyncCursor)),
-        Effect.flatMap((cursor) =>
-          setCursor({
-            epoch: cursor.epoch,
-            applied: cursor.appliedCommitSequence,
-          }),
+  const recoverSnapshot = (request: AcquireSnapshotRequest) =>
+    Effect.acquireUseRelease(
+      SubscriptionRef.modify(state, (current) => [current.phase, withRecovering(current)]),
+      () =>
+        recoverRequiredSnapshot(transport, store, request, (transfer) =>
+          SubscriptionRef.update(state, (current) => withTransfer(current, transfer)),
         ),
-      );
-
-    const registered = yield* Deferred.make<void>();
-    const heldBack = yield* Ref.make(false);
-
-    const announce = Effect.fn("SyncEngine.announce")(function* (replicaId: ReplicaId) {
-      const authority = yield* transport.registerReplica({
-        replicaId,
-        schemaVersion: SYNC_SCHEMA_VERSION,
-        ...(options.deviceLabel === undefined ? undefined : { deviceLabel: options.deviceLabel }),
-      });
-      const registeredAt = yield* Clock.currentTimeMillis;
-      const outcome = yield* mutex.withPermit(store.adoptRegistration(authority, registeredAt));
-      if (outcome._tag === "refused") {
-        return yield* new SyncRecoveryRequired({ code: outcome.code, message: outcome.message });
-      }
-      yield* Ref.set(
-        heldBack,
-        purchasingBlockedByStaleReplica(authority.lowestActiveSchemaVersion),
-      );
-    });
-
-    const ensureRegistered = Effect.gen(function* () {
-      const reannouncing = yield* Deferred.isDone(registered);
-      if (reannouncing && !(yield* Ref.get(heldBack))) return;
-      const cursor = yield* mutex.withPermit(store.readSyncCursor);
-      if (reannouncing || shouldAnnounce(cursor)) yield* announce(cursor.replicaId);
-      yield* Deferred.succeed(registered, undefined);
-    }).pipe(Effect.withSpan("SyncEngine.ensureRegistered"));
-
-    const reannounce = mutex.withPermit(store.readSyncCursor).pipe(
-      Effect.flatMap((cursor) => announce(cursor.replicaId)),
-      Effect.tapError((error) =>
-        Effect.logWarning("sync.reannounce_failed").pipe(
-          Effect.annotateLogs({ reason: failureLabel(error) }),
-        ),
+      (previous) =>
+        SubscriptionRef.update(state, (current) => withRecoveryEnded(current, previous)),
+    ).pipe(
+      Effect.andThen(mutex.withPermit(store.readSyncCursor)),
+      Effect.flatMap((cursor) =>
+        setCursor({
+          epoch: cursor.epoch,
+          applied: cursor.appliedCommitSequence,
+        }),
       ),
-      Effect.ignore,
     );
 
-    const noteReceipt = (receipt: CommandReceipt) =>
-      receipt.result._tag === "rejected" && receipt.result.code === "REPLICA_SCHEMA_OUTDATED"
-        ? Ref.getAndSet(heldBack, true).pipe(
-            Effect.flatMap((known) => (known ? Effect.void : reannounce)),
-          )
-        : Effect.void;
+  const registered = yield* Deferred.make<void>();
+  const heldBack = yield* Ref.make(false);
 
-    const uploadOnce = Effect.acquireUseRelease(
-      Effect.gen(function* () {
-        const claimedAt = yield* Clock.currentTimeMillis;
-        const claimId = yield* makeClaimId;
-        const firstAt = yield* Ref.modify(firstClaimAt, (at) => {
-          const first = at ?? claimedAt;
-          return [first, first] as const;
-        });
-        const claimed = yield* mutex.withPermit(
-          store.claimNextUpload({
-            claimId,
-            claimedAt,
-            staleBefore: Math.max(firstAt - 1, claimedAt - STALE_CLAIM_MILLIS),
-          }),
-        );
-        return claimed.value;
-      }),
-      (activeClaim) =>
-        Effect.gen(function* () {
-          if (!activeClaim) return undefined;
-          yield* Ref.set(uploadReachedHorizon, undefined);
-          if (activeClaim.outcomeUncertain) {
-            const existing = yield* transport.getReceipt(activeClaim.envelope.operationId);
-            if (existing) {
-              yield* mutex.withPermit(store.settleUploadClaim(activeClaim.claimId, existing));
-              yield* noteReceipt(existing);
-              return existing;
-            }
-          }
-          const submitted = yield* transport.submitCommand(
-            yield* submitRequestFor(activeClaim.envelope),
-          );
-          const receipt = yield* settleSubmitted(activeClaim.claimId, submitted);
-          yield* noteReceipt(receipt);
-          return receipt;
-        }),
-      (activeClaim, exit) => {
-        if (!activeClaim) return Effect.void;
-        const settledByReceipt =
-          Exit.isSuccess(exit) && exit.value?.operationId === activeClaim.operationId;
-        if (settledByReceipt) return Effect.void;
-        return mutex.withPermit(
-          store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId),
-        );
-      },
-    ).pipe(Effect.withSpan("SyncEngine.uploadOnce"));
-
-    const digestDue = Effect.fn("SyncEngine.digestDue")(function* (
-      subscription: SyncSubscription,
-      now: number,
-    ) {
-      if (digestIntervalMillis === "never") return false;
-      const lastVerifiedAt = yield* mutex.withPermit(store.readDigestVerification(subscription));
-      return (
-        (yield* Ref.get(believesCaughtUp)) && dueSince(lastVerifiedAt, now, digestIntervalMillis)
-      );
+  const announce = Effect.fn("SyncEngine.announce")(function* (replicaId: ReplicaId) {
+    const authority = yield* transport.registerReplica({
+      replicaId,
+      schemaVersion: SYNC_SCHEMA_VERSION,
+      ...(options.deviceLabel === undefined ? undefined : { deviceLabel: options.deviceLabel }),
     });
+    const registeredAt = yield* Clock.currentTimeMillis;
+    const outcome = yield* mutex.withPermit(store.adoptRegistration(authority, registeredAt));
+    if (outcome._tag === "refused") {
+      return yield* new SyncRecoveryRequired({ code: outcome.code, message: outcome.message });
+    }
+    yield* Ref.set(heldBack, purchasingBlockedByStaleReplica(authority.lowestActiveSchemaVersion));
+  });
 
-    const recordAppliedPage = Effect.fn("SyncEngine.recordAppliedPage")(function* (
-      pulled: SyncPullResult,
-      applied: AppliedCursor,
-      pulledAt: number,
-    ) {
-      if (applied.repairRequired) {
-        yield* mutex.withPermit(store.markCoverageRepair(pulled.subscription));
-        return yield* new ReplicaCoverageRepairRequired({ subscription: pulled.subscription });
-      }
-      const cursor: SyncCursor = {
-        epoch: pulled.epoch,
-        applied: applied.appliedThrough,
-        horizon: pulled.horizon,
-      };
-      yield* setCursor(cursor);
-      const following = restingPhase(cursor) === "following";
-      yield* Ref.set(believesCaughtUp, following);
-      if (pulled.digest !== undefined && applied.digestVerified !== false) {
-        yield* mutex.withPermit(store.recordDigestVerification(pulled.subscription, pulledAt));
-      }
-      if (following) {
-        const caughtUpAt = yield* Clock.currentTimeMillis;
-        const lastCaughtUpAt = yield* Ref.get(caughtUpRecordedAt);
-        if (dueSince(lastCaughtUpAt, caughtUpAt, CAUGHT_UP_RECORD_INTERVAL_MILLIS)) {
-          yield* mutex.withPermit(store.recordCaughtUp(caughtUpAt));
-          yield* Ref.set(caughtUpRecordedAt, caughtUpAt);
-        }
-      }
-      return following;
-    });
+  const ensureRegistered = Effect.gen(function* () {
+    const reannouncing = yield* Deferred.isDone(registered);
+    if (reannouncing && !(yield* Ref.get(heldBack))) return;
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    if (reannouncing || shouldAnnounce(cursor)) yield* announce(cursor.replicaId);
+    yield* Deferred.succeed(registered, undefined);
+  }).pipe(Effect.withSpan("SyncEngine.ensureRegistered"));
 
-    const submitRequestFor = Effect.fn("SyncEngine.submitRequestFor")(function* (
-      envelope: SyncCommandEnvelope,
-    ) {
-      const cursor = yield* mutex.withPermit(store.readSyncCursor);
-      const request: SyncSubmitCommandRequest = {
-        ...envelope,
-        afterCommitSequence: cursor.appliedCommitSequence,
-      };
-      return withMaxBytes(request, options.pullMaxBytes);
-    });
+  const reannounce = mutex.withPermit(store.readSyncCursor).pipe(
+    Effect.flatMap((cursor) => announce(cursor.replicaId)),
+    Effect.tapError((error) =>
+      Effect.logWarning("sync.reannounce_failed").pipe(
+        Effect.annotateLogs({ reason: failureLabel(error) }),
+      ),
+    ),
+    Effect.ignore,
+  );
 
-    const settleSubmitted = Effect.fn("SyncEngine.settleSubmitted")(function* (
-      claimId: string,
-      submitted: SyncSubmitCommandResult,
-    ) {
-      const { page, ...receipt } = submitted;
-      if (page === undefined) {
-        yield* mutex.withPermit(store.settleUploadClaim(claimId, receipt));
-        return receipt;
-      }
-      const pulledAt = yield* Clock.currentTimeMillis;
-      const committed = yield* mutex.withPermit(
-        store.integrateAuthority({
-          payload: { _tag: "submitPage", page },
-          receipt: { claimId, receipt },
-        }),
-      );
-      const integrated = yield* admitted(committed.value);
-      if (integrated.outcome._tag === "pull") return receipt;
-      const following = yield* recordAppliedPage(page, integrated, pulledAt);
-      if (following) yield* Ref.set(uploadReachedHorizon, page.horizon);
-      return receipt;
-    });
+  const noteReceipt = (receipt: CommandReceipt) =>
+    receipt.result._tag === "rejected" && receipt.result.code === "REPLICA_SCHEMA_OUTDATED"
+      ? Ref.getAndSet(heldBack, true).pipe(
+          Effect.flatMap((known) => (known ? Effect.void : reannounce)),
+        )
+      : Effect.void;
 
-    const pullPage = Effect.fn("SyncEngine.pullPage")(function* (request: SyncPullRequest) {
-      const pulledAt = yield* Clock.currentTimeMillis;
-      const includeDigest = yield* digestDue(request.subscription, pulledAt);
-      const digestRequest: SyncPullRequest = includeDigest
-        ? { ...request, digestVersion: PARTITION_DIGEST_VERSION }
-        : request;
-      const pullRequest = withMaxBytes(digestRequest, options.pullMaxBytes);
-      const pulled = yield* transport.pull(pullRequest).pipe(
-        Effect.catchIf(isSnapshotRequired, () =>
-          Effect.gen(function* () {
-            const cursor = yield* mutex.withPermit(store.readSyncCursor);
-            yield* recoverSnapshot({
-              epoch: request.epoch,
-              subscription: request.subscription,
-              replicaId: cursor.replicaId,
-            });
-            const recovered = yield* mutex.withPermit(pullRequestFromStore(store));
-            return yield* transport.pull(
-              withMaxBytes(
-                includeDigest
-                  ? { ...recovered, digestVersion: PARTITION_DIGEST_VERSION }
-                  : recovered,
-                options.pullMaxBytes,
-              ),
-            );
-          }),
-        ),
-      );
-      return { pulled, pulledAt };
-    });
-
-    const applyPage = Effect.fn("SyncEngine.applyPage")(function* (
-      pulled: SyncPullResult,
-      pulledAt: number,
-    ) {
-      const committed = yield* mutex.withPermit(
-        store.integrateAuthority({ payload: { _tag: "pullPage", page: pulled } }),
-      );
-      const integrated = yield* admitted(committed.value);
-      if (integrated.outcome._tag === "pull") {
-        return yield* new SyncTransportGarbled({
-          message: `The pulled page did not continue from the replica position ${integrated.appliedThrough}.`,
-        });
-      }
-      yield* recordAppliedPage(pulled, integrated, pulledAt);
-      return integrated.appliedThrough;
-    });
-
-    const followingPage = (request: SyncPullRequest, pulled: SyncPullResult) =>
-      pulled.transactions.length > 0 &&
-      compareDecimalSequence(pulled.nextCommitSequence, pulled.horizon) < 0
-        ? { ...request, afterCommitSequence: pulled.nextCommitSequence }
-        : undefined;
-
-    const prefetch = Effect.fn("SyncEngine.prefetch")(function* (request: SyncPullRequest) {
-      const pulledAt = yield* Clock.currentTimeMillis;
-      const pulled = yield* transport.pull(withMaxBytes(request, options.pullMaxBytes));
-      return { pulled, pulledAt };
-    });
-
-    const drainUploads = Effect.gen(function* () {
-      yield* Ref.set(uploadReachedHorizon, undefined);
-      const settled = new Set<string>();
-      while (true) {
-        const receipt = yield* uploadOnce;
-        if (receipt === undefined || settled.has(receipt.operationId)) return settled.size;
-        settled.add(receipt.operationId);
-      }
-    }).pipe(Effect.withSpan("SyncEngine.drainUploads"));
-
-    const uploadLeftReplicaCaughtUp = Effect.gen(function* () {
-      const horizon = yield* Ref.getAndSet(uploadReachedHorizon, undefined);
-      if (horizon === undefined) return false;
-      const cursor = yield* mutex.withPermit(store.readSyncCursor);
-      if (compareDecimalSequence(cursor.appliedCommitSequence, horizon) < 0) return false;
-      const now = yield* Clock.currentTimeMillis;
-      return !(yield* digestDue(OPERATIONAL_SUBSCRIPTION, now));
-    }).pipe(Effect.withSpan("SyncEngine.uploadLeftReplicaCaughtUp"));
-
-    const bootstrapFromSnapshot = Effect.gen(function* () {
-      const cursor = yield* mutex.withPermit(store.readSyncCursor);
-      if (cursor.bootstrapped || cursor.appliedCommitSequence !== "0") return;
-      yield* recoverSnapshot({
-        epoch: cursor.epoch,
-        subscription: OPERATIONAL_SUBSCRIPTION,
-        replicaId: cursor.replicaId,
+  const uploadOnce = Effect.acquireUseRelease(
+    Effect.gen(function* () {
+      const claimedAt = yield* Clock.currentTimeMillis;
+      const claimId = yield* makeClaimId;
+      const firstAt = yield* Ref.modify(firstClaimAt, (at) => {
+        const first = at ?? claimedAt;
+        return [first, first] as const;
       });
-      yield* Ref.set(believesCaughtUp, false);
-    }).pipe(Effect.withSpan("SyncEngine.bootstrapFromSnapshot"));
+      const claimed = yield* mutex.withPermit(
+        store.claimNextUpload({
+          claimId,
+          claimedAt,
+          staleBefore: Math.max(firstAt - 1, claimedAt - STALE_CLAIM_MILLIS),
+        }),
+      );
+      return claimed.value;
+    }),
+    (activeClaim) =>
+      Effect.gen(function* () {
+        if (!activeClaim) return undefined;
+        yield* Ref.set(uploadReachedHorizon, undefined);
+        if (activeClaim.outcomeUncertain) {
+          const existing = yield* transport.getReceipt(activeClaim.envelope.operationId);
+          if (existing) {
+            yield* mutex.withPermit(store.settleUploadClaim(activeClaim.claimId, existing));
+            yield* noteReceipt(existing);
+            return existing;
+          }
+        }
+        const submitted = yield* transport.submitCommand(
+          yield* submitRequestFor(activeClaim.envelope),
+        );
+        const receipt = yield* settleSubmitted(activeClaim.claimId, submitted);
+        yield* noteReceipt(receipt);
+        return receipt;
+      }),
+    (activeClaim, exit) => {
+      if (!activeClaim) return Effect.void;
+      const settledByReceipt =
+        Exit.isSuccess(exit) && exit.value?.operationId === activeClaim.operationId;
+      if (settledByReceipt) return Effect.void;
+      return mutex.withPermit(
+        store.releaseUploadClaim(activeClaim.operationId, activeClaim.claimId),
+      );
+    },
+  ).pipe(Effect.withSpan("SyncEngine.uploadOnce"));
 
-    const recover = Effect.fn("SyncEngine.recover")(function* (code: RecoverableCode) {
-      switch (code) {
-        case "SNAPSHOT_REQUIRED": {
+  const digestDue = Effect.fn("SyncEngine.digestDue")(function* (
+    subscription: SyncSubscription,
+    now: number,
+  ) {
+    if (digestIntervalMillis === "never") return false;
+    const lastVerifiedAt = yield* mutex.withPermit(store.readDigestVerification(subscription));
+    return (
+      (yield* Ref.get(believesCaughtUp)) && dueSince(lastVerifiedAt, now, digestIntervalMillis)
+    );
+  });
+
+  const recordAppliedPage = Effect.fn("SyncEngine.recordAppliedPage")(function* (
+    pulled: SyncPullResult,
+    applied: AppliedCursor,
+    pulledAt: number,
+  ) {
+    if (applied.repairRequired) {
+      yield* mutex.withPermit(store.markCoverageRepair(pulled.subscription));
+      return yield* new ReplicaCoverageRepairRequired({ subscription: pulled.subscription });
+    }
+    const cursor: SyncCursor = {
+      epoch: pulled.epoch,
+      applied: applied.appliedThrough,
+      horizon: pulled.horizon,
+    };
+    yield* setCursor(cursor);
+    const following = restingPhase(cursor) === "following";
+    yield* Ref.set(believesCaughtUp, following);
+    if (pulled.digest !== undefined && applied.digestVerified !== false) {
+      yield* mutex.withPermit(store.recordDigestVerification(pulled.subscription, pulledAt));
+    }
+    if (following) {
+      const caughtUpAt = yield* Clock.currentTimeMillis;
+      const lastCaughtUpAt = yield* Ref.get(caughtUpRecordedAt);
+      if (dueSince(lastCaughtUpAt, caughtUpAt, CAUGHT_UP_RECORD_INTERVAL_MILLIS)) {
+        yield* mutex.withPermit(store.recordCaughtUp(caughtUpAt));
+        yield* Ref.set(caughtUpRecordedAt, caughtUpAt);
+      }
+    }
+    return following;
+  });
+
+  const submitRequestFor = Effect.fn("SyncEngine.submitRequestFor")(function* (
+    envelope: SyncCommandEnvelope,
+  ) {
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    const request: SyncSubmitCommandRequest = {
+      ...envelope,
+      afterCommitSequence: cursor.appliedCommitSequence,
+    };
+    return withMaxBytes(request, options.pullMaxBytes);
+  });
+
+  const settleSubmitted = Effect.fn("SyncEngine.settleSubmitted")(function* (
+    claimId: string,
+    submitted: SyncSubmitCommandResult,
+  ) {
+    const { page, ...receipt } = submitted;
+    if (page === undefined) {
+      yield* mutex.withPermit(store.settleUploadClaim(claimId, receipt));
+      return receipt;
+    }
+    const pulledAt = yield* Clock.currentTimeMillis;
+    const committed = yield* mutex.withPermit(
+      store.integrateAuthority({
+        payload: { _tag: "submitPage", page },
+        receipt: { claimId, receipt },
+      }),
+    );
+    const integrated = yield* admitted(committed.value);
+    if (integrated.outcome._tag === "pull") return receipt;
+    const following = yield* recordAppliedPage(page, integrated, pulledAt);
+    if (following) yield* Ref.set(uploadReachedHorizon, page.horizon);
+    return receipt;
+  });
+
+  const pullPage = Effect.fn("SyncEngine.pullPage")(function* (request: SyncPullRequest) {
+    const pulledAt = yield* Clock.currentTimeMillis;
+    const includeDigest = yield* digestDue(request.subscription, pulledAt);
+    const digestRequest: SyncPullRequest = includeDigest
+      ? { ...request, digestVersion: PARTITION_DIGEST_VERSION }
+      : request;
+    const pullRequest = withMaxBytes(digestRequest, options.pullMaxBytes);
+    const pulled = yield* transport.pull(pullRequest).pipe(
+      Effect.catchIf(isSnapshotRequired, () =>
+        Effect.gen(function* () {
           const cursor = yield* mutex.withPermit(store.readSyncCursor);
-          return yield* recoverSnapshot({
-            epoch: cursor.epoch,
-            subscription: OPERATIONAL_SUBSCRIPTION,
+          yield* recoverSnapshot({
+            epoch: request.epoch,
+            subscription: request.subscription,
             replicaId: cursor.replicaId,
           });
-        }
-        case "EPOCH_MISMATCH":
-        case "INCARNATION_MISMATCH":
-          return yield* new SyncRecoveryRequired({
-            code,
-            message: "The sync authority was restored or re-keyed; unsent commands are preserved.",
-          });
-      }
-    });
-
-    const catchUp = Effect.gen(function* () {
-      if (yield* uploadLeftReplicaCaughtUp) return "advanced";
-      return yield* Effect.gen(function* () {
-        yield* bootstrapFromSnapshot;
-        let outcome: SyncCatchUpOutcome = "unchanged";
-        let ahead:
-          | { readonly from: string; readonly fiber: Fiber.Fiber<PulledPage, SyncEngineError> }
-          | undefined;
-        while (true) {
-          const request = yield* mutex.withPermit(pullRequestFromStore(store));
-          const page =
-            ahead !== undefined && ahead.from === request.afterCommitSequence
-              ? yield* Fiber.join(ahead.fiber).pipe(Effect.catch(() => pullPage(request)))
-              : yield* (ahead === undefined ? Effect.void : Fiber.interrupt(ahead.fiber)).pipe(
-                  Effect.andThen(pullPage(request)),
-                );
-          const next = followingPage(request, page.pulled);
-          ahead =
-            next === undefined
-              ? undefined
-              : {
-                  from: next.afterCommitSequence,
-                  fiber: yield* Effect.forkScoped(prefetch(next)),
-                };
-          const appliedThrough = yield* applyPage(page.pulled, page.pulledAt);
-          const moved = compareDecimalSequence(appliedThrough, request.afterCommitSequence) > 0;
-          if (moved) outcome = "advanced";
-          if (!moved || isFollowing(yield* SubscriptionRef.get(state))) return outcome;
-        }
-      }).pipe(Effect.scoped);
-    }).pipe(Effect.withSpan("SyncEngine.catchUp"));
-
-    const hintApplied = Effect.fn("SyncEngine.hintApplied")(function* (hint: SyncLiveWakeHint) {
-      const cursor = yield* mutex.withPermit(store.readSyncCursor);
-      return (
-        cursor.epoch === hint.epoch &&
-        compareDecimalSequence(hint.horizon, cursor.appliedCommitSequence) <= 0
-      );
-    });
-
-    const applyTransactionsFrame = Effect.fn("SyncEngine.applyTransactionsFrame")(function* (
-      frame: TransactionsFrame,
-    ) {
-      const committed = yield* mutex.withPermit(
-        store.integrateAuthority({ payload: { _tag: "liveFrame", frame } }),
-      );
-      const integrated = yield* admitted(committed.value);
-      if (integrated.outcome._tag === "applied") {
-        const applied = integrated.appliedThrough;
-        yield* SubscriptionRef.update(state, (current) =>
-          withCursor(current, { ...current.cursor, epoch: frame.epoch, applied }),
-        );
-      }
-      const outcome: LiveFrameOutcome = integrated.outcome;
-      return outcome;
-    });
-
-    const applyLiveFrameEffect = Effect.fn("SyncEngine.applyLiveFrame")(function* (
-      frame: SyncLiveServerFrame,
-    ) {
-      switch (frame._tag) {
-        case "resume":
-          return LIVE_RESUME;
-        case "hello":
-        case "wake": {
-          const hint = {
-            epoch: frame.epoch,
-            subscription: OPERATIONAL_SUBSCRIPTION,
-            horizon: frame.horizon,
-          };
-          return (yield* hintApplied(hint)) ? LIVE_CURRENT : livePull(frame.epoch, frame.horizon);
-        }
-        case "transactions": {
-          if (!isFollowing(yield* SubscriptionRef.get(state))) {
-            return livePull(frame.epoch, frame.toCommitSequence);
-          }
-          return yield* applyTransactionsFrame(frame);
-        }
-      }
-    });
-
-    return SyncEngine.of({
-      state: SubscriptionRef.changes(state),
-      ensureRegistered,
-      awaitRegistered: Deferred.await(registered),
-      drainUploads,
-      catchUp,
-      recover,
-      hintApplied,
-      applyLiveFrame: applyLiveFrameEffect,
-    });
+          const recovered = yield* mutex.withPermit(pullRequestFromStore(store));
+          return yield* transport.pull(
+            withMaxBytes(
+              includeDigest ? { ...recovered, digestVersion: PARTITION_DIGEST_VERSION } : recovered,
+              options.pullMaxBytes,
+            ),
+          );
+        }),
+      ),
+    );
+    return { pulled, pulledAt };
   });
+
+  const applyPage = Effect.fn("SyncEngine.applyPage")(function* (
+    pulled: SyncPullResult,
+    pulledAt: number,
+  ) {
+    const committed = yield* mutex.withPermit(
+      store.integrateAuthority({ payload: { _tag: "pullPage", page: pulled } }),
+    );
+    const integrated = yield* admitted(committed.value);
+    if (integrated.outcome._tag === "pull") {
+      return yield* new SyncTransportGarbled({
+        message: `The pulled page did not continue from the replica position ${integrated.appliedThrough}.`,
+      });
+    }
+    yield* recordAppliedPage(pulled, integrated, pulledAt);
+    return integrated.appliedThrough;
+  });
+
+  const followingPage = (request: SyncPullRequest, pulled: SyncPullResult) =>
+    pulled.transactions.length > 0 &&
+    compareDecimalSequence(pulled.nextCommitSequence, pulled.horizon) < 0
+      ? { ...request, afterCommitSequence: pulled.nextCommitSequence }
+      : undefined;
+
+  const prefetch = Effect.fn("SyncEngine.prefetch")(function* (request: SyncPullRequest) {
+    const pulledAt = yield* Clock.currentTimeMillis;
+    const pulled = yield* transport.pull(withMaxBytes(request, options.pullMaxBytes));
+    return { pulled, pulledAt };
+  });
+
+  const drainUploads = Effect.gen(function* () {
+    yield* Ref.set(uploadReachedHorizon, undefined);
+    const settled = new Set<string>();
+    while (true) {
+      const receipt = yield* uploadOnce;
+      if (receipt === undefined || settled.has(receipt.operationId)) return settled.size;
+      settled.add(receipt.operationId);
+    }
+  }).pipe(Effect.withSpan("SyncEngine.drainUploads"));
+
+  const uploadLeftReplicaCaughtUp = Effect.gen(function* () {
+    const horizon = yield* Ref.getAndSet(uploadReachedHorizon, undefined);
+    if (horizon === undefined) return false;
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    if (compareDecimalSequence(cursor.appliedCommitSequence, horizon) < 0) return false;
+    const now = yield* Clock.currentTimeMillis;
+    return !(yield* digestDue(OPERATIONAL_SUBSCRIPTION, now));
+  }).pipe(Effect.withSpan("SyncEngine.uploadLeftReplicaCaughtUp"));
+
+  const bootstrapFromSnapshot = Effect.gen(function* () {
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    if (cursor.bootstrapped || cursor.appliedCommitSequence !== "0") return;
+    yield* recoverSnapshot({
+      epoch: cursor.epoch,
+      subscription: OPERATIONAL_SUBSCRIPTION,
+      replicaId: cursor.replicaId,
+    });
+    yield* Ref.set(believesCaughtUp, false);
+  }).pipe(Effect.withSpan("SyncEngine.bootstrapFromSnapshot"));
+
+  const recover = Effect.fn("SyncEngine.recover")(function* (code: RecoverableCode) {
+    switch (code) {
+      case "SNAPSHOT_REQUIRED": {
+        const cursor = yield* mutex.withPermit(store.readSyncCursor);
+        return yield* recoverSnapshot({
+          epoch: cursor.epoch,
+          subscription: OPERATIONAL_SUBSCRIPTION,
+          replicaId: cursor.replicaId,
+        });
+      }
+      case "EPOCH_MISMATCH":
+      case "INCARNATION_MISMATCH":
+        return yield* new SyncRecoveryRequired({
+          code,
+          message: "The sync authority was restored or re-keyed; unsent commands are preserved.",
+        });
+    }
+  });
+
+  const catchUp = Effect.gen(function* () {
+    if (yield* uploadLeftReplicaCaughtUp) return "advanced";
+    return yield* Effect.gen(function* () {
+      yield* bootstrapFromSnapshot;
+      let outcome: SyncCatchUpOutcome = "unchanged";
+      let ahead:
+        | { readonly from: string; readonly fiber: Fiber.Fiber<PulledPage, SyncEngineError> }
+        | undefined;
+      while (true) {
+        const request = yield* mutex.withPermit(pullRequestFromStore(store));
+        const page =
+          ahead !== undefined && ahead.from === request.afterCommitSequence
+            ? yield* Fiber.join(ahead.fiber).pipe(Effect.catch(() => pullPage(request)))
+            : yield* (ahead === undefined ? Effect.void : Fiber.interrupt(ahead.fiber)).pipe(
+                Effect.andThen(pullPage(request)),
+              );
+        const next = followingPage(request, page.pulled);
+        ahead =
+          next === undefined
+            ? undefined
+            : {
+                from: next.afterCommitSequence,
+                fiber: yield* Effect.forkScoped(prefetch(next)),
+              };
+        const appliedThrough = yield* applyPage(page.pulled, page.pulledAt);
+        const moved = compareDecimalSequence(appliedThrough, request.afterCommitSequence) > 0;
+        if (moved) outcome = "advanced";
+        if (!moved || isFollowing(yield* SubscriptionRef.get(state))) return outcome;
+      }
+    }).pipe(Effect.scoped);
+  }).pipe(Effect.withSpan("SyncEngine.catchUp"));
+
+  const hintApplied = Effect.fn("SyncEngine.hintApplied")(function* (hint: SyncLiveWakeHint) {
+    const cursor = yield* mutex.withPermit(store.readSyncCursor);
+    return (
+      cursor.epoch === hint.epoch &&
+      compareDecimalSequence(hint.horizon, cursor.appliedCommitSequence) <= 0
+    );
+  });
+
+  const applyTransactionsFrame = Effect.fn("SyncEngine.applyTransactionsFrame")(function* (
+    frame: TransactionsFrame,
+  ) {
+    const committed = yield* mutex.withPermit(
+      store.integrateAuthority({ payload: { _tag: "liveFrame", frame } }),
+    );
+    const integrated = yield* admitted(committed.value);
+    if (integrated.outcome._tag === "applied") {
+      const applied = integrated.appliedThrough;
+      yield* SubscriptionRef.update(state, (current) =>
+        withCursor(current, { ...current.cursor, epoch: frame.epoch, applied }),
+      );
+    }
+    const outcome: LiveFrameOutcome = integrated.outcome;
+    return outcome;
+  });
+
+  const applyLiveFrameEffect = Effect.fn("SyncEngine.applyLiveFrame")(function* (
+    frame: SyncLiveServerFrame,
+  ) {
+    switch (frame._tag) {
+      case "resume":
+        return LIVE_RESUME;
+      case "hello":
+      case "wake": {
+        const hint = {
+          epoch: frame.epoch,
+          subscription: OPERATIONAL_SUBSCRIPTION,
+          horizon: frame.horizon,
+        };
+        return (yield* hintApplied(hint)) ? LIVE_CURRENT : livePull(frame.epoch, frame.horizon);
+      }
+      case "transactions": {
+        if (!isFollowing(yield* SubscriptionRef.get(state))) {
+          return livePull(frame.epoch, frame.toCommitSequence);
+        }
+        return yield* applyTransactionsFrame(frame);
+      }
+    }
+  });
+
+  return SyncEngine.of({
+    state: SubscriptionRef.changes(state),
+    ensureRegistered,
+    awaitRegistered: Deferred.await(registered),
+    drainUploads,
+    catchUp,
+    recover,
+    hintApplied,
+    applyLiveFrame: applyLiveFrameEffect,
+  });
+});
 
 export class SyncEngine extends Context.Service<
   SyncEngine,

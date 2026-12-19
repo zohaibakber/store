@@ -21,7 +21,7 @@ const AppUpdaterMessage = UiSchema.TaggedEnum({
   RequestedCheckForUpdate: {},
 });
 
-export class RequestUpdaterCheck extends Command.Service<RequestUpdaterCheck>()(
+class RequestUpdaterCheck extends Command.Service<RequestUpdaterCheck>()(
   "updater/RequestUpdaterCheck",
   { success: AppUpdaterMessage },
 ) {
@@ -139,34 +139,33 @@ export const AppUpdater = Html.component({
   restore: false,
 }).make({
   init: () => ({ checking: false }),
-  update: ($, message) =>
-    AppUpdaterMessage.match(message, {
-      RequestedCheckForUpdate: () =>
-        !import.meta.env.PROD || $.model.checking
-          ? $.model
-          : $.evolve({ checking: true })
-              .send(
-                ToastProvider,
-                Toast.loading({
-                  id: UPDATE_CHECK_TOAST_ID,
-                  timeout: 0,
-                  title: "Checking for updates…",
-                }),
-              )
-              .run(RequestUpdaterCheck.make()),
-      FailedUpdaterCheck: ({ message }) =>
-        $.model.checking
-          ? $.evolve({ checking: false }).send(ToastProvider, rejectedCheckToast(message))
-          : $.model,
-      CompletedUpdaterCheck: () => $.model,
-      ReceivedUpdaterEvent: ({ event }) => {
-        const next = $.evolve({ checking: $.model.checking && !settlesCheck(event) });
-        const [first, second] = toastsFor(event, $.model.checking);
-        if (first === undefined) return next;
-        const sent = next.send(ToastProvider, first);
-        return second === undefined ? sent : sent.send(ToastProvider, second);
-      },
-    }),
+  update: {
+    RequestedCheckForUpdate: ($) =>
+      !import.meta.env.PROD || $.model.checking
+        ? $.model
+        : $.evolve({ checking: true })
+            .send(
+              ToastProvider,
+              Toast.loading({
+                id: UPDATE_CHECK_TOAST_ID,
+                timeout: 0,
+                title: "Checking for updates…",
+              }),
+            )
+            .run(RequestUpdaterCheck.make()),
+    FailedUpdaterCheck: ($, { message }) =>
+      $.model.checking
+        ? $.evolve({ checking: false }).send(ToastProvider, rejectedCheckToast(message))
+        : $.model,
+    CompletedUpdaterCheck: ($) => $.model,
+    ReceivedUpdaterEvent: ($, { event }) => {
+      const next = $.evolve({ checking: $.model.checking && !settlesCheck(event) });
+      const [first, second] = toastsFor(event, $.model.checking);
+      if (first === undefined) return next;
+      const sent = next.send(ToastProvider, first);
+      return second === undefined ? sent : sent.send(ToastProvider, second);
+    },
+  },
   subscriptions: () => [
     import.meta.env.PROD &&
       Subscription.make(

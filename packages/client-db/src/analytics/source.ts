@@ -351,42 +351,41 @@ const makeSnapshot = (prepare: (sql: string) => StatementSync): InventorySnapsho
   };
 };
 
-export const openInventorySource = (
+export const openInventorySource = Effect.fnUntraced(function* (
   path: string,
-): Effect.Effect<InventorySource, AnalyticsFailure, Scope.Scope> =>
-  Effect.gen(function* () {
-    const db = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => new DatabaseSync(path, { readOnly: true }),
-        catch: analyticsFailure,
-      }),
-      (opened) => Effect.try(() => opened.close()).pipe(Effect.ignore),
-    );
-    yield* Effect.try({
-      try: () => db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MILLIS}`),
+): Effect.fn.Return<InventorySource, AnalyticsFailure, Scope.Scope> {
+  const db = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => new DatabaseSync(path, { readOnly: true }),
       catch: analyticsFailure,
-    });
-    const { prepare } = preparedStatements(db, PREPARED_STATEMENTS);
-    const turn = yield* Semaphore.make(1);
-    return {
-      snapshot: (work) =>
-        turn.withPermits(1)(
-          Effect.acquireUseRelease(
-            Effect.try({
-              try: () => {
-                db.exec("BEGIN");
-                try {
-                  return makeSnapshot(prepare);
-                } catch (cause) {
-                  db.exec("ROLLBACK");
-                  throw cause;
-                }
-              },
-              catch: analyticsFailure,
-            }),
-            work,
-            () => Effect.try(() => db.exec("ROLLBACK")).pipe(Effect.ignore),
-          ),
-        ),
-    } satisfies InventorySource;
+    }),
+    (opened) => Effect.try(() => opened.close()).pipe(Effect.ignore),
+  );
+  yield* Effect.try({
+    try: () => db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MILLIS}`),
+    catch: analyticsFailure,
   });
+  const { prepare } = preparedStatements(db, PREPARED_STATEMENTS);
+  const turn = yield* Semaphore.make(1);
+  return {
+    snapshot: (work) =>
+      turn.withPermits(1)(
+        Effect.acquireUseRelease(
+          Effect.try({
+            try: () => {
+              db.exec("BEGIN");
+              try {
+                return makeSnapshot(prepare);
+              } catch (cause) {
+                db.exec("ROLLBACK");
+                throw cause;
+              }
+            },
+            catch: analyticsFailure,
+          }),
+          work,
+          () => Effect.try(() => db.exec("ROLLBACK")).pipe(Effect.ignore),
+        ),
+      ),
+  } satisfies InventorySource;
+});

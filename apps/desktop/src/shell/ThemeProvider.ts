@@ -1,11 +1,10 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Schema from "effect/Schema";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { ResolvedTheme, resolveTheme, ThemePreference } from "@/domain/Theme";
+import { schemaStore } from "@/lib/kv";
 import { ShellClient } from "@/platform/ShellClient";
 
 const THEME_PREFERENCE_KEY = "store-electron-theme";
@@ -18,44 +17,40 @@ export const ThemeProviderMessage = UiSchema.TaggedEnum({
   RequestedThemePreference: { preference: ThemePreference },
 });
 
-export class LoadThemePreference extends Command.Service<LoadThemePreference>()(
+class LoadThemePreference extends Command.Service<LoadThemePreference>()(
   "theme/LoadThemePreference",
   { success: ThemeProviderMessage },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const preferences = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        ThemePreference,
-      );
-      return () =>
-        preferences.get(THEME_PREFERENCE_KEY).pipe(
-          Effect.map(Option.getOrElse(() => DEFAULT_THEME_PREFERENCE)),
-          Effect.orElseSucceed(() => DEFAULT_THEME_PREFERENCE),
-          Effect.map((preference) =>
-            ThemeProviderMessage.CompletedLoadThemePreference({ preference }),
+    Effect.map(
+      schemaStore(ThemePreference),
+      (preferences) => () =>
+        preferences
+          .readOr(THEME_PREFERENCE_KEY, DEFAULT_THEME_PREFERENCE)
+          .pipe(
+            Effect.map((preference) =>
+              ThemeProviderMessage.CompletedLoadThemePreference({ preference }),
+            ),
           ),
-        );
-    }),
+    ),
   );
 }
 
-export class SaveThemePreference extends Command.Service<SaveThemePreference>()(
+class SaveThemePreference extends Command.Service<SaveThemePreference>()(
   "theme/SaveThemePreference",
   { args: { preference: ThemePreference } },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const preferences = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        ThemePreference,
-      );
-      return ({ preference }) => Effect.ignore(preferences.set(THEME_PREFERENCE_KEY, preference));
-    }),
+    Effect.map(
+      schemaStore(ThemePreference),
+      (preferences) =>
+        ({ preference }) =>
+          preferences.write(THEME_PREFERENCE_KEY, preference),
+    ),
   );
 }
 
-export class SyncNativeTheme extends Command.Service<SyncNativeTheme>()("theme/SyncNativeTheme", {
+class SyncNativeTheme extends Command.Service<SyncNativeTheme>()("theme/SyncNativeTheme", {
   args: { source: ThemePreference },
 }) {
   static readonly layer = this.toLayer(
@@ -96,26 +91,25 @@ export const ThemeProvider = Html.component({
 }).make({
   init: ($) =>
     $.set({ preference: DEFAULT_THEME_PREFERENCE, system: "dark" }).run(LoadThemePreference.make()),
-  update: ($, message) =>
-    ThemeProviderMessage.match(message, {
-      ChangedSystemTheme: ({ theme }) =>
-        $.evolve({ system: theme }).run(
-          ApplyTheme.make({ theme: resolveTheme($.model.preference, theme) }),
-        ),
-      CompletedLoadThemePreference: ({ preference }) =>
-        $.evolve({ preference }).run(
-          ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
-          SyncNativeTheme.make({ source: preference }),
-        ),
-      RequestedThemePreference: ({ preference }) =>
-        preference === $.model.preference
-          ? $.model
-          : $.evolve({ preference }).run(
-              ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
-              SaveThemePreference.make({ preference }),
-              SyncNativeTheme.make({ source: preference }),
-            ),
-    }),
+  update: {
+    ChangedSystemTheme: ($, { theme }) =>
+      $.evolve({ system: theme }).run(
+        ApplyTheme.make({ theme: resolveTheme($.model.preference, theme) }),
+      ),
+    CompletedLoadThemePreference: ($, { preference }) =>
+      $.evolve({ preference }).run(
+        ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
+        SyncNativeTheme.make({ source: preference }),
+      ),
+    RequestedThemePreference: ($, { preference }) =>
+      preference === $.model.preference
+        ? $.model
+        : $.evolve({ preference }).run(
+            ApplyTheme.make({ theme: resolveTheme(preference, $.model.system) }),
+            SaveThemePreference.make({ preference }),
+            SyncNativeTheme.make({ source: preference }),
+          ),
+  },
   subscriptions: () => [
     HtmlSubscription.onMediaQuery(LIGHT_SCHEME, (light) =>
       ThemeProviderMessage.ChangedSystemTheme({ theme: light ? "light" : "dark" }),

@@ -122,7 +122,7 @@ const DebounceRestockSearch = Command.make(
 
 const EXPORT_STALE_COPY = "The insights were recalculated. Try again in a moment.";
 
-export class ExportBuyList extends Command.Service<ExportBuyList>()("insights/ExportBuyList", {
+class ExportBuyList extends Command.Service<ExportBuyList>()("insights/ExportBuyList", {
   args: { context: InsightsContext },
   success: RestockBodyMessage,
 }) {

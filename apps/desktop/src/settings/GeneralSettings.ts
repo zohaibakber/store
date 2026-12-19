@@ -67,13 +67,11 @@ export const GeneralSettings = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($, message) =>
-    GeneralSettingsMessage.match(message, {
-      PickedTheme: ({ preference }) =>
-        $.send(ThemeProvider, ThemeProviderMessage.RequestedThemePreference({ preference })),
-      ClickedCheckForUpdates: () =>
-        $.send(AppUpdater, AppUpdaterRequests.RequestedCheckForUpdate()),
-    }),
+  update: {
+    PickedTheme: ($, { preference }) =>
+      $.send(ThemeProvider, ThemeProviderMessage.RequestedThemePreference({ preference })),
+    ClickedCheckForUpdates: ($) => $.send(AppUpdater, AppUpdaterRequests.RequestedCheckForUpdate()),
+  },
   view: (h) => {
     const supportsUpdates = import.meta.env.PROD;
     return h.div.class("contents").children(
