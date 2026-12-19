@@ -22,8 +22,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Head, Router, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
+import { Command, Router, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html";
 
 import { type DataTableColumn } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -33,7 +33,6 @@ import { PageLoading } from "@/components/Loading";
 import { PageHeading, PageToolbar } from "@/components/PageLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ReadError } from "@/domain/ReadError";
-import { titleOf } from "@/domain/RouteMeta";
 import { buyListFile } from "@/insights/buy-list";
 import { InsightsBuilding } from "@/insights/InsightsBuilding";
 import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
@@ -65,6 +64,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
 import { Tabs } from "@/ui/Tabs";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
+import { PagePanel, PageSearchShortcut } from "@/workspace/PagePanel";
 
 const VIEW_LABEL = {
   action: "Needs action",
@@ -230,7 +230,22 @@ export const RestockBody = Html.component({
     planning: Schema.Boolean,
   }),
   message: RestockBodyMessage,
-  reads: { session: SessionProvider },
+  reads: {
+    panel: {
+      provider: PagePanel,
+      optional: true,
+      report: (m) =>
+        m.search !== "" ||
+        m.appliedSearch !== "" ||
+        m.cursors.length > 1 ||
+        m.selected.length > 0 ||
+        m.viewSelectOpen ||
+        m.exporting ||
+        m.builderOpen ||
+        m.planning,
+    },
+    session: SessionProvider,
+  },
   queries: {
     summary: {
       query: InsightsSummary,
@@ -368,10 +383,7 @@ export const RestockBody = Html.component({
       RequestedClosePlanning: () => $.evolve({ planning: false }),
     });
   },
-  subscriptions: () => [
-    HtmlSubscription.shortcuts([{ key: "/", message: RestockBodyMessage.PressedSlash() }]),
-  ],
-  head: ($) => [Head.title(titleOf($.props.route))],
+
   view: (h, model) => {
     const { route, context } = h.props;
     const view = route.search.view ?? DEFAULT_VIEW;
@@ -609,6 +621,11 @@ export const RestockBody = Html.component({
     });
 
     return h.div.class("flex w-full flex-col gap-3").children(
+      h.reads.panel &&
+        PageSearchShortcut(h, {
+          key: "search-shortcut",
+          onEmit: { PressedSlash: () => RestockBodyMessage.PressedSlash() },
+        }),
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Restock"),
         search,

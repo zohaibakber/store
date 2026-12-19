@@ -9,14 +9,13 @@ import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Head, UiSchema } from "effect/ui";
+import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { invalidationTags } from "@/domain/ReplicaTags";
-import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY } from "@/lib/format";
@@ -48,6 +47,7 @@ import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
+import { PagePanel } from "@/workspace/PagePanel";
 
 const SuppliersPageMessage = UiSchema.TaggedEnum({
   ClickedAddSupplier: {},
@@ -97,7 +97,14 @@ export const SuppliersPage = Html.component({
     deleting: Schema.NullOr(SupplierId),
   }),
   message: SuppliersPageMessage,
-  reads: { session: SessionProvider },
+  reads: {
+    panel: {
+      provider: PagePanel,
+      optional: true,
+      report: (m) => m.sheet !== null || m.deleting !== null,
+    },
+    session: SessionProvider,
+  },
   queries: {
     suppliers: { query: Suppliers, restore: false, args: () => ({}) },
     activity: { query: SyncActivity, restore: false, args: () => ({}) },
@@ -118,7 +125,6 @@ export const SuppliersPage = Html.component({
     FailedDeleteSupplier: ($, { message }) =>
       $.send(ToastProvider, Toast.error({ id: "supplier-delete-failed", title: message })),
   },
-  head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
     const addButton = () =>

@@ -10,8 +10,9 @@ import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { Command, Head, Router, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { DataTableColumn, nextSort } from "@/components/DataTable";
@@ -21,7 +22,6 @@ import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { StatusLabel } from "@/components/StatusBadge";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { canonicalIds } from "@/domain/ReplicaRead";
-import { titleOf } from "@/domain/RouteMeta";
 import {
   facetsFrom,
   PRODUCT_LIST_FACETS,
@@ -54,6 +54,7 @@ import {
   MenuSeparator,
 } from "@/ui/Menu";
 import { Popover, PopoverPopup } from "@/ui/Popover";
+import { PagePanel, PageSearchShortcut } from "@/workspace/PagePanel";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
@@ -134,7 +135,18 @@ export const ProductsPageBody = Html.component({
     narrow: Schema.Boolean,
   }),
   message: ProductsPageMessage,
-  reads: { status: WorkspaceStatus },
+  reads: {
+    panel: {
+      provider: PagePanel,
+      optional: true,
+      report: (m) =>
+        m.searchDraft !== null ||
+        m.filtersOpen ||
+        m.columnsOpen ||
+        !Record.isEmptyReadonlyRecord(m.shown),
+    },
+    status: WorkspaceStatus,
+  },
   queries: {
     categories: { query: Categories, restore: false, args: () => ({}) },
     facets: {
@@ -295,12 +307,10 @@ export const ProductsPageBody = Html.component({
     });
   },
   subscriptions: () => [
-    HtmlSubscription.shortcuts([{ key: "/", message: ProductsPageMessage.PressedSlash() }]),
     HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
       ProductsPageMessage.ChangedNarrowWindow({ narrow }),
     ),
   ],
-  head: () => [Head.title(titleOf(AppRoute.Products()))],
   view: (h, model) => {
     const view = viewOf(h.props.route.search);
     const categories = AsyncResult.isSuccess(h.queries.categories)
@@ -574,6 +584,11 @@ export const ProductsPageBody = Html.component({
     });
 
     return PageLayout(h).children(
+      h.reads.panel &&
+        PageSearchShortcut(h, {
+          key: "search-shortcut",
+          onEmit: { PressedSlash: () => ProductsPageMessage.PressedSlash() },
+        }),
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Products"),
         search,

@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, Head, Router, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
@@ -16,7 +16,6 @@ import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { ToneBadge } from "@/components/StatusBadge";
-import { titleOf } from "@/domain/RouteMeta";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
 import { DEFAULT_PURCHASE_ORDER_TAB, purchaseOrderList } from "@/purchases/order-list";
@@ -207,7 +206,6 @@ export const PurchasesPage = Html.component({
       },
     });
   },
-  head: ($) => [Head.title(titleOf($.props.route))],
   view: (h) => {
     const { search } = h.props.route;
     const view = purchaseOrderList.viewOf(search);

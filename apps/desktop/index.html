@@ -52,7 +52,7 @@
       html.dark #boot-shell-logo-dark {
         display: block;
       }
-      body:has(#root > *) #boot-shell {
+      #root:not(:empty) + #boot-shell {
         display: none;
       }
     </style>

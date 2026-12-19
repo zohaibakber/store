@@ -5,14 +5,13 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, Head, UiSchema } from "effect/ui";
+import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { invalidationTags } from "@/domain/ReplicaTags";
-import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
@@ -34,6 +33,7 @@ import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
+import { PagePanel } from "@/workspace/PagePanel";
 
 const SOLD_AS_OPTIONS = [
   { value: "packs", label: "Packs" },
@@ -159,6 +159,18 @@ export const CategoriesPage = Html.component({
     pending: Schema.Boolean,
   }),
   message: CategoriesPageMessage,
+  reads: {
+    panel: {
+      provider: PagePanel,
+      optional: true,
+      report: (m) =>
+        m.newName !== "" ||
+        !m.newTracksPacks ||
+        m.editing !== null ||
+        m.deleting !== null ||
+        m.pending,
+    },
+  },
   queries: {
     categories: { query: Categories, restore: false, args: () => ({}) },
     counts: { query: CategoryProductCounts, restore: false, args: () => ({}) },
@@ -262,7 +274,6 @@ export const CategoriesPage = Html.component({
         ),
     });
   },
-  head: () => [Head.title(titleOf(AppRoute.Categories()))],
   view: (h, model) => {
     const categoriesReady = AsyncResult.isSuccess(h.queries.categories);
     const categories = categoriesReady ? h.queries.categories.value : [];

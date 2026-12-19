@@ -29,6 +29,17 @@ import { AppRoute } from "@/routes";
 import { RouteError } from "@/shell/RouteError";
 import { CurrentAppRoute, RouteProvider } from "@/shell/RouteProvider";
 import { StaffRouteGuard } from "@/shell/StaffRouteGuard";
+import { PagePanel } from "@/workspace/PagePanel";
+
+const listRoutes = [
+  AppRoute.Home(),
+  AppRoute.Products(),
+  AppRoute.Categories(),
+  AppRoute.Suppliers(),
+  AppRoute.Restock(),
+  AppRoute.Invoices(),
+  AppRoute.Purchases(),
+];
 
 const WorkspaceOutletMessage = UiSchema.TaggedEnum({
   InitializedRoute: { route: AppRoute },
@@ -114,30 +125,54 @@ export const WorkspaceOutlet = Html.component({
           key: `${AppRoute.printPath(matched)}:${model.pageAttempt}`,
           props: { route: matched },
         });
-    const content = AppRoute.match(route, {
-      Home: page(HomePage),
-      SignIn: page(SignInPage),
-      Categories: page(CategoriesPage),
-      Suppliers: page(SuppliersPage),
-      Restock: page(RestockPage),
-      Products: page(ProductsPage),
-      NewProduct: page(NewProductPage),
-      Product: page(ProductPage),
-      EditProduct: page(EditProductPage),
-      Invoices: page(InvoicesPage),
-      NewInvoice: page(NewInvoicePage),
-      Invoice: page(InvoicePage),
-      Purchases: page(PurchasesPage),
-      Purchase: page(PurchasePage),
-      Settings: page(SettingsPage),
-      SettingsSection: page(SettingsSectionPage),
-      KitGallery: page(KitGalleryPage),
-      NotFound: page(NotFoundPage),
-    });
-    return StaffRouteGuard(h, {
-      key: "staff-guard",
-      props: { route },
-      slots: { content },
-    });
+    const content = (target: AppRoute) =>
+      AppRoute.match(target, {
+        Home: page(HomePage),
+        SignIn: page(SignInPage),
+        Categories: page(CategoriesPage),
+        Suppliers: page(SuppliersPage),
+        Restock: page(RestockPage),
+        Products: page(ProductsPage),
+        NewProduct: page(NewProductPage),
+        Product: page(ProductPage),
+        EditProduct: page(EditProductPage),
+        Invoices: page(InvoicesPage),
+        NewInvoice: page(NewInvoicePage),
+        Invoice: page(InvoicePage),
+        Purchases: page(PurchasesPage),
+        Purchase: page(PurchasePage),
+        Settings: page(SettingsPage),
+        SettingsSection: page(SettingsSectionPage),
+        KitGallery: page(KitGalleryPage),
+        NotFound: page(NotFoundPage),
+      });
+    const guarded = (target: AppRoute) =>
+      StaffRouteGuard(h, {
+        key: target._tag,
+        props: { route: target },
+        slots: { content: content(target) },
+      });
+    return h.div.class("contents").children(
+      listRoutes.map((base) => {
+        const active = route._tag === base._tag;
+        const target = active ? route : base;
+        // Skip layout and painting of inactive lists while retaining their DOM.
+        // Inert also keeps their controls out of keyboard navigation.
+        return PagePanel(h, {
+          key: base._tag,
+          props: { route: active ? route : null },
+          view: ({ mounted }) =>
+            h.div
+              .attrs({
+                "data-active-page": active ? "" : undefined,
+                inert: active ? undefined : "",
+                class: active ? "shrink-0" : "h-0 overflow-clip [content-visibility:hidden]",
+              })
+              .children(mounted && guarded(target)),
+        });
+      }),
+      !listRoutes.some((base) => base._tag === route._tag) &&
+        h.div.attr("data-active-page", "").children(guarded(route)),
+    );
   },
 });

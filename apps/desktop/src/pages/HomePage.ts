@@ -1,19 +1,19 @@
 import { SALES_RANGE_DAYS, type SalesRange } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Head, Router, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { insightsContextOf } from "@/domain/InsightsContext";
-import { titleOf } from "@/domain/RouteMeta";
 import { HomeInsights } from "@/insights/HomeInsights";
 import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
 import { Welcome } from "@/insights/Welcome";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { PagePanel } from "@/workspace/PagePanel";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
 
 const DEFAULT_RANGE: SalesRange = 30;
@@ -37,7 +37,11 @@ export const HomePage = Html.component({
   props: Schema.Struct({ route: AppRoute.subset(["Home"]) }),
   model: Schema.Struct({ planning: Schema.Boolean }),
   message: HomePageMessage,
-  reads: { policy: StockPolicyProvider, session: SessionProvider },
+  reads: {
+    panel: { provider: PagePanel, optional: true, report: (m) => m.planning },
+    policy: StockPolicyProvider,
+    session: SessionProvider,
+  },
   queries: {
     products: {
       query: ProductSummary,
@@ -61,7 +65,6 @@ export const HomePage = Html.component({
     RequestedOpenPlanning: ($) => $.evolve({ planning: true }),
     RequestedClosePlanning: ($) => $.evolve({ planning: false }),
   },
-  head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const range = h.props.route.search.range ?? DEFAULT_RANGE;
     const { policy, session } = h.reads;

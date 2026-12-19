@@ -3,14 +3,13 @@ import { formatInvoiceNumber, InvoiceId, type Invoice } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Head, Router, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
-import { titleOf } from "@/domain/RouteMeta";
 import { invoiceFiltersPayload, invoicePagePayload } from "@/inventory/invoice-list";
 import { invoiceList, type InvoiceListView } from "@/invoices/list";
 import { NewSaleLink } from "@/invoices/NewSaleLink";
@@ -155,7 +154,6 @@ export const InvoicesPage = Html.component({
         ),
     });
   },
-  head: ({ props }) => [Head.title(titleOf(props.route))],
   view: (h) => {
     const view = viewOf(h.props.route);
     const rows = AsyncResult.getOrElse(h.queries.invoices, (): ReadonlyArray<Invoice> => []);
