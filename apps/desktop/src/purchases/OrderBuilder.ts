@@ -739,14 +739,4 @@ const learnedOf = (
     ]),
   );
 
-export const OrderBuilder = OrderBuilderNoDeps.pipe(
-  Component.provide([
-    SaveOrderDrafts.layer,
-    Suppliers.layer,
-    SyncActivity.layer,
-    ProductsById.layer,
-    SearchProductStock.layer,
-    LearnedSupplierIds.layer,
-    OpenOrderLines.layer,
-  ]),
-);
+export const OrderBuilder = OrderBuilderNoDeps.pipe(Component.provide(SaveOrderDrafts.layer));

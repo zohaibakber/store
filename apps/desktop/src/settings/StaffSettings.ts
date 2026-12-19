@@ -457,7 +457,7 @@ const eventSentence = ({ actor, kind, subject }: StaffEvent): string => {
 const newestFirst = (events: ReadonlyArray<StaffEvent>): ReadonlyArray<StaffEvent> =>
   Array.from(events).sort((a, b) => b.at - a.at || b.id - a.id);
 
-const StaffActivityNoDeps = Html.component({
+const StaffActivity = Html.component({
   name: "StaffActivity",
   model: Schema.Null,
   message: Schema.Never,
@@ -501,8 +501,6 @@ const StaffActivityNoDeps = Html.component({
     return FrameCard(h, { title: "Recent activity", children: [body] });
   },
 });
-
-const StaffActivity = StaffActivityNoDeps.pipe(Component.provide(StaffEvents.layer));
 
 const Target = Schema.Struct({ kind: DialogKind, memberId: Schema.NullOr(StaffId) });
 

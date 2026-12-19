@@ -165,10 +165,5 @@ export const PublishOfferNoDeps = Html.component({
 });
 
 export const PublishOffer = PublishOfferNoDeps.pipe(
-  Component.provide([
-    LoadDismissedOffers.layer,
-    SaveDismissedOffers.layer,
-    ProductSummary.layer,
-    SupplierCount.layer,
-  ]),
+  Component.provide([LoadDismissedOffers.layer, SaveDismissedOffers.layer]),
 );

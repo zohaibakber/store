@@ -3,7 +3,6 @@ import { formatPrice } from "@store/services/format";
 import { serviceLevelFor } from "@store/services/insights";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
@@ -25,7 +24,7 @@ import {
   UNKNOWN_SUPPLIER,
 } from "@/purchases/presentation";
 import { OpenOrderLines } from "@/queries/OpenOrderLines";
-import { ProductInsight } from "@/queries/ProductInsight";
+import { ProductInsightsBatch } from "@/queries/ProductInsightsBatch";
 import { Suppliers } from "@/queries/Suppliers";
 import { AppRoute } from "@/routes";
 
@@ -70,15 +69,15 @@ const expiryNote = (insight: InsightRecord) => {
   return `${expired}${risk}`;
 };
 
-export const ProductStockPlanNoDeps = Html.component({
+export const ProductStockPlan = Html.component({
   name: "ProductStockPlan",
   props: Schema.Struct({ productId: ProductId, context: InsightsContext }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
     insight: {
-      query: ProductInsight,
-      args: ({ props }) => ({ productId: props.productId, context: props.context }),
+      query: ProductInsightsBatch,
+      args: ({ props }) => ({ ids: [props.productId], context: props.context }),
     },
     orders: { query: OpenOrderLines, args: ({ props }) => ({ productIds: [props.productId] }) },
     suppliers: { query: Suppliers, args: () => ({}) },
@@ -88,7 +87,9 @@ export const ProductStockPlanNoDeps = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { context, productId } = h.props;
-    const insight = AsyncResult.isSuccess(h.queries.insight) ? h.queries.insight.value : null;
+    const insight = AsyncResult.isSuccess(h.queries.insight)
+      ? (h.queries.insight.value[0] ?? null)
+      : null;
     const values = insight === null ? null : planValues(insight, context);
     const onOrder = AsyncResult.isSuccess(h.queries.orders)
       ? productsOnOrder(h.queries.orders.value).get(productId)
@@ -165,7 +166,3 @@ export const ProductStockPlanNoDeps = Html.component({
     });
   },
 });
-
-export const ProductStockPlan = ProductStockPlanNoDeps.pipe(
-  Component.provide([ProductInsight.layer, OpenOrderLines.layer, Suppliers.layer]),
-);

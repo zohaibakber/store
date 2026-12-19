@@ -9,7 +9,7 @@ import { formatPrice } from "@store/services/format";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Router, UiSchema, type View } from "effect/ui";
+import { Command, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { AutocompleteChangeReason } from "effect/ui/kit";
 
@@ -47,6 +47,7 @@ import { formatDate } from "@/lib/format-date";
 import { InvoicePage } from "@/queries/InvoicePage";
 import { SearchProductStock } from "@/queries/SearchProductStock";
 import { AppRoute } from "@/routes";
+import { CurrentAppRoute } from "@/shell/RouteProvider";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -91,6 +92,7 @@ const CommandMenuMessage = UiSchema.TaggedEnum({
   PressedBackspace: {},
   PressedAddToSale: {},
   PressedOpenActions: {},
+  ResolvedStartSale: { onNewInvoice: Schema.Boolean },
   RequestedCloseCommandDialog: { reason: Schema.String },
   SettledCommandDialog: { open: Schema.Boolean },
 });
@@ -251,9 +253,9 @@ const FooterHints = <M>(h: Html.H<M>, entry: Entry | undefined, inPage: boolean)
     .children(navigate, Hint(h, [enterKey(h)], entry.kind === "invoice" ? "Open invoice" : "Run"));
 };
 
-export const CommandMenuNoDeps = Html.component({
+export const CommandMenu = Html.component({
   name: "CommandMenu",
-  props: Schema.Struct({ open: Schema.Boolean, route: AppRoute }),
+  props: Schema.Struct({ open: Schema.Boolean }),
   model: CommandMenuModel,
   message: CommandMenuMessage,
   reads: {
@@ -317,9 +319,13 @@ export const CommandMenuNoDeps = Html.component({
         case "Go":
           return close().run(go(to.route));
         case "StartSale":
-          return $.props.route._tag === "NewInvoice"
-            ? close().send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
-            : close().run(go(AppRoute.NewInvoice()));
+          return close().run(
+            CurrentAppRoute.make().pipe(
+              Command.map((route) =>
+                CommandMenuMessage.ResolvedStartSale({ onNewInvoice: route._tag === "NewInvoice" }),
+              ),
+            ),
+          );
         case "ToggleTheme":
           return $.send(
             ThemeProvider,
@@ -398,6 +404,10 @@ export const CommandMenuNoDeps = Html.component({
           : visit(product, AppRoute.NewInvoice({ search: { add: product.id } }));
       },
       PressedOpenActions: () => openActions(),
+      ResolvedStartSale: ({ onNewInvoice }) =>
+        onNewInvoice
+          ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
+          : $.run(go(AppRoute.NewInvoice())),
       RequestedCloseCommandDialog: ({ reason }) => {
         if (reason === "escape-key" && $.model.page !== null) return closePage();
         if (reason === "escape-key" && $.model.query !== "") {
@@ -506,7 +516,7 @@ export const CommandMenuNoDeps = Html.component({
         h.div.class("contents").children(
           CommandDialogPopup(h, dialog, {
             class: "max-h-128 max-w-2xl",
-            children: [
+            children: () => [
               CommandRoot(h, {
                 key: "command",
                 props: {
@@ -620,7 +630,3 @@ export const CommandMenuNoDeps = Html.component({
     });
   },
 });
-
-export const CommandMenu = CommandMenuNoDeps.pipe(
-  Component.provide([SearchProductStock.layer, InvoicePage.layer]),
-);

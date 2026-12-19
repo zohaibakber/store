@@ -1,7 +1,7 @@
-import { formatInvoiceNumber, type InvoiceId, Product, StockMovement } from "@store/contracts";
+import { formatInvoiceNumber, type InvoiceId, ProductId, StockMovement } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component, UiSchema } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
@@ -11,6 +11,7 @@ import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
 import { formatDelta } from "@/products/stock";
 import { IssuedInvoices } from "@/queries/IssuedInvoices";
+import { ProductDetail } from "@/queries/ProductDetail";
 import { StockMovementHistory } from "@/queries/StockMovementHistory";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
@@ -43,15 +44,16 @@ const visibleInvoiceIds = (
   );
 };
 
-export const MovementsCardNoDeps = Html.component({
+export const MovementsCard = Html.component({
   name: "MovementsCard",
-  props: Schema.Struct({ product: Product }),
+  props: Schema.Struct({ productId: ProductId }),
   model: Schema.Struct({ expanded: Schema.Boolean }),
   message: MovementsCardMessage,
   queries: {
+    product: { query: ProductDetail, args: ({ props }) => ({ id: props.productId }) },
     movements: {
       query: StockMovementHistory,
-      args: ({ props }) => ({ productId: props.product.id, pageSize: HISTORY_PAGE_SIZE }),
+      args: ({ props }) => ({ productId: props.productId, pageSize: HISTORY_PAGE_SIZE }),
     },
     invoices: {
       query: IssuedInvoices,
@@ -68,7 +70,9 @@ export const MovementsCardNoDeps = Html.component({
     ClickedLoadOlderMovements: ($) => $.loadMore("movements"),
   },
   view: (h, model) => {
-    const { product } = h.props;
+    if (!AsyncResult.isSuccess(h.queries.product) || h.queries.product.value === null)
+      return h.span.class("hidden");
+    const product = h.queries.product.value;
     const result = h.queries.movements;
     const movementsReady = AsyncResult.isSuccess(result);
     const movements = movementsReady ? result.value.items : [];
@@ -196,7 +200,3 @@ export const MovementsCardNoDeps = Html.component({
     });
   },
 });
-
-export const MovementsCard = MovementsCardNoDeps.pipe(
-  Component.provide([StockMovementHistory.layer, IssuedInvoices.layer]),
-);

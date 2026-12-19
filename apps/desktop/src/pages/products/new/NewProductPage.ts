@@ -1,7 +1,7 @@
 import { ProductId } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -18,7 +18,7 @@ const NewProductPageMessage = UiSchema.TaggedEnum({
   CancelledProductForm: {},
 });
 
-export const NewProductPageNoDeps = Html.component({
+export const NewProductPage = Html.component({
   name: "NewProductPage",
   props: Schema.Struct({ route: AppRoute.subset(["NewProduct"]) }),
   model: Schema.Null,
@@ -63,7 +63,3 @@ export const NewProductPageNoDeps = Html.component({
     });
   },
 });
-
-export const NewProductPage = NewProductPageNoDeps.pipe(
-  Component.provide([Categories.layer, ProductSummary.layer]),
-);

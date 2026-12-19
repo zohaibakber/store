@@ -2,7 +2,7 @@ import { CloudUploadIcon } from "@hugeicons/core-free-icons";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component, UiSchema } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -23,7 +23,7 @@ const PublishSettingsMessage = UiSchema.TaggedEnum({
   ClickedCancelElsewhere: {},
 });
 
-export const PublishSettingsNoDeps = Html.component({
+export const PublishSettings = Html.component({
   name: "PublishSettings",
   model: Schema.Null,
   message: PublishSettingsMessage,
@@ -112,7 +112,3 @@ export const PublishSettingsNoDeps = Html.component({
     );
   },
 });
-
-export const PublishSettings = PublishSettingsNoDeps.pipe(
-  Component.provide([ProductSummary.layer, SupplierCount.layer]),
-);

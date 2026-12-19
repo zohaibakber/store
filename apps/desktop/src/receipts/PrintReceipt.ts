@@ -147,6 +147,4 @@ export const PrintReceiptNoDeps = Html.component({
   },
 });
 
-export const PrintReceipt = PrintReceiptNoDeps.pipe(
-  Component.provide([InvoiceDetail.layer, DeliverReceipt.layer]),
-);
+export const PrintReceipt = PrintReceiptNoDeps.pipe(Component.provide(DeliverReceipt.layer));

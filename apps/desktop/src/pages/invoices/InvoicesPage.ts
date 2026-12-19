@@ -3,7 +3,7 @@ import { formatInvoiceNumber, InvoiceId, type Invoice } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
@@ -20,6 +20,7 @@ import { InvoiceCount } from "@/queries/InvoiceCount";
 import { InvoicePage as InvoicePageQuery } from "@/queries/InvoicePage";
 import { AppRoute } from "@/routes";
 import { ClockProvider } from "@/shell/ClockProvider";
+import { PrefetchHref } from "@/shell/PrefetchRoute";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 
 const InvoicesRoute = AppRoute.subset(["Invoices"]);
@@ -31,6 +32,7 @@ const InvoicesPageMessage = UiSchema.TaggedEnum({
   ClickedPreviousPage: {},
   ClickedNextPage: {},
   ClickedInvoiceRow: { invoiceId: InvoiceId },
+  HoveredInvoiceRow: { invoiceId: InvoiceId },
 });
 type InvoicesPageMessage = typeof InvoicesPageMessage.Type;
 
@@ -97,7 +99,7 @@ const columnsOf = (h: Html.H<InvoicesPageMessage>, now: number) => {
   return columns;
 };
 
-export const InvoicesPageNoDeps = Html.component({
+export const InvoicesPage = Html.component({
   name: "InvoicesPage",
   props: Schema.Struct({ route: InvoicesRoute }),
   model: Schema.Null,
@@ -106,10 +108,12 @@ export const InvoicesPageNoDeps = Html.component({
   queries: {
     invoices: {
       query: InvoicePageQuery,
+      restore: false,
       args: ({ props }) => requestOf(viewOf(props.route)),
     },
     count: {
       query: InvoiceCount,
+      restore: false,
       args: ({ props }) => ({
         filters: invoiceFiltersPayload({ customer: viewOf(props.route).q }),
       }),
@@ -143,6 +147,12 @@ export const InvoicesPageNoDeps = Html.component({
         $.run(
           Router.push(AppRoute, AppRoute.Invoice({ params: { invoiceId } })).pipe(Command.asNoop),
         ),
+      HoveredInvoiceRow: ({ invoiceId }) =>
+        $.run(
+          PrefetchHref.make({
+            href: AppRoute.print(AppRoute.Invoice({ params: { invoiceId } })),
+          }),
+        ),
     });
   },
   head: ({ props }) => [Head.title(titleOf(props.route))],
@@ -175,6 +185,8 @@ export const InvoicesPageNoDeps = Html.component({
           sort: sortOf(view),
           onSort: (key) => InvoicesPageMessage.ClickedSortColumn({ key }),
           onRowClick: (invoice) => InvoicesPageMessage.ClickedInvoiceRow({ invoiceId: invoice.id }),
+          onRowIntent: (invoice) =>
+            InvoicesPageMessage.HoveredInvoiceRow({ invoiceId: invoice.id }),
           empty: view.q ? "No invoices match your search." : "No invoices yet.",
         },
         page: view.page,
@@ -188,7 +200,3 @@ export const InvoicesPageNoDeps = Html.component({
     );
   },
 });
-
-export const InvoicesPage = InvoicesPageNoDeps.pipe(
-  Component.provide([InvoicePageQuery.layer, InvoiceCount.layer]),
-);

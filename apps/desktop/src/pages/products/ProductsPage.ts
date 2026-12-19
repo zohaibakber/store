@@ -5,13 +5,13 @@ import {
   FilterIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { InsightsContext, ProductId } from "@store/contracts";
+import { InsightsContext, ProductId, type ProductInsight } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { DataTableColumn, nextSort } from "@/components/DataTable";
@@ -20,6 +20,7 @@ import { ListView } from "@/components/ListView";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { StatusLabel } from "@/components/StatusBadge";
 import { insightsContextOf } from "@/domain/InsightsContext";
+import { canonicalIds } from "@/domain/ReplicaRead";
 import { titleOf } from "@/domain/RouteMeta";
 import {
   facetsFrom,
@@ -36,10 +37,11 @@ import { requestOf, searchOf, viewOf } from "@/products/ProductListView";
 import { formatStock } from "@/products/stock";
 import { StockTiles } from "@/products/StockTiles";
 import { Categories } from "@/queries/Categories";
-import { ProductInsight } from "@/queries/ProductInsight";
+import { ProductInsightsBatch } from "@/queries/ProductInsightsBatch";
 import { ProductPage } from "@/queries/ProductPage";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
+import { PrefetchHref } from "@/shell/PrefetchRoute";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 import { Kbd } from "@/ui/Kbd";
@@ -77,6 +79,7 @@ const ProductsPageMessage = UiSchema.TaggedEnum({
   RequestedCloseColumns: {},
   PickedColumn: { column: Schema.String, shown: Schema.Boolean },
   ClickedProductRow: { id: ProductId },
+  HoveredProductRow: { id: ProductId },
   ChangedProductTotal: { count: Schema.Option(Schema.Number) },
   ChangedNarrowWindow: { narrow: Schema.Boolean },
 });
@@ -117,7 +120,7 @@ const OFF_BY_DEFAULT: ReadonlySet<string> = new Set([
   "updatedAt",
 ]);
 
-export const ProductsPageBodyNoDeps = Html.component({
+export const ProductsPageBody = Html.component({
   name: "ProductsPageBody",
   props: Schema.Struct({
     route: AppRoute.subset(["Products"]),
@@ -133,9 +136,10 @@ export const ProductsPageBodyNoDeps = Html.component({
   message: ProductsPageMessage,
   reads: { status: WorkspaceStatus },
   queries: {
-    categories: { query: Categories, args: () => ({}) },
+    categories: { query: Categories, restore: false, args: () => ({}) },
     facets: {
       query: ProductSummary,
+      restore: false,
       args: () => ({ filters: {}, distinct: PRODUCT_LIST_FACETS }),
       onChange: (result) =>
         ProductsPageMessage.ChangedProductTotal({
@@ -144,10 +148,12 @@ export const ProductsPageBodyNoDeps = Html.component({
     },
     rows: {
       query: ProductPage,
+      restore: false,
       args: ({ props }) => productPagePayload(requestOf(viewOf(props.route.search))),
     },
     total: {
       query: ProductSummary,
+      restore: false,
       args: ({ props }) => {
         const view = viewOf(props.route.search);
         return hasActiveFilters(view)
@@ -160,10 +166,16 @@ export const ProductsPageBodyNoDeps = Html.component({
         }),
     },
     insights: {
-      queryMany: ProductInsight,
+      query: ProductInsightsBatch,
+      restore: false,
       args: ({ props, queries }) => {
-        if (!AsyncResult.isSuccess(queries.rows) || queries.rows.value.length === 0) return [];
-        return queries.rows.value.map((row) => ({ productId: row.id, context: props.context }));
+        if (!AsyncResult.isSuccess(queries.rows) || queries.rows.value.length === 0) {
+          return undefined;
+        }
+        return {
+          ids: canonicalIds(queries.rows.value.map((row) => row.id)),
+          context: props.context,
+        };
       },
     },
   },
@@ -261,6 +273,12 @@ export const ProductsPageBodyNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
+      HoveredProductRow: ({ id }) =>
+        $.run(
+          PrefetchHref.make({
+            href: AppRoute.print(AppRoute.Product({ params: { productId: id } })),
+          }),
+        ),
       ChangedNarrowWindow: ({ narrow }) => $.evolve({ narrow }),
       ChangedProductTotal: ({ count }) => {
         const effectiveCount = hasActiveFilters(view)
@@ -306,8 +324,10 @@ export const ProductsPageBodyNoDeps = Html.component({
     const context = h.props.context;
     const hasAisles = facets.aisle.length > 0;
     const searchValue = model.searchDraft ?? view.q ?? "";
-    const insightsById = new Map(
-      h.queries.insights.map((entry) => [entry.args.productId, entry.result] as const),
+    const insightsById = new Map<ProductId, ProductInsight>(
+      AsyncResult.isSuccess(h.queries.insights)
+        ? h.queries.insights.value.map((insight) => [insight.productId, insight] as const)
+        : [],
     );
 
     const visible = (column: string) =>
@@ -327,8 +347,7 @@ export const ProductsPageBodyNoDeps = Html.component({
         ? h.span.attr("title", value).class("block max-w-64 truncate").children(value)
         : muted();
     const insightCell = (row: Row, field: "stock" | "status") => {
-      const result = insightsById.get(row.id);
-      const insight = result !== undefined && AsyncResult.isSuccess(result) ? result.value : null;
+      const insight = insightsById.get(row.id) ?? null;
       if (insight === null) {
         return h.span.class("inline-block min-w-16 text-muted-foreground").children(EMPTY);
       }
@@ -484,7 +503,7 @@ export const ProductsPageBodyNoDeps = Html.component({
             ),
           PopoverPopup(h, popover, {
             class: "w-72",
-            children: [
+            children: () => [
               h.div.class("flex w-full flex-col gap-3").children(
                 FILTER_COLUMNS.map((column) =>
                   FilterCombobox(h, {
@@ -582,20 +601,12 @@ export const ProductsPageBodyNoDeps = Html.component({
           sort: { key: view.sort, direction: view.desc ? "desc" : "asc" },
           onSort: (key) => ProductsPageMessage.ClickedSort({ key }),
           onRowClick: (row) => ProductsPageMessage.ClickedProductRow({ id: row.id }),
+          onRowIntent: (row) => ProductsPageMessage.HoveredProductRow({ id: row.id }),
         },
       }),
     );
   },
 });
-
-const ProductsPageBody = ProductsPageBodyNoDeps.pipe(
-  Component.provide([
-    Categories.layer,
-    ProductSummary.layer,
-    ProductPage.layer,
-    ProductInsight.layer,
-  ]),
-);
 
 export const ProductsPage = Html.component({
   name: "ProductsPage",

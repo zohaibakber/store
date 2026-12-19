@@ -2,13 +2,13 @@ import { formatInvoiceNumber } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { breadcrumbsOf } from "@/domain/RouteMeta";
 import { InvoiceDetail } from "@/queries/InvoiceDetail";
 import { ProductDetail } from "@/queries/ProductDetail";
 import { AppRoute } from "@/routes";
+import { RouteProvider } from "@/shell/RouteProvider";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -25,32 +25,33 @@ const leafOf = (route: AppRoute) =>
       ? { product: route.params.productId }
       : {};
 
-export const SiteBreadcrumbsNoDeps = Html.component({
+export const SiteBreadcrumbs = Html.component({
   name: "SiteBreadcrumbs",
-  props: Schema.Struct({ route: AppRoute }),
   model: Schema.Null,
   message: Schema.Never,
+  reads: { route: RouteProvider },
   queries: {
     product: {
       query: ProductDetail,
-      args: ({ props }) => {
-        const { product } = leafOf(props.route);
+      args: ({ reads }) => {
+        const { product } = leafOf(reads.route);
         return product === undefined ? undefined : { id: product };
       },
     },
     invoice: {
       query: InvoiceDetail,
-      args: ({ props }) => {
-        const { invoice } = leafOf(props.route);
+      args: ({ reads }) => {
+        const { invoice } = leafOf(reads.route);
         return invoice === undefined ? undefined : { id: invoice };
       },
     },
   },
+  restore: false,
 }).make({
   init: () => null,
   update: ($) => $.model,
   view: (h) => {
-    const { route } = h.props;
+    const route = h.reads.route;
     const product = AsyncResult.value(h.queries.product).pipe(
       Option.flatMap(Option.fromNullishOr),
       Option.map((found) => found.name),
@@ -66,10 +67,6 @@ export const SiteBreadcrumbsNoDeps = Html.component({
     return Crumbs(h, route, leaf);
   },
 });
-
-export const SiteBreadcrumbs = SiteBreadcrumbsNoDeps.pipe(
-  Component.provide([ProductDetail.layer, InvoiceDetail.layer]),
-);
 
 const Crumbs = <M>(h: Html.H<M>, route: AppRoute, leaf: string | undefined) => {
   const crumbs = breadcrumbsOf(route).map((crumb, index, all) =>

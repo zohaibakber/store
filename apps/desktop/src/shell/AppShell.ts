@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
@@ -9,13 +8,13 @@ import { CommandMenu } from "@/command-menu/CommandMenu";
 import { CommandMenuProvider } from "@/command-menu/CommandMenuProvider";
 import { Loading } from "@/components/Loading";
 import { schemaStore } from "@/lib/kv";
-import { parkedSaleCount } from "@/lib/sale-drafts";
 import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { AppSidebar } from "@/shell/AppSidebar";
 import { NavHistory } from "@/shell/NavHistory";
 import { PublishOffer } from "@/shell/PublishOffer";
+import { CurrentAppRoute } from "@/shell/RouteProvider";
 import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
 import { SyncAction } from "@/shell/SyncAction";
 import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
@@ -29,8 +28,6 @@ import {
 } from "@/workspace/RejectionAcknowledgements";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
 import { LockStaff } from "@/workspace/StaffCommands";
-import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
-import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 const SIDEBAR_OPEN_KEY = "store.sidebar-open";
 
@@ -40,6 +37,7 @@ const AppShellMessage = UiSchema.TaggedEnum({
   ChangedNarrowWindow: { narrow: Schema.Boolean },
   ClickedNavigationLink: {},
   RequestedStartSale: {},
+  ResolvedStartSale: { onNewInvoice: Schema.Boolean },
   RequestedLockStaff: {},
 });
 
@@ -74,7 +72,6 @@ const newSaleRequests = ShellClient.stream((shell) => shell.NewSale());
 
 export const AppShellNoDeps = Html.component({
   name: "AppShell",
-  props: Schema.Struct({ route: AppRoute }),
   model: Schema.Struct({
     open: Schema.Boolean,
     ready: Schema.Boolean,
@@ -84,11 +81,9 @@ export const AppShellNoDeps = Html.component({
   message: AppShellMessage,
   slots: ["content"],
   reads: {
-    drafts: SaleDraftsProvider,
-    policy: StockPolicyProvider,
     session: SessionProvider,
-    status: WorkspaceStatus,
   },
+  restore: false,
 }).make({
   init: ($) =>
     $.set({ open: false, ready: false, narrow: false, animate: false }).run(LoadSidebarOpen.make()),
@@ -102,7 +97,15 @@ export const AppShellNoDeps = Html.component({
     ClickedNavigationLink: ($) =>
       $.model.narrow && $.model.open ? $.evolve({ open: false, animate: true }) : $.model,
     RequestedStartSale: ($) =>
-      $.props.route._tag === "NewInvoice"
+      $.run(
+        CurrentAppRoute.make().pipe(
+          Command.map((route) =>
+            AppShellMessage.ResolvedStartSale({ onNewInvoice: route._tag === "NewInvoice" }),
+          ),
+        ),
+      ),
+    ResolvedStartSale: ($, { onNewInvoice }) =>
+      onNewInvoice
         ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
         : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
     RequestedLockStaff: ($) => $.run(LockStaff.make()),
@@ -125,12 +128,6 @@ export const AppShellNoDeps = Html.component({
   ],
   view: (h, model) => {
     if (!model.ready) return Loading(h);
-    const { route } = h.props;
-    const staff = Option.getOrElse(h.reads.status.staff, () => ({ _tag: "disabled" }) as const);
-    const parked =
-      h.reads.drafts.drafts === null
-        ? 0
-        : parkedSaleCount(h.reads.drafts.drafts, route._tag === "NewInvoice");
     const target = publishTarget(h.reads.session);
     const sidebar = SidebarProvider(h, {
       key: "sidebar",
@@ -149,7 +146,7 @@ export const AppShellNoDeps = Html.component({
                 SidebarTrigger(h, { key: "trigger" }),
                 NavHistory(h, { key: "history" }),
                 Separator(h, { class: "h-4", orientation: "vertical" }),
-                SiteBreadcrumbs(h, { key: "breadcrumbs", props: { route } }),
+                SiteBreadcrumbs(h, { key: "breadcrumbs" }),
               ),
               TitleBarSearch(h, { key: "search" }),
               TitleBarEnd(h).children(SyncAction(h, { key: "sync-action" })),
@@ -157,10 +154,6 @@ export const AppShellNoDeps = Html.component({
             h.div.class("flex min-h-0 flex-1").children(
               AppSidebar(h, {
                 onNavigate: AppShellMessage.ClickedNavigationLink(),
-                parked,
-                policy: h.reads.policy,
-                route,
-                staff,
                 state: sidebar.state,
               }),
               SidebarInset(h)
@@ -180,9 +173,7 @@ export const AppShellNoDeps = Html.component({
     const content = CommandMenuProvider(h, {
       key: "command-menu",
       view: ({ open }) =>
-        h.div
-          .class("contents")
-          .children(sidebar, CommandMenu(h, { key: "menu", props: { open, route } })),
+        h.div.class("contents").children(sidebar, CommandMenu(h, { key: "menu", props: { open } })),
     });
     return StaffGate(h, { key: "staff-gate", slots: { content } });
   },

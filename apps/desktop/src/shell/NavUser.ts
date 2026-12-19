@@ -273,4 +273,4 @@ export const NavUserNoDeps = Html.component({
   },
 });
 
-export const NavUser = NavUserNoDeps.pipe(Component.provide([SignOut.layer, SyncActivity.layer]));
+export const NavUser = NavUserNoDeps.pipe(Component.provide(SignOut.layer));

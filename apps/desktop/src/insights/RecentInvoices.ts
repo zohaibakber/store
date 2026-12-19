@@ -3,7 +3,6 @@ import { formatInvoiceNumber } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FrameCard } from "@/components/FrameCard";
@@ -16,13 +15,17 @@ import { ClockProvider } from "@/shell/ClockProvider";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
-export const RecentInvoicesNoDeps = Html.component({
+export const RecentInvoices = Html.component({
   name: "RecentInvoices",
   model: Schema.Null,
   message: Schema.Never,
   reads: { clock: ClockProvider },
   queries: {
-    invoices: { query: InvoiceHistory, args: () => ({ pageSize: RECENT_INVOICE_LIMIT }) },
+    invoices: {
+      query: InvoiceHistory,
+      restore: false,
+      args: () => ({ pageSize: RECENT_INVOICE_LIMIT }),
+    },
   },
 }).make({
   init: () => null,
@@ -114,5 +117,3 @@ export const RecentInvoicesNoDeps = Html.component({
     });
   },
 });
-
-export const RecentInvoices = RecentInvoicesNoDeps.pipe(Component.provide(InvoiceHistory.layer));

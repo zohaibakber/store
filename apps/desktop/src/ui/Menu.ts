@@ -45,13 +45,18 @@ const markedItemBase = `grid ${listItem} gap-2 py-1 ps-2 text-foreground in-data
 
 type ItemVariant = "default" | "destructive";
 
+const menuPositionerClass = `z-50 ${popupReset}`;
+const checkboxSwitchClass = `${markedItemBase} grid-cols-[1fr_auto] gap-4 pe-1.5`;
+const checkboxDefaultClass = `${markedItemBase} grid-cols-[.75rem_1fr] pe-4`;
+const menuGroupLabelClass = `${listGroupLabel} data-inset:ps-9 sm:data-inset:ps-8`;
+
 export const MenuPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   menu: MenuParts,
   options: { readonly children: C },
 ) =>
   menu
-    .positioner(slot(h.div, "menu-positioner", "z-50", popupReset))
+    .positioner(slot(h.div, "menu-positioner", menuPositionerClass))
     .children(
       menu
         .popup(
@@ -120,8 +125,7 @@ export const MenuCheckboxItem = <M, C extends View.Children<M>>(
     element: slot(
       h.div,
       "menu-checkbox-item",
-      markedItemBase,
-      variant === "switch" ? "grid-cols-[1fr_auto] gap-4 pe-1.5" : "grid-cols-[.75rem_1fr] pe-4",
+      variant === "switch" ? checkboxSwitchClass : checkboxDefaultClass,
     ),
     value,
   });
@@ -160,7 +164,7 @@ export const MenuRadioItem = <M, C extends View.Children<M>>(
 ) =>
   menu
     .radioItem({
-      element: slot(h.div, "menu-radio-item", markedItemBase, "grid-cols-[.75rem_1fr] pe-4"),
+      element: slot(h.div, "menu-radio-item", checkboxDefaultClass),
       value: options.value,
     })
     .children(
@@ -179,7 +183,7 @@ export const MenuGroupLabel = <M>(
   options: { readonly group: string; readonly inset?: boolean },
 ) =>
   menu.groupLabel({
-    element: slot(h.div, "menu-label", listGroupLabel, "data-inset:ps-9 sm:data-inset:ps-8").attr(
+    element: slot(h.div, "menu-label", menuGroupLabelClass).attr(
       "data-inset",
       options.inset === true ? "" : undefined,
     ),

@@ -136,12 +136,9 @@ export const Sidebar = <M, const C extends View.Children<M>>(
       slot(
         h.div,
         "sidebar-gap",
-        "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear",
-        "group-data-[collapsible=offcanvas]:w-0",
-        "group-data-[side=right]:rotate-180",
         inset
-          ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
-          : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+          ? "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0 group-data-[side=right]:rotate-180 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
+          : "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0 group-data-[side=right]:rotate-180 group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
       ),
       slot(
         h.div,
@@ -207,12 +204,7 @@ export const SidebarRail = Html.component({
         type: "button",
       }),
       "sidebar-rail",
-      "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex",
-      "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
-      "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
-      "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar",
-      "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
-      "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
+      "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize [[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar [[data-side=left][data-collapsible=offcanvas]_&]:-right-2 [[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
     ).on("click", SidebarRailMessage.ClickedSidebarRail()),
 });
 
@@ -220,8 +212,7 @@ export const SidebarInset = <M>(h: Html.H<M>) =>
   slot(
     h.main,
     "sidebar-inset",
-    "relative flex w-full flex-1 flex-col bg-background",
-    "md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2",
+    "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2",
   );
 
 export const SidebarHeader = <M>(h: Html.H<M>) =>
@@ -266,12 +257,7 @@ export const SidebarMenuBadge = <M>(h: Html.H<M>) =>
   slot(
     h.div.attr("data-sidebar", "menu-badge"),
     "sidebar-menu-badge",
-    "pointer-events-none absolute right-1 flex h-5 min-w-5 items-center justify-center rounded-lg px-1 font-mono text-xs font-medium text-sidebar-foreground tabular-nums select-none",
-    "peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[active=true]/menu-button:text-sidebar-accent-foreground",
-    "peer-data-[size=sm]/menu-button:top-1",
-    "peer-data-[size=default]/menu-button:top-1.5",
-    "peer-data-[size=lg]/menu-button:top-2.5",
-    "group-data-[collapsible=icon]:hidden",
+    "pointer-events-none absolute right-1 flex h-5 min-w-5 items-center justify-center rounded-lg px-1 font-mono text-xs font-medium text-sidebar-foreground tabular-nums select-none peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[active=true]/menu-button:text-sidebar-accent-foreground peer-data-[size=sm]/menu-button:top-1 peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 group-data-[collapsible=icon]:hidden",
   );
 
 export interface SidebarMenuButtonOptions<M, R, E, N, Tag extends string> extends VariantProps<

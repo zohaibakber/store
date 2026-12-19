@@ -7,7 +7,12 @@ import type { Html } from "effect/ui/html";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
 import type { DialogParts } from "@/ui/Dialog";
-import { modalBackdrop, modalDescription, modalTitle } from "@/ui/OverlayStyle";
+import {
+  modalBackdrop,
+  modalDescription,
+  modalTitle,
+  resolveOverlayChildren,
+} from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
 export { Dialog as Sheet, DialogTrigger as SheetTrigger } from "effect/ui/kit";
@@ -70,7 +75,7 @@ export const SheetPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   sheet: SheetParts,
   options: {
-    readonly children: C;
+    readonly children: C | (() => C);
     readonly class?: ClassValue;
     readonly showCloseButton?: boolean;
     readonly side?: SheetSide;
@@ -84,7 +89,7 @@ export const SheetPopup = <M, C extends View.Children<M>>(
       sheet
         .popup(slot(h.div, "sheet-popup", sheetPopup({ side, variant }), options.class))
         .children(
-          children,
+          resolveOverlayChildren(children),
           showCloseButton &&
             Button(h, {
               element: sheet.close(h.button.attr("aria-label", "Close")),

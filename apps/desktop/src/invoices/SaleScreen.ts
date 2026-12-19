@@ -9,7 +9,6 @@ import {
 import { entityKey } from "@store/contracts/replica";
 import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -637,13 +636,4 @@ const RecentQuickAdd = (
   );
 };
 
-export const SaleScreen = SaleScreenNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(
-      ProductsById.layer,
-      ProductDetail.layer,
-      IssuedInvoices.layer,
-      IssueInvoice.layer,
-    ),
-  ),
-);
+export const SaleScreen = SaleScreenNoDeps.pipe(Component.provide(IssueInvoice.layer));

@@ -197,5 +197,5 @@ export const CategoryFieldNoDeps = Html.component({
 });
 
 export const CategoryField = CategoryFieldNoDeps.pipe(
-  Component.provide([Categories.layer, CreateProductCategory.layer]),
+  Component.provide(CreateProductCategory.layer),
 );

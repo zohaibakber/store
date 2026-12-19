@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, Component, Head, UiSchema } from "effect/ui";
+import { Command, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -147,7 +147,7 @@ export class DeleteCategory extends Command.Service<DeleteCategory>()("products/
 
 const CategoriesPageProps = Schema.Struct({ route: AppRoute.subset(["Categories"]) });
 
-export const CategoriesPageNoDeps = Html.component({
+export const CategoriesPage = Html.component({
   name: "CategoriesPage",
   props: CategoriesPageProps,
   model: Schema.Struct({
@@ -160,8 +160,8 @@ export const CategoriesPageNoDeps = Html.component({
   }),
   message: CategoriesPageMessage,
   queries: {
-    categories: { query: Categories, args: () => ({}) },
-    counts: { query: CategoryProductCounts, args: () => ({}) },
+    categories: { query: Categories, restore: false, args: () => ({}) },
+    counts: { query: CategoryProductCounts, restore: false, args: () => ({}) },
   },
 }).make({
   init: () => ({
@@ -485,13 +485,3 @@ export const CategoriesPageNoDeps = Html.component({
     );
   },
 });
-
-export const CategoriesPage = CategoriesPageNoDeps.pipe(
-  Component.provide([
-    Categories.layer,
-    CategoryProductCounts.layer,
-    CreateCategory.layer,
-    UpdateCategory.layer,
-    DeleteCategory.layer,
-  ]),
-);

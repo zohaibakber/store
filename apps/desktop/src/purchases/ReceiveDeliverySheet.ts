@@ -655,5 +655,5 @@ export const ReceiveDeliverySheetNoDeps = Html.component({
 });
 
 export const ReceiveDeliverySheet = ReceiveDeliverySheetNoDeps.pipe(
-  Component.provide([ReceiveDelivery.layer, ProductsById.layer, SyncActivity.layer]),
+  Component.provide(ReceiveDelivery.layer),
 );

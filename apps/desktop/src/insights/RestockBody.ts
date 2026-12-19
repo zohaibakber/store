@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 
 import { type DataTableColumn } from "@/components/DataTable";
@@ -122,7 +122,7 @@ const DebounceRestockSearch = Command.make(
 
 const EXPORT_STALE_COPY = "The insights were recalculated. Try again in a moment.";
 
-class ExportBuyList extends Command.Service<ExportBuyList>()("insights/ExportBuyList", {
+export class ExportBuyList extends Command.Service<ExportBuyList>()("insights/ExportBuyList", {
   args: { context: InsightsContext },
   success: RestockBodyMessage,
 }) {
@@ -213,7 +213,7 @@ const SearchInput = Html.ref("RestockSearchInput", "input");
 
 const HEADER_CHECKBOX = "restock-select-all";
 
-export const RestockBodyNoDeps = Html.component({
+export const RestockBody = Html.component({
   name: "RestockBody",
   props: Schema.Struct({
     route: AppRoute.subset(["Restock"]),
@@ -232,10 +232,15 @@ export const RestockBodyNoDeps = Html.component({
   message: RestockBodyMessage,
   reads: { session: SessionProvider },
   queries: {
-    summary: { query: InsightsSummary, args: ({ props }) => ({ context: props.context }) },
-    activity: { query: SyncActivity, args: () => ({}) },
+    summary: {
+      query: InsightsSummary,
+      restore: false,
+      args: ({ props }) => ({ context: props.context }),
+    },
+    activity: { query: SyncActivity, restore: false, args: () => ({}) },
     page: {
       query: RestockPage,
+      restore: false,
       args: ({ model, props }) =>
         pageArgs(props, model.appliedSearch, model.cursors[model.cursors.length - 1] ?? null),
       onChange: (result) =>
@@ -245,6 +250,7 @@ export const RestockBodyNoDeps = Html.component({
     },
     first: {
       query: RestockPage,
+      restore: false,
       args: ({ model, props }) => pageArgs(props, model.appliedSearch, null),
     },
   },
@@ -663,12 +669,3 @@ export const RestockBodyNoDeps = Html.component({
     );
   },
 });
-
-export const RestockBody = RestockBodyNoDeps.pipe(
-  Component.provide([
-    InsightsSummary.layer,
-    SyncActivity.layer,
-    RestockPage.layer,
-    ExportBuyList.layer,
-  ]),
-);

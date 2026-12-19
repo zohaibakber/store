@@ -108,7 +108,7 @@ const ProductOption = <M>(h: Html.H<M>, suggestion: Suggestion) => {
   ];
 };
 
-export const ProductPickerNoDeps = Html.component({
+export const ProductPicker = Html.component({
   name: "ProductPicker",
   model: Schema.Struct({
     query: Schema.String,
@@ -222,5 +222,3 @@ export const ProductPickerNoDeps = Html.component({
       );
   },
 });
-
-export const ProductPicker = ProductPickerNoDeps.pipe(Component.provide(SearchProductStock.layer));

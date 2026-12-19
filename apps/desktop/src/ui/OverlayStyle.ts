@@ -1,6 +1,10 @@
 import { cva } from "class-variance-authority";
+import * as Predicate from "effect/Predicate";
 
 import type { IconData } from "@/components/Icon";
+
+export const resolveOverlayChildren = <C>(children: C | (() => C)): C =>
+  Predicate.isFunction(children) ? children() : children;
 
 export const modalBackdrop =
   "fixed inset-0 z-50 bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0";

@@ -1,7 +1,6 @@
 import { InsightsContext, SALES_RANGE_DAYS } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -20,13 +19,17 @@ import {
 } from "@/insights/Sections";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 
-export const HomeInsightsNoDeps = Html.component({
+export const HomeInsights = Html.component({
   name: "HomeInsights",
   props: Schema.Struct({ context: InsightsContext, range: Schema.Literals(SALES_RANGE_DAYS) }),
   model: Schema.Null,
   message: Schema.Never,
   queries: {
-    summary: { query: InsightsSummary, args: ({ props }) => ({ context: props.context }) },
+    summary: {
+      query: InsightsSummary,
+      restore: false,
+      args: ({ props }) => ({ context: props.context }),
+    },
   },
 }).make({
   init: () => null,
@@ -72,5 +75,3 @@ export const HomeInsightsNoDeps = Html.component({
       );
   },
 });
-
-export const HomeInsights = HomeInsightsNoDeps.pipe(Component.provide(InsightsSummary.layer));

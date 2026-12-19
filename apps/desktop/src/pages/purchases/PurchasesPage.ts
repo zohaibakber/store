@@ -2,12 +2,11 @@ import { Add01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
 import { PurchaseOrder, PurchaseOrderId, type Supplier } from "@store/contracts";
 import { PURCHASE_ORDER_TABS, type PurchaseOrderTab } from "@store/contracts/replica";
 import { formatPrice } from "@store/services/format";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
@@ -39,6 +38,7 @@ import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { ClockProvider } from "@/shell/ClockProvider";
+import { PrefetchHref } from "@/shell/PrefetchRoute";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import {
@@ -62,6 +62,7 @@ const PurchasesPageMessage = UiSchema.TaggedEnum({
   ClickedPreviousPage: {},
   ClickedNextPage: {},
   ClickedOrder: { id: PurchaseOrderId },
+  HoveredOrder: { id: PurchaseOrderId },
   ClickedNewOrder: {},
   RequestedCloseBuilder: {},
   CreatedOrders: { orderIds: Schema.Array(PurchaseOrderId) },
@@ -104,17 +105,18 @@ const orderFiltersOf = (
 const orderUrl = (id: PurchaseOrderId) =>
   AppRoute.print(AppRoute.Purchase({ params: { orderId: id }, search: {} }));
 
-export const PurchasesPageNoDeps = Html.component({
+export const PurchasesPage = Html.component({
   name: "PurchasesPage",
   props: Schema.Struct({ route: AppRoute.subset(["Purchases"]) }),
   model: Schema.Struct({}),
   message: PurchasesPageMessage,
   reads: { session: SessionProvider, clock: ClockProvider },
   queries: {
-    suppliers: { query: Suppliers, args: () => ({}) },
-    activity: { query: SyncActivity, args: () => ({}) },
+    suppliers: { query: Suppliers, restore: false, args: () => ({}) },
+    activity: { query: SyncActivity, restore: false, args: () => ({}) },
     orders: {
       query: PurchaseOrderPage,
+      restore: false,
       args: ({ props: { route }, queries }) => {
         const tab = route.search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
         const page = purchaseOrderList.requestPage(purchaseOrderList.viewOf(route.search));
@@ -132,6 +134,7 @@ export const PurchasesPageNoDeps = Html.component({
     },
     total: {
       query: PurchaseOrderCount,
+      restore: false,
       args: ({ props: { route }, queries }) => {
         const tab = route.search.tab ?? DEFAULT_PURCHASE_ORDER_TAB;
         if (!Str.hasNonWhitespace(route.search.q ?? "")) {
@@ -143,9 +146,9 @@ export const PurchasesPageNoDeps = Html.component({
         });
       },
     },
-    openCount: { query: PurchaseOrderCount, args: () => tabFilter("open") },
-    draftsCount: { query: PurchaseOrderCount, args: () => tabFilter("drafts") },
-    closedCount: { query: PurchaseOrderCount, args: () => tabFilter("closed") },
+    openCount: { query: PurchaseOrderCount, restore: false, args: () => tabFilter("open") },
+    draftsCount: { query: PurchaseOrderCount, restore: false, args: () => tabFilter("drafts") },
+    closedCount: { query: PurchaseOrderCount, restore: false, args: () => tabFilter("closed") },
   },
 }).make({
   init: () => ({}),
@@ -188,6 +191,7 @@ export const PurchasesPageNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
+      HoveredOrder: ({ id }) => $.run(PrefetchHref.make({ href: orderUrl(id) })),
       ClickedNewOrder: () => patch({ new: true }),
       RequestedCloseBuilder: () => patch({ new: undefined }),
       CreatedOrders: ({ orderIds }) => {
@@ -345,6 +349,7 @@ export const PurchasesPageNoDeps = Html.component({
           columns,
           empty: "No orders match this search.",
           onRowClick: (order) => PurchasesPageMessage.ClickedOrder({ id: order.id }),
+          onRowIntent: (order) => PurchasesPageMessage.HoveredOrder({ id: order.id }),
           onSort: (key) => PurchasesPageMessage.ClickedSortColumn({ key }),
           rowKey: (order) => order.id,
           rows,
@@ -417,14 +422,3 @@ export const PurchasesPageNoDeps = Html.component({
     );
   },
 });
-
-export const PurchasesPage = PurchasesPageNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(
-      Suppliers.layer,
-      SyncActivity.layer,
-      PurchaseOrderPage.layer,
-      PurchaseOrderCount.layer,
-    ),
-  ),
-);

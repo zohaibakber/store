@@ -20,6 +20,7 @@ export const Tooltip = Html.component({
   props: Schema.Struct(Struct.omit(TooltipProps.fields, ["open"])),
   model: Schema.Struct({ open: Schema.Boolean }),
   message: TooltipMessage,
+  restore: false,
 }).make({
   init: () => ({ open: false }),
   update: {

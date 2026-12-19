@@ -1,7 +1,7 @@
 import { SALES_RANGE_DAYS, type SalesRange } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
@@ -32,13 +32,19 @@ const HomePageMessage = UiSchema.TaggedEnum({
   RequestedClosePlanning: {},
 });
 
-export const HomePageNoDeps = Html.component({
+export const HomePage = Html.component({
   name: "HomePage",
   props: Schema.Struct({ route: AppRoute.subset(["Home"]) }),
   model: Schema.Struct({ planning: Schema.Boolean }),
   message: HomePageMessage,
   reads: { policy: StockPolicyProvider, session: SessionProvider },
-  queries: { products: { query: ProductSummary, args: () => ({ filters: {}, distinct: [] }) } },
+  queries: {
+    products: {
+      query: ProductSummary,
+      restore: false,
+      args: () => ({ filters: {}, distinct: [] }),
+    },
+  },
 }).make({
   init: () => ({ planning: false }),
   update: {
@@ -92,5 +98,3 @@ export const HomePageNoDeps = Html.component({
     );
   },
 });
-
-export const HomePage = HomePageNoDeps.pipe(Component.provide(ProductSummary.layer));

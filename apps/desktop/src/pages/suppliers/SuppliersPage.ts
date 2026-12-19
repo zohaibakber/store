@@ -9,7 +9,7 @@ import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, UiSchema } from "effect/ui";
+import { Command, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -61,7 +61,7 @@ const SuppliersPageMessage = UiSchema.TaggedEnum({
   FailedDeleteSupplier: { message: Schema.String },
 });
 
-class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/DeleteSupplier", {
+export class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/DeleteSupplier", {
   args: { id: SupplierId, name: Schema.String },
   success: SuppliersPageMessage,
   optimistic: ({ id }) => [
@@ -89,7 +89,7 @@ class DeleteSupplier extends Command.Service<DeleteSupplier>()("suppliers/Delete
 
 const SheetState = Schema.Struct({ editing: Schema.NullOr(SupplierId) });
 
-export const SuppliersPageNoDeps = Html.component({
+export const SuppliersPage = Html.component({
   name: "SuppliersPage",
   props: Schema.Struct({ route: AppRoute.subset(["Suppliers"]) }),
   model: Schema.Struct({
@@ -99,8 +99,8 @@ export const SuppliersPageNoDeps = Html.component({
   message: SuppliersPageMessage,
   reads: { session: SessionProvider },
   queries: {
-    suppliers: { query: Suppliers, args: () => ({}) },
-    activity: { query: SyncActivity, args: () => ({}) },
+    suppliers: { query: Suppliers, restore: false, args: () => ({}) },
+    activity: { query: SyncActivity, restore: false, args: () => ({}) },
   },
 }).make({
   init: () => ({ sheet: null, deleting: null }),
@@ -334,7 +334,3 @@ export const SuppliersPageNoDeps = Html.component({
     });
   },
 });
-
-export const SuppliersPage = SuppliersPageNoDeps.pipe(
-  Component.provide([Suppliers.layer, SyncActivity.layer, DeleteSupplier.layer]),
-);

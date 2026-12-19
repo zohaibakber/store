@@ -16,6 +16,7 @@ import {
   modalTitle,
   modalViewport,
   modalViewportBottomStick,
+  resolveOverlayChildren,
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
@@ -27,7 +28,7 @@ export const DialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   dialog: DialogParts,
   options: {
-    readonly children: C;
+    readonly children: C | (() => C);
     readonly showCloseButton?: boolean;
     readonly bottomStickOnMobile?: boolean;
   },
@@ -50,7 +51,7 @@ export const DialogPopup = <M, C extends View.Children<M>>(
             slot(h.div, "dialog-popup", modalPopup, bottomStickOnMobile && modalPopupBottomStick),
           )
           .children(
-            children,
+            resolveOverlayChildren(children),
             showCloseButton &&
               Button(h, {
                 element: dialog.close(h.button.attr("aria-label", "Close")),

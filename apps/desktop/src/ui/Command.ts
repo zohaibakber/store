@@ -15,7 +15,7 @@ import {
   type AutocompleteParts,
 } from "@/ui/Autocomplete";
 import type { DialogParts } from "@/ui/Dialog";
-import { listItem, modalBackdrop } from "@/ui/OverlayStyle";
+import { listItem, modalBackdrop, resolveOverlayChildren } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
 export { Dialog as CommandDialog, DialogTrigger as CommandDialogTrigger } from "effect/ui/kit";
@@ -46,7 +46,7 @@ export const Command = <Msg, RV = never, RF = never>(
 export const CommandDialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   dialog: DialogParts,
-  options: { readonly children: C; readonly class?: ClassValue },
+  options: { readonly children: C | (() => C); readonly class?: ClassValue },
 ) =>
   dialog
     .portal(h.div)
@@ -70,7 +70,7 @@ export const CommandDialogPopup = <M, C extends View.Children<M>>(
                 options.class,
               ),
             )
-            .children(options.children),
+            .children(resolveOverlayChildren(options.children)),
         ),
     );
 

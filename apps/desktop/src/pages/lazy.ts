@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 
 import { AppRoute } from "@/routes";
@@ -80,3 +81,35 @@ export const preloadRoute = (route: AppRoute): Promise<void> =>
     KitGallery: () => KitGalleryPage.preload(),
     NotFound: () => NotFoundPage.preload(),
   });
+
+const PRIMARY_WORKSPACE_PAGES = [
+  HomePage,
+  ProductsPage,
+  CategoriesPage,
+  SuppliersPage,
+  RestockPage,
+  InvoicesPage,
+  PurchasesPage,
+  NewInvoicePage,
+] as const;
+
+const SECONDARY_WORKSPACE_PAGES = [
+  ProductPage,
+  InvoicePage,
+  PurchasePage,
+  NewProductPage,
+  EditProductPage,
+  SettingsPage,
+  SettingsSectionPage,
+  NotFoundPage,
+] as const;
+
+const preloadPages = (pages: ReadonlyArray<{ readonly preload: () => Promise<void> }>) =>
+  Effect.forEach(pages, (page) => Effect.promise(() => page.preload()), {
+    concurrency: "unbounded",
+    discard: true,
+  });
+
+export const preloadWorkspacePages: Effect.Effect<void> = preloadPages(
+  PRIMARY_WORKSPACE_PAGES,
+).pipe(Effect.andThen(preloadPages(SECONDARY_WORKSPACE_PAGES)));

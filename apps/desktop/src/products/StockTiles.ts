@@ -3,7 +3,7 @@ import { InsightsContext, type RestockView } from "@store/contracts";
 import { formatPrice } from "@store/services/format";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component, UiSchema } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -30,13 +30,17 @@ const TILES: ReadonlyArray<TileSpec> = [
 
 const StockTilesMessage = UiSchema.TaggedEnum({ ClickedToggleStockValue: {} });
 
-export const StockTilesNoDeps = Html.component({
+export const StockTiles = Html.component({
   name: "StockTiles",
   props: Schema.Struct({ context: InsightsContext }),
   model: Schema.Struct({ valueVisible: Schema.Boolean }),
   message: StockTilesMessage,
   queries: {
-    summary: { query: InsightsSummary, args: ({ props }) => ({ context: props.context }) },
+    summary: {
+      query: InsightsSummary,
+      restore: false,
+      args: ({ props }) => ({ context: props.context }),
+    },
   },
 }).make({
   init: () => ({ valueVisible: false }),
@@ -113,5 +117,3 @@ export const StockTilesNoDeps = Html.component({
       );
   },
 });
-
-export const StockTiles = StockTilesNoDeps.pipe(Component.provide(InsightsSummary.layer));

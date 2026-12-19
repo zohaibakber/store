@@ -5,7 +5,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component, Head } from "effect/ui";
+import { Head } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -157,7 +157,7 @@ const InvoiceDetailView = <M>(
   );
 };
 
-export const InvoicePageNoDeps = Html.component({
+export const InvoicePage = Html.component({
   name: "InvoicePage",
   props: Schema.Struct({ route: AppRoute.subset(["Invoice"]) }),
   model: Schema.Null,
@@ -185,7 +185,3 @@ export const InvoicePageNoDeps = Html.component({
           : InvoiceDetailView(h, value, h.queries.staff),
     }),
 });
-
-export const InvoicePage = InvoicePageNoDeps.pipe(
-  Component.provide([InvoiceDetail.layer, InvoiceStaff.layer]),
-);

@@ -7,11 +7,10 @@ import {
 } from "@store/contracts";
 import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -72,7 +71,7 @@ const PurchasePageMessage = UiSchema.TaggedEnum({
   RequestedCloseReceive: {},
 });
 
-class FinishOrder extends Command.Service<FinishOrder>()("purchases/FinishOrder", {
+export class FinishOrder extends Command.Service<FinishOrder>()("purchases/FinishOrder", {
   args: { id: PurchaseOrderId, closing: Closing, number: Schema.String },
   success: PurchasePageMessage,
   invalidates: ({ id }) => [
@@ -113,7 +112,7 @@ const backToPurchases = <M>(h: Html.H<M>) =>
     variant: "outline",
   }).children("Back to purchases");
 
-export const PurchasePageNoDeps = Html.component({
+export const PurchasePage = Html.component({
   name: "PurchasePage",
   props: Schema.Struct({ route: PurchaseRoute }),
   model: Schema.Struct({ confirming: Schema.Boolean }),
@@ -301,14 +300,3 @@ export const PurchasePageNoDeps = Html.component({
       },
     }),
 });
-
-export const PurchasePage = PurchasePageNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(
-      PurchaseOrderDetail.layer,
-      Suppliers.layer,
-      SyncActivity.layer,
-      FinishOrder.layer,
-    ),
-  ),
-);

@@ -4,8 +4,10 @@ import type * as Component from "effect/ui/Component";
 import type { Html } from "effect/ui/html";
 import { Popover as KitPopover } from "effect/ui/kit";
 
-import { popupReset } from "@/ui/OverlayStyle";
+import { popupReset, resolveOverlayChildren } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
+
+const popoverPositionerClass = `z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none ${popupReset}`;
 
 export { PopoverTrigger } from "effect/ui/kit";
 
@@ -25,21 +27,18 @@ export const Popover = <Msg, RV = never, RF = never>(
 export const PopoverPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   popover: PopoverParts,
-  options: { readonly children: C; readonly tooltipStyle?: boolean; readonly class?: ClassValue },
+  options: {
+    readonly children: C | (() => C);
+    readonly tooltipStyle?: boolean;
+    readonly class?: ClassValue;
+  },
 ) => {
   const { children, tooltipStyle = false } = options;
   return popover
     .portal(h.div)
     ?.children(
       popover
-        .positioner(
-          slot(
-            h.div,
-            "popover-positioner",
-            "z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none",
-            popupReset,
-          ),
-        )
+        .positioner(slot(h.div, "popover-positioner", popoverPositionerClass))
         .children(
           popover
             .popup(
@@ -64,7 +63,7 @@ export const PopoverPopup = <M, C extends View.Children<M>>(
                       : "not-data-transitioning:overflow-y-auto",
                   ),
                 )
-                .children(children),
+                .children(resolveOverlayChildren(children)),
             ),
         ),
     );

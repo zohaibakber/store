@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -117,7 +117,7 @@ const dueDate = (expiresAt: number, now: number) => {
   return daysLeft <= 0 ? `Expired ${date}` : `${date} · ${formatCount(daysLeft, "day")}`;
 };
 
-export const ProductPageNoDeps = Html.component({
+export const ProductPage = Html.component({
   name: "ProductPage",
   props: Schema.Struct({ route: AppRoute.subset(["Product"]) }),
   model: Schema.Struct({
@@ -478,7 +478,7 @@ export const ProductPageNoDeps = Html.component({
                 props: { productId: product.id, context },
               }),
           ),
-          MovementsCard(h, { key: "movements", props: { product } }),
+          MovementsCard(h, { key: "movements", props: { productId: product.id } }),
         ),
       ),
       AlertDialog(h, {
@@ -536,7 +536,3 @@ export const ProductPageNoDeps = Html.component({
     );
   },
 });
-
-export const ProductPage = ProductPageNoDeps.pipe(
-  Component.provide([ProductDetail.layer, DeleteProduct.layer]),
-);

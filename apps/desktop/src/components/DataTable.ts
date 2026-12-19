@@ -41,6 +41,7 @@ export interface DataTableOptions<M, Row, R = never> {
   readonly sort?: SortState | undefined;
   readonly onSort?: (key: string) => M;
   readonly onRowClick?: (row: Row) => M;
+  readonly onRowIntent?: (row: Row) => M;
   readonly empty?: string;
   readonly loading?: boolean;
   readonly skeletonRows?: number;
@@ -60,6 +61,7 @@ export const DataTable = <M, Row, R = never>(
     footer,
     loading = false,
     onRowClick,
+    onRowIntent,
     onSort,
     rowKey,
     rows,
@@ -138,12 +140,15 @@ export const DataTable = <M, Row, R = never>(
             ),
           ]
       : rows.map((row) => {
-          const tableRow = TableRow(h).key(rowKey(row));
-          return (
-            onRowClick === undefined
-              ? tableRow
-              : tableRow.attr("class", "cursor-pointer").on("click", onRowClick(row))
-          ).children(columns.map((column) => cell(column, row)));
+          let tableRow = TableRow(h).key(rowKey(row));
+          if (onRowClick !== undefined) {
+            tableRow = tableRow.attr("data-clickable", "").on("click", onRowClick(row));
+          }
+          if (onRowIntent !== undefined) {
+            const intent = onRowIntent(row);
+            tableRow = tableRow.on("pointerenter", intent).on("pointerdown", intent);
+          }
+          return tableRow.children(columns.map((column) => cell(column, row)));
         });
   return slot(
     h.div,

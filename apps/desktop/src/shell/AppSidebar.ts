@@ -1,18 +1,6 @@
-import {
-  HomeIcon,
-  Invoice01Icon,
-  PackageIcon,
-  SettingsIcon,
-  ShoppingBasket01Icon,
-  TagIcon,
-  TagsIcon,
-  UserMultipleIcon,
-} from "@hugeicons/core-free-icons";
-import { permits, StockPolicy, type StaffState } from "@store/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { insightsContextOf } from "@/domain/InsightsContext";
@@ -21,11 +9,9 @@ import { restockActionCount } from "@/insights/presentation";
 import { formatCount, pluralize } from "@/lib/format";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
-import { AppRoute } from "@/routes";
 import { NavMain } from "@/shell/NavMain";
 import { NavUser } from "@/shell/NavUser";
 import { WorkspaceLogo } from "@/shell/WorkspaceLogo";
-import { routePermission } from "@/staff/access";
 import {
   Sidebar,
   SidebarContent,
@@ -35,21 +21,22 @@ import {
   SidebarRail,
   type SidebarState,
 } from "@/ui/Sidebar";
+import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-const RestockBadgeNoDeps = Html.component({
+const RestockBadge = Html.component({
   name: "RestockBadge",
-  props: Schema.Struct({ policy: StockPolicy }),
   model: Schema.Null,
   message: Schema.Never,
-  reads: { status: WorkspaceStatus },
+  reads: { status: WorkspaceStatus, policy: StockPolicyProvider },
   queries: {
     activity: { query: SyncActivity, args: () => ({}) },
     summary: {
       query: InsightsSummary,
-      args: ({ props }) => ({ context: insightsContextOf(props.policy) }),
+      args: ({ reads }) => ({ context: insightsContextOf(reads.policy) }),
     },
   },
+  restore: false,
 }).make({
   init: () => null,
   update: ($) => $.model,
@@ -75,34 +62,14 @@ const RestockBadgeNoDeps = Html.component({
   },
 });
 
-const RestockBadge = RestockBadgeNoDeps.pipe(
-  Component.provide([InsightsSummary.layer, SyncActivity.layer]),
-);
-
-const NAV_ITEMS = [
-  { title: "Home", route: AppRoute.Home(), icon: HomeIcon },
-  { title: "Products", route: AppRoute.Products(), icon: TagIcon },
-  { title: "Categories", route: AppRoute.Categories(), icon: TagsIcon },
-  { title: "Purchases", route: AppRoute.Purchases(), icon: ShoppingBasket01Icon },
-  { title: "Suppliers", route: AppRoute.Suppliers(), icon: UserMultipleIcon },
-  { title: "Restock", route: AppRoute.Restock(), icon: PackageIcon },
-  { title: "Invoices", route: AppRoute.Invoices(), icon: Invoice01Icon },
-  { title: "Settings", route: AppRoute.Settings(), icon: SettingsIcon },
-] as const;
-
 export const AppSidebar = <M>(
   h: Html.H<M>,
   options: {
     readonly state: SidebarState;
-    readonly route: AppRoute;
-    readonly staff: StaffState;
-    readonly parked: number;
-    readonly policy: StockPolicy;
     readonly onNavigate: M;
   },
-) => {
-  const items = NAV_ITEMS.filter((item) => permits(options.staff, routePermission(item.route)));
-  return Sidebar(h, {
+) =>
+  Sidebar(h, {
     children: [
       SidebarHeader(h)
         .class("-mb-2")
@@ -116,15 +83,11 @@ export const AppSidebar = <M>(
       SidebarContent(h, {
         children: [
           NavMain(h, {
-            badge: (item) => [
-              item.title === "Restock" &&
-                RestockBadge(h, { key: "restock-badge", props: { policy: options.policy } }),
-            ],
-            collapsed: options.state === "collapsed",
-            items,
-            onNavigate: options.onNavigate,
-            parked: options.parked,
-            route: options.route,
+            key: "nav-main",
+            onEmit: { ClickedNavigationLink: () => options.onNavigate },
+            slots: {
+              restockBadge: RestockBadge(h, { key: "restock-badge" }),
+            },
           }),
         ],
       }),
@@ -135,4 +98,3 @@ export const AppSidebar = <M>(
     collapsible: "icon",
     state: options.state,
   });
-};

@@ -12,6 +12,7 @@ import {
   modalTitle,
   modalViewport,
   modalViewportBottomStick,
+  resolveOverlayChildren,
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
@@ -21,7 +22,7 @@ export type { AlertDialogParts } from "effect/ui/kit";
 export const AlertDialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   alertDialog: AlertDialogParts,
-  options: { readonly children: C; readonly bottomStickOnMobile?: boolean },
+  options: { readonly children: C | (() => C); readonly bottomStickOnMobile?: boolean },
 ) => {
   const { children, bottomStickOnMobile = true } = options;
   return alertDialog
@@ -47,7 +48,7 @@ export const AlertDialogPopup = <M, C extends View.Children<M>>(
                 bottomStickOnMobile && modalPopupBottomStick,
               ),
             )
-            .children(children),
+            .children(resolveOverlayChildren(children)),
         ),
     );
 };

@@ -2,7 +2,6 @@ import { CloudDownloadIcon } from "@hugeicons/core-free-icons";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -20,7 +19,7 @@ import { Progress } from "@/ui/Progress";
 import { Spinner } from "@/ui/Spinner";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-export const FirstSyncGateNoDeps = Html.component({
+export const FirstSyncGate = Html.component({
   name: "FirstSyncGate",
   model: Schema.Null,
   message: Schema.Never,
@@ -66,5 +65,3 @@ export const FirstSyncGateNoDeps = Html.component({
       );
   },
 });
-
-export const FirstSyncGate = FirstSyncGateNoDeps.pipe(Component.provide(SyncActivity.layer));

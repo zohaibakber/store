@@ -1,6 +1,6 @@
 import { RefreshCwIcon } from "@hugeicons/core-free-icons";
 import * as Schema from "effect/Schema";
-import { Component, UiSchema } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
@@ -17,7 +17,7 @@ import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
 const SyncActionMessage = UiSchema.TaggedEnum({ ClickedSyncAction: {} });
 
-export const SyncActionNoDeps = Html.component({
+export const SyncAction = Html.component({
   name: "SyncAction",
   model: Schema.Struct({}),
   message: SyncActionMessage,
@@ -65,5 +65,3 @@ export const SyncActionNoDeps = Html.component({
     );
   },
 });
-
-export const SyncAction = SyncActionNoDeps.pipe(Component.provide(SyncActivity.layer));

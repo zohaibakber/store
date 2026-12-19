@@ -18,6 +18,8 @@ if (__SENTRY_DSN__) void import("@sentry/electron/renderer").then(({ init }) => 
 
 const root = document.getElementById("root")!;
 
+const devToolsEnabled = import.meta.env.DEV && import.meta.env.VITE_UI_DEVTOOLS === "1";
+
 const props = Effect.zipWith(Router.props(AppRoute), Clock.currentTimeMillis, ({ route }, now) => ({
   route,
   now,
@@ -35,7 +37,7 @@ const Main = BrowserHost.mount(App, props, root, {
     ShellClient.layer,
     SecureRandom.layerWebCrypto,
     BrowserKeyValueStore.layerLocalStorage,
-    import.meta.env.DEV ? DevTools.layer({ position: "BottomRight" }) : Layer.empty,
+    devToolsEnabled ? DevTools.layer({ position: "BottomRight" }) : Layer.empty,
   ]),
 );
 
