@@ -10,9 +10,8 @@ import { formatPrice } from "@store/services/format";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { Command, Router, UiSchema } from "effect/ui";
+import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { DataTableColumn, nextSort } from "@/components/DataTable";
@@ -22,6 +21,7 @@ import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { StatusLabel } from "@/components/StatusBadge";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { canonicalIds } from "@/domain/ReplicaRead";
+import { titleOf } from "@/domain/RouteMeta";
 import {
   facetsFrom,
   PRODUCT_LIST_FACETS,
@@ -42,6 +42,7 @@ import { ProductPage } from "@/queries/ProductPage";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
 import { PrefetchHref } from "@/shell/PrefetchRoute";
+import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 import { Kbd } from "@/ui/Kbd";
@@ -54,7 +55,6 @@ import {
   MenuSeparator,
 } from "@/ui/Menu";
 import { Popover, PopoverPopup } from "@/ui/Popover";
-import { PagePanel, PageSearchShortcut } from "@/workspace/PagePanel";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
@@ -82,7 +82,6 @@ const ProductsPageMessage = UiSchema.TaggedEnum({
   ClickedProductRow: { id: ProductId },
   HoveredProductRow: { id: ProductId },
   ChangedProductTotal: { count: Schema.Option(Schema.Number) },
-  ChangedNarrowWindow: { narrow: Schema.Boolean },
 });
 
 const DebounceProductSearch = Command.make(
@@ -132,21 +131,9 @@ export const ProductsPageBody = Html.component({
     filtersOpen: Schema.Boolean,
     columnsOpen: Schema.Boolean,
     shown: Schema.Record(Schema.String, Schema.Boolean),
-    narrow: Schema.Boolean,
   }),
   message: ProductsPageMessage,
-  reads: {
-    panel: {
-      provider: PagePanel,
-      optional: true,
-      report: (m) =>
-        m.searchDraft !== null ||
-        m.filtersOpen ||
-        m.columnsOpen ||
-        !Record.isEmptyReadonlyRecord(m.shown),
-    },
-    status: WorkspaceStatus,
-  },
+  reads: { status: WorkspaceStatus, narrow: { provider: WorkspaceWidth, optional: true } },
   queries: {
     categories: { query: Categories, restore: false, args: () => ({}) },
     facets: {
@@ -197,7 +184,6 @@ export const ProductsPageBody = Html.component({
     filtersOpen: false,
     columnsOpen: false,
     shown: {},
-    narrow: false,
   }),
   update: ($, message) => {
     const view = viewOf($.props.route.search);
@@ -291,7 +277,6 @@ export const ProductsPageBody = Html.component({
             href: AppRoute.print(AppRoute.Product({ params: { productId: id } })),
           }),
         ),
-      ChangedNarrowWindow: ({ narrow }) => $.evolve({ narrow }),
       ChangedProductTotal: ({ count }) => {
         const effectiveCount = hasActiveFilters(view)
           ? Option.map(AsyncResult.value($.queries.total), (summary) => summary.count)
@@ -307,10 +292,9 @@ export const ProductsPageBody = Html.component({
     });
   },
   subscriptions: () => [
-    HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
-      ProductsPageMessage.ChangedNarrowWindow({ narrow }),
-    ),
+    HtmlSubscription.shortcuts([{ key: "/", message: ProductsPageMessage.PressedSlash() }]),
   ],
+  head: () => [Head.title(titleOf(AppRoute.Products()))],
   view: (h, model) => {
     const view = viewOf(h.props.route.search);
     const categories = AsyncResult.isSuccess(h.queries.categories)
@@ -320,11 +304,7 @@ export const ProductsPageBody = Html.component({
       AsyncResult.isSuccess(h.queries.facets) ? h.queries.facets.value : { distinct: [] },
     );
     const names = new Map(categories.map((category) => [category.id, category.name]));
-    const shownRows = AsyncResult.isSuccess(h.queries.rows) ? h.queries.rows.value : [];
-    const rows = shownRows.map((product) => ({
-      ...product,
-      categoryName: names.get(product.categoryId) ?? "Uncategorized",
-    }));
+    const rows = AsyncResult.isSuccess(h.queries.rows) ? h.queries.rows.value : [];
     const totalResult = hasActiveFilters(view) ? h.queries.total : h.queries.facets;
     const total = AsyncResult.isSuccess(totalResult) ? totalResult.value.count : 0;
     const initial = !AsyncResult.isSuccess(h.queries.rows);
@@ -343,9 +323,9 @@ export const ProductsPageBody = Html.component({
     const visible = (column: string) =>
       model.shown[column] ??
       (column === "aisle"
-        ? hasAisles && !model.narrow
+        ? hasAisles && !h.reads.narrow
         : column === "composition"
-          ? !model.narrow
+          ? !h.reads.narrow
           : !OFF_BY_DEFAULT.has(column));
 
     type Row = (typeof rows)[number];
@@ -399,7 +379,11 @@ export const ProductsPageBody = Html.component({
                 h.span.class("ms-1.5 font-normal text-muted-foreground").children(row.strength),
             ),
       },
-      { key: "category", title: "Category", cell: (row) => row.categoryName },
+      {
+        key: "category",
+        title: "Category",
+        cell: (row) => names.get(row.categoryId) ?? "Uncategorized",
+      },
       { key: "stock", title: "Stock", align: "end", cell: (row) => insightCell(row, "stock") },
       { key: "status", title: "Status", cell: (row) => insightCell(row, "status") },
       {
@@ -566,29 +550,25 @@ export const ProductsPageBody = Html.component({
               ),
             })
             .children(Icon(h, ColumnsThreeCogIcon)),
-          MenuPopup(h, menu, {
-            children: [
-              MenuGroup(h, menu, { group: "columns" }).children(
-                MenuGroupLabel(h, menu, { group: "columns" }).children("Toggle columns"),
-              ),
-              MenuSeparator(h, menu),
-              ...menuColumns.map(([value, label]) =>
-                MenuCheckboxItem(h, menu, {
-                  children: [label],
-                  value,
-                }).key(value),
-              ),
-            ],
-          }),
+          menu.mounted &&
+            MenuPopup(h, menu, {
+              children: [
+                MenuGroup(h, menu, { group: "columns" }).children(
+                  MenuGroupLabel(h, menu, { group: "columns" }).children("Toggle columns"),
+                ),
+                MenuSeparator(h, menu),
+                ...menuColumns.map(([value, label]) =>
+                  MenuCheckboxItem(h, menu, {
+                    children: [label],
+                    value,
+                  }).key(value),
+                ),
+              ],
+            }),
         ),
     });
 
     return PageLayout(h).children(
-      h.reads.panel &&
-        PageSearchShortcut(h, {
-          key: "search-shortcut",
-          onEmit: { PressedSlash: () => ProductsPageMessage.PressedSlash() },
-        }),
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Products"),
         search,

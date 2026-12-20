@@ -9,13 +9,16 @@ import { entityKey } from "@store/contracts/replica";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { VirtualList } from "effect/ui/kit";
 
+import { tableWindow } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { invalidationTags } from "@/domain/ReplicaTags";
+import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY } from "@/lib/format";
@@ -47,7 +50,6 @@ import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
-import { PagePanel } from "@/workspace/PagePanel";
 
 const SuppliersPageMessage = UiSchema.TaggedEnum({
   ClickedAddSupplier: {},
@@ -97,14 +99,7 @@ export const SuppliersPage = Html.component({
     deleting: Schema.NullOr(SupplierId),
   }),
   message: SuppliersPageMessage,
-  reads: {
-    panel: {
-      provider: PagePanel,
-      optional: true,
-      report: (m) => m.sheet !== null || m.deleting !== null,
-    },
-    session: SessionProvider,
-  },
+  reads: { session: SessionProvider },
   queries: {
     suppliers: { query: Suppliers, restore: false, args: () => ({}) },
     activity: { query: SyncActivity, restore: false, args: () => ({}) },
@@ -125,6 +120,7 @@ export const SuppliersPage = Html.component({
     FailedDeleteSupplier: ($, { message }) =>
       $.send(ToastProvider, Toast.error({ id: "supplier-delete-failed", title: message })),
   },
+  head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
     const addButton = () =>
@@ -200,88 +196,92 @@ export const SuppliersPage = Html.component({
                     ),
                     EmptyContent(h).children(addButton()),
                   )
-                : Table(h, { variant: "card" })
-                    .class("table-fixed")
-                    .children(
-                      TableHeader(h).children(
-                        TableRow(h).children(
-                          TableHead(h).class("w-72").children("Name"),
-                          TableHead(h).class("w-48").children("WhatsApp number"),
-                          TableHead(h).children("Note"),
-                          TableHead(h)
-                            .class("w-24")
-                            .children(h.span.class("sr-only").children("Actions")),
+                : VirtualList(h, {
+                    key: "suppliers",
+                    props: tableWindow(suppliers.map((supplier) => supplier.id)),
+                    view: (list) =>
+                      list.table(Table(h, { variant: "card" }).class("table-fixed")).children(
+                        TableHeader(h).children(
+                          TableRow(h).children(
+                            TableHead(h).class("w-72").children("Name"),
+                            TableHead(h).class("w-48").children("WhatsApp number"),
+                            TableHead(h).children("Note"),
+                            TableHead(h)
+                              .class("w-24")
+                              .children(h.span.class("sr-only").children("Actions")),
+                          ),
                         ),
-                      ),
-                      TableBody(h).children(
-                        suppliers.map((supplier) =>
-                          TableRow(h)
-                            .key(supplier.id)
-                            .children(
-                              TableCell(h)
-                                .class("max-w-0")
-                                .children(
+                        list.list(TableBody(h)).children(
+                          list.items.map((index) => {
+                            const supplier = suppliers[index]!;
+                            return list
+                              .item({ element: TableRow(h).key(supplier.id), index })
+                              .children(
+                                TableCell(h)
+                                  .class("max-w-0")
+                                  .children(
+                                    h.span
+                                      .attr("title", supplier.name)
+                                      .class("block truncate leading-tight font-medium")
+                                      .children(supplier.name),
+                                  ),
+                                TableCell(h).children(
                                   h.span
-                                    .attr("title", supplier.name)
-                                    .class("block truncate leading-tight font-medium")
-                                    .children(supplier.name),
-                                ),
-                              TableCell(h).children(
-                                h.span
-                                  .class(
-                                    supplier.phone
-                                      ? "tabular-nums"
-                                      : "text-muted-foreground tabular-nums",
-                                  )
-                                  .children(supplier.phone ?? EMPTY),
-                              ),
-                              TableCell(h)
-                                .class("max-w-0")
-                                .children(
-                                  h.span
-                                    .attr("title", supplier.note ?? undefined)
-                                    .class("block truncate text-muted-foreground")
-                                    .children(supplier.note ?? EMPTY),
-                                ),
-                              TableCell(h).children(
-                                h.div.class("-my-1 flex justify-end gap-1").children(
-                                  Tooltip(h, {
-                                    key: `edit-${supplier.id}`,
-                                    props: {},
-                                    view: (tooltip) =>
-                                      h.span.class("contents").children(
-                                        tooltip
-                                          .trigger(
-                                            Button(h, { size: "icon-xs", variant: "ghost" })
-                                              .attr("aria-label", `Edit ${supplier.name}`)
-                                              .disabled(gate.blocked)
-                                              .on(
-                                                "click",
-                                                SuppliersPageMessage.ClickedEditSupplier({
-                                                  id: supplier.id,
-                                                }),
-                                              ),
-                                          )
-                                          .children(Icon(h, PencilEdit02Icon)),
-                                        TooltipPopup(h, tooltip, { children: ["Edit"] }),
-                                      ),
-                                  }),
-                                  Button(h, { size: "icon-xs", variant: "ghost" })
-                                    .attr("aria-label", `Delete ${supplier.name}`)
-                                    .disabled(gate.blocked)
-                                    .on(
-                                      "click",
-                                      SuppliersPageMessage.ClickedDeleteSupplier({
-                                        id: supplier.id,
-                                      }),
+                                    .class(
+                                      supplier.phone
+                                        ? "tabular-nums"
+                                        : "text-muted-foreground tabular-nums",
                                     )
-                                    .children(Icon(h, Delete02Icon)),
+                                    .children(supplier.phone ?? EMPTY),
                                 ),
-                              ),
-                            ),
+                                TableCell(h)
+                                  .class("max-w-0")
+                                  .children(
+                                    h.span
+                                      .attr("title", supplier.note ?? undefined)
+                                      .class("block truncate text-muted-foreground")
+                                      .children(supplier.note ?? EMPTY),
+                                  ),
+                                TableCell(h).children(
+                                  h.div.class("-my-1 flex justify-end gap-1").children(
+                                    Tooltip(h, {
+                                      key: `edit-${supplier.id}`,
+                                      props: {},
+                                      view: (tooltip) =>
+                                        h.span.class("contents").children(
+                                          tooltip
+                                            .trigger(
+                                              Button(h, { size: "icon-xs", variant: "ghost" })
+                                                .attr("aria-label", `Edit ${supplier.name}`)
+                                                .disabled(gate.blocked)
+                                                .on(
+                                                  "click",
+                                                  SuppliersPageMessage.ClickedEditSupplier({
+                                                    id: supplier.id,
+                                                  }),
+                                                ),
+                                            )
+                                            .children(Icon(h, PencilEdit02Icon)),
+                                          TooltipPopup(h, tooltip, { children: ["Edit"] }),
+                                        ),
+                                    }),
+                                    Button(h, { size: "icon-xs", variant: "ghost" })
+                                      .attr("aria-label", `Delete ${supplier.name}`)
+                                      .disabled(gate.blocked)
+                                      .on(
+                                        "click",
+                                        SuppliersPageMessage.ClickedDeleteSupplier({
+                                          id: supplier.id,
+                                        }),
+                                      )
+                                      .children(Icon(h, Delete02Icon)),
+                                  ),
+                                ),
+                              );
+                          }),
                         ),
                       ),
-                    ),
+                  }),
             ),
           model.sheet !== null &&
             SupplierSheet(h, {

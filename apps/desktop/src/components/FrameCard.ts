@@ -26,7 +26,7 @@ export const FrameCard = <
         .children(
           h.div
             .class(
-              "-m-5 **:data-[slot=table-cell]:first:ps-5 **:data-[slot=table-cell]:last:pe-5 **:data-[slot=table-head]:h-8 **:data-[slot=table-head]:text-xs **:data-[slot=table-head]:first:ps-5 **:data-[slot=table-head]:last:pe-5",
+              "-m-5 [&_[data-slot=table-cell]]:first:ps-5 [&_[data-slot=table-cell]]:last:pe-5 [&_[data-slot=table-head]]:h-8 [&_[data-slot=table-head]]:text-xs [&_[data-slot=table-head]]:first:ps-5 [&_[data-slot=table-head]]:last:pe-5",
             )
             .children(children),
         )

@@ -42,7 +42,7 @@ const sheetPopup = cva(
     compoundVariants: [
       {
         class:
-          "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
+          "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:[&_[data-slot=sheet-footer]]:rounded-b-[calc(var(--radius-2xl)-1px)]",
         variant: "inset",
       },
     ],

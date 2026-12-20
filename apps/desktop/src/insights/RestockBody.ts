@@ -22,8 +22,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Router, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html";
+import { Command, Head, Router, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 
 import { type DataTableColumn } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
@@ -33,6 +33,7 @@ import { PageLoading } from "@/components/Loading";
 import { PageHeading, PageToolbar } from "@/components/PageLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ReadError } from "@/domain/ReadError";
+import { titleOf } from "@/domain/RouteMeta";
 import { buyListFile } from "@/insights/buy-list";
 import { InsightsBuilding } from "@/insights/InsightsBuilding";
 import { PlanningButton, PlanningSheet } from "@/insights/PlanningSheet";
@@ -55,6 +56,7 @@ import { RestockPage } from "@/queries/RestockPage";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Checkbox } from "@/ui/Checkbox";
@@ -64,7 +66,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
 import { Tabs } from "@/ui/Tabs";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
-import { PagePanel, PageSearchShortcut } from "@/workspace/PagePanel";
 
 const VIEW_LABEL = {
   action: "Needs action",
@@ -231,20 +232,12 @@ export const RestockBody = Html.component({
   }),
   message: RestockBodyMessage,
   reads: {
-    panel: {
-      provider: PagePanel,
-      optional: true,
-      report: (m) =>
-        m.search !== "" ||
-        m.appliedSearch !== "" ||
-        m.cursors.length > 1 ||
-        m.selected.length > 0 ||
-        m.viewSelectOpen ||
-        m.exporting ||
-        m.builderOpen ||
-        m.planning,
-    },
     session: SessionProvider,
+    narrow: {
+      provider: WorkspaceWidth,
+      optional: true,
+      onChange: (narrow) => (narrow ? undefined : RestockBodyMessage.RequestedCloseViewSelect()),
+    },
   },
   queries: {
     summary: {
@@ -383,7 +376,10 @@ export const RestockBody = Html.component({
       RequestedClosePlanning: () => $.evolve({ planning: false }),
     });
   },
-
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([{ key: "/", message: RestockBodyMessage.PressedSlash() }]),
+  ],
+  head: ($) => [Head.title(titleOf($.props.route))],
   view: (h, model) => {
     const { route, context } = h.props;
     const view = route.search.view ?? DEFAULT_VIEW;
@@ -548,49 +544,56 @@ export const RestockBody = Html.component({
         ),
       );
 
-    const viewItems = RESTOCK_VIEWS.map((value) => ({
-      value,
-      label: `${VIEW_LABEL[value]} · ${formatNumber(viewCount(summary, value))}`,
-    }));
+    const viewItems =
+      h.reads.narrow &&
+      RESTOCK_VIEWS.map((value) => ({
+        value,
+        label: `${VIEW_LABEL[value]} · ${formatNumber(viewCount(summary, value))}`,
+      }));
 
-    const tabs = Tabs(h, {
-      key: "view-tabs",
-      props: { tabs: RESTOCK_VIEWS.map((value) => ({ value })), value: view },
-      onEmit: { Selected: ({ value }) => RestockBodyMessage.PickedView({ value }) },
-      element: h.div.class("hidden min-w-0 overflow-x-auto lg:block"),
-      view: (t) => [
-        t.list.attr("aria-label", "Stock view").children(
-          RESTOCK_VIEWS.map((value) =>
-            t.tab(value).children(
-              VIEW_LABEL[value],
-              Badge(h, { variant: "outline" })
-                .class("tabular-nums")
-                .children(formatNumber(viewCount(summary, value))),
+    const tabs =
+      !h.reads.narrow &&
+      Tabs(h, {
+        key: "view-tabs",
+        props: { tabs: RESTOCK_VIEWS.map((value) => ({ value })), value: view },
+        onEmit: { Selected: ({ value }) => RestockBodyMessage.PickedView({ value }) },
+        element: h.div.class("min-w-0 overflow-x-auto"),
+        view: (t) => [
+          t.list.attr("aria-label", "Stock view").children(
+            RESTOCK_VIEWS.map((value) =>
+              t.tab(value).children(
+                VIEW_LABEL[value],
+                Badge(h, { variant: "outline" })
+                  .class("tabular-nums")
+                  .children(formatNumber(viewCount(summary, value))),
+              ),
             ),
           ),
-        ),
-      ],
-    });
+        ],
+      });
 
-    const viewSelect = Select(h, {
-      key: "view-select",
-      props: { open: model.viewSelectOpen, value: view, items: viewItems },
-      onEmit: {
-        RequestedOpen: () => RestockBodyMessage.RequestedOpenViewSelect(),
-        RequestedClose: () => RestockBodyMessage.RequestedCloseViewSelect(),
-        Picked: ({ value }) => RestockBodyMessage.PickedView({ value: String(value) }),
-        Settled: () => undefined,
-      },
-      view: (select) =>
-        h.div.class("lg:hidden").children(
-          SelectTrigger(h, select).attr("aria-label", "Stock view").class("w-56"),
-          SelectPopup(h, select, {
-            children: viewItems.map(({ label, value }) =>
-              SelectItem(h, select, { children: [label], value }),
-            ),
-          }),
-        ),
-    });
+    const viewSelect =
+      viewItems &&
+      Select(h, {
+        key: "view-select",
+        props: { open: model.viewSelectOpen, value: view, items: viewItems },
+        onEmit: {
+          RequestedOpen: () => RestockBodyMessage.RequestedOpenViewSelect(),
+          RequestedClose: () => RestockBodyMessage.RequestedCloseViewSelect(),
+          Picked: ({ value }) => RestockBodyMessage.PickedView({ value: String(value) }),
+          Settled: () => undefined,
+        },
+        view: (select) =>
+          h.div.children(
+            SelectTrigger(h, select).attr("aria-label", "Stock view").class("w-56"),
+            select.mounted &&
+              SelectPopup(h, select, {
+                children: viewItems.map(({ label, value }) =>
+                  SelectItem(h, select, { children: [label], value }),
+                ),
+              }),
+          ),
+      });
 
     const policy = context.policy;
     const policyInfo = Tooltip(h, {
@@ -621,11 +624,6 @@ export const RestockBody = Html.component({
     });
 
     return h.div.class("flex w-full flex-col gap-3").children(
-      h.reads.panel &&
-        PageSearchShortcut(h, {
-          key: "search-shortcut",
-          onEmit: { PressedSlash: () => RestockBodyMessage.PressedSlash() },
-        }),
       PageToolbar(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Restock"),
         search,

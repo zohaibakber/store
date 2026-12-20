@@ -57,7 +57,7 @@ export const PopoverPopup = <M, C extends View.Children<M>>(
                   slot(
                     h.div,
                     "popover-viewport",
-                    "relative size-full max-h-(--available-height) overflow-clip px-(--viewport-inline-padding) py-4 [--viewport-inline-padding:--spacing(4)] has-data-[slot=calendar]:p-2 **:data-current:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-current:opacity-100 **:data-current:transition-opacity **:data-current:data-ending-style:opacity-0 data-instant:transition-none **:data-previous:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-previous:opacity-100 **:data-previous:transition-opacity **:data-previous:data-ending-style:opacity-0 **:data-current:data-starting-style:opacity-0 **:data-previous:data-starting-style:opacity-0",
+                    "relative size-full max-h-(--available-height) overflow-clip px-(--viewport-inline-padding) py-4 [--viewport-inline-padding:--spacing(4)] has-data-[slot=calendar]:p-2 [&_[data-current]]:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] [&_[data-current]]:opacity-100 [&_[data-current]]:transition-opacity [&_[data-current]]:data-ending-style:opacity-0 data-instant:transition-none [&_[data-previous]]:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] [&_[data-previous]]:opacity-100 [&_[data-previous]]:transition-opacity [&_[data-previous]]:data-ending-style:opacity-0 [&_[data-current]]:data-starting-style:opacity-0 [&_[data-previous]]:data-starting-style:opacity-0",
                     tooltipStyle
                       ? "py-1 [--viewport-inline-padding:--spacing(2)]"
                       : "not-data-transitioning:overflow-y-auto",

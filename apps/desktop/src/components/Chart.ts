@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Component, Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { Html, HtmlMount } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
@@ -63,6 +63,22 @@ export interface ChartOptions<
   readonly class?: string;
 }
 
+// Reserve the chart's box immediately. Only create the chart once it comes
+// into view, and keep it while scrolling within the same page.
+const ChartViewport = Html.component({
+  name: "ChartViewport",
+  model: Schema.Boolean,
+  message: Schema.Boolean,
+  restore: false,
+}).make({
+  init: () => false,
+  update: ($, visible) => $.model || visible,
+  parts: (p, visible) => ({
+    visible,
+    placeholder: p.part("div", (element) => element.onMount(HtmlMount.OnScreen({}))),
+  }),
+});
+
 export const Chart = <
   M,
   TDatum,
@@ -72,15 +88,23 @@ export const Chart = <
   h: Html.H<M>,
   options: ChartOptions<TDatum, TXValue, TYValue>,
 ) =>
-  slot(
-    h.div.onMount(
-      HostChart({
-        ariaLabel: options.ariaLabel,
-        definition: options.definition,
-        height: options.height ?? CHART_HEIGHT,
-      }),
-    ),
-    "chart",
-    "flex aspect-video w-full justify-center text-xs",
-    options.class,
-  );
+  ChartViewport(h, {
+    key: options.ariaLabel,
+    view: ({ visible, placeholder }) => {
+      const box = slot(
+        h.div,
+        "chart",
+        "flex aspect-video w-full justify-center text-xs",
+        options.class,
+      );
+      return visible
+        ? box.onMount(
+            HostChart({
+              ariaLabel: options.ariaLabel,
+              definition: options.definition,
+              height: options.height ?? CHART_HEIGHT,
+            }),
+          )
+        : placeholder(box);
+    },
+  });

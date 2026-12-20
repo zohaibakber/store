@@ -1,6 +1,6 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss";
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (.dark &);
 
 @custom-variant data-checked {
   &:where([data-state="checked"]),
@@ -286,6 +286,52 @@
   samp,
   pre {
     font-family: var(--font-mono);
+  }
+}
+
+@layer utilities {
+  /* Match card cells directly instead of testing nested wildcard selectors
+     for every element as a page mounts. */
+  [data-variant="card"] > table > tbody {
+    --row-tint: var(--color-black);
+    @variant dark {
+      --row-tint: var(--color-white);
+    }
+    & > tr {
+      @apply border-0;
+    }
+    & > tr > td {
+      @apply border-b bg-card;
+    }
+    & > tr > td:first-child {
+      @apply border-s;
+    }
+    & > tr > td:last-child {
+      @apply border-e;
+    }
+    & > tr:first-child > td {
+      @apply border-t;
+    }
+    & > tr:first-child > td:first-child {
+      @apply rounded-ss-xl;
+    }
+    & > tr:first-child > td:last-child {
+      @apply rounded-se-xl;
+    }
+    & > tr:last-child > td:first-child {
+      @apply rounded-es-xl;
+    }
+    & > tr:last-child > td:last-child {
+      @apply rounded-ee-xl;
+    }
+    @media (hover: hover) {
+      & > tr:hover > td {
+        background-color: color-mix(in srgb, var(--card), var(--row-tint) 2%);
+      }
+    }
+    & > tr[data-state="selected"] > td {
+      background-color: color-mix(in srgb, var(--card), var(--row-tint) 4%);
+    }
   }
 }
 

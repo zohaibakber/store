@@ -18,6 +18,7 @@ import { CurrentAppRoute } from "@/shell/RouteProvider";
 import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
 import { SyncAction } from "@/shell/SyncAction";
 import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
+import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 import { StaffGate } from "@/staff/StaffGate";
 import { Separator } from "@/ui/Separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
@@ -138,7 +139,7 @@ export const AppShellNoDeps = Html.component({
           .attr("data-app-shell", "")
           .attr("data-sidebar-motion", model.animate ? "on" : "off")
           .class(
-            "h-svh min-h-0 flex-col overflow-hidden max-lg:**:data-[slot=sidebar-gap]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-lg data-[sidebar-motion=off]:[&_[data-slot=sidebar]_*]:transition-none",
+            "h-svh min-h-0 flex-col overflow-hidden max-lg:[&_[data-slot=sidebar-gap]]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-lg data-[sidebar-motion=off]:[&_[data-slot=sidebar]_*]:transition-none",
           )
           .children(
             TitleBar(h).children(
@@ -157,15 +158,18 @@ export const AppShellNoDeps = Html.component({
                 state: sidebar.state,
               }),
               SidebarInset(h)
-                .class("min-h-0 scrollbar-none overflow-y-auto")
-                .attr("data-scroll-restoration-id", "app-content")
+                .class("min-h-0 overflow-hidden")
                 .children(
                   target !== null &&
                     PublishOffer(h, {
                       key: `publish-${target.id}`,
                       props: { organization: target },
                     }),
-                  h.slots.content,
+                  WorkspaceWidth(h, {
+                    key: "width",
+                    props: { narrow: model.narrow },
+                    view: () => h.slots.content,
+                  }),
                 ),
             ),
           ),

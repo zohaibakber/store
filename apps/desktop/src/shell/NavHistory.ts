@@ -27,6 +27,7 @@ export const NavHistory = Html.component({
   name: "NavHistory",
   model: Schema.Struct({ canGoBack: Schema.Boolean, canGoForward: Schema.Boolean }),
   message: NavHistoryMessage,
+  restore: false,
 }).make({
   init: () => ({ canGoBack: false, canGoForward: false }),
   update: {
@@ -43,6 +44,9 @@ export const NavHistory = Html.component({
             canGoBack: window.navigation.canGoBack,
             canGoForward: window.navigation.canGoForward,
           }),
+        ),
+        Stream.changesWith(
+          (a, b) => a.canGoBack === b.canGoBack && a.canGoForward === b.canGoForward,
         ),
       ),
     ),

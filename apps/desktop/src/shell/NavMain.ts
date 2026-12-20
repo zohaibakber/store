@@ -88,6 +88,29 @@ const NavMainEvents = UiSchema.TaggedEnum({
   ClickedNavigationLink: {},
 });
 
+const navAnchor = (h: Html.H<typeof NavMainMessage.Type>, route: AppRoute, collapsed: boolean) => {
+  const anchor = h.a.attr("href", AppRoute.print(route));
+  return collapsed ? anchor : anchor.on("click", NavMainMessage.ClickedLink());
+};
+
+const navLink = (
+  h: Html.H<typeof NavMainMessage.Type>,
+  item: NavItem,
+  collapsed: boolean,
+  isActive: boolean,
+) =>
+  tooltipped(h, {
+    button: SidebarMenuButton(h, {
+      element: navAnchor(h, item.route, collapsed),
+      isActive,
+      variant: "plain",
+    }),
+    children: [Icon(h, item.icon), h.span.children(item.title)],
+    collapsed,
+    key: `${item.title}-tooltip`,
+    label: item.title,
+  });
+
 export const NavMain = Html.component({
   name: "NavMain",
   model: Schema.Null,
@@ -125,10 +148,10 @@ export const NavMain = Html.component({
             .children(
               tooltipped(h, {
                 button: SidebarMenuButton(h, {
-                  element: h.a
-                    .attr("href", AppRoute.print(AppRoute.NewInvoice()))
-                    .attr("aria-keyshortcuts", newSaleShortcut.ariaKeyShortcuts)
-                    .on("click", NavMainMessage.ClickedLink()),
+                  element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
+                    "aria-keyshortcuts",
+                    newSaleShortcut.ariaKeyShortcuts,
+                  ),
                   variant: "plain",
                 }),
                 children: [Icon(h, PlusSignCircleIcon), h.span.children("New Sale")],
@@ -164,19 +187,12 @@ export const NavMain = Html.component({
               .key(item.title)
               .class("-mb-0.5")
               .children(
-                tooltipped(h, {
-                  button: SidebarMenuButton(h, {
-                    element: h.a
-                      .attr("href", AppRoute.print(item.route))
-                      .on("click", NavMainMessage.ClickedLink()),
-                    isActive: isWithin(pathname, AppRoute.printPath(item.route)),
-                    variant: "plain",
-                  }),
-                  children: [Icon(h, item.icon), h.span.children(item.title)],
+                h.lazy(
+                  navLink,
+                  item,
                   collapsed,
-                  key: `${item.title}-tooltip`,
-                  label: item.title,
-                }),
+                  isWithin(pathname, AppRoute.printPath(item.route)),
+                ),
                 item.title === "Restock" && h.slots.restockBadge,
               ),
           ),

@@ -1,6 +1,7 @@
 import { ArrowDown01Icon, ArrowUp01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { VirtualList } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { formatNumber } from "@/lib/format";
@@ -51,6 +52,18 @@ export interface DataTableOptions<M, Row, R = never> {
 const sortIcon = (sort: SortState | undefined, key: string) =>
   sort?.key !== key ? UnfoldMoreIcon : sort.direction === "asc" ? ArrowUp01Icon : ArrowDown01Icon;
 
+// The app shell scrolls vertically. Skip the table's horizontal overflow
+// wrapper and account for the heading in the accessibility tree.
+export const tableWindow = (keys: ReadonlyArray<string>, itemSize = 42) => ({
+  keys,
+  itemSize,
+  initialCount: 6,
+  overscan: 1,
+  scrollContainer: { selector: '[data-scroll-restoration-id="app-content"]' },
+  firstPosition: 2,
+  setSize: keys.length + 1,
+});
+
 export const DataTable = <M, Row, R = never>(
   h: Html.H<M>,
   options: DataTableOptions<M, Row, R>,
@@ -86,7 +99,7 @@ export const DataTable = <M, Row, R = never>(
           )
       : h.div.children(column.head ?? column.title);
     return TableHead(h)
-      .attr("class", "h-8")
+      .class("sticky top-0 z-10 h-8 bg-background bg-linear-to-b from-muted/72 to-muted/72")
       .attr(
         "aria-sort",
         !sortable
@@ -104,12 +117,24 @@ export const DataTable = <M, Row, R = never>(
       );
   };
   const cell = (column: DataTableColumn<M, Row, R>, row: Row) =>
-    TableCell(h).children(
-      column.align === "end"
-        ? h.div.attr("class", "text-end tabular-nums").children(column.cell(row))
-        : column.cell(row),
-    );
-  const body =
+    TableCell(h)
+      .class(column.align === "end" && "text-end tabular-nums")
+      .children(column.cell(row));
+  const rowElement = (row: Row) => {
+    let tableRow = TableRow(h).key(rowKey(row));
+    if (onRowClick !== undefined) {
+      tableRow = tableRow.attr("data-clickable", "").on("click", onRowClick(row));
+    }
+    if (onRowIntent !== undefined) {
+      const intent = onRowIntent(row);
+      tableRow = tableRow.on("pointerenter", intent).on("pointerdown", intent);
+    }
+    return tableRow;
+  };
+  const cells = (row: Row) => columns.map((column) => cell(column, row));
+  const heading = () => TableHeader(h).children(TableRow(h).children(columns.map(header)));
+  const table = () => Table(h, { variant: "card" });
+  const body = () =>
     rows.length === 0
       ? loading
         ? Array.from({ length: skeletonRows }, (_, rowIndex) =>
@@ -139,34 +164,30 @@ export const DataTable = <M, Row, R = never>(
                 .children(h.div.attr("class", "text-center text-muted-foreground").children(empty)),
             ),
           ]
-      : rows.map((row) => {
-          let tableRow = TableRow(h).key(rowKey(row));
-          if (onRowClick !== undefined) {
-            tableRow = tableRow.attr("data-clickable", "").on("click", onRowClick(row));
-          }
-          if (onRowIntent !== undefined) {
-            const intent = onRowIntent(row);
-            tableRow = tableRow.on("pointerenter", intent).on("pointerdown", intent);
-          }
-          return tableRow.children(columns.map((column) => cell(column, row)));
+      : rows.map((row) => rowElement(row).children(cells(row)));
+  // Small tables fit roughly one screen. For larger ones the kit measures
+  // actual row heights and owns spacers, focus and accessible row indices.
+  const content =
+    rows.length <= 20
+      ? table().children(heading(), TableBody(h).children(body()))
+      : VirtualList(h, {
+          key: "table-rows",
+          props: tableWindow(rows.map(rowKey)),
+          view: (list) =>
+            list.table(table()).children(
+              heading(),
+              list.list(TableBody(h)).children(
+                list.items.map((index) => {
+                  const row = rows[index]!;
+                  return list.item({ element: rowElement(row), index }).children(cells(row));
+                }),
+              ),
+            ),
         });
-  return slot(
-    h.div,
-    "data-table",
-    "flex w-full flex-col **:data-[slot=table-head]:bg-background **:data-[slot=table-head]:bg-linear-to-b **:data-[slot=table-head]:from-muted/72 **:data-[slot=table-head]:to-muted/72",
-  ).children(
+  return slot(h.div, "data-table", "flex w-full flex-col").children(
     Frame(h)
-      .attr(
-        "class",
-        "w-full *:data-[slot=table-container]:overflow-x-visible **:data-[slot=table-head]:sticky **:data-[slot=table-head]:top-0 **:data-[slot=table-head]:z-10",
-      )
-      .children(
-        Table(h, { variant: "card" }).children(
-          TableHeader(h).children(TableRow(h).children(columns.map(header))),
-          TableBody(h).children(body),
-        ),
-        footer,
-      ),
+      .class("w-full *:data-[slot=table-container]:overflow-x-visible")
+      .children(content, footer),
   );
 };
 

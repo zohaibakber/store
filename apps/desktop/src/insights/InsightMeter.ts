@@ -6,12 +6,12 @@ import { Meter } from "@/ui/Meter";
 export type MeterTone = Tone | "chart";
 
 const INDICATOR = {
-  error: "**:data-[slot=meter-indicator]:bg-destructive",
-  warning: "**:data-[slot=meter-indicator]:bg-warning",
-  info: "**:data-[slot=meter-indicator]:bg-info",
-  success: "**:data-[slot=meter-indicator]:bg-success",
-  secondary: "**:data-[slot=meter-indicator]:bg-muted-foreground/64",
-  chart: "**:data-[slot=meter-indicator]:bg-chart-1",
+  error: "[&_[data-slot=meter-indicator]]:bg-destructive",
+  warning: "[&_[data-slot=meter-indicator]]:bg-warning",
+  info: "[&_[data-slot=meter-indicator]]:bg-info",
+  success: "[&_[data-slot=meter-indicator]]:bg-success",
+  secondary: "[&_[data-slot=meter-indicator]]:bg-muted-foreground/64",
+  chart: "[&_[data-slot=meter-indicator]]:bg-chart-1",
 } satisfies Record<MeterTone, string>;
 
 export const InsightMeter = <M>(

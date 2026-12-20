@@ -5,13 +5,16 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { VirtualList } from "effect/ui/kit";
 
+import { tableWindow } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
 import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { invalidationTags } from "@/domain/ReplicaTags";
+import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
@@ -33,7 +36,6 @@ import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
-import { PagePanel } from "@/workspace/PagePanel";
 
 const SOLD_AS_OPTIONS = [
   { value: "packs", label: "Packs" },
@@ -159,18 +161,6 @@ export const CategoriesPage = Html.component({
     pending: Schema.Boolean,
   }),
   message: CategoriesPageMessage,
-  reads: {
-    panel: {
-      provider: PagePanel,
-      optional: true,
-      report: (m) =>
-        m.newName !== "" ||
-        !m.newTracksPacks ||
-        m.editing !== null ||
-        m.deleting !== null ||
-        m.pending,
-    },
-  },
   queries: {
     categories: { query: Categories, restore: false, args: () => ({}) },
     counts: { query: CategoryProductCounts, restore: false, args: () => ({}) },
@@ -274,6 +264,7 @@ export const CategoriesPage = Html.component({
         ),
     });
   },
+  head: () => [Head.title(titleOf(AppRoute.Categories()))],
   view: (h, model) => {
     const categoriesReady = AsyncResult.isSuccess(h.queries.categories);
     const categories = categoriesReady ? h.queries.categories.value : [];
@@ -331,35 +322,33 @@ export const CategoriesPage = Html.component({
             .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
             .children(category.name);
 
-    const row = (category: Category) =>
-      TableRow(h)
-        .key(category.id)
-        .children(
-          TableCell(h).children(nameCell(category)),
-          TableCell(h).children(
-            soldAs(
-              `How ${category.name} is sold`,
-              category.tracksPacks,
-              (tracksPacks) => CategoriesPageMessage.PickedSoldAs({ id: category.id, tracksPacks }),
-              `sold-as-${category.id}`,
-            ),
+    const cells = (category: Category) =>
+      [
+        TableCell(h).children(nameCell(category)),
+        TableCell(h).children(
+          soldAs(
+            `How ${category.name} is sold`,
+            category.tracksPacks,
+            (tracksPacks) => CategoriesPageMessage.PickedSoldAs({ id: category.id, tracksPacks }),
+            `sold-as-${category.id}`,
           ),
-          TableCell(h).children(h.div.class("text-end tabular-nums").children(count(category))),
-          TableCell(h).children(
-            h.div.class("-my-1 flex justify-end gap-1").children(
-              Button(h, { size: "icon-xs", variant: "ghost" })
-                .attrs({ "aria-label": `Rename ${category.name}`, title: "Rename" })
-                .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
-                .children(Icon(h, PencilEdit02Icon)),
-              Button(h, { size: "icon-xs", variant: "ghost" })
-                .attr("aria-label", `Delete ${category.name}`)
-                .on("click", CategoriesPageMessage.ClickedDelete({ id: category.id }))
-                .children(Icon(h, Delete02Icon)),
-            ),
+        ),
+        TableCell(h).children(h.div.class("text-end tabular-nums").children(count(category))),
+        TableCell(h).children(
+          h.div.class("-my-1 flex justify-end gap-1").children(
+            Button(h, { size: "icon-xs", variant: "ghost" })
+              .attrs({ "aria-label": `Rename ${category.name}`, title: "Rename" })
+              .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
+              .children(Icon(h, PencilEdit02Icon)),
+            Button(h, { size: "icon-xs", variant: "ghost" })
+              .attr("aria-label", `Delete ${category.name}`)
+              .on("click", CategoriesPageMessage.ClickedDelete({ id: category.id }))
+              .children(Icon(h, Delete02Icon)),
           ),
-        );
+        ),
+      ] as const;
 
-    const newRow = TableRow(h).children(
+    const newCells = [
       TableCell(h).children(
         Input(h, {
           props: { value: model.newName, disabled: model.pending },
@@ -396,7 +385,7 @@ export const CategoriesPage = Html.component({
               .children("Add"),
           ),
       ),
-    );
+    ] as const;
 
     return PageLayout(h).children(
       PageToolbar(h).children(
@@ -410,58 +399,83 @@ export const CategoriesPage = Html.component({
       Frame(h)
         .class("w-full")
         .children(
-          Table(h, { variant: "card" }).children(
-            TableHeader(h).children(
-              TableRow(h).children(
-                TableHead(h).class("w-full").children("Name"),
-                TableHead(h).children(
-                  h.span.class("inline-flex items-center gap-1").children(
-                    "Sold as",
-                    Tooltip(h, {
-                      key: "packs-hint",
-                      props: {},
-                      view: (tooltip) =>
-                        h.span.class("contents").children(
-                          tooltip
-                            .trigger(
-                              Button(h, { size: "icon-xs", variant: "ghost" }).attr(
-                                "aria-label",
-                                "About selling in packs",
-                              ),
-                            )
-                            .children(Icon(h, InformationCircleIcon, { class: "size-3.5" })),
-                          TooltipPopup(h, tooltip, {
-                            children: [h.div.class("max-w-72").children(PACKS_HINT)],
-                          }),
-                        ),
-                    }),
+          VirtualList(h, {
+            key: "categories",
+            props: {
+              ...tableWindow(["new", ...categories.map((category) => category.id)], 43),
+              sticky: [0],
+            },
+            view: (list) =>
+              list.table(Table(h, { variant: "card" })).children(
+                TableHeader(h).children(
+                  TableRow(h).children(
+                    TableHead(h).class("w-full").children("Name"),
+                    TableHead(h).children(
+                      h.span.class("inline-flex items-center gap-1").children(
+                        "Sold as",
+                        Tooltip(h, {
+                          key: "packs-hint",
+                          props: {},
+                          view: (tooltip) =>
+                            h.span.class("contents").children(
+                              tooltip
+                                .trigger(
+                                  Button(h, { size: "icon-xs", variant: "ghost" }).attr(
+                                    "aria-label",
+                                    "About selling in packs",
+                                  ),
+                                )
+                                .children(Icon(h, InformationCircleIcon, { class: "size-3.5" })),
+                              TooltipPopup(h, tooltip, {
+                                children: [h.div.class("max-w-72").children(PACKS_HINT)],
+                              }),
+                            ),
+                        }),
+                      ),
+                    ),
+                    TableHead(h)
+                      .class("ps-8")
+                      .children(h.div.class("text-end").children("Products")),
+                    TableHead(h).children(h.span.class("sr-only").children("Actions")),
                   ),
                 ),
-                TableHead(h).class("ps-8").children(h.div.class("text-end").children("Products")),
-                TableHead(h).children(h.span.class("sr-only").children("Actions")),
-              ),
-            ),
-            TableBody(h).children(
-              newRow,
-              categoriesReady
-                ? categories.map(row)
-                : Array.from({ length: 6 }, (_, index) =>
-                    TableRow(h)
-                      .key(`skeleton-${index}`)
-                      .attr("aria-hidden", "true")
-                      .children(
-                        TableCell(h).children(Skeleton(h).class("h-4 w-40")),
-                        TableCell(h).children(Skeleton(h).class("h-6 w-24")),
-                        TableCell(h).children(
-                          h.div.class("flex justify-end").children(Skeleton(h).class("h-4 w-8")),
-                        ),
-                        TableCell(h).children(
-                          h.div.class("flex justify-end").children(Skeleton(h).class("h-6 w-12")),
-                        ),
+                categoriesReady
+                  ? list.list(TableBody(h)).children(
+                      list.items.map((index) => {
+                        if (index === 0)
+                          return list
+                            .item({ element: TableRow(h).key("new"), index })
+                            .children(newCells);
+                        const category = categories[index - 1]!;
+                        return list
+                          .item({ element: TableRow(h).key(category.id), index })
+                          .children(cells(category));
+                      }),
+                    )
+                  : TableBody(h).children(
+                      TableRow(h).children(newCells),
+                      Array.from({ length: 6 }, (_, index) =>
+                        TableRow(h)
+                          .key(`skeleton-${index}`)
+                          .attr("aria-hidden", "true")
+                          .children(
+                            TableCell(h).children(Skeleton(h).class("h-4 w-40")),
+                            TableCell(h).children(Skeleton(h).class("h-6 w-24")),
+                            TableCell(h).children(
+                              h.div
+                                .class("flex justify-end")
+                                .children(Skeleton(h).class("h-4 w-8")),
+                            ),
+                            TableCell(h).children(
+                              h.div
+                                .class("flex justify-end")
+                                .children(Skeleton(h).class("h-6 w-12")),
+                            ),
+                          ),
                       ),
-                  ),
-            ),
-          ),
+                    ),
+              ),
+          }),
         ),
       AlertDialog(h, {
         key: "delete-category",
