@@ -37,35 +37,10 @@ pub struct Document {
     pub pages: Vec<Page>
 }
 
-/// Approximate Helvetica glyph width factor (fraction of font size).
-pub fn char_width_em(cp: u32, font: Font) -> f64 {
-    let base = match cp {
-        ' ' | 0x00A0 => 0.278,
-        'i' | 'l' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' => 0.24,
-        'I' | 'j' | 't' | 'f' | 'r' | '-' | '(' | ')' | '[' | ']' => 0.31,
-        'm' | 'w' => 0.78,
-        'M' | 'W' => 0.86,
-        0x00D7 => 0.584,
-        0x2212 => 0.333,
-        0x2013 => 0.556,
-        0x2014 => 1.0,
-        c if c >= 'A' && c <= 'Z' => 0.65,
-        c if c >= '0' && c <= '9' => 0.556,
-        _ => if cp < 128 { 0.52 } else { 0.56 },
-    }
-    match font {
-        .Regular => base,
-        .Bold => base * 1.05,
-    }
-}
-
-/// Estimates the rendered width in points of `text` in Helvetica.
-pub fn text_width_pt(text: str, size: f64, font: Font) -> f64 {
-    let total: f64 = 0.0
-    for c in text.chars() {
-        total += char_width_em(c, font) * size
-    }
-    total
+/// Measures the exact width in points of `text` using Core-14 Helvetica metrics for Latin
+/// and HarfBuzz advance widths for Urdu/Arabic runs.
+pub fn text_width_pt(text: str, size: f64, font: Font) -> f64 needs { UrduShaperSys } {
+    measure_text_pt(text, size, font)
 }
 
 priv fn slice_owned(s: str, from: u64, to: u64) -> str {
@@ -74,21 +49,20 @@ priv fn slice_owned(s: str, from: u64, to: u64) -> str {
     b.to_str() ?? ""
 }
 
-/// Breaks a single word that exceeds `max_width` on UTF-8 scalar boundaries.
-priv fn break_long_word(word: str, max_width: f64, size: f64, font: Font, mut out: Vec<str>) {
-    let width: f64 = 0.0
+priv fn break_long_word(word: str, max_width: f64, size: f64, font: Font, mut out: Vec<str>)
+    needs { UrduShaperSys }
+{
     let start: u64 = 0
     let pos: u64 = 0
     while pos < word.len() {
         let dec = std.text.decode_char(word, pos)
-        let ch_w = char_width_em(dec.c, font) * size
-        if pos > start && width + ch_w > max_width {
+        let next_pos = pos + dec.len
+        let cand = slice_owned(word, start, next_pos)
+        if pos > start && text_width_pt(cand, size, font) > max_width {
             out.push(slice_owned(word, start, pos))
             start = pos
-            width = 0.0
         }
-        width += ch_w
-        pos += dec.len
+        pos = next_pos
     }
     if start < word.len() {
         out.push(slice_owned(word, start, word.len()))
@@ -96,7 +70,9 @@ priv fn break_long_word(word: str, max_width: f64, size: f64, font: Font, mut ou
 }
 
 /// Wraps `text` (preserving explicit newlines) to fit within `max_width` points.
-pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str> {
+pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
+    needs { UrduShaperSys }
+{
     let out: Vec<str> = []
     if max_width <= 0.0 {
         out.push(text.clone())
@@ -105,20 +81,15 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str> {
     let paragraphs = text.lines()
     for para in paragraphs {
         let trimmed = para.trim()
-        if trimmed.len() == 0 {
-            continue
-        }
+        if trimmed.len() == 0 { continue }
         let words = trimmed.split(" ")
         let line = ""
-        let line_w: f64 = 0.0
-        let space_w = char_width_em(' ', font) * size
         for word in words {
             if word.len() == 0 { continue }
             let word_w = text_width_pt(word, size, font)
             if line.len() == 0 {
                 if word_w <= max_width {
                     line = word.clone()
-                    line_w = word_w
                 } else {
                     let parts: Vec<str> = []
                     break_long_word(word, max_width, size, font, mut parts)
@@ -127,29 +98,26 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str> {
                             out.push(parts[pi].clone())
                         }
                         line = parts[parts.len() - 1].clone()
-                        line_w = text_width_pt(line, size, font)
                     }
                 }
-            } else if line_w + space_w + word_w <= max_width {
-                line.push(" ")
-                line.push(word)
-                line_w += space_w + word_w
             } else {
-                out.push(line)
-                if word_w <= max_width {
-                    line = word.clone()
-                    line_w = word_w
+                let cand = "$line $word"
+                if text_width_pt(cand, size, font) <= max_width {
+                    line = cand
                 } else {
-                    let parts: Vec<str> = []
-                    break_long_word(word, max_width, size, font, mut parts)
-                    line = ""
-                    line_w = 0.0
-                    if parts.len() > 0 {
-                        for pi in 0..(parts.len() - 1) {
-                            out.push(parts[pi].clone())
+                    out.push(line)
+                    if word_w <= max_width {
+                        line = word.clone()
+                    } else {
+                        let parts: Vec<str> = []
+                        break_long_word(word, max_width, size, font, mut parts)
+                        line = ""
+                        if parts.len() > 0 {
+                            for pi in 0..(parts.len() - 1) {
+                                out.push(parts[pi].clone())
+                            }
+                            line = parts[parts.len() - 1].clone()
                         }
-                        line = parts[parts.len() - 1].clone()
-                        line_w = text_width_pt(line, size, font)
                     }
                 }
             }
@@ -187,7 +155,7 @@ priv fn push_wrapped(
     font: Font,
     color: Color,
     align: Align,
-) -> f64 {
+) -> f64 needs { UrduShaperSys } {
     let cur_y = y
     let lines = wrap_text(text, max_width, size, font)
     for line in lines {
@@ -223,7 +191,9 @@ priv fn a4_table_header(
     rule_y + 2.0
 }
 
-priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document {
+priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document
+    needs { UrduShaperSys }
+{
     let margin: f64 = 42.0
     let x_left = margin
     let x_right = A4_WIDTH_PT - margin
@@ -257,16 +227,16 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     let header_left_w = content_w - header_right_w - 20.0
     let left_y = y
     if store_name_for(settings, org_name) is .Some(name) {
-        left_y = push_wrapped(mut ops, name, x_left, left_y, header_left_w, 13.5, 17.0, .Bold, .Black, .Left)
+        left_y = push_wrapped(mut ops, name, x_left, left_y, header_left_w, 13.5, 18.0, .Bold, .Black, .Left)
     }
     if settings.address.trim().len() > 0 {
-        left_y = push_wrapped(mut ops, settings.address, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+        left_y = push_wrapped(mut ops, settings.address, x_left, left_y, header_left_w, 9.5, 13.5, .Regular, .Muted, .Left)
     }
     if settings.phone.trim().len() > 0 {
-        left_y = push_wrapped(mut ops, settings.phone, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+        left_y = push_wrapped(mut ops, settings.phone, x_left, left_y, header_left_w, 9.5, 13.5, .Regular, .Muted, .Left)
     }
     if settings.registration.trim().len() > 0 {
-        left_y = push_wrapped(mut ops, settings.registration, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+        left_y = push_wrapped(mut ops, settings.registration, x_left, left_y, header_left_w, 9.5, 13.5, .Regular, .Muted, .Left)
     }
 
     let right_y = y
@@ -278,20 +248,21 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     y = if left_y > right_y { left_y } else { right_y }
     y += 18.0
 
-    let cust_label = "Customer "
-    let cust_label_w = text_width_pt(cust_label, 9.5, .Regular) + 2.5
+    let cust_label = "Customer"
+    let cust_label_w = text_width_pt(cust_label, 9.5, .Regular)
     push_text(mut ops, x_left, y + 9.5, 9.5, .Regular, .Muted, .Left, cust_label)
     let customer = match receipt.customer {
         .Some(c) => if c.trim().len() > 0 { c.trim() } else { WALK_IN },
         .None => WALK_IN,
     }
-    y = push_wrapped(mut ops, customer, x_left + cust_label_w, y, content_w - cust_label_w, 9.5, 13.0, .Bold, .Black, .Left)
+    let cust_x = x_left + cust_label_w + 5.0
+    y = push_wrapped(mut ops, customer, cust_x, y, x_right - cust_x, 9.5, 13.5, .Bold, .Black, .Left)
     y += 14.0
 
     y = a4_table_header(mut ops, y, x_num, x_prod, x_batch, x_qty, x_unit, x_amt, x_right, settings.show_batch)
 
     let row_size: f64 = 9.0
-    let row_lh: f64 = 12.5
+    let row_lh: f64 = 13.5
     let row_pad_top: f64 = 6.0
     let row_pad_bot: f64 = 6.0
     for idx in 0..receipt.lines.len() {
@@ -321,11 +292,11 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
         std.text.push_u64(mut num_text, idx + 1)
         push_text(mut ops, x_num, text_y + row_size, row_size, .Regular, .Black, .Left, num_text)
         for li in 0..name_lines.len() {
-            push_text(mut ops, x_prod, text_y + row_size + li.to_f64() * row_lh, row_size, .Regular, .Black, .Left, name_lines[li].clone())
+            push_text(mut ops, x_prod, text_y + row_size + li.to_f64() * row_lh, row_size, .Regular, .Black, .Left, name_lines[li])
         }
         if settings.show_batch {
             for bi in 0..batch_lines.len() {
-                push_text(mut ops, x_batch, text_y + row_size + bi.to_f64() * row_lh, row_size, .Regular, .Black, .Left, batch_lines[bi].clone())
+                push_text(mut ops, x_batch, text_y + row_size + bi.to_f64() * row_lh, row_size, .Regular, .Black, .Left, batch_lines[bi])
             }
         }
         push_text(mut ops, x_qty, text_y + row_size, row_size, .Regular, .Black, .Right, line.quantity)
@@ -345,7 +316,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     } else {
         []
     }
-    let footer_h: f64 = if footer_lines.len() > 0 { 16.0 + footer_lines.len().to_f64() * 12.5 } else { 0.0 }
+    let footer_h: f64 = if footer_lines.len() > 0 { 16.0 + footer_lines.len().to_f64() * 13.5 } else { 0.0 }
 
     if y + 18.0 + totals_h + footer_h > bottom_limit {
         pages.push(Page { width_pt: A4_WIDTH_PT, height_pt: A4_HEIGHT_PT, ops })
@@ -371,7 +342,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
         y += 8.0
         for fl in footer_lines {
             push_text(mut ops, x_left, y + 9.0, 9.0, .Regular, .Muted, .Left, fl)
-            y += 12.5
+            y += 13.5
         }
     }
 
@@ -379,7 +350,9 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     Document { pages }
 }
 
-priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document {
+priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document
+    needs { UrduShaperSys }
+{
     let width_pt = settings.roll_width.mm().to_f64() * PT_PER_MM
     let margin_x: f64 = 10.0
     let margin_y: f64 = 12.0
@@ -392,16 +365,16 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
     let y = margin_y
 
     if store_name_for(settings, org_name) is .Some(name) {
-        y = push_wrapped(mut ops, name, x_center, y, content_w, 11.0, 14.0, .Bold, .Black, .Center)
+        y = push_wrapped(mut ops, name, x_center, y, content_w, 11.0, 15.0, .Bold, .Black, .Center)
     }
     if settings.address.trim().len() > 0 {
-        y = push_wrapped(mut ops, settings.address, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+        y = push_wrapped(mut ops, settings.address, x_center, y, content_w, 7.5, 11.0, .Regular, .Black, .Center)
     }
     if settings.phone.trim().len() > 0 {
-        y = push_wrapped(mut ops, settings.phone, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+        y = push_wrapped(mut ops, settings.phone, x_center, y, content_w, 7.5, 10.5, .Regular, .Black, .Center)
     }
     if settings.registration.trim().len() > 0 {
-        y = push_wrapped(mut ops, settings.registration, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+        y = push_wrapped(mut ops, settings.registration, x_center, y, content_w, 7.5, 10.5, .Regular, .Black, .Center)
     }
 
     y += 5.0
@@ -409,7 +382,7 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
     y += 6.0
 
     let inv_label = "Invoice #${receipt.number}"
-    let date_label = receipt.issued_at_text.clone()
+    let date_label = receipt.issued_at_text
     let inv_w = text_width_pt(inv_label, 7.5, .Bold)
     let date_w = text_width_pt(date_label, 7.5, .Regular)
     if inv_w + 6.0 + date_w <= content_w {
@@ -425,7 +398,16 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
 
     if receipt.customer is .Some(cust) {
         if cust.trim().len() > 0 {
-            y = push_wrapped(mut ops, "Customer: ${cust.trim()}", x_left, y, content_w, 7.5, 10.0, .Regular, .Black, .Left)
+            let label = "Customer:"
+            let label_w = text_width_pt(label, 7.5, .Regular)
+            let val_x = x_left + label_w + 3.0
+            let val_w = x_right - val_x
+            if has_arabic(cust) {
+                push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, label)
+                y = push_wrapped(mut ops, cust.trim(), val_x, y, val_w, 7.5, 11.0, .Regular, .Black, .Left)
+            } else {
+                y = push_wrapped(mut ops, "Customer: ${cust.trim()}", x_left, y, content_w, 7.5, 10.0, .Regular, .Black, .Left)
+            }
         }
     }
 
@@ -435,9 +417,10 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
 
     for idx in 0..receipt.lines.len() {
         let line = receipt.lines[idx]
-        y = push_wrapped(mut ops, line.name, x_left, y, content_w, 7.5, 10.0, .Regular, .Black, .Left)
+        let name_lh: f64 = if has_arabic(line.name) { 11.5 } else { 10.0 }
+        y = push_wrapped(mut ops, line.name, x_left, y, content_w, 7.5, name_lh, .Regular, .Black, .Left)
         let left_detail = "${line.quantity} \u{00D7} ${line.unit_price}"
-        let amt = line.amount.clone()
+        let amt = line.amount
         let lw = text_width_pt(left_detail, 7.5, .Regular)
         let rw = text_width_pt(amt, 7.5, .Regular)
         if lw + 6.0 + rw <= content_w {
@@ -457,7 +440,7 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
                 }
             }
         }
-        if idx + 1 < receipt.lines.len() { y += 4.0 }
+        if idx + 1 < receipt.lines.len() { y += 4.5 }
     }
 
     y += 5.0
@@ -481,7 +464,7 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
         y += 4.0
         push_rule(mut ops, x_left, y, x_right, true, .Black)
         y += 6.0
-        y = push_wrapped(mut ops, settings.footer, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+        y = push_wrapped(mut ops, settings.footer, x_center, y, content_w, 7.5, 11.0, .Regular, .Black, .Center)
     }
 
     let raw_mm = (y + margin_y) / PT_PER_MM + ROLL_SLACK_MM
@@ -497,7 +480,9 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
 }
 
 /// Lays out a formatted receipt into pure page instructions for the requested paper.
-pub fn layout(receipt: Receipt, settings: Settings, org_name: Option<str>, paper: Paper) -> Document {
+pub fn layout(receipt: Receipt, settings: Settings, org_name: Option<str>, paper: Paper) -> Document
+    needs { UrduShaperSys }
+{
     match paper {
         .A4 => layout_a4(receipt, settings, org_name),
         .Thermal => layout_thermal(receipt, settings, org_name),

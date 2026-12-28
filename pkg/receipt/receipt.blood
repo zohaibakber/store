@@ -84,18 +84,18 @@ pub fn receipt_of(
                 .Some(b) => .Some(b.clone()),
                 .None => .None,
             }
-            quantity: format_count(qty, item.quantity_type)
-            unit_price: format_money(item.sale_price)
-            amount: format_money_u64(line_paisa)
+            quantity: format_quantity(qty, item.quantity_type)
+            unit_price: shop.format_price(.Some(item.sale_price))
+            amount: shop.format_price(.Some(shop.Money { paisa: line_paisa }))
         })
     }
     let discount_opt: Option<str> = if subtotal_paisa > invoice.total.paisa {
-        .Some(format_money_u64(subtotal_paisa - invoice.total.paisa))
+        .Some(shop.format_price(.Some(shop.Money { paisa: subtotal_paisa - invoice.total.paisa })))
     } else {
         .None
     }
     Receipt {
-        number: format_invoice_number(invoice.invoice_number)
+        number: shop.format_order_number(invoice.invoice_number)
         issued_at_ms
         issued_at_text: format_datetime_with_offset(issued_at_ms, tz_offset_minutes)
         customer: match invoice.customer_name {
@@ -103,8 +103,8 @@ pub fn receipt_of(
             .None => .None,
         }
         lines
-        subtotal: format_money_u64(subtotal_paisa)
+        subtotal: shop.format_price(.Some(shop.Money { paisa: subtotal_paisa }))
         discount: discount_opt
-        total: format_money(invoice.total)
+        total: shop.format_price(.Some(invoice.total))
     }
 }
