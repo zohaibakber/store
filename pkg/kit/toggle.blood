@@ -6,12 +6,13 @@ priv const TRACK_H: f32 = 20.0
 
 /// A checkbox at `key/action`; the message is what pressing it asks for.
 pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, t: Theme, move msg: Msg) {
-    let w = BOX + 8.0 + v.measure_text(label, font(TEXT_SM, .Regular)) + 6.0
+    let w = BOX + 8.0 + measure(mut v, label, TEXT_SM, .Regular) + 6.0
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_SM } }) { mut v =>
         let id = v.scope_id().child("action")
-        let st = v.style(ui.Style { font: font(TEXT_SM, .Regular), color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: BOX + 8.0, top: 4.0, right: 4.0, bottom: 4.0 }, focus_for: id })
-        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        let st = ui.Style { font: font(TEXT_SM, .Regular), color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: BOX + 8.0, top: 4.0, right: 4.0, bottom: 4.0 }, focus_for: id }
+        control(mut v, "action", label, label, .Fill, .Fill, st, TEXT_SM, .Regular, move msg)
         v.describe_switch(checked)
+        control_ink(mut v, label, label, st, TEXT_SM, .Regular, false)
         v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
             v.decorative()
             let face = v.style(ui.Style {
@@ -39,12 +40,13 @@ priv fn tick<Msg>(mut v: ui.View<Msg>, color: ui.Color) {
 /// A switch at `key/action`, its label first.
 pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: Theme, move msg: Msg) {
     let f = font(TEXT_SM, .Regular)
-    let w = v.measure_text(label, f) + 8.0 + TRACK_W + 4.0
+    let w = measure(mut v, label, TEXT_SM, .Regular) + 8.0 + TRACK_W + 4.0
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_SM } }) { mut v =>
         let id = v.scope_id().child("action")
-        let st = v.style(ui.Style { font: f, color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: 0.0, top: 4.0, right: TRACK_W + 4.0, bottom: 4.0 }, focus_for: id })
-        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        let st = ui.Style { font: f, color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: 0.0, top: 4.0, right: TRACK_W + 4.0, bottom: 4.0 }, focus_for: id }
+        control(mut v, "action", label, label, .Fill, .Fill, st, TEXT_SM, .Regular, move msg)
         v.describe_switch(on)
+        control_ink(mut v, label, label, st, TEXT_SM, .Regular, false)
         v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             v.decorative()
             let track = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { t.primary } else { t.input }), pad: ui.Insets.all(2.0), focus_for: id })
@@ -56,31 +58,35 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: Theme
     }
 }
 
-/// Underlined tabs at `key/<index>/item`. Left and Right move while one has focus.
+/// Underlined tabs at `key/<index>/face/hit/item`. Left and Right move while one has focus.
 pub fn tabs<Msg>(mut v: ui.View<Msg>, key: str, count: u64, chosen: u64, t: Theme, label: |u64| -> str, send: |u64| -> Msg) {
     v.row(key, ui.Box { gap: 4.0, w: .Fill }) { mut v =>
         for i in 0..count {
             let on = i == chosen
-            let f = font(TEXT_SM, .Medium)
             let text_value = label(i)
-            let w = v.measure_text(text_value, f) + 24.0
-            v.col_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL + 2.0 } }) { mut v =>
-                let id = v.scope_id().child("item")
-                let st = v.style(ui.Style {
-                    font: ui.Font.aligned(TEXT_SM, f.face, .Center)
-                    color: .Some(if on { t.fg } else { t.muted_fg })
-                    bg: .Some(ui.Color.clear())
-                    hover_bg: .Some(t.accent)
-                    radius: RADIUS_MD
-                    pad: ui.Insets.xy(12.0, 6.0)
-                    focus_for: id
-                })
-                v.button_box("item", text_value, .Fill, .Fixed { pt: CONTROL }, st, send(i))
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                if i > 0 { v.on_key(.Left, ui.Mods {}, send(i - 1)) }
-                if i + 1 < count { v.on_key(.Right, ui.Mods {}, send(i + 1)) }
-                let line = v.style(ui.Style { bg: .Some(if on { t.fg } else { ui.Color.clear() }) })
-                v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: line })
+            let w = measure(mut v, text_value, TEXT_SM, .Medium) + 24.0
+            v.stack_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL + 2.0 } }) { mut v =>
+                v.col("face", ui.Box { h: .Fill }) { mut v =>
+                    v.stack("hit", ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+                        let id = v.scope_id().child("item")
+                        let st = ui.Style {
+                            font: ui.Font.aligned(TEXT_SM, font(TEXT_SM, .Medium).face, .Center)
+                            color: .Some(if on { t.fg } else { t.muted_fg })
+                            bg: .Some(ui.Color.clear())
+                            hover_bg: .Some(t.accent)
+                            radius: RADIUS_MD
+                            pad: ui.Insets.xy(12.0, 6.0)
+                            focus_for: id
+                        }
+                        control(mut v, "item", text_value, text_value, .Fill, .Fill, st, TEXT_SM, .Medium, send(i))
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        if i > 0 { v.on_key(.Left, ui.Mods {}, send(i - 1)) }
+                        if i + 1 < count { v.on_key(.Right, ui.Mods {}, send(i + 1)) }
+                        control_ink(mut v, text_value, text_value, st, TEXT_SM, .Medium, true)
+                    }
+                    let line = v.style(ui.Style { bg: .Some(if on { t.fg } else { ui.Color.clear() }) })
+                    v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: line })
+                }
             }
         }
     }

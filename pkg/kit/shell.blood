@@ -32,17 +32,19 @@ pub fn shell<Msg>(mut v: ui.View<Msg>, key: str, title: str, items: [NavItem], c
 priv fn nav_item<Msg>(mut v: ui.View<Msg>, i: u64, item: NavItem, on: bool, t: Theme, move msg: Msg) {
     v.stack_ix(i, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
         let id = v.scope_id().child("action")
-        let st = v.style(ui.Style {
-            font: font(TEXT_SM, if on { .Medium } else { .Regular })
+        let weight: Weight = if on { .Medium } else { .Regular }
+        let st = ui.Style {
+            font: font(TEXT_SM, weight)
             color: .Some(t.fg)
             bg: .Some(if on { t.accent } else { ui.Color.clear() })
             hover_bg: .Some(t.accent)
             radius: RADIUS_MD
             pad: ui.Insets { left: 32.0, top: 6.0, right: 8.0, bottom: 6.0 }
             focus_for: id
-        })
-        v.button_box("action", item.label, .Fill, .Fill, st, move msg)
+        }
+        control(mut v, "action", item.label, item.label, .Fill, .Fill, st, TEXT_SM, weight, move msg)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        control_ink(mut v, item.label, item.label, st, TEXT_SM, weight, false)
         v.row("mark", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             v.decorative()
             icon(mut v, "icon", item.icon, 16.0, if on { t.fg } else { t.muted_fg })
