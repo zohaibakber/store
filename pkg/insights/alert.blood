@@ -60,11 +60,11 @@ priv fn alert_for(insight: ProductInsight, kind: AlertKind, severity: Severity, 
 }
 
 priv fn units_label(units: f64) -> str {
-    let rounded = js_round(units)
-    "${format_count(rounded)} ${if rounded == 1.0 { "unit" } else { "units" }}"
+    let rounded = round_half_up(units)
+    "${shop.format_count(rounded.to_i64())} ${if rounded == 1.0 { "unit" } else { "units" }}"
 }
 
-priv fn days_label(days: f64) -> str { "${number_text(days)} ${if days == 1.0 { "day" } else { "days" }}" }
+priv fn days_label(days: u64) -> str { "$days ${if days == 1 { "day" } else { "days" }}" }
 
 priv fn order_label(order: OrderSuggestion) -> str {
     let one = order.quantity == 1
@@ -72,7 +72,7 @@ priv fn order_label(order: OrderSuggestion) -> str {
         .Packs => if one { "pack" } else { "packs" },
         .Units => if one { "unit" } else { "units" },
     }
-    "${format_count(order.quantity.to_f64())} $noun"
+    "${shop.format_count(order.quantity.to_i64())} $noun"
 }
 
 priv fn money_of(value: Option<shop.Money>) -> f64 {
@@ -98,7 +98,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
     match insight.status {
         .Out => {
             let detail = if insight.lost_revenue_per_day > 0.0 {
-                "Missing about ${format_price(paisa(js_round(insight.lost_revenue_per_day)))} in sales a day.$buy"
+                "Missing about ${shop.format_price(.Some(paisa(insight.lost_revenue_per_day)))} in sales a day.$buy"
             } else {
                 "It sold ${units_label(insight.units90d.to_f64())} in the last 90 days.$buy"
             }
@@ -111,7 +111,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
             let cover = insight.days_of_cover ?? 0.0
             alerts.push(alert_for(
                 insight, .RunningOut, .Critical,
-                "$name runs out in ${days_label(std.f64.max(0.0, cover.floor()))}",
+                "$name runs out in ${days_label(std.f64.max(0.0, cover).floor().to_u64())}",
                 "That is before a ${policy.lead_days}-day delivery could arrive.$buy",
                 insight.lost_revenue_per_day * std.f64.max(1.0, lead - cover),
             ))
@@ -130,7 +130,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
                 let days = insight.days_since_last_sale ?? policy.dead_stock_days.to_i64()
                 let shelf = units_label(insight.available_units.to_f64())
                 let detail = match insight.stock_value_at_cost {
-                    .Some(cost) => "${format_price(cost)} tied up in $shelf.",
+                    .Some(_) => "${shop.format_price(insight.stock_value_at_cost)} tied up in $shelf.",
                     .None => "$shelf sitting on the shelf.",
                 }
                 alerts.push(alert_for(
@@ -139,7 +139,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
             }
         },
         .Overstock => {
-            let cover = number_text(js_round(insight.days_of_cover ?? 0.0))
+            let cover = round_half_up(insight.days_of_cover ?? 0.0).to_u64()
             alerts.push(alert_for(
                 insight, .Overstock, .Info, "$name is overstocked",
                 "About $cover days of stock at the current pace.", value * 0.05,
@@ -157,7 +157,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
     if insight.expiry_risk_units > 0 {
         let units = insight.expiry_risk_units.to_f64()
         let detail = match insight.unit_cost {
-            .Some(cost) => "About ${format_price(paisa(js_round(units * cost)))} at cost. Consider a discount.",
+            .Some(cost) => "About ${shop.format_price(.Some(paisa(units * cost)))} at cost. Consider a discount.",
             .None => "Consider a discount or moving them to the front.",
         }
         alerts.push(alert_for(
@@ -173,7 +173,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
                 "Compared with the previous six weeks. Plans already use the new pace.", daily,
             ))
         } else if insight.demand.trend == .Falling {
-            let percent = number_text(js_round((1.0 - ratio) * 100.0))
+            let percent = round_half_up((1.0 - ratio) * 100.0).to_u64()
             alerts.push(alert_for(
                 insight, .FallingDemand, .Info, "$name sales slowed by $percent%",
                 "Compared with the previous six weeks. Check price or placement.", daily / 2.0,
@@ -201,7 +201,7 @@ pub fn compare_alerts(left: Alert, right: Alert) -> Ordering {
     if severity != .Equal { return severity }
     if right.impact > left.impact { return .Greater }
     if right.impact < left.impact { return .Less }
-    locale_compare(left.title, right.title)
+    std.text.cmp(std.text.lower(left.title), std.text.lower(right.title))
 }
 
 /// The shop's stock in money, or one product's part of it.
@@ -232,8 +232,8 @@ pub fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
         value_at_cost: at_cost
         value_at_retail: insight.stock_value_at_retail ?? none
         dead_stock_value: if insight.status == .Dead { at_cost } else { none }
-        expiry_risk_value: paisa(js_round(insight.expiry_risk_units.to_f64() * each))
-        expired_value: paisa(js_round(insight.expired_units.to_f64() * each))
+        expiry_risk_value: paisa(insight.expiry_risk_units.to_f64() * each)
+        expired_value: paisa(insight.expired_units.to_f64() * each)
         reorder_cost
         reorder_count
         missing_cost_count: if insight.unit_cost.is_none() && insight.units90d > 0 { 1 } else { 0 }

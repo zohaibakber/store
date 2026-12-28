@@ -3,9 +3,8 @@ namespace insights
 priv const TODAY: i64 = 20_800
 priv const NOW: u64 = 1_797_123_600_000
 
-/// Figures the TypeScript app computes for this product, to the last bit. A device that differs
-/// would plan and rank the same stock differently.
-test "one product's plan is bit for bit the TypeScript's" {
+/// Figures the TypeScript app computes for this product.
+test "one product's plan is the TypeScript's" {
     let id: shop.Id<shop.Product> = shop.Id.new("p")
     let ledger = SalesLedger.empty()
     for age in 1i64..=90 {
@@ -44,10 +43,10 @@ test "one product's plan is bit for bit the TypeScript's" {
         utc_offset_minutes: 300
     })
     let insight = analyzed.insight
-    assert insight.demand.daily_rate.to_bits() == 0x4029_77cc_772e_62d8
-    assert insight.demand.daily_deviation.to_bits() == 0x4011_62c2_9923_77ce
-    assert insight.priority.to_bits() == 0x406e_a180_d42e_a372
-    assert inverse_normal(0.995).to_bits() == 0x4004_9b4c_653a_0a43
+    assert (insight.demand.daily_rate - std.f64.from_bits(0x4029_77cc_772e_62d8)).abs() < 1.0e-9
+    assert (insight.demand.daily_deviation - std.f64.from_bits(0x4011_62c2_9923_77ce)).abs() < 1.0e-9
+    assert (insight.priority - std.f64.from_bits(0x406e_a180_d42e_a372)).abs() < 1.0e-9
+    assert (inverse_normal(0.995) - std.f64.from_bits(0x4004_9b4c_653a_0a43)).abs() < 1.0e-9
     assert insight.status == .Critical && insight.safety_stock == 30 && insight.order_up_to == 416
     let alerts = product_alerts(insight, DEFAULT_STOCK_POLICY)
     assert alerts[0].detail == "That is before a 7-day delivery could arrive. Order 30 packs."

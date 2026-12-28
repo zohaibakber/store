@@ -151,7 +151,7 @@ pub fn assemble_sales_period(range: u64, move days: PeriodDays, products: Period
     let gross_profit: Option<f64> = if products.costed_revenue == 0.0 {
         .None
     } else {
-        .Some(js_round(products.costed_revenue - products.cost))
+        .Some(round_half_up(products.costed_revenue - products.cost))
     }
     let margin: Option<f64> = match gross_profit {
         .Some(profit) => .Some(profit / products.costed_revenue),
@@ -160,7 +160,7 @@ pub fn assemble_sales_period(range: u64, move days: PeriodDays, products: Period
     let average_basket: Option<shop.Money> = if days.invoices == 0 {
         .None
     } else {
-        .Some(paisa(js_round(days.revenue.paisa.to_f64() / days.invoices.to_f64())))
+        .Some(paisa(days.revenue.paisa.to_f64() / days.invoices.to_f64()))
     }
     SalesPeriod {
         days: range

@@ -159,7 +159,7 @@ priv fn order_for(product: ProductFact, shortfall: f64, on_order: u64, unit_cost
     let quantity = (units / pack.to_f64()).ceil().to_u64()
     let base_units = quantity * pack
     let cost: Option<shop.Money> = match unit_cost {
-        .Some(each) => .Some(paisa(js_round(base_units.to_f64() * each))),
+        .Some(each) => .Some(paisa(base_units.to_f64() * each)),
         .None => .None,
     }
     .Some(OrderSuggestion { quantity, unit: if product.tracks_packs { .Packs } else { .Units }, base_units, cost })
@@ -187,7 +187,7 @@ priv fn unit_price_of(product: ProductFact, units90d: f64, revenue90d: f64) -> O
 
 priv fn value_of(units: u64, each: Option<f64>) -> Option<shop.Money> {
     match each {
-        .Some(price) => .Some(paisa(js_round(units.to_f64() * price))),
+        .Some(price) => .Some(paisa(units.to_f64() * price)),
         .None => .None,
     }
 }
@@ -336,7 +336,7 @@ pub fn analyze_product(input: ProductInput) -> Analyzed {
         revenue90d: paisa(revenue90d)
         days_since_last_sale
         lost_revenue_per_day
-        priority: status_weight(status) * abc_weight(input.abc) + log10(1.0 + impact)
+        priority: status_weight(status) * abc_weight(input.abc) + (1.0 + impact).log10()
     }
     let expiring = std.mem.take(mut position.expiring)
     for batch in mut expiring { batch.value_at_cost = value_of(batch.at_risk_units, unit_cost) }

@@ -18,7 +18,7 @@ pub fn inverse_normal(probability: f64) -> f64 {
 }
 
 priv fn lower_tail(p: f64) -> f64 requires p > 0.0 {
-    let q = (-2.0 * ln(p)).sqrt()
+    let q = (-2.0 * p.ln()).sqrt()
     (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5]) /
         ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
 }
