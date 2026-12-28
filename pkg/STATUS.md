@@ -12,11 +12,13 @@ As of 28 December 2026. `main` is untouched: merging there deploys production an
 - **`account`**: registering, passwords, one-time codes, sessions, Google sign-in, renaming an organization, rate limits, and the HTTP routes for all of it.
 - **`purchasing`**: the text of a purchase order and its WhatsApp link.
 
-## What stays in TypeScript
+## The remote server
 
-The remote server: the sync Worker with its Durable Object, and the accounts Worker with D1. Blood 0.0.25 does not run on Workers. Its contracts in `packages/contracts` and `packages/auth` are what the device has to speak, and its data stays where it is.
+The accounts Worker, with D1 and Google sign-in, stays in TypeScript, and Alchemy keeps deploying both Workers. Its contracts in `packages/auth` and `packages/contracts` are what the device has to speak.
 
-So the server's half of `account` and `access` has no user, and neither do the parts of `authority` that only a shared server needs. A shop that was never signed in decides its own commands on the device, so `authority` keeps that part. Sort out which is which once the device packages show what they use.
+The sync server's rules can run in Blood where its data is. Blood compiles to WebAssembly, a Durable Object can run that, and its SQLite answers synchronously, as `sql.Db` expects. On 28 December `shop` and `authority` ran unchanged in a local Durable Object: 757 KB (270 KB compressed), 303 sales and one refused halfway, all correct. The runtime refuses `SAVEPOINT`, so the host has to take back a refused command's writes itself. `edge` is being built from that, with a copy of each shop from the old object to a new one. Until it is proven and deployed, the TypeScript object serves.
+
+The server's half of `account` and `access` has no user.
 
 ## Left, in a sensible order
 
