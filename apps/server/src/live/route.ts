@@ -2,11 +2,14 @@ import type { AccessTokenVerifier } from "@store/auth";
 import {
   bearerFromLiveProtocols,
   LIVE_SOCKET_PATH,
+  LIVE_SOCKET_PROTOCOL,
   LiveSocketQuery,
   offeredLiveProtocols,
 } from "@store/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as HttpHeaders from "effect/http/Headers";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -14,6 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 
 import { AccessTokens } from "../auth/access-tokens";
 import { authenticateToken } from "../auth/session";
@@ -53,6 +57,16 @@ const freshUpgradeResponse = (
   );
 };
 
+const offeredToken = Effect.fn("LiveRoutes.offeredToken")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+) {
+  const protocols = offeredLiveProtocols(request.headers["sec-websocket-protocol"]);
+  if (!protocols.includes(LIVE_SOCKET_PROTOCOL)) return undefined;
+  const fromProtocol = bearerFromLiveProtocols(protocols);
+  if (fromProtocol !== undefined) return fromProtocol;
+  return Redacted.value(yield* HttpApiBuilder.securityDecode(HttpApiSecurity.bearer));
+});
+
 const liveSocketHandler = Effect.fn("LiveRoutes.socket")(function* (
   dependencies: LiveRouteDependencies,
 ) {
@@ -60,9 +74,7 @@ const liveSocketHandler = Effect.fn("LiveRoutes.socket")(function* (
   if (request.headers.upgrade?.toLowerCase() !== "websocket") {
     return refuse(426, "UPGRADE_REQUIRED", "The live channel is a WebSocket.");
   }
-  const token = bearerFromLiveProtocols(
-    offeredLiveProtocols(request.headers["sec-websocket-protocol"]),
-  );
+  const token = yield* offeredToken(request);
   const claims = yield* authenticateToken(dependencies.verifyAccessToken, token);
   const now = yield* Clock.currentTimeMillis;
   if (claims === null || claims.expiresAt <= now) {
