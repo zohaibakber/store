@@ -489,7 +489,7 @@ priv layer GatedRefreshAccounts(
     fn exchange_google(input: account.ExchangeGoogle) -> IssuedSession fails { Failure } { Accounts.exchange_google(input)? }
     fn refresh(_token: account.RefreshToken) -> account.SignedIn fails { Failure } {
         let _ = entered.try_send(())
-        let _ = try { release.recv()? } catch { std.sync.ChannelClosed {} => {} }
+        let _ = try { release.recv()?; true } catch { std.sync.ChannelClosed {} => false }
         reply.clone()
     }
     fn rename(access_token: str, input: account.Rename) -> access.Workspace.Organization fails { Failure } { Accounts.rename(access_token, input)? }
@@ -556,10 +556,10 @@ test "late refresh is dropped after sign out and after adopt" {
             })?
             let res = scope {
                 let f = fork { Session.access_token()? }
-                let _ = try { entered1.recv()? } catch { std.sync.ChannelClosed {} => {} }
-                let _ = try { Session.sign_out()? } catch {
+                let _ = try { entered1.recv()?; true } catch { std.sync.ChannelClosed {} => false }
+                let _ = try { Session.sign_out()?; true } catch {
                     Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
-                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => {}
+                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
                 }
                 release1.send(())
                 std.tasks.Task.join(move f)
@@ -595,7 +595,7 @@ test "late refresh is dropped after sign out and after adopt" {
             })?
             let res = scope {
                 let f = fork { Session.access_token()? }
-                let _ = try { entered2.recv()? } catch { std.sync.ChannelClosed {} => {} }
+                let _ = try { entered2.recv()?; true } catch { std.sync.ChannelClosed {} => false }
                 let _ = try {
                     Session.adopt(IssuedSession {
                         access_token: "user-b-access"
@@ -604,9 +604,10 @@ test "late refresh is dropped after sign out and after adopt" {
                         refresh_expires_at: now + 86_400_000
                         workspace: .Some(ws)
                     })?
+                    true
                 } catch {
                     Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
-                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => {}
+                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
                 }
                 release2.send(())
                 std.tasks.Task.join(move f)

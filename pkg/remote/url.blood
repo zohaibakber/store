@@ -43,6 +43,11 @@ pub fn BaseUrl.as_str(b: BaseUrl) -> str {
     b.text.clone()
 }
 
+/// True when `b` is a loopback `http://` origin (the only non-HTTPS URL [[BaseUrl.parse]] allows).
+pub fn BaseUrl.is_loopback_http(b: BaseUrl) -> bool {
+    starts_with_ci(b.text, "http://")
+}
+
 pub fn BaseUrl.join(b: BaseUrl, path: str) -> str {
     if path.starts_with("/") {
         "${b.text}$path"

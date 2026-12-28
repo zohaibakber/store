@@ -98,7 +98,7 @@ pub layer Session.Live(state: SessionState): Session needs { Accounts, Vault, st
     }
 
     fn adopt(issued: IssuedSession) fails { Failure } {
-        let next = Tokens.from_issued(issued.clone())
+        let next = Tokens.from_issued(issued)
         let old_owner: u64 = state.inner.with_mutex { mut inner =>
             let prev = inner.owner
             inner.owner += 1

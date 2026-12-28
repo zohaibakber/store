@@ -8,8 +8,6 @@ test "live socket url and frame decoding match contract" {
     let http_local = BaseUrl.parse("http://127.0.0.1:8787")?
     assert(live_socket_url(http_local, "rep-2", .None) == "ws://127.0.0.1:8787/api/sync/live?replicaId=rep-2")
 
-    assert(live_bearer_protocol("tok") == "bearer.tok")
-    assert(decode_live_frame("pong") is .None)
     assert(decode_live_frame("not json") is .None)
 
     let hello = decode_live_frame("{\"_tag\":\"hello\",\"epoch\":\"1\",\"horizon\":\"5\"}")

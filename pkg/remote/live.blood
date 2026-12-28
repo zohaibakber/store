@@ -6,9 +6,6 @@ pub const LIVE_SOCKET_PATH: str = "/api/sync/live"
 /// Subprotocol negotiated with the sync server.
 pub const LIVE_SOCKET_PROTOCOL: str = "tabaaq.sync.v1"
 
-/// Prefix of the second offered subprotocol carrying the bearer access token.
-pub const LIVE_BEARER_PROTOCOL_PREFIX: str = "bearer."
-
 /// Text keepalive messages exchanged on the live socket.
 pub const LIVE_SOCKET_PING: str = "ping"
 pub const LIVE_SOCKET_PONG: str = "pong"
@@ -24,13 +21,38 @@ pub const LIVE_KEEPALIVE_MS: u64 = 30_000
 pub const LIVE_PONG_TIMEOUT_MS: u64 = 10_000
 pub const LIVE_MAX_MESSAGE_BYTES: u64 = 4_194_304
 
+priv const CANCEL_POLL_MS: u64 = 250
+priv const PING_SEND_TIMEOUT_MS: u64 = 5_000
+
+/// Timing and framing configuration for [[run_live]].
+@derive(Copy, Eq, Show)
+pub struct LiveOptions {
+    pub open_timeout_ms: u64 = LIVE_OPEN_TIMEOUT_MS
+    pub keepalive_ms: u64 = LIVE_KEEPALIVE_MS
+    pub pong_timeout_ms: u64 = LIVE_PONG_TIMEOUT_MS
+    pub max_message_bytes: u64 = LIVE_MAX_MESSAGE_BYTES
+}
+
+pub fn LiveOptions.default() -> LiveOptions {
+    LiveOptions {}
+}
+
+/// An event delivered to the caller of [[run_live]].
+@derive(Eq, Show)
+pub enum LiveEvent {
+    Frame { frame: authority.Frame }
+    Unreadable { detail: str }
+}
+
 /// Why a live socket closed, mapped into what the sync engine needs to act on.
 @derive(Eq, Show)
 pub enum LiveClose {
     Normal { code: u16, reason: str }
     TokenExpired
     Revoked
+    Refused { status: u16 }
     Stale
+    Cancelled
     Abnormal
 }
 
@@ -58,15 +80,9 @@ pub fn live_socket_url(base: BaseUrl, replica_id: str, max_bytes: Option<u64>) -
     }
 }
 
-/// Formats the bearer subprotocol entry sent alongside [[LIVE_SOCKET_PROTOCOL]].
-pub fn live_bearer_protocol(access_token: str) -> str {
-    "$LIVE_BEARER_PROTOCOL_PREFIX$access_token"
-}
-
 /// Decodes one text message from the live socket into an [[authority.Frame]], returning `.None`
-/// for keepalive pongs or unreadable frames.
+/// for unreadable frames. Callers handle [[LIVE_SOCKET_PONG]] before calling this.
 pub fn decode_live_frame(text: str) -> Option<authority.Frame> {
-    if text == LIVE_SOCKET_PONG { return .None }
     try {
         .Some(std.json.decode<authority.Frame>(text)?)
     } catch {
@@ -90,5 +106,132 @@ pub fn classify_live_close(closed: http.WsClosed) -> LiveClose {
                 }
             },
         },
+    }
+}
+
+/// Opens one live socket using `Authorization: Bearer <token>` and subprotocol
+/// [[LIVE_SOCKET_PROTOCOL]], delivers decoded frames and unreadable-frame notices to `on_event`,
+/// sends [[LIVE_SOCKET_PING]] every `keepalive_ms`, treats a missing pong after `pong_timeout_ms`
+/// as [[LiveClose.Stale]], and stops promptly when the task scope is cancelled.
+pub fn run_live(
+    base: BaseUrl,
+    replica_id: str,
+    access_token: str,
+    max_bytes: Option<u64>,
+    options: LiveOptions,
+    on_event: LiveEvent -> (),
+) -> LiveClose
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    let loopback = base.is_loopback_http()
+    let dial = http.WsDialConfig {
+        allow_insecure: loopback
+        allow_private_ips: loopback
+        connect_timeout_ms: options.open_timeout_ms
+        client: http.WsClientConfig {
+            max_frame_bytes: options.max_message_bytes
+            max_message_bytes: options.max_message_bytes
+            max_header_bytes: 16_384
+            auto_pong: true
+        }
+    }
+    let url = live_socket_url(base, replica_id, max_bytes)
+    let conn = http.WsConn.connect(
+        url,
+        [("authorization", "Bearer $access_token")],
+        .Some(LIVE_SOCKET_PROTOCOL),
+        dial,
+    ) catch {
+        http.WsConnError.Protocol(http.WsError.BadUpgrade { status, .. }) => return .Refused { status },
+        http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => return .Abnormal,
+    }
+    drive_live(move conn, options, on_event)
+}
+
+priv fn mono_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000
+}
+
+priv fn drive_live(
+    move conn: http.WsConn,
+    options: LiveOptions,
+    on_event: LiveEvent -> (),
+) -> LiveClose needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let heard_at = mono_ms()
+    let ping_sent_at: Option<u64> = .None
+    loop {
+        if std.tasks.scope_cancelled() {
+            conn.abort()
+            return .Cancelled
+        }
+        let now = mono_ms()
+        let wait_ms: u64 = match ping_sent_at {
+            .Some(sent) => {
+                if now >= sent + options.pong_timeout_ms {
+                    conn.abort()
+                    return .Stale
+                }
+                std.num.min(CANCEL_POLL_MS, sent + options.pong_timeout_ms - now)
+            },
+            .None => {
+                if now >= heard_at + options.keepalive_ms {
+                    let send_deadline = http.read_deadline(std.sys.Clock.now(), PING_SEND_TIMEOUT_MS)
+                    let sent_ok = try {
+                        conn.send_text(LIVE_SOCKET_PING, send_deadline)?
+                        true
+                    } catch {
+                        http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => false,
+                    }
+                    if !sent_ok {
+                        conn.abort()
+                        return .Abnormal
+                    }
+                    ping_sent_at = .Some(now)
+                    std.num.min(CANCEL_POLL_MS, options.pong_timeout_ms)
+                } else {
+                    std.num.min(CANCEL_POLL_MS, heard_at + options.keepalive_ms - now)
+                }
+            },
+        }
+        let deadline = http.read_deadline(std.sys.Clock.now(), std.num.max(wait_ms, 1))
+        let maybe_event: Option<http.WsEvent> = try {
+            conn.next_event(deadline)?
+        } catch {
+            http.WsConnError.Transport(http.FetchError.Timeout { .. }) => .None,
+            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => {
+                conn.abort()
+                return .Abnormal
+            },
+        }
+        if maybe_event is .Some(event) {
+            match event {
+                .Opened { .. } => {
+                    heard_at = mono_ms()
+                },
+                .Message(.Text(text)) => {
+                    heard_at = mono_ms()
+                    ping_sent_at = .None
+                    if text != LIVE_SOCKET_PONG {
+                        match decode_live_frame(text) {
+                            .Some(frame) => on_event(.Frame { frame }),
+                            .None => on_event(.Unreadable { detail: "Could not decode live socket frame." }),
+                        }
+                    }
+                },
+                .Message(.Binary(_)) => {
+                    heard_at = mono_ms()
+                    ping_sent_at = .None
+                    on_event(.Unreadable { detail: "Unexpected binary frame on live socket." })
+                },
+                .Ping(_) | .Pong(_) => {
+                    heard_at = mono_ms()
+                    ping_sent_at = .None
+                },
+                .Closed(closed) => {
+                    conn.abort()
+                    return classify_live_close(closed)
+                },
+            }
+        }
     }
 }

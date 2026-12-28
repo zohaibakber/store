@@ -176,7 +176,7 @@ pub layer Vault.Dpapi(path: str): Vault needs { std.sys.Fs } {
         let ciphertext = std.sys.Fs.read_regular_bounded_nofollow(path, 16_384) catch {
             _ => fail .ReadFailed { detail: "Could not read the encrypted session file." },
         }
-        dpapi_decrypt(ciphertext.view_of())?
+        dpapi_decrypt(ciphertext.view_of())
     }
 
     fn save(token: str) fails { VaultError } {
@@ -219,6 +219,6 @@ priv fn dpapi_encrypt(_plain: [u8]) -> Vec<u8> fails { VaultError } {
     fail .WriteFailed { detail: "Windows DPAPI is unavailable on this platform." }
 }
 
-priv fn dpapi_decrypt(_cipher: [u8]) -> Option<str> fails { VaultError } {
+priv fn dpapi_decrypt(_cipher: [u8]) -> Option<str> {
     .None
 }
