@@ -9,4 +9,5 @@ test "a dose in a right-to-left string keeps its digits in order" {
     assert visual("Panadol پیناڈول 500") == "Panadol 500 لوڈانیپ"
     let digits = paragraph("۵۰۰")
     assert digits.runs.len() == 1 && digits.runs[0].input(.ScriptGuessing) == "۰۰۵" && digits.runs[0].input(.LeftToRight) == "۵۰۰"
+    assert visual("Archive ${isolate("پیناڈول 500mg")}?") == "Archive 500mg لوڈانیپ?"
 }
