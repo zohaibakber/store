@@ -20,7 +20,6 @@ import { Chart } from "@/components/Chart";
 import { Icon } from "@/components/Icon";
 import { StatusLabel, StatusDot } from "@/components/StatusBadge";
 import { revenueTrendDefinition, weekdayDefinition } from "@/insights/ChartDefinitions";
-import { InsightMeter } from "@/insights/InsightMeter";
 import {
   formatHour,
   peakWeekday,
@@ -37,6 +36,7 @@ import { formatDate } from "@/lib/format-date";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { Meter } from "@/ui/Meter";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
 const ATTENTION_LIMIT = 6;
@@ -206,16 +206,16 @@ export const StockHealth = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                       "flex w-28 shrink-0 items-center gap-2 truncate text-sm outline-none before:absolute before:inset-0 before:rounded-md focus-visible:before:ring-2 focus-visible:before:ring-ring",
                     )
                     .children(StatusDot(h, status), meta.label),
-                  InsightMeter(h, {
+                  Meter(h, {
                     key: `health-${status}`,
-                    class: "max-w-60 flex-1",
+                    class: "flex-1",
                     label: `${meta.label}: ${formatCount(count, "product")}`,
                     max: tracked,
                     tone: meta.tone,
                     value: count,
                   }),
                   h.span
-                    .class("w-12 shrink-0 text-right text-sm tabular-nums")
+                    .class("min-w-8 shrink-0 text-right text-sm tabular-nums")
                     .children(formatNumber(count)),
                 );
             }),
@@ -344,7 +344,7 @@ export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
                       TableCell(h).children(End(h, [formatPrice(product.revenue)])),
                       TableCell(h).children(
                         h.div.class("flex items-center justify-end gap-2").children(
-                          InsightMeter(h, {
+                          Meter(h, {
                             key: `share-${product.productId}`,
                             class: "w-16",
                             label: `${product.name}: ${formatShare(product.share)} of product revenue`,
@@ -410,7 +410,7 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                             h.span
                               .class("w-14 shrink-0 tabular-nums")
                               .children(formatHour(entry.hour)),
-                            InsightMeter(h, {
+                            Meter(h, {
                               key: `hour-${entry.hour}`,
                               class: "flex-1",
                               label: `${formatHour(entry.hour)}: ${formatCount(entry.invoices, "sale")}`,
@@ -447,8 +447,8 @@ export const ExpiringSoon = <M>(h: Html.H<M>, summary: InsightsSummary) => {
             .children(
               TableHeader(h).children(
                 TableRow(h).children(
-                  head(h, "Product", { class: "min-w-40" }),
-                  head(h, "Batch"),
+                  head(h, "Product", { class: "min-w-32" }),
+                  head(h, "Batch", { class: "lg:max-xl:hidden" }),
                   head(h, "Units", { end: true }),
                   head(h, "At risk", { end: true }),
                   head(h, "Expires", { end: true }),
@@ -468,12 +468,14 @@ export const ExpiringSoon = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                               ProductLink(h, { name: batch.name, productId: batch.productId }),
                             ),
                         ),
-                      TableCell(h).children(
-                        h.span
-                          .attr("title", batch.batchNumber ?? undefined)
-                          .class("block max-w-40 truncate text-muted-foreground")
-                          .children(batch.batchNumber ?? EMPTY),
-                      ),
+                      TableCell(h)
+                        .class("lg:max-xl:hidden")
+                        .children(
+                          h.span
+                            .attr("title", batch.batchNumber ?? undefined)
+                            .class("block max-w-40 truncate text-muted-foreground")
+                            .children(batch.batchNumber ?? EMPTY),
+                        ),
                       TableCell(h).children(End(h, [formatNumber(batch.units)])),
                       TableCell(h).children(
                         End(h, [

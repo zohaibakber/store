@@ -56,8 +56,8 @@ export const FirstSyncGate = Html.component({
           ? Spinner(h).attr("aria-label", "Downloading").attr("class", "size-5")
           : EmptyContent(h).children(
               Progress(h, {
-                element: h.div.attr("aria-label", "Downloading"),
                 key: "first-sync-progress",
+                label: "Downloading",
                 props: { max: transfer.partsTotal, value: transfer.partsDone, valueText: label },
               }),
               h.span.class("text-xs text-muted-foreground tabular-nums").children(label),

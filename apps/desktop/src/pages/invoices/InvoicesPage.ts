@@ -74,12 +74,10 @@ const columnsOf = (h: Html.H<InvoicesPageMessage>, now: number) => {
     {
       key: "customer",
       title: "Customer",
+      text: true,
       cell: (invoice) =>
         h.span
-          .class(
-            "block max-w-120 truncate",
-            invoice.customerName === null && "text-muted-foreground",
-          )
+          .class("block truncate", invoice.customerName === null && "text-muted-foreground")
           .attr("title", invoice.customerName ?? undefined)
           .children(invoice.customerName ?? "Walk-in customer"),
     },

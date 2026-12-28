@@ -16,6 +16,7 @@ export const DataSettings = Html.component({
   view: (h) =>
     Card(h, {
       title: "Data on this device",
+      flush: true,
       children: [
         h.div.children(
           PublishSettings(h, { key: "publish" }),

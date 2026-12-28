@@ -21,10 +21,9 @@ export const InsightsBuilding = <M>(h: Html.H<M>, status: AnalyticsStatus) => {
       ),
     ),
     failure === null && value !== null
-      ? Progress(h, {
-          element: h.div.attr("aria-label", "Insights progress").class("max-w-xs"),
-          props: { value },
-        })
+      ? h.div
+          .class("w-full max-w-xs")
+          .children(Progress(h, { key: "progress", label: "Insights progress", props: { value } }))
       : null,
   );
 };

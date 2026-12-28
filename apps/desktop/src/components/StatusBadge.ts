@@ -34,7 +34,7 @@ export const StatusBadge = <M>(h: Html.H<M>, status: StockStatus) =>
 /** A status inside a table row or a list: a dot and plain text, so columns stay quiet. */
 export const ToneLabel = <M>(h: Html.H<M>, meta: ToneMeta) =>
   h.span
-    .class("inline-flex items-center gap-2")
+    .class("flex items-center gap-2")
     .attr("title", meta.hint)
     .children(ToneDot(h, meta.tone), meta.label);
 

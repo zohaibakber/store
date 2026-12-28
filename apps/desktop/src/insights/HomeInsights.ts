@@ -58,7 +58,10 @@ export const HomeInsights = Html.component({
               .children(RevenueTrend(h, { class: "lg:col-span-2", period }), stock()),
         ]
       : [
-          () => h.div.class("grid grid-cols-1 gap-4 lg:grid-cols-3").children(attention(), stock()),
+          () =>
+            h.div
+              .class("grid grid-cols-1 items-start gap-4 lg:grid-cols-3")
+              .children(attention(), stock()),
           revenue,
         ];
     const sections = [
@@ -66,11 +69,11 @@ export const HomeInsights = Html.component({
       ...overview,
       () =>
         h.div
-          .class("grid grid-cols-1 gap-4 lg:grid-cols-2")
+          .class("grid grid-cols-1 items-start gap-4 lg:grid-cols-2")
           .children(TopSellers(h, period), SalesRhythm(h, summary)),
       () =>
         h.div
-          .class("grid grid-cols-1 gap-4 lg:grid-cols-2")
+          .class("grid grid-cols-1 items-start gap-4 lg:grid-cols-2")
           .children(ExpiringSoon(h, summary), RecentInvoices(h, { key: "recent", props: {} })),
     ];
     return VirtualList(h, {

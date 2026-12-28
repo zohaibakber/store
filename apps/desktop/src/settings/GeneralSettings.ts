@@ -6,6 +6,7 @@ import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { THEME_OPTIONS, ThemePreference } from "@/domain/Theme";
+import { SettingRow, SettingRows } from "@/settings/SettingRow";
 import { AppUpdater, AppUpdaterRequests } from "@/shell/AppUpdater";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
 import { Button } from "@/ui/Button";
@@ -77,84 +78,75 @@ export const GeneralSettings = Html.component({
     return h.div.class("contents").children(
       Card(h, {
         title: "Appearance",
+        flush: true,
         children: [
-          h.div.class("flex flex-wrap items-center justify-between gap-4").children(
-            h.div
-              .class("min-w-0")
-              .children(
-                h.p.class("text-sm font-medium").children("Theme"),
-                h.p
-                  .class("text-xs text-muted-foreground")
-                  .children("System follows this device’s light or dark setting."),
-              ),
-            KitRadioGroup(h, {
-              key: "theme",
-              props: {
-                items: THEME_OPTIONS.map(({ value }) => ({ value })),
-                value: h.reads.theme.preference,
-              },
-              onEmit: {
-                Picked: ({ value }) =>
-                  isThemePreference(value)
-                    ? GeneralSettingsMessage.PickedTheme({ preference: value })
-                    : undefined,
-              },
-              view: (group) =>
-                group
-                  .root(h.div.attr("aria-label", "Theme"))
-                  .class("flex flex-row gap-3")
-                  .children(
-                    THEME_OPTIONS.map((option) =>
-                      group
-                        .radio({ element: h.button, value: option.value })
-                        .key(option.value)
-                        .class("group flex cursor-pointer flex-col items-center gap-2 outline-none")
-                        .children(
-                          h.span
-                            .class(
-                              "relative block h-14 w-18 overflow-hidden rounded-md transition-shadow group-not-data-checked:opacity-80 group-focus-visible:ring-2 group-focus-visible:ring-ring group-data-checked:ring-2 group-data-checked:ring-primary/48 group-data-checked:ring-offset-1 group-data-checked:ring-offset-background",
-                            )
-                            .children(thumbnail(h, option.value)),
-                          h.span
-                            .class("text-xs group-not-data-checked:text-muted-foreground")
-                            .children(option.label),
-                        ),
+          SettingRow(h, {
+            title: "Theme",
+            description: "System follows this device’s light or dark setting.",
+            control: [
+              KitRadioGroup(h, {
+                key: "theme",
+                props: {
+                  items: THEME_OPTIONS.map(({ value }) => ({ value })),
+                  value: h.reads.theme.preference,
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    isThemePreference(value)
+                      ? GeneralSettingsMessage.PickedTheme({ preference: value })
+                      : undefined,
+                },
+                view: (group) =>
+                  group
+                    .root(h.div.attr("aria-label", "Theme"))
+                    .class("flex gap-4")
+                    .children(
+                      THEME_OPTIONS.map((option) =>
+                        group
+                          .radio({ element: h.button, value: option.value })
+                          .key(option.value)
+                          .class(
+                            "group flex cursor-pointer flex-col items-center gap-2 outline-none",
+                          )
+                          .children(
+                            h.span
+                              .class(
+                                "relative block h-14 w-18 overflow-hidden rounded-md outline-2 outline-offset-2 outline-transparent group-focus-visible:outline-ring group-data-checked:outline-primary",
+                              )
+                              .children(thumbnail(h, option.value)),
+                            h.span
+                              .class("text-xs group-not-data-checked:text-muted-foreground")
+                              .children(option.label),
+                          ),
+                      ),
                     ),
-                  ),
-            }),
-          ),
+              }),
+            ],
+          }),
         ],
       }),
       Card(h, {
         title: "About Tabaaq",
+        flush: true,
         children: [
-          h.dl
-            .class("flex flex-col divide-y text-sm")
-            .children(
-              h.div
-                .class("flex min-h-8 items-center justify-between gap-4", supportsUpdates && "pb-3")
-                .children(
-                  h.dt.class("text-muted-foreground").children("Version"),
-                  h.dd.class("tabular-nums").children(`v${__APP_VERSION__}`),
-                ),
-              supportsUpdates &&
-                h.div
-                  .class("flex items-center justify-between gap-4 pt-3")
-                  .children(
-                    h.div
-                      .class("min-w-0")
-                      .children(
-                        h.dt.children("Updates"),
-                        h.dd
-                          .class("text-xs text-muted-foreground")
-                          .children("Asks GitHub if a newer desktop build is out."),
-                      ),
-                    Button(h, { variant: "outline" })
-                      .class("shrink-0")
-                      .on("click", GeneralSettingsMessage.ClickedCheckForUpdates())
-                      .children(Icon(h, ReloadIcon), "Check for updates"),
-                  ),
-            ),
+          SettingRows(h, [
+            SettingRow(h, {
+              title: "Version",
+              control: [
+                h.span.class("text-muted-foreground tabular-nums").children(`v${__APP_VERSION__}`),
+              ],
+            }),
+            supportsUpdates &&
+              SettingRow(h, {
+                title: "Updates",
+                description: "Asks GitHub if a newer desktop build is out.",
+                control: [
+                  Button(h, { variant: "outline" })
+                    .on("click", GeneralSettingsMessage.ClickedCheckForUpdates())
+                    .children(Icon(h, ReloadIcon), "Check for updates"),
+                ],
+              }),
+          ]),
         ],
       }),
     );

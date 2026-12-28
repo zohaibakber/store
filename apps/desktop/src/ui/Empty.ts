@@ -16,7 +16,7 @@ export const EmptyMedia = <M>(h: Html.H<M>) =>
   slot(
     h.div,
     "empty-media",
-    "mb-3 flex size-10 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-5",
+    "mb-2 flex size-10 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-5",
   );
 
 export const EmptyTitle = <M>(h: Html.H<M>) => slot(h.div, "empty-title", "text-base font-medium");

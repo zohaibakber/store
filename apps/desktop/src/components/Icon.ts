@@ -26,14 +26,9 @@ const prepareIcon = (icon: IconData): ReadonlyArray<PreparedElement> => {
 export const Icon = <M>(
   h: Html.H<M>,
   icon: IconData,
-  options: {
-    readonly class?: string;
-    readonly size?: number;
-    readonly strokeWidth?: number;
-    readonly label?: string;
-  } = {},
+  options: { readonly class?: string; readonly label?: string } = {},
 ) => {
-  const { label, size = 16, strokeWidth } = options;
+  const { label } = options;
   return h.svg
     .class(options.class)
     .attrs({
@@ -41,13 +36,11 @@ export const Icon = <M>(
       "aria-label": label,
       "aria-hidden": label === undefined ? "true" : undefined,
       xmlns: "http://www.w3.org/2000/svg",
-      width: String(size),
-      height: String(size),
+      width: "16",
+      height: "16",
       viewBox: "0 0 24 24",
       fill: "none",
       color: "currentColor",
-      "stroke-width": strokeWidth === undefined ? undefined : String(strokeWidth),
-      stroke: strokeWidth === undefined ? undefined : "currentColor",
     })
     .children(prepareIcon(icon).map(([tag, attrs]) => h.el(tag).attrs(attrs)));
 };

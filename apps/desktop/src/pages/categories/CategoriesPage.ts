@@ -387,7 +387,7 @@ export const CategoriesPage = Html.component({
       ),
     ] as const;
 
-    return PageLayout(h).children(
+    return PageLayout(h, { width: "wide" }).children(
       PageHeader(h).children(
         PageHeading(h).class("me-auto").children("Categories"),
         h.span

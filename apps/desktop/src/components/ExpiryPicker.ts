@@ -126,7 +126,7 @@ export const ExpiryPicker = Html.component({
     const lastYear = Math.max(todayYear + YEARS_AFTER, shownYear);
     const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
     const pickerSelect =
-      "h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24";
+      "focus-ring h-7 cursor-pointer rounded-md bg-transparent px-1 text-sm font-medium hover:bg-accent";
     return Popover(h, {
       key: "popover",
       onEmit: {
@@ -165,11 +165,11 @@ export const ExpiryPicker = Html.component({
           ),
           PopoverPopup(h, popover, {
             children: [
-              h.div.class("flex flex-col gap-1").children(
-                h.div.class("flex gap-2 px-2 pt-1").children(
+              Calendar(h, {
+                caption: [
                   h.select
                     .attr("aria-label", "Month")
-                    .class(pickerSelect, "flex-1")
+                    .class(pickerSelect)
                     .on("change", ({ value: month }) =>
                       ExpiryPickerMessage.PickedExpiryMonthName({ month: Number(month) }),
                     )
@@ -200,17 +200,15 @@ export const ExpiryPicker = Html.component({
                           .children(String(year)),
                       ),
                     ),
-                ),
-                Calendar(h, {
-                  key: "calendar",
-                  onEmit: {
-                    Picked: ({ date }) => ExpiryPickerMessage.PickedExpiryDate({ date }),
-                    RequestedMonth: ({ month }) =>
-                      ExpiryPickerMessage.RequestedExpiryMonth({ month }),
-                  },
-                  props: { month: model.month, today, value },
-                }),
-              ),
+                ],
+                key: "calendar",
+                onEmit: {
+                  Picked: ({ date }) => ExpiryPickerMessage.PickedExpiryDate({ date }),
+                  RequestedMonth: ({ month }) =>
+                    ExpiryPickerMessage.RequestedExpiryMonth({ month }),
+                },
+                props: { month: model.month, today, value },
+              }),
             ],
           }),
         ),

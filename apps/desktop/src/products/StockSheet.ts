@@ -257,7 +257,7 @@ export const StockSheetNoDeps = Html.component({
     const expiry = FormField(h, {
       id: "stock-expiresAt",
       label: "Expiry date",
-      description: "Month and year, or pick an exact day.",
+      description: "Month and year is enough.",
       control: ({ describedBy }) => [
         ExpiryPicker(h, {
           key: "expiry",

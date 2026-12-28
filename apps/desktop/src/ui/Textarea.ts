@@ -15,7 +15,7 @@ const framed = <M, R, E, N, Tag extends string>(
   slot(
     element,
     "textarea",
-    "field-sizing-content min-h-16 w-full rounded-[inherit] px-3 py-1 outline-none placeholder:text-muted-foreground",
+    "field-sizing-content min-h-16 w-full rounded-[inherit] px-3 py-1 outline-none",
   ).forward((node) =>
     slot(h.span, "textarea-control", "field inline-flex w-full", options.class).children(node),
   );

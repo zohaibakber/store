@@ -53,7 +53,7 @@ const iconOf = (type: string | undefined): IconData | undefined => {
 };
 
 const viewport =
-  "fixed bottom-(--toast-inset) left-1/2 z-60 m-0 flex w-90 max-w-[calc(100%-2*var(--toast-inset))] -translate-x-1/2 overflow-visible border-0 bg-transparent p-0 [--toast-inset:--spacing(4)] [-webkit-app-region:no-drag]";
+  "fixed top-auto right-auto bottom-(--toast-inset) left-1/2 z-60 m-0 flex w-90 max-w-[calc(100%-2*var(--toast-inset))] -translate-x-1/2 overflow-visible border-0 bg-transparent p-0 [--toast-inset:--spacing(16)] [-webkit-app-region:no-drag]";
 
 const root = [
   "absolute z-[calc(9999-var(--toast-index))] h-(--toast-calc-height) w-full rounded-lg border bg-popover text-foreground shadow-overlay select-none [-webkit-app-region:no-drag] [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s]",

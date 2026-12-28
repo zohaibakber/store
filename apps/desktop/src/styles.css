@@ -210,6 +210,11 @@
   }
 }
 
+/* Room for a 16px icon at the start of a field: 12px in, then an 8px gap. */
+@utility field-icon-start {
+  padding-inline-start: 2.25rem;
+}
+
 /* The box of everything you type or pick a value in. It goes on the control
    itself (a select trigger) or on the box around an input. */
 @utility field {

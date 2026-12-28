@@ -16,7 +16,7 @@ import {
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog as Sheet, DialogTrigger as SheetTrigger } from "effect/ui/kit";
+export { Dialog as Sheet } from "effect/ui/kit";
 
 export type SheetParts = DialogParts;
 

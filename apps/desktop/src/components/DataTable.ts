@@ -32,8 +32,10 @@ export interface DataTableColumn<M, Row, R = never> {
   readonly cell: (row: Row) => View.Content<M, R> | string;
   readonly align?: "start" | "end";
   readonly sortable?: boolean;
-  /** Hidden below 1024px, so a table never runs off a small screen. */
-  readonly wide?: boolean;
+  /** Free text of any length. It takes the spare width and truncates before a figure is cut off. */
+  readonly text?: boolean;
+  /** Drops the column when the table itself is narrower than 48rem or 60rem. */
+  readonly hideBelow?: "48rem" | "60rem" | undefined;
 }
 
 export interface DataTableOptions<M, Row, R = never> {
@@ -47,7 +49,7 @@ export interface DataTableOptions<M, Row, R = never> {
   readonly empty?: string;
   readonly loading?: boolean;
   readonly skeletonRows?: number;
-  readonly footer?: View.Content<M>;
+  readonly footer?: View.Content<M> | null;
 }
 
 const sortIcon = (sort: SortState | undefined, key: string) =>
@@ -82,7 +84,18 @@ export const DataTable = <M, Row, R = never>(
     skeletonRows = 8,
     sort,
   } = options;
-  const header = (column: DataTableColumn<M, Row, R>) => {
+  const columnClass = (column: DataTableColumn<M, Row, R>, index: number) => [
+    column.text === true && "w-2/5 max-w-0",
+    column.hideBelow === "48rem" && "@max-3xl:hidden",
+    column.hideBelow === "60rem" && "@max-[60rem]:hidden",
+    // When the last column drops out, the one before it takes over the card inset.
+    index === columns.length - 2 &&
+      columns[index + 1]?.hideBelow === "60rem" &&
+      "@max-[60rem]:pe-4",
+    // Text right after right-aligned figures needs air, or the two read as one.
+    index > 0 && columns[index - 1]?.align === "end" && column.align !== "end" && "ps-4",
+  ];
+  const header = (column: DataTableColumn<M, Row, R>, index: number) => {
     const sortable = column.sortable === true && onSort !== undefined;
     const title = sortable
       ? h.button
@@ -97,7 +110,7 @@ export const DataTable = <M, Row, R = never>(
           )
       : h.div.children(column.head ?? column.title);
     return TableHead(h)
-      .class("sticky top-0 z-10 bg-card", column.wide === true && "max-lg:hidden")
+      .class("sticky top-0 z-10 bg-card", ...columnClass(column, index))
       .attr(
         "aria-sort",
         !sortable
@@ -114,12 +127,9 @@ export const DataTable = <M, Row, R = never>(
           : title,
       );
   };
-  const cell = (column: DataTableColumn<M, Row, R>, row: Row) =>
+  const cell = (column: DataTableColumn<M, Row, R>, index: number, row: Row) =>
     TableCell(h)
-      .class(
-        column.align === "end" && "text-end tabular-nums",
-        column.wide === true && "max-lg:hidden",
-      )
+      .class(column.align === "end" && "text-end tabular-nums", ...columnClass(column, index))
       .children(column.cell(row));
   const rowElement = (row: Row) => {
     let tableRow = TableRow(h).key(rowKey(row));
@@ -132,7 +142,7 @@ export const DataTable = <M, Row, R = never>(
     }
     return tableRow;
   };
-  const cells = (row: Row) => columns.map((column) => cell(column, row));
+  const cells = (row: Row) => columns.map((column, index) => cell(column, index, row));
   const heading = () => TableHeader(h).children(TableRow(h).children(columns.map(header)));
   const table = () => Table(h);
   const body = () =>
@@ -144,16 +154,18 @@ export const DataTable = <M, Row, R = never>(
               .attr("aria-hidden", "true")
               .children(
                 columns.map((column, colIndex) =>
-                  TableCell(h).children(
-                    h.div
-                      .class(column.align === "end" ? "flex justify-end" : undefined)
-                      .children(
-                        Skeleton(h).class(
-                          "h-4",
-                          colIndex === 0 ? "w-36" : column.align === "end" ? "w-14" : "w-20",
+                  TableCell(h)
+                    .class(...columnClass(column, colIndex))
+                    .children(
+                      h.div
+                        .class(column.align === "end" ? "flex justify-end" : undefined)
+                        .children(
+                          Skeleton(h).class(
+                            "h-4",
+                            colIndex === 0 ? "w-36" : column.align === "end" ? "w-14" : "w-20",
+                          ),
                         ),
-                      ),
-                  ),
+                    ),
                 ),
               ),
           )
@@ -185,7 +197,7 @@ export const DataTable = <M, Row, R = never>(
               ),
             ),
         });
-  return slot(h.div, "data-table", "flex w-full flex-col").children(
+  return slot(h.div, "data-table", "@container flex w-full flex-col").children(
     CardSurface(h)
       .class("*:data-[slot=table-container]:overflow-x-visible")
       .children(content, footer),

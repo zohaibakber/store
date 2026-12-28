@@ -4,8 +4,8 @@ import type { Html } from "effect/ui/html";
 import { slot } from "@/ui/Slot";
 import { Spinner } from "@/ui/Spinner";
 
-export const buttonVariants = cva(
-  "touch-target relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-sm font-medium whitespace-nowrap focus-ring transition-colors disabled:pointer-events-none disabled:opacity-64 data-loading:text-transparent data-loading:select-none data-loading:[&_img]:hidden data-loading:[&_svg:not([data-slot=button-loading-indicator])]:hidden",
+const buttonVariants = cva(
+  "touch-target relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-sm font-medium whitespace-nowrap focus-ring transition-colors disabled:pointer-events-none disabled:not-data-loading:text-muted-foreground data-loading:text-transparent data-loading:select-none data-loading:[&_img]:hidden disabled:not-data-loading:[&_kbd]:opacity-0 disabled:not-data-loading:[&_svg]:opacity-64 data-loading:[&_svg:not([data-slot=button-loading-indicator])]:hidden",
   {
     defaultVariants: {
       size: "default",
@@ -21,9 +21,9 @@ export const buttonVariants = cva(
       },
       variant: {
         default:
-          "border-primary bg-primary text-primary-foreground hover:bg-primary/88 data-pressed:bg-primary/88",
+          "border-primary bg-primary text-primary-foreground hover:bg-primary/88 disabled:not-data-loading:border-border disabled:not-data-loading:bg-muted data-pressed:bg-primary/88",
         destructive:
-          "border-destructive bg-destructive text-white hover:bg-destructive/88 data-pressed:bg-destructive/88",
+          "border-destructive bg-destructive text-white hover:bg-destructive/88 disabled:not-data-loading:border-border disabled:not-data-loading:bg-muted data-pressed:bg-destructive/88",
         ghost: "border-transparent text-foreground hover:bg-accent data-pressed:bg-accent",
         outline:
           "border-input bg-background text-foreground hover:bg-accent data-pressed:bg-accent",
@@ -40,6 +40,7 @@ const withLoading = <M, R, E, N, Tag extends string>(
   h: Html.H<M>,
   button: Html.Element<M, R, E, N, Tag>,
   loading: boolean,
+  filled: boolean,
 ) =>
   loading
     ? button
@@ -50,7 +51,9 @@ const withLoading = <M, R, E, N, Tag extends string>(
             slot(
               Spinner(h),
               "button-loading-indicator",
-              "pointer-events-none absolute text-foreground",
+              !filled
+                ? "pointer-events-none absolute text-foreground"
+                : "pointer-events-none absolute text-primary-foreground",
             ),
           ),
         )
@@ -70,7 +73,8 @@ export function Button<M, R, E, N, Tag extends string>(
 ) {
   const { element, loading = false, ...variants } = options;
   const base = buttonVariants(variants);
+  const filled = variants.variant !== "outline" && variants.variant !== "ghost";
   return element === undefined
-    ? withLoading(h, slot(h.button.attr("type", "button"), "button", base), loading)
-    : withLoading(h, slot(element, "button", base), loading);
+    ? withLoading(h, slot(h.button.attr("type", "button"), "button", base), loading, filled)
+    : withLoading(h, slot(element, "button", base), loading, filled);
 }

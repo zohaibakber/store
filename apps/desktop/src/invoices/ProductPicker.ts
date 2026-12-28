@@ -26,7 +26,6 @@ import {
   AutocompletePopup,
   AutocompleteStatus,
 } from "@/ui/Autocomplete";
-import { Badge } from "@/ui/Badge";
 import { Kbd } from "@/ui/Kbd";
 import { RecentProductsProvider } from "@/workspace/RecentProductsProvider";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
@@ -99,12 +98,11 @@ const ProductOption = <M>(h: Html.H<M>, suggestion: Suggestion) => {
       .class("ms-3 text-muted-foreground tabular-nums")
       .children(formatPrice(product.unitPrice)),
     h.span
-      .class("ms-3 flex w-24 justify-end")
-      .children(
-        Badge(h, { variant: stock === 0 ? "error" : "neutral" }).children(
-          stock === 0 ? "Out of stock" : `${formatNumber(stock)} in stock`,
-        ),
-      ),
+      .class(
+        "ms-3 w-24 text-end tabular-nums",
+        stock === 0 ? "text-destructive-foreground" : "text-muted-foreground",
+      )
+      .children(stock === 0 ? "Out of stock" : `${formatNumber(stock)} in stock`),
   ];
 };
 

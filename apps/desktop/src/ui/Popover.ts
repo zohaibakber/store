@@ -9,8 +9,6 @@ import { slot } from "@/ui/Slot";
 
 const popoverPositionerClass = `z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none ${popupReset}`;
 
-export { PopoverTrigger } from "effect/ui/kit";
-
 export type PopoverParts = Component.Headless.Parts<typeof KitPopover>;
 
 type PopoverOptions<Msg, RV, RF> = Parameters<typeof KitPopover<Msg, RV, RF>>[1];

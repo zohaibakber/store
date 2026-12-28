@@ -66,7 +66,7 @@ const Kpi = <M, const C extends View.Children<M, never>>(
           options.change === undefined ? null : Delta(h, options.change),
         ),
       h.span
-        .class("text-lg font-medium wrap-anywhere tabular-nums lg:text-2xl")
+        .class("text-lg font-medium wrap-anywhere tabular-nums xl:text-2xl")
         .children(options.value),
       h.span.class("truncate text-xs text-muted-foreground").children(options.detail),
       options.children,

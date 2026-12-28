@@ -131,7 +131,7 @@ const ProfileFormNoDeps = Html.component({
       children: [
         h.form
           .attr("novalidate", "")
-          .class("grid gap-4")
+          .class("flex flex-col gap-4")
           .on("submit", ProfileFormMessage.SubmittedProfile())
           .children(
             FormField(h, {

@@ -1,9 +1,11 @@
+import { PackageIcon } from "@hugeicons/core-free-icons";
 import { formatInvoiceNumber, type InvoiceId, ProductId, StockMovement } from "@store/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { Icon } from "@/components/Icon";
 import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";
 import { canonicalIds } from "@/domain/ReplicaRead";
 import { EMPTY, formatNumber } from "@/lib/format";
@@ -15,7 +17,7 @@ import { StockMovementHistory } from "@/queries/StockMovementHistory";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/ui/Empty";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
@@ -132,6 +134,7 @@ export const MovementsCard = Html.component({
         ? [
             Empty(h).children(
               EmptyHeader(h).children(
+                EmptyMedia(h).children(Icon(h, PackageIcon)),
                 EmptyTitle(h).children("No movements yet"),
                 EmptyDescription(h).children("Receipts and sales show up here."),
               ),

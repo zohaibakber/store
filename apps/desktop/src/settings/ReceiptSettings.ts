@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { UiSchema, type View } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
@@ -14,9 +14,9 @@ import {
 import { SAMPLE_RECEIPT } from "@/receipts/receipt";
 import { ReceiptSheet } from "@/receipts/ReceiptSheet";
 import { SessionProvider } from "@/session/SessionProvider";
+import { SettingRow, SettingRows } from "@/settings/SettingRow";
 import { Card } from "@/ui/Card";
 import { Input } from "@/ui/Input";
-import { Separator } from "@/ui/Separator";
 import { Switch } from "@/ui/Switch";
 import { Textarea } from "@/ui/Textarea";
 import {
@@ -130,30 +130,13 @@ export const ReceiptSettings = Html.component({
         ],
       });
 
-    const choice = <const C extends View.Children<typeof ReceiptSettingsMessage.Type, never>>(
-      title: string,
-      description: string,
-      control: C,
-    ) =>
-      h.div
-        .class("flex flex-wrap items-center justify-between gap-x-4 gap-y-2")
-        .children(
+    return h.div.class("contents").children(
+      Card(h, {
+        title: "Receipts",
+        description: "Saved on this device",
+        children: [
           h.div
-            .class("min-w-0")
-            .children(
-              h.p.class("text-sm font-medium").children(title),
-              h.p.class("text-xs text-muted-foreground").children(description),
-            ),
-          control,
-        );
-
-    return Card(h, {
-      title: "Receipts",
-      description: "Saved on this device",
-      children: [
-        h.div.class("flex flex-col gap-4").children(
-          h.div
-            .class("grid gap-4 grid-cols-2")
+            .class("grid grid-cols-2 gap-4")
             .children(
               input("storeName", "Store name", "e.g. Ali's Pharmacy"),
               input("phone", "Phone", "e.g. 042 3571 0000"),
@@ -163,53 +146,82 @@ export const ReceiptSettings = Html.component({
                 .class("col-span-2")
                 .children(area("footer", "Footer note", "e.g. return policy or a thank-you line")),
             ),
-          Separator(h),
-          choice("Default paper", "What Print uses. The other layout stays in the Print menu.", [
-            SegmentedRadio(h, {
-              key: "default-paper",
-              label: "Default paper",
-              options: PAPER_OPTIONS,
-              value: format.paper,
-              onPick: (paper) => ReceiptSettingsMessage.PickedDefaultPaper({ paper }),
+        ],
+      }),
+      Card(h, {
+        title: "Printing",
+        flush: true,
+        children: [
+          SettingRows(h, [
+            SettingRow(h, {
+              title: "Default paper",
+              description: "What Print uses. The other layout stays in the Print menu.",
+              control: [
+                SegmentedRadio(h, {
+                  key: "default-paper",
+                  label: "Default paper",
+                  options: PAPER_OPTIONS,
+                  value: format.paper,
+                  onPick: (paper) => ReceiptSettingsMessage.PickedDefaultPaper({ paper }),
+                }),
+              ],
+            }),
+            SettingRow(h, {
+              title: "Thermal roll width",
+              description: "The roll the thermal printer takes.",
+              control: [
+                SegmentedRadio(h, {
+                  key: "roll-width",
+                  label: "Thermal roll width",
+                  options: ROLL_WIDTH_OPTIONS,
+                  value: ROLL_WIDTH_VALUE[format.rollWidth],
+                  onPick: (width) => ReceiptSettingsMessage.PickedRollWidth({ width }),
+                }),
+              ],
+            }),
+            SettingRow(h, {
+              title: "Batch numbers",
+              description: "Print the batch number of every line.",
+              control: [
+                Switch(h, {
+                  props: { checked: format.showBatch },
+                  onToggle: ({ checked }) =>
+                    ReceiptSettingsMessage.ToggledBatchNumbers({ checked }),
+                  element: h.button.attr("aria-label", "Batch numbers"),
+                }),
+              ],
+            }),
+            SettingRow(h, {
+              title: "Print after each sale",
+              description: "Open the print dialog as soon as a sale is completed.",
+              control: [
+                Switch(h, {
+                  props: { checked: format.printAfterSale },
+                  onToggle: ({ checked }) =>
+                    ReceiptSettingsMessage.ToggledPrintAfterSale({ checked }),
+                  element: h.button.attr("aria-label", "Print after each sale"),
+                }),
+              ],
             }),
           ]),
-          choice("Thermal roll width", "The roll the thermal printer takes.", [
-            SegmentedRadio(h, {
-              key: "roll-width",
-              label: "Thermal roll width",
-              options: ROLL_WIDTH_OPTIONS,
-              value: ROLL_WIDTH_VALUE[format.rollWidth],
-              onPick: (width) => ReceiptSettingsMessage.PickedRollWidth({ width }),
-            }),
-          ]),
-          choice("Batch numbers", "Print the batch number of every line.", [
-            Switch(h, {
-              props: { checked: format.showBatch },
-              onToggle: ({ checked }) => ReceiptSettingsMessage.ToggledBatchNumbers({ checked }),
-              element: h.button.attr("aria-label", "Batch numbers"),
-            }),
-          ]),
-          choice("Print after each sale", "Open the print dialog as soon as a sale is completed.", [
-            Switch(h, {
-              props: { checked: format.printAfterSale },
-              onToggle: ({ checked }) => ReceiptSettingsMessage.ToggledPrintAfterSale({ checked }),
-              element: h.button.attr("aria-label", "Print after each sale"),
-            }),
-          ]),
-          Separator(h),
-          h.div.class("flex items-center justify-between gap-4").children(
-            h.p.class("text-sm font-medium").children("Preview"),
-            SegmentedRadio(h, {
-              key: "preview-paper",
-              label: "Preview paper",
-              options: PAPER_OPTIONS,
-              value: preview,
-              onPick: (paper) => ReceiptSettingsMessage.PickedPreviewPaper({ paper }),
-            }),
-          ),
+        ],
+      }),
+      Card(h, {
+        title: "Preview",
+        flush: true,
+        action: [
+          SegmentedRadio(h, {
+            key: "preview-paper",
+            label: "Preview paper",
+            options: PAPER_OPTIONS,
+            value: preview,
+            onPick: (paper) => ReceiptSettingsMessage.PickedPreviewPaper({ paper }),
+          }),
+        ],
+        children: [
           h.div
             .attr("data-paper-preview", "")
-            .class("overflow-x-auto rounded-md bg-muted p-4")
+            .class("overflow-x-auto bg-muted p-4")
             .children(
               ReceiptSheet(h, {
                 format,
@@ -218,8 +230,8 @@ export const ReceiptSettings = Html.component({
                 storeName: receiptStoreName(format, organizationName),
               }).class("mx-auto"),
             ),
-        ),
-      ],
-    });
+        ],
+      }),
+    );
   },
 });

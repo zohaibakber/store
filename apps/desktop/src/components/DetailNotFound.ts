@@ -17,7 +17,7 @@ export const DetailNotFound = <M, const C extends View.Children<M> = never>(
   h: Html.H<M>,
   options: { readonly title: string; readonly children?: C },
 ) =>
-  PageLayout(h, { width: "narrow" }).children(
+  PageLayout(h).children(
     Empty(h).children(
       EmptyHeader(h).children(
         EmptyMedia(h).children(Icon(h, RouteBlockIcon)),

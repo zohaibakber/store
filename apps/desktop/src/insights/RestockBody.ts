@@ -436,21 +436,20 @@ export const RestockBody = Html.component({
       {
         key: "name",
         title: "Product",
+        text: true,
         cell: (row) =>
-          h.div.class("w-40 max-w-40 lg:w-56 lg:max-w-56 xl:w-72 xl:max-w-72").children(
-            h.div.class("flex min-w-0 flex-col").children(
-              h.span.class("truncate text-sm").children(
-                h.a
-                  .attrs({ href: productHref(row.productId), title: row.name })
-                  .class(
-                    "font-medium outline-none before:absolute before:inset-0 hover:underline focus-visible:underline",
-                  )
-                  .children(row.name),
-              ),
-              h.span
-                .class("truncate text-xs text-muted-foreground")
-                .children(`${row.categoryName ?? "Uncategorized"} · Class ${row.abc}`),
+          h.div.class("flex min-w-0 flex-col").children(
+            h.span.class("truncate text-sm").children(
+              h.a
+                .attrs({ href: productHref(row.productId), title: row.name })
+                .class(
+                  "font-medium outline-none before:absolute before:inset-0 hover:underline focus-visible:underline",
+                )
+                .children(row.name),
             ),
+            h.span
+              .class("truncate text-xs text-muted-foreground")
+              .children(`${row.categoryName ?? "Uncategorized"} · Class ${row.abc}`),
           ),
       },
       { key: "status", title: "Status", cell: (row) => StatusLabel(h, row.status) },

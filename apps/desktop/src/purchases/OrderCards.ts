@@ -1,3 +1,4 @@
+import { PackageIcon } from "@hugeicons/core-free-icons";
 import {
   purchaseOrderLineRemaining,
   type PurchaseOrder,
@@ -7,13 +8,14 @@ import {
 import { formatPrice } from "@store/services/format";
 import type { Html } from "effect/ui/html";
 
+import { Icon } from "@/components/Icon";
 import { EMPTY, formatCount } from "@/lib/format";
 import { formatDateTime } from "@/lib/format-date";
 import { formatDelta } from "@/products/stock";
 import { byProductName, formatLineQuantity, orderUnits } from "@/purchases/presentation";
 import { AppRoute } from "@/routes";
 import { Card } from "@/ui/Card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/ui/Empty";
 import { Kbd } from "@/ui/Kbd";
 import {
   Table,
@@ -131,6 +133,7 @@ export const DeliveriesCard = <M>(
       deliveries.length === 0
         ? Empty(h).children(
             EmptyHeader(h).children(
+              EmptyMedia(h).children(Icon(h, PackageIcon)),
               EmptyTitle(h).children("Nothing received yet"),
               EmptyDescription(h).children(
                 ...(open

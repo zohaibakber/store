@@ -5,7 +5,7 @@ import type { IconData } from "@/components/Icon";
 export const resolveOverlayChildren = <C>(children: C | (() => C)): C =>
   Predicate.isFunction(children) ? children() : children;
 
-export const overlaySurface =
+const overlaySurface =
   "rounded-lg border bg-popover text-sm text-foreground shadow-overlay outline-none";
 
 export const popupSurface = `relative flex origin-(--transform-origin) ${overlaySurface}`;
@@ -17,7 +17,7 @@ export const modalBackdrop =
 
 export const modalSurface = `relative flex max-h-full min-h-0 w-full min-w-0 flex-col ${overlaySurface} transition-[opacity,scale,translate] duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0`;
 
-export const modalHeader = "flex flex-col gap-1 p-4 pe-12";
+export const modalHeader = "flex flex-col gap-1 p-4";
 
 export const modalTitle = "text-lg font-medium";
 

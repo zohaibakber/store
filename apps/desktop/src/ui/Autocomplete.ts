@@ -1,4 +1,4 @@
-import { Cancel01Icon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import type { ClassValue } from "clsx";
 import type { View } from "effect/ui";
 import type * as Component from "effect/ui/Component";
@@ -35,7 +35,6 @@ export const AutocompleteInput = <M>(
   autocomplete: AutocompleteParts,
   options: {
     readonly size?: InputShellSize;
-    readonly showTrigger?: boolean;
     readonly showClear?: boolean;
     readonly startAddon?: View.Input<M>;
     readonly placeholder?: string;
@@ -43,7 +42,7 @@ export const AutocompleteInput = <M>(
     readonly class?: ClassValue;
   } = {},
 ) => {
-  const { showClear = false, showTrigger = false, size = "default", startAddon } = options;
+  const { showClear = false, size = "default", startAddon } = options;
   return autocomplete
     .inputGroup(slot(h.div, "autocomplete-input-group", "relative w-full"))
     .children(
@@ -58,27 +57,14 @@ export const AutocompleteInput = <M>(
       autocomplete.input(
         InputShell(h, (options.element ?? h.input).attr("placeholder", options.placeholder), {
           class: [
-            startAddon !== undefined && "*:data-[slot=autocomplete-input]:ps-9",
-            "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-8",
+            startAddon !== undefined && "*:data-[slot=autocomplete-input]:field-icon-start",
+            "has-[+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-8",
             options.class,
           ],
           name: "autocomplete-input",
           size,
         }),
       ),
-      showTrigger &&
-        autocomplete
-          .trigger(
-            slot(
-              h.button,
-              "autocomplete-trigger",
-              inputAction,
-              "has-[+[data-slot=autocomplete-clear]]:hidden",
-            ),
-          )
-          .children(
-            autocomplete.icon(slot(h.span, "autocomplete-icon")).children(Icon(h, UnfoldMoreIcon)),
-          ),
       showClear &&
         autocomplete
           .clear({ element: slot(h.button, "autocomplete-clear", inputAction) })

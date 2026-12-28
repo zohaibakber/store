@@ -130,7 +130,7 @@ export const SuppliersPage = Html.component({
         .children(Icon(h, Add01Icon), "Add supplier");
     return AsyncResult.match(h.queries.suppliers, {
       onInitial: () =>
-        PageLayout(h).children(
+        PageLayout(h, { width: "wide" }).children(
           PageHeader(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
             addButton(),
@@ -176,7 +176,7 @@ export const SuppliersPage = Html.component({
             ? null
             : (suppliers.find((supplier) => supplier.id === model.sheet?.editing) ?? null);
         const deleting = suppliers.find((supplier) => supplier.id === model.deleting);
-        return PageLayout(h).children(
+        return PageLayout(h, { width: "wide" }).children(
           PageHeader(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
             addButton(),

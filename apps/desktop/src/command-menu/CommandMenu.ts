@@ -611,7 +611,7 @@ export const CommandMenu = Html.component({
                           h.div
                             .class("flex items-center gap-4")
                             .children(
-                              model.page === null && Hint(h, [Kbd(h).children("Tab")], "Scope"),
+                              model.page === null && Hint(h, [Kbd(h).children("Tab")], "Filter"),
                               Hint(
                                 h,
                                 [Kbd(h).children("Esc")],

@@ -22,7 +22,7 @@ export const DetailLoadError = <M, const C extends View.Children<M> = never>(
         : `The ${options.subject} could not be loaded.`,
     ),
   );
-  return PageLayout(h, { width: "narrow" }).children(
+  return PageLayout(h).children(
     alert,
     options.children !== undefined && h.div.children(options.children),
   );

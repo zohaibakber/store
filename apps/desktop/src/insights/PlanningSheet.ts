@@ -1,4 +1,4 @@
-import { ArrowReloadHorizontalIcon, Settings02Icon } from "@hugeicons/core-free-icons";
+import { Settings02Icon } from "@hugeicons/core-free-icons";
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
 import * as Num from "effect/Number";
@@ -277,16 +277,16 @@ export const PlanningSheet = Html.component({
                   ),
                   SheetFooter(h).children(
                     Button(h, { variant: "ghost" })
+                      .attr("type", "button")
+                      .class("me-auto -ms-3")
+                      .on("click", PlanningMessage.ClickedResetPlanning())
+                      .children("Reset to defaults"),
+                    Button(h, { variant: "ghost" })
                       .on("click", PlanningMessage.RequestedClosePlanning())
                       .children("Cancel"),
                     Button(h).attr("type", "submit").children("Save"),
                   ),
                 ),
-              Button(h, { size: "icon", variant: "ghost" })
-                .attrs({ "aria-label": "Reset to defaults", title: "Reset to defaults" })
-                .class("absolute end-2 top-2")
-                .on("click", PlanningMessage.ClickedResetPlanning())
-                .children(Icon(h, ArrowReloadHorizontalIcon)),
             ],
           }),
         ),

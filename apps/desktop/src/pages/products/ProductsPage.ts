@@ -326,10 +326,8 @@ export const ProductsPageBody = Html.component({
     type Column = DataTableColumn<typeof ProductsPageMessage.Type, Row>;
     const muted = () => h.span.class("text-muted-foreground").children(EMPTY);
     const price = (value: number | null) => (value === null ? muted() : formatPrice(value));
-    const text = (value: string | null) =>
-      value
-        ? h.span.attr("title", value).class("block max-w-64 truncate").children(value)
-        : muted();
+    const text = (value: string | null, width: string) =>
+      value ? h.span.attr("title", value).class("block truncate", width).children(value) : muted();
     const insightCell = (row: Row, field: "stock" | "status") => {
       const insight = insightsById.get(row.id) ?? null;
       if (insight === null) {
@@ -344,7 +342,7 @@ export const ProductsPageBody = Html.component({
             .children(formatStock(insight.onHandUnits, insight.unitsPerPack, insight.tracksPacks))
         : h.span
             .class(
-              "inline-block min-w-20",
+              "block min-w-20",
               insight.status === "inactive" ? "text-muted-foreground" : undefined,
             )
             .children(StatusLabel(h, insight.status));
@@ -361,12 +359,13 @@ export const ProductsPageBody = Html.component({
       {
         key: "name",
         title: "Name",
+        text: true,
         sortable: true,
         cell: (row) =>
           h.a
             .attr("href", AppRoute.print(AppRoute.Product({ params: { productId: row.id } })))
             .attr("title", row.name)
-            .class("block max-w-80 truncate font-medium hover:underline")
+            .class("block truncate font-medium hover:underline")
             .children(
               row.name,
               row.strength &&
@@ -376,7 +375,8 @@ export const ProductsPageBody = Html.component({
       {
         key: "category",
         title: "Category",
-        cell: (row) => names.get(row.categoryId) ?? "Uncategorized",
+        hideBelow: model.shown.category === undefined ? "48rem" : undefined,
+        cell: (row) => text(names.get(row.categoryId) ?? "Uncategorized", "max-w-32"),
       },
       { key: "stock", title: "Stock", align: "end", cell: (row) => insightCell(row, "stock") },
       { key: "status", title: "Status", cell: (row) => insightCell(row, "status") },
@@ -395,12 +395,12 @@ export const ProductsPageBody = Html.component({
         cell: (row) => price(row.retailPrice),
       },
       ...(manageStock ? [purchasePriceColumn] : []),
-      { key: "aisle", title: "Aisle", sortable: true, cell: (row) => text(row.aisle) },
+      { key: "aisle", title: "Aisle", sortable: true, cell: (row) => text(row.aisle, "max-w-24") },
       {
         key: "composition",
         title: "Composition",
-        wide: model.shown.composition === undefined,
-        cell: (row) => text(row.composition),
+        hideBelow: model.shown.composition === undefined ? "60rem" : undefined,
+        cell: (row) => text(row.composition, "max-w-48"),
       },
       {
         key: "unitsPerPack",

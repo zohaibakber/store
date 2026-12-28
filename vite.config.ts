@@ -60,6 +60,12 @@ export default defineConfig({
     jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
     overrides: [
       {
+        files: ["apps/desktop/src/**/*.ts"],
+        rules: {
+          "anti-slop/no-off-scale-classes": "error",
+        },
+      },
+      {
         files: [
           "packages/sync/**/*.ts",
           "packages/client-db/src/replica/**/*.ts",

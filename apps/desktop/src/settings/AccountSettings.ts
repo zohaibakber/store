@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html";
 import { Icon } from "@/components/Icon";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { SettingRow } from "@/settings/SettingRow";
 import { SignOut } from "@/shell/NavUser";
 import { Avatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
@@ -29,24 +30,18 @@ export const AccountSettingsNoDeps = Html.component({
     if (snapshot.status !== "authenticated") {
       return Card(h, {
         title: "Account",
+        flush: true,
         children: [
-          h.div.class("flex items-center gap-4").children(
-            h.div
-              .class("min-w-0 flex-1")
-              .children(
-                h.p.class("text-sm font-medium").children("This device"),
-                h.p
-                  .class("text-xs text-muted-foreground")
-                  .children(
-                    "Products, stock and sales are saved on this device only. Sign in to sync them across devices.",
-                  ),
-              ),
-            Button(h, {
-              element: h.a.attr("href", AppRoute.print(AppRoute.SignIn())),
-            })
-              .class("shrink-0")
-              .children(Icon(h, Login01Icon), "Sign in to sync"),
-          ),
+          SettingRow(h, {
+            title: "This device",
+            description:
+              "Products, stock and sales are saved on this device only. Sign in to sync them across devices.",
+            control: [
+              Button(h, {
+                element: h.a.attr("href", AppRoute.print(AppRoute.SignIn())),
+              }).children(Icon(h, Login01Icon), "Sign in to sync"),
+            ],
+          }),
         ],
       });
     }
@@ -55,7 +50,7 @@ export const AccountSettingsNoDeps = Html.component({
       title: "Account",
       children: [
         h.div.class("flex items-center gap-3").children(
-          h.span.class("shrink-0 [&_[data-slot=avatar]]:size-9").children(
+          h.span.class("shrink-0").children(
             Avatar(h, {
               key: user.id,
               alt: user.name,

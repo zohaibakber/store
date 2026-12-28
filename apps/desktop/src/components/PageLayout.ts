@@ -2,15 +2,16 @@ import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
-export type PageWidth = "full" | "wide" | "narrow";
+type PageWidth = "full" | "wide" | "narrow";
 
+/** Narrower pages stay left-aligned, so the title never moves between pages. */
 export const PageLayout = <M>(h: Html.H<M>, options: { readonly width?: PageWidth } = {}) =>
   slot(
     h.div,
     "page-layout-content",
     "flex w-full flex-col gap-4",
-    options.width === "wide" && "mx-auto max-w-5xl",
-    options.width === "narrow" && "mx-auto max-w-3xl",
+    options.width === "wide" && "max-w-5xl",
+    options.width === "narrow" && "max-w-3xl",
   ).forward((content) => slot(h.div, "page-layout", "p-4").children(content));
 
 /** Page title, optional second line, then what you can do here on the right. */

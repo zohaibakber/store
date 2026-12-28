@@ -232,6 +232,12 @@ export const PurchasePage = Html.component({
                 }),
               ),
           ),
+          PurchasingGateNotice(h, gate),
+          order.note
+            ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
+            : null,
+          LinesCard(h, order),
+          DeliveriesCard(h, { deliveries, open, order }),
           AlertDialog(h, {
             key: "confirm",
             props: { open: model.confirming },
@@ -282,12 +288,6 @@ export const PurchasePage = Html.component({
               props: { order, supplier },
               onEmit: { RequestedClose: () => PurchasePageMessage.RequestedCloseReceive() },
             }),
-          PurchasingGateNotice(h, gate),
-          order.note
-            ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
-            : null,
-          LinesCard(h, order),
-          DeliveriesCard(h, { deliveries, open, order }),
         );
       },
     }),

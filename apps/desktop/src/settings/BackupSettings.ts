@@ -10,6 +10,7 @@ import { CatalogCounts } from "@/host/workspace-backup";
 import { catalogContents } from "@/lib/catalog-counts";
 import { ShellClient } from "@/platform/ShellClient";
 import { SessionProvider } from "@/session/SessionProvider";
+import { SettingRow, SettingRows } from "@/settings/SettingRow";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -267,37 +268,31 @@ export const BackupSettingsNoDeps = Html.component({
     const busy = model.activity !== "idle";
     const staged = model.staged;
     return h.div.class("contents").children(
-      h.dl.class("flex flex-col divide-y text-sm").children(
-        h.div.class("flex items-center justify-between gap-4 pb-3").children(
-          h.div
-            .class("min-w-0")
-            .children(
-              h.dt.children("Back up to file"),
-              h.dd.class("text-xs text-muted-foreground").children(offer.backUp),
-            ),
-          Button(h, { loading: model.activity === "backingUp", variant: "outline" })
-            .class("shrink-0")
-            .disabled(!offer.canBackUp || busy)
-            .on("click", BackupSettingsMessage.ClickedBackUp())
-            .children(Icon(h, DatabaseExportIcon), "Back up"),
-        ),
-        h.div.class("flex items-center justify-between gap-4 pt-3").children(
-          h.div
-            .class("min-w-0")
-            .children(
-              h.dt.children("Restore from file"),
-              h.dd.class("text-xs text-muted-foreground").children(offer.restore),
-            ),
-          Button(h, {
-            loading: model.activity === "choosing" || model.activity === "restoring",
-            variant: "outline",
-          })
-            .class("shrink-0")
-            .disabled(!offer.canRestore || busy)
-            .on("click", BackupSettingsMessage.ClickedRestore())
-            .children(Icon(h, DatabaseRestoreIcon), "Restore"),
-        ),
-      ),
+      SettingRows(h, [
+        SettingRow(h, {
+          title: "Back up to file",
+          description: offer.backUp,
+          control: [
+            Button(h, { loading: model.activity === "backingUp", variant: "outline" })
+              .disabled(!offer.canBackUp || busy)
+              .on("click", BackupSettingsMessage.ClickedBackUp())
+              .children(Icon(h, DatabaseExportIcon), "Back up"),
+          ],
+        }),
+        SettingRow(h, {
+          title: "Restore from file",
+          description: offer.restore,
+          control: [
+            Button(h, {
+              loading: model.activity === "choosing" || model.activity === "restoring",
+              variant: "outline",
+            })
+              .disabled(!offer.canRestore || busy)
+              .on("click", BackupSettingsMessage.ClickedRestore())
+              .children(Icon(h, DatabaseRestoreIcon), "Restore"),
+          ],
+        }),
+      ]),
       AlertDialog(h, {
         key: "restore",
         props: { open: model.confirming },

@@ -604,7 +604,7 @@ export const OrderBuilderNoDeps = Html.component({
             ),
           TableCell(h).children(
             h.div
-              .class("w-36")
+              .class("w-44")
               .children(
                 supplierPicker(
                   `supplier-${line.productId}`,

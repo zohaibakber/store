@@ -23,9 +23,9 @@ import { invalidationTags } from "@/domain/ReplicaTags";
 import { failureCopy } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { expiryDateOf, expiryTimestampOf } from "@/lib/expiry";
-import { EMPTY, formatCount } from "@/lib/format";
+import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { formatLineQuantity, formatOrderNumber, UNKNOWN_SUPPLIER } from "@/purchases/presentation";
+import { formatOrderNumber, UNKNOWN_SUPPLIER } from "@/purchases/presentation";
 import { PurchasingGateNotice, purchasingGateOf } from "@/purchases/PurchasingGate";
 import {
   initialReceiveRows,
@@ -394,7 +394,7 @@ const ReceiveDeliveryForm = Html.component({
                       .class("block truncate ps-3 text-sm text-muted-foreground")
                       .children("Another batch")
                   : h.div
-                      .class("flex min-w-0 flex-col gap-0.5")
+                      .class("flex min-w-0 flex-col")
                       .children(
                         h.span.class("truncate font-medium").children(item.productName),
                         h.span
@@ -406,8 +406,8 @@ const ReceiveDeliveryForm = Html.component({
                           )
                           .children(
                             over > 0
-                              ? `${formatCount(over, "unit")} more than the ${formatCount(remaining, "unit")} due`
-                              : `${formatLineQuantity(item)} ordered · ${formatCount(remaining, "unit")} due`,
+                              ? `${formatCount(over, "unit")} over the ${formatNumber(remaining)} due`
+                              : `${formatCount(remaining, "unit")} due`,
                           ),
                       ),
               ),

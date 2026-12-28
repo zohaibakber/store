@@ -506,8 +506,6 @@ export const SaleScreenNoDeps = Html.component({
         ),
         h.div.class("xl:sticky xl:top-4").children(
           SaleSummary(h, {
-            lineCount: sale.lines.length,
-            unitCount: sale.unitCount,
             subtotal: sale.subtotal,
             discountTotal: sale.discountTotal,
             total: sale.total,

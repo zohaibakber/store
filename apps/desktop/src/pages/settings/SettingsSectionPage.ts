@@ -11,7 +11,7 @@ import { DataSettings } from "@/settings/DataSettings";
 import { GeneralSettings } from "@/settings/GeneralSettings";
 import { OrganizationSettings } from "@/settings/OrganizationSettings";
 import { ReceiptSettings } from "@/settings/ReceiptSettings";
-import { availableSettingsSections, SettingsSection, staffSectionPlace } from "@/settings/sections";
+import { availableSettingsSections, SettingsSection } from "@/settings/sections";
 import { SectionRedirect, SettingsLayout } from "@/settings/SettingsLayout";
 import { StaffSettings } from "@/settings/StaffSettings";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
@@ -33,7 +33,7 @@ export const SettingsSectionPage = Html.component({
     const staff = Option.getOrNull(h.reads.status.staff);
     if (staff === null) return h.div.class("contents");
     const signedIn = h.reads.session.snapshot.status === "authenticated";
-    const sections = availableSettingsSections(signedIn, staffSectionPlace(staff));
+    const sections = availableSettingsSections(signedIn, staff);
     const section = decodeSection(h.props.route.params.section);
     if (Option.isNone(section) || !sections.includes(section.value)) {
       return SectionRedirect(h, { key: "redirect" });

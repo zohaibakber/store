@@ -20,7 +20,7 @@ import {
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog, DialogTrigger } from "effect/ui/kit";
+export { Dialog } from "effect/ui/kit";
 
 export type DialogParts = Component.Headless.Parts<typeof Dialog>;
 
@@ -50,7 +50,7 @@ export const DialogPopup = <M, C extends View.Children<M>>(
     ),
   );
 
-export const DialogHeader = <M>(h: Html.H<M>) => slot(h.div, "dialog-header", modalHeader);
+export const DialogHeader = <M>(h: Html.H<M>) => slot(h.div, "dialog-header", modalHeader, "pe-12");
 
 export const DialogFooter = <M>(h: Html.H<M>) => slot(h.div, "dialog-footer", modalFooter);
 

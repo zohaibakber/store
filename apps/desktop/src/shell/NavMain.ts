@@ -171,9 +171,7 @@ export const NavMain = Html.component({
                       .class("tabular-nums")
                       .children(String(parked)),
                   h.span
-                    .class(
-                      "opacity-0 transition-opacity group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100",
-                    )
+                    .class("hidden group-focus-within/menu-item:block group-hover/menu-item:block")
                     .children(Kbd(h).children(newSaleShortcut.label)),
                 ),
             ),

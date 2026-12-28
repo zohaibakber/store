@@ -18,7 +18,7 @@ import type { DialogParts } from "@/ui/Dialog";
 import { listItem, modalBackdrop, modalSurface, resolveOverlayChildren } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
-export { Dialog as CommandDialog, DialogTrigger as CommandDialogTrigger } from "effect/ui/kit";
+export { Dialog as CommandDialog } from "effect/ui/kit";
 
 export type CommandParts = AutocompleteParts;
 

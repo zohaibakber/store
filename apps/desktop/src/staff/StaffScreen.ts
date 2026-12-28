@@ -19,7 +19,7 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 export const WRITTEN_DOWN = "I have written it down";
 
 export const StaffScreen = <M>(h: Html.H<M>) =>
-  h.div.class("flex w-full max-w-sm flex-col gap-6").forward((content) =>
+  h.div.class("my-auto flex w-full max-w-sm flex-col gap-6").forward((content) =>
     h.div
       .attr("data-slot", "staff-screen")
       .class("flex h-svh min-h-0 flex-col overflow-hidden bg-background")
@@ -30,7 +30,7 @@ export const StaffScreen = <M>(h: Html.H<M>) =>
           TitleBarEnd(h),
         ),
         h.main
-          .class("flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-6")
+          .class("flex min-h-0 flex-1 flex-col items-center overflow-y-auto p-4")
           .children(content),
       ),
   );
@@ -46,7 +46,7 @@ export const StaffScreenHeader = <M>(
     .children(
       h.h1.class("text-lg font-medium").children(options.title),
       options.description !== undefined &&
-        h.p.class("text-xs text-muted-foreground").children(options.description),
+        h.p.class("text-sm text-muted-foreground").children(options.description),
     );
 
 export const PinInput = <M>(

@@ -1,7 +1,5 @@
-import { MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import type { Html } from "effect/ui/html";
 
-import { Icon } from "@/components/Icon";
 import { slot } from "@/ui/Slot";
 
 export const Breadcrumb = <M>(h: Html.H<M>) =>
@@ -44,9 +42,3 @@ export const BreadcrumbSeparator = <M>(h: Html.H<M>) =>
     "breadcrumb-separator",
     "opacity-80",
   ).children("/");
-
-export const BreadcrumbEllipsis = <M>(h: Html.H<M>) =>
-  slot(
-    h.span.attrs({ "aria-hidden": "true", role: "presentation" }),
-    "breadcrumb-ellipsis",
-  ).children(Icon(h, MoreHorizontalIcon), h.span.class("sr-only").children("More"));

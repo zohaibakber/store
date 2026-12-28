@@ -33,18 +33,20 @@ const navigation = <M>(h: Html.H<M>, calendar: KitCalendarParts) =>
       ).children(Icon(h, ArrowRight01Icon, { class: "rtl:rotate-180" })),
     );
 
-const monthView = <M>(h: Html.H<M>, calendar: KitCalendarParts, month: CalendarMonth) =>
+const monthView = <M, const C extends View.Children<M>>(
+  h: Html.H<M>,
+  calendar: KitCalendarParts,
+  month: CalendarMonth,
+  caption: C,
+) =>
   h.div.class("relative").children(
     h.div
       .class(
-        "relative mx-(--cell-size) z-2 mb-1 flex h-(--cell-size) items-center justify-center px-1",
+        "relative mx-(--cell-size) z-2 mb-1 flex h-(--cell-size) items-center justify-center gap-1 px-1",
       )
       .children(
-        slot(
-          month.heading(h.h2),
-          "calendar-heading",
-          "flex h-full items-center gap-2 font-medium text-sm",
-        ).children(month.title),
+        slot(month.heading(h.h2), "calendar-heading", "sr-only").children(month.title),
+        caption,
       ),
     slot(month.grid(h.table), "calendar-grid", "w-full border-collapse").children(
       h.thead(
@@ -77,20 +79,28 @@ const monthView = <M>(h: Html.H<M>, calendar: KitCalendarParts, month: CalendarM
     ),
   );
 
-const grid = <M>(h: Html.H<M>, calendar: KitCalendarParts) => [
+const grid = <M, const C extends View.Children<M>>(
+  h: Html.H<M>,
+  calendar: KitCalendarParts,
+  caption: C,
+) => [
   navigation(h, calendar),
   h.div
     .class("flex gap-4 flex-row")
-    .children(calendar.months.map((month) => monthView(h, calendar, month))),
+    .children(calendar.months.map((month) => monthView(h, calendar, month, caption))),
 ];
 
-const root = "relative w-fit [--cell-size:--spacing(9)]";
+const root = "relative w-fit [--cell-size:--spacing(8)]";
 
-export const Calendar = <M>(
+/** `caption` sits between the arrows and names the month, so it can also be the control that picks it. */
+export const Calendar = <M, const C extends View.Children<M>>(
   h: Html.H<M>,
-  options: View.Child.Options<CalendarProps, CalendarEvents, M>,
-) =>
-  KitCalendar(h, {
-    ...options,
-    view: (calendar) => slot(calendar.root(h.div), "calendar", root).children(grid(h, calendar)),
+  options: View.Child.Options<CalendarProps, CalendarEvents, M> & { readonly caption: C },
+) => {
+  const { caption, ...child } = options;
+  return KitCalendar(h, {
+    ...child,
+    view: (calendar) =>
+      slot(calendar.root(h.div), "calendar", root).children(grid(h, calendar, caption)),
   });
+};

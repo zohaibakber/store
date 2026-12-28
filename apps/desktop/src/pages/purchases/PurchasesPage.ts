@@ -292,7 +292,8 @@ export const PurchasesPage = Html.component({
         {
           key: "supplier",
           title: "Supplier",
-          cell: (order) => h.span.class("block max-w-64 truncate").children(order.supplierName),
+          text: true,
+          cell: (order) => h.span.class("block truncate").children(order.supplierName),
         },
         {
           key: "status",

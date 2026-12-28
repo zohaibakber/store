@@ -34,52 +34,29 @@ export const ComboboxInput = <M>(
   combobox: ComboboxParts,
   options: {
     readonly size?: InputShellSize;
-    readonly showTrigger?: boolean;
     readonly showClear?: boolean;
-    readonly startAddon?: View.Input<M>;
     readonly label?: string;
     readonly placeholder?: string;
     readonly element?: InputElement<M, never>;
   } = {},
 ) => {
-  const {
-    label,
-    placeholder,
-    showClear = false,
-    showTrigger = true,
-    size = "default",
-    startAddon,
-  } = options;
+  const { label, placeholder, showClear = false, size = "default" } = options;
   return combobox.inputGroup(slot(h.div, "combobox-input-group", "relative w-full")).children(
-    startAddon !== undefined &&
-      h.div
-        .attr("aria-hidden", "true")
-        .attr("data-slot", "combobox-start-addon")
-        .class(
-          "pointer-events-none absolute inset-y-0 inset-s-3 z-10 flex items-center text-muted-foreground",
-        )
-        .children(startAddon),
     combobox.input(
       InputShell(h, (options.element ?? h.input).attrs({ "aria-label": label, placeholder }), {
         class: [
-          startAddon !== undefined && "*:data-[slot=combobox-input]:ps-9",
           "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pe-8",
+          "*:text-ellipsis",
         ],
         name: "combobox-input",
         size,
       }),
     ),
-    showTrigger &&
-      combobox
-        .trigger(
-          slot(
-            h.button,
-            "combobox-trigger",
-            inputAction,
-            "has-[+[data-slot=combobox-clear]]:hidden",
-          ),
-        )
-        .children(combobox.icon(slot(h.span, "combobox-icon")).children(Icon(h, UnfoldMoreIcon))),
+    combobox
+      .trigger(
+        slot(h.button, "combobox-trigger", inputAction, "has-[+[data-slot=combobox-clear]]:hidden"),
+      )
+      .children(combobox.icon(slot(h.span, "combobox-icon")).children(Icon(h, UnfoldMoreIcon))),
     showClear &&
       combobox
         .clear({ element: slot(h.button, "combobox-clear", inputAction) })
