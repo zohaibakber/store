@@ -21,7 +21,6 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { StaffEventsTag } from "@/domain/ReplicaTags";
 import { failureCopy, type InventoryFailure } from "@/inventory/errors";
@@ -50,6 +49,7 @@ import {
 } from "@/ui/AlertDialog";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import {
   Dialog,
   DialogDescription,
@@ -498,7 +498,7 @@ const StaffActivity = Html.component({
                 ),
               ),
     });
-    return FrameCard(h, { title: "Recent activity", children: [body] });
+    return Card(h, { title: "Recent activity", children: [body] });
   },
 });
 
@@ -789,7 +789,7 @@ export const StaffSettingsNoDeps = Html.component({
 
     if (staff._tag === "solo") {
       return h.div.class("contents").children(
-        FrameCard(h, {
+        Card(h, {
           title: "Staff",
           children: [
             h.div
@@ -800,7 +800,7 @@ export const StaffSettingsNoDeps = Html.component({
                   .children(
                     "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.",
                   ),
-                Button(h, { size: "sm" })
+                Button(h)
                   .class("shrink-0")
                   .on("click", StaffSettingsMessage.RequestedOwnerSetup())
                   .children("Turn on staff PINs"),
@@ -821,11 +821,11 @@ export const StaffSettingsNoDeps = Html.component({
     const lockValid = validMinutes(next);
     const removing = memberOf(roster, model.removing);
     return h.div.class("contents").children(
-      FrameCard(h, {
+      Card(h, {
         title: "Staff",
         description: `${staff.staff.length} on this computer`,
         action: [
-          Button(h, { size: "sm" })
+          Button(h)
             .on("click", StaffSettingsMessage.RequestedAddStaff())
             .children(Icon(h, UserAdd01Icon), "Add staff"),
         ],
@@ -844,9 +844,7 @@ export const StaffSettingsNoDeps = Html.component({
                       .attr("title", member.name)
                       .class("min-w-0 flex-1 truncate font-medium")
                       .children(member.name),
-                    Badge(h, {
-                      variant: member.role === "owner" ? "secondary" : "outline",
-                    }).children(staffRoleLabel(member.role)),
+                    Badge(h).children(staffRoleLabel(member.role)),
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Edit ${member.name}`)
                       .on("click", StaffSettingsMessage.RequestedEditStaff({ id: member.id }))
@@ -861,7 +859,7 @@ export const StaffSettingsNoDeps = Html.component({
             ),
         ],
       }),
-      FrameCard(h, {
+      Card(h, {
         title: "Locking and recovery",
         children: [
           h.dl.class("flex flex-col divide-y text-sm").children(
@@ -896,7 +894,7 @@ export const StaffSettingsNoDeps = Html.component({
                     props: { value: shownMinutes },
                     onUpdate: ({ value }) => StaffSettingsMessage.UpdatedAutoLock({ value }),
                   }),
-                  Button(h, { loading: model.busy === "lock", size: "sm", variant: "outline" })
+                  Button(h, { loading: model.busy === "lock", variant: "outline" })
                     .attr("type", "submit")
                     .disabled(!lockValid || next === staff.autoLockMinutes)
                     .children("Save"),
@@ -913,7 +911,7 @@ export const StaffSettingsNoDeps = Html.component({
                       "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.",
                     ),
                 ),
-              Button(h, { loading: model.busy === "renew", size: "sm", variant: "outline" })
+              Button(h, { loading: model.busy === "renew", variant: "outline" })
                 .class("shrink-0")
                 .disabled(model.busy !== "idle")
                 .on("click", StaffSettingsMessage.ClickedRenew())
@@ -930,8 +928,7 @@ export const StaffSettingsNoDeps = Html.component({
                 ),
               Button(h, {
                 loading: model.busy === "turnOff",
-                size: "sm",
-                variant: "destructive-outline",
+                variant: "outline",
               })
                 .class("shrink-0")
                 .disabled(model.busy !== "idle")

@@ -54,11 +54,6 @@ export const SignInPage = Component.lazy("SignInPage", () =>
 export const NotFoundPage = Component.lazy("NotFoundPage", () =>
   import("@/pages/NotFoundPage").then((module) => module.NotFoundPage),
 );
-export const KitGalleryPage = Component.lazy("KitGalleryPage", () =>
-  import.meta.env.DEV
-    ? import("@/pages/dev/kit/KitGalleryPage").then((module) => module.KitGalleryPage)
-    : import("@/pages/dev/kit/KitGalleryClosed").then((module) => module.KitGalleryPage),
-);
 
 export const preloadRoute = (route: AppRoute): Promise<void> =>
   AppRoute.match(route, {
@@ -78,7 +73,6 @@ export const preloadRoute = (route: AppRoute): Promise<void> =>
     Purchase: () => PurchasePage.preload(),
     Settings: () => SettingsPage.preload(),
     SettingsSection: () => SettingsSectionPage.preload(),
-    KitGallery: () => KitGalleryPage.preload(),
     NotFound: () => NotFoundPage.preload(),
   });
 

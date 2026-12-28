@@ -14,7 +14,7 @@ export const EmptyState = <M>(
 ) =>
   Empty(h).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(Icon(h, options.icon)),
+      EmptyMedia(h).children(Icon(h, options.icon)),
       EmptyTitle(h).children(options.title),
       EmptyDescription(h).children(options.description),
     ),
@@ -24,7 +24,7 @@ export const ViewAll = <M>(
   h: Html.H<M>,
   options: { readonly href: string; readonly label: string },
 ) =>
-  Button(h, { element: h.a.attr("href", options.href), size: "xs", variant: "ghost" }).children(
+  Button(h, { element: h.a.attr("href", options.href), size: "sm", variant: "ghost" }).children(
     options.label,
     Icon(h, ArrowRight01Icon),
   );
@@ -45,6 +45,6 @@ export const ProductLink = <M>(
   h.a
     .attrs({ href: productHref(options.productId), title: options.name })
     .class(
-      "min-w-0 truncate leading-tight font-medium outline-none before:absolute before:inset-0 focus-visible:underline",
+      "min-w-0 truncate font-medium outline-none before:absolute before:inset-0 focus-visible:underline",
     )
     .children(options.name);

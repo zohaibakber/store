@@ -16,7 +16,7 @@ export const TitleBar = <M>(h: Html.H<M>) =>
   slot(
     h.header,
     "title-bar",
-    "grid h-10 shrink-0 grid-cols-[minmax(0,1fr)_auto_1fr] items-center gap-4 border-b bg-sidebar ps-[env(titlebar-area-x,0px)] pe-[calc(100vw_-_env(titlebar-area-x,0px)_-_env(titlebar-area-width,100vw))] text-sidebar-foreground select-none [-webkit-app-region:drag] [&_a,&_button,&_input,&_[role=separator]]:[-webkit-app-region:no-drag]",
+    "grid h-10 shrink-0 grid-cols-[minmax(0,1fr)_auto_1fr] items-center gap-4 border-b bg-sidebar ps-[env(titlebar-area-x,0px)] pe-[calc(100vw_-_env(titlebar-area-x,0px)_-_env(titlebar-area-width,100vw))] text-muted-foreground select-none [-webkit-app-region:drag] [&_a,&_button,&_input,&_[role=separator]]:[-webkit-app-region:no-drag]",
   );
 
 export const WindowTitleBar = <M>(h: Html.H<M>) =>

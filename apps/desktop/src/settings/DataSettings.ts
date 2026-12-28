@@ -1,9 +1,9 @@
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { BackupSettings } from "@/settings/BackupSettings";
 import { PublishSettings } from "@/settings/PublishSettings";
+import { Card } from "@/ui/Card";
 
 export const DataSettings = Html.component({
   name: "DataSettings",
@@ -14,7 +14,7 @@ export const DataSettings = Html.component({
   init: () => null,
   update: ($) => $.model,
   view: (h) =>
-    FrameCard(h, {
+    Card(h, {
       title: "Data on this device",
       children: [
         h.div.children(

@@ -61,12 +61,12 @@ const A4Invoice = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutOption
         h.tr
           .class("border-b text-muted-foreground")
           .children(
-            h.th.class("w-8 py-1.5 text-start font-medium").children("#"),
-            h.th.class("py-1.5 text-start font-medium").children("Product"),
-            format.showBatch && h.th.class("w-28 py-1.5 text-start font-medium").children("Batch"),
-            h.th.class("w-24 py-1.5 text-end font-medium").children("Qty"),
-            h.th.class("w-28 py-1.5 text-end font-medium").children("Unit price"),
-            h.th.class("w-28 py-1.5 text-end font-medium").children("Amount"),
+            h.th.class("w-8 py-2 text-start font-medium").children("#"),
+            h.th.class("py-2 text-start font-medium").children("Product"),
+            format.showBatch && h.th.class("w-28 py-2 text-start font-medium").children("Batch"),
+            h.th.class("w-24 py-2 text-end font-medium").children("Qty"),
+            h.th.class("w-28 py-2 text-end font-medium").children("Unit price"),
+            h.th.class("w-28 py-2 text-end font-medium").children("Amount"),
           ),
       ),
       h.tbody.children(
@@ -75,13 +75,13 @@ const A4Invoice = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutOption
             .key(line.key)
             .class("break-inside-avoid border-b align-top")
             .children(
-              h.td.class("py-1.5 tabular-nums").children(String(index + 1)),
-              h.td.class("py-1.5 pe-4 wrap-anywhere").children(line.name),
+              h.td.class("py-2 tabular-nums").children(String(index + 1)),
+              h.td.class("py-2 pe-4 wrap-anywhere").children(line.name),
               format.showBatch &&
-                h.td.class("py-1.5 pe-4 wrap-anywhere tabular-nums").children(line.batch ?? ""),
-              h.td.class("py-1.5 text-end tabular-nums").children(line.quantity),
-              h.td.class("py-1.5 text-end tabular-nums").children(line.unitPrice),
-              h.td.class("py-1.5 text-end tabular-nums").children(line.amount),
+                h.td.class("py-2 pe-4 wrap-anywhere tabular-nums").children(line.batch ?? ""),
+              h.td.class("py-2 text-end tabular-nums").children(line.quantity),
+              h.td.class("py-2 text-end tabular-nums").children(line.unitPrice),
+              h.td.class("py-2 text-end tabular-nums").children(line.amount),
             ),
         ),
       ),
@@ -118,7 +118,7 @@ const ThermalReceipt = <M>(h: Html.H<M>, { format, receipt, storeName }: LayoutO
     receipt.customer !== null &&
       h.p.class("wrap-anywhere").children(`Customer: ${receipt.customer}`),
     Rule(h),
-    h.ul.class("flex flex-col gap-1.5").children(
+    h.ul.class("flex flex-col gap-2").children(
       receipt.lines.map((line) =>
         h.li
           .key(line.key)

@@ -42,8 +42,8 @@ import { ProductsById } from "@/queries/ProductsById";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { SessionProvider } from "@/session/SessionProvider";
 import { Button } from "@/ui/Button";
+import { CardSurface } from "@/ui/Card";
 import { Checkbox } from "@/ui/Checkbox";
-import { Frame } from "@/ui/Frame";
 import { Input } from "@/ui/Input";
 import { Kbd } from "@/ui/Kbd";
 import { Label } from "@/ui/Label";
@@ -396,13 +396,11 @@ const ReceiveDeliveryForm = Html.component({
                   : h.div
                       .class("flex min-w-0 flex-col gap-0.5")
                       .children(
-                        h.span
-                          .class("truncate leading-tight font-medium")
-                          .children(item.productName),
+                        h.span.class("truncate font-medium").children(item.productName),
                         h.span
                           .class(
                             cn(
-                              "truncate text-xs leading-tight tabular-nums",
+                              "truncate text-xs tabular-nums",
                               over > 0 ? "text-warning-foreground" : "text-muted-foreground",
                             ),
                           )
@@ -496,11 +494,11 @@ const ReceiveDeliveryForm = Html.component({
             TableCell(h).children(
               h.div.class("flex justify-end").children(
                 extra
-                  ? Button(h, { size: "icon-xs", variant: "ghost" })
+                  ? Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Remove this batch of ${item.productName}`)
                       .on("click", ReceiveFormMessage.ClickedRemoveRow({ key: row.key }))
                       .children(Icon(h, Cancel01Icon))
-                  : Button(h, { size: "icon-xs", variant: "ghost" })
+                  : Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Add another batch of ${item.productName}`)
                       .on("click", ReceiveFormMessage.ClickedSplitRow({ key: row.key }))
                       .children(Icon(h, Add01Icon)),
@@ -514,22 +512,22 @@ const ReceiveDeliveryForm = Html.component({
       SheetPanel(h).children(
         h.div.class("flex flex-col gap-4").children(
           PurchasingGateNotice(h, gate),
-          Frame(h).children(
-            Table(h, { variant: "card" })
+          CardSurface(h).children(
+            Table(h)
               .class("table-fixed")
               .children(
                 TableHeader(h).children(
                   TableRow(h).children(
-                    TableHead(h).class("h-8").children("Product"),
-                    TableHead(h).class("h-8 w-32").children("Batch"),
-                    TableHead(h).class("h-8 w-36").children("Expiry"),
-                    TableHead(h).class("h-8 w-20").children("Packs"),
-                    TableHead(h).class("h-8 w-20").children("Units"),
+                    TableHead(h).children("Product"),
+                    TableHead(h).class("w-32").children("Batch"),
+                    TableHead(h).class("w-36").children("Expiry"),
+                    TableHead(h).class("w-20").children("Packs"),
+                    TableHead(h).class("w-20").children("Units"),
                     TableHead(h)
-                      .class("h-8 w-28")
+                      .class("w-28")
                       .children(h.span.class("block text-end").children("Cost")),
                     TableHead(h)
-                      .class("h-8 w-10")
+                      .class("w-10")
                       .children(h.span.class("sr-only").children("Batches")),
                   ),
                 ),
@@ -539,9 +537,9 @@ const ReceiveDeliveryForm = Html.component({
         ),
       ),
       SheetFooter(h)
-        .class("sm:items-center sm:justify-between")
+        .class("items-center justify-between")
         .children(
-          h.div.class("flex min-w-0 flex-col gap-1.5").children(
+          h.div.class("flex min-w-0 flex-col gap-2").children(
             Label(h).children(
               Checkbox(h, {
                 key: "close",
@@ -612,9 +610,7 @@ export const ReceiveDeliverySheetNoDeps = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            class: "sm:max-w-4xl",
-            showCloseButton: false,
-            variant: "inset",
+            class: "max-w-4xl",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children("Receive delivery"),

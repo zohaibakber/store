@@ -21,7 +21,7 @@ export const ListView = <M, Row, const C extends View.Children<M> = never, R = n
 ) => {
   const initial = options.initial === true;
   const footer = initial
-    ? h.div.attr("data-slot", "data-table-pagination").class("min-h-8")
+    ? h.div.attr("data-slot", "data-table-pagination").class("min-h-10 border-t")
     : DataTablePagination(h, {
         onNext: options.onNext,
         onPrevious: options.onPrevious,
@@ -30,7 +30,7 @@ export const ListView = <M, Row, const C extends View.Children<M> = never, R = n
         rowCount: options.total,
       });
   return h.div
-    .class("flex flex-col gap-3")
+    .class("flex flex-col gap-4")
     .children(
       ...(options.toolbar ?? []),
       h.div

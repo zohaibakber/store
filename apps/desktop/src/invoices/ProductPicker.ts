@@ -79,7 +79,7 @@ const suggestionsOf = (
 
 const ProductName = <M>(h: Html.H<M>, recent: RecentProduct) =>
   h.span
-    .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+    .class("flex min-w-0 flex-1 items-baseline gap-2")
     .children(
       h.span.class("min-w-0 truncate").children(recent.name),
       recent.strength !== null &&
@@ -101,7 +101,7 @@ const ProductOption = <M>(h: Html.H<M>, suggestion: Suggestion) => {
     h.span
       .class("ms-3 flex w-24 justify-end")
       .children(
-        Badge(h, { variant: stock === 0 ? "outline" : "secondary" }).children(
+        Badge(h, { variant: stock === 0 ? "error" : "neutral" }).children(
           stock === 0 ? "Out of stock" : `${formatNumber(stock)} in stock`,
         ),
       ),
@@ -165,7 +165,7 @@ export const ProductPicker = Html.component({
       suggestions.map((suggestion) => [suggestion.recent.id, suggestion]),
     );
     return h.div
-      .class("group/picker flex flex-col gap-1.5")
+      .class("group/picker flex flex-col gap-2")
       .onMount(
         FocusSearch({ request: h.reads.drafts.searchFocus }).pipe(Mount.map(() => Component.noop)),
       )

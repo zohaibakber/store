@@ -10,7 +10,7 @@ const INDICATOR = {
   warning: "[&_[data-slot=meter-indicator]]:bg-warning",
   info: "[&_[data-slot=meter-indicator]]:bg-info",
   success: "[&_[data-slot=meter-indicator]]:bg-success",
-  secondary: "[&_[data-slot=meter-indicator]]:bg-muted-foreground/64",
+  neutral: "[&_[data-slot=meter-indicator]]:bg-muted-foreground/64",
   chart: "[&_[data-slot=meter-indicator]]:bg-chart-1",
 } satisfies Record<MeterTone, string>;
 

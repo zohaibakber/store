@@ -4,7 +4,7 @@ import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
-import { PageContent, PageLayout } from "@/components/PageLayout";
+import { PageLayout } from "@/components/PageLayout";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/Alert";
 
 const hasMessage = Schema.is(Schema.Struct({ message: Schema.NonEmptyString }));
@@ -23,8 +23,7 @@ export const DetailLoadError = <M, const C extends View.Children<M> = never>(
     ),
   );
   return PageLayout(h, { width: "narrow" }).children(
-    options.children === undefined
-      ? alert
-      : PageContent(h).children(alert, h.div.children(options.children)),
+    alert,
+    options.children !== undefined && h.div.children(options.children),
   );
 };

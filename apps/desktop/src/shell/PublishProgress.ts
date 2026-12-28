@@ -16,7 +16,7 @@ const stepOf = (progress: PublishProgress | null) => {
 };
 
 export const PublishProgressBar = <M>(h: Html.H<M>, progress: PublishProgress | null) =>
-  h.div.class("flex max-w-xs flex-col gap-1.5").children(
+  h.div.class("flex max-w-xs flex-col gap-2").children(
     Progress(h, {
       element: h.div.attr("aria-label", "Moving this device’s data"),
       key: "publish-progress",

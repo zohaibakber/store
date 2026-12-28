@@ -23,7 +23,7 @@ export const Loading = <M>(h: Html.H<M>, label = "Loading") =>
       h.div
         .attr("aria-label", label)
         .class("flex size-24 items-center justify-center")
-        .children(Brand(h, "size-16 rounded-xl object-contain")),
+        .children(Brand(h, "size-16 rounded-lg object-contain")),
     );
 
 const LoadingSpinner = <M>(

@@ -58,7 +58,6 @@ export const AppRoute = Route.union({
   }),
   Settings: Route.make("/settings"),
   SettingsSection: Route.make("/settings/:section", { params: { section: Schema.String } }),
-  KitGallery: Route.make("/dev/kit"),
   NotFound: Route.make("/*"),
 });
 

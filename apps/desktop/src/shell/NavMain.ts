@@ -25,7 +25,6 @@ import { routePermission } from "@/staff/access";
 import { Kbd } from "@/ui/Kbd";
 import {
   SidebarGroup,
-  SidebarGroupContent,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
@@ -103,7 +102,6 @@ const navLink = (
     button: SidebarMenuButton(h, {
       element: navAnchor(h, item.route, collapsed),
       isActive,
-      variant: "plain",
     }),
     children: [Icon(h, item.icon), h.span.children(item.title)],
     collapsed,
@@ -140,62 +138,54 @@ export const NavMain = Html.component({
     const parkedLabel = `${formatCount(parked, "sale")} in progress`;
     const newSaleTitle = parked > 0 ? `New Sale · ${parkedLabel}` : "New Sale";
     return SidebarGroup(h).children(
-      SidebarGroupContent(h).children(
-        SidebarMenu(h).children(
-          SidebarMenuItem(h)
-            .key("new-sale")
-            .class("-mb-0.5")
-            .children(
-              tooltipped(h, {
-                button: SidebarMenuButton(h, {
-                  element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
-                    "aria-keyshortcuts",
-                    newSaleShortcut.ariaKeyShortcuts,
-                  ),
-                  variant: "plain",
-                }),
-                children: [Icon(h, PlusSignCircleIcon), h.span.children("New Sale")],
-                collapsed,
-                key: "new-sale-tooltip",
-                label: newSaleTitle,
-              }),
-              parked > 0 &&
-                h.span
-                  .attr("aria-hidden", "true")
-                  .class(
-                    "pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-primary group-data-[collapsible=icon]:block",
-                  ),
-              SidebarMenuBadge(h).children(
-                h.span
-                  .class("flex items-center gap-1.5")
-                  .children(
-                    parked > 0 &&
-                      h.span
-                        .attr("aria-label", parkedLabel)
-                        .class("tabular-nums")
-                        .children(String(parked)),
-                    h.span
-                      .class(
-                        "opacity-0 transition-opacity group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100",
-                      )
-                      .children(Kbd(h).children(newSaleShortcut.label)),
-                  ),
-              ),
-            ),
-          items.map((item) =>
-            SidebarMenuItem(h)
-              .key(item.title)
-              .class("-mb-0.5")
-              .children(
-                h.lazy(
-                  navLink,
-                  item,
-                  collapsed,
-                  isWithin(pathname, AppRoute.printPath(item.route)),
+      SidebarMenu(h).children(
+        SidebarMenuItem(h)
+          .key("new-sale")
+
+          .children(
+            tooltipped(h, {
+              button: SidebarMenuButton(h, {
+                element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
+                  "aria-keyshortcuts",
+                  newSaleShortcut.ariaKeyShortcuts,
                 ),
-                item.title === "Restock" && h.slots.restockBadge,
-              ),
+              }),
+              children: [Icon(h, PlusSignCircleIcon), h.span.children("New Sale")],
+              collapsed,
+              key: "new-sale-tooltip",
+              label: newSaleTitle,
+            }),
+            parked > 0 &&
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-primary group-data-[collapsible=icon]:block",
+                ),
+            SidebarMenuBadge(h).children(
+              h.span
+                .class("flex items-center gap-2")
+                .children(
+                  parked > 0 &&
+                    h.span
+                      .attr("aria-label", parkedLabel)
+                      .class("tabular-nums")
+                      .children(String(parked)),
+                  h.span
+                    .class(
+                      "opacity-0 transition-opacity group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100",
+                    )
+                    .children(Kbd(h).children(newSaleShortcut.label)),
+                ),
+            ),
           ),
+        items.map((item) =>
+          SidebarMenuItem(h)
+            .key(item.title)
+
+            .children(
+              h.lazy(navLink, item, collapsed, isWithin(pathname, AppRoute.printPath(item.route))),
+              item.title === "Restock" && h.slots.restockBadge,
+            ),
         ),
       ),
     );

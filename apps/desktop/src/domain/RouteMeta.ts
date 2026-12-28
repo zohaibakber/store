@@ -25,7 +25,6 @@ export const breadcrumbsOf = (route: AppRoute): ReadonlyArray<Crumb> =>
     Home: () => [HOME],
     SignIn: () => [],
     NotFound: () => [HOME],
-    KitGallery: () => [HOME],
     Categories: (current) => [HOME, crumb("Categories", current)],
     Suppliers: (current) => [HOME, crumb("Suppliers", current)],
     Restock: (current) => [HOME, crumb("Restock", current)],

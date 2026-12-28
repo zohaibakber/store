@@ -306,8 +306,6 @@ export const StockSheetNoDeps = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            showCloseButton: false,
-            variant: "inset",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children(title),
@@ -321,16 +319,16 @@ export const StockSheetNoDeps = Html.component({
                   .children(
                     tracksPacks
                       ? [
-                          h.div.class("grid gap-4 sm:grid-cols-2").children(batchNumber, expiry),
+                          h.div.class("grid gap-4 grid-cols-2").children(batchNumber, expiry),
                           h.div
-                            .class("grid gap-4 sm:grid-cols-2")
+                            .class("grid gap-4 grid-cols-2")
                             .children(
                               quantity("packQuantity", "Sealed packs", false),
                               quantity("unitQuantity", "Loose units", false),
                             ),
                         ]
                       : h.div
-                          .class("grid gap-4 sm:grid-cols-2")
+                          .class("grid gap-4 grid-cols-2")
                           .children(quantity("unitQuantity", "Quantity", true), expiry),
                   ),
               ),

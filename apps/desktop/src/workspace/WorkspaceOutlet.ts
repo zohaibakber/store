@@ -11,7 +11,6 @@ import {
   HomePage,
   InvoicePage,
   InvoicesPage,
-  KitGalleryPage,
   NewInvoicePage,
   NewProductPage,
   NotFoundPage,
@@ -131,7 +130,6 @@ export const WorkspaceOutlet = Html.component({
       Purchase: page(PurchasePage),
       Settings: page(SettingsPage),
       SettingsSection: page(SettingsSectionPage),
-      KitGallery: page(KitGalleryPage),
       NotFound: page(NotFoundPage),
     });
     // A new path needs a fresh scroll origin before VirtualList measures.

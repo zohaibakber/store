@@ -6,6 +6,7 @@ import type { Html } from "effect/ui/html";
 import { changeTone, formatChange, formatShare } from "@/insights/presentation";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
+import { CardGrid } from "@/ui/Card";
 
 const SPARK_WIDTH = 120;
 const SPARK_HEIGHT = 28;
@@ -41,9 +42,7 @@ const Delta = <M>(h: Html.H<M>, value: number | null) => {
   const label = formatChange(value);
   if (label === null) return null;
   const tone = changeTone(value);
-  return Badge(h, { variant: tone === "secondary" ? "secondary" : tone }).children(
-    h.span.class("tabular-nums").children(label),
-  );
+  return Badge(h, { variant: tone }).children(h.span.class("tabular-nums").children(label));
 };
 
 const Kpi = <M, const C extends View.Children<M, never>>(
@@ -58,7 +57,7 @@ const Kpi = <M, const C extends View.Children<M, never>>(
 ) =>
   h.div
     .key(options.label)
-    .class("flex min-w-0 flex-col gap-1 bg-card px-4 py-3")
+    .class("flex min-w-0 flex-col gap-1")
     .children(
       h.div
         .class("flex items-center justify-between gap-2")
@@ -83,12 +82,9 @@ export const KpiGrid = <M>(
   const { period, summary } = options;
   const span = `previous ${period.days} days`;
   const series = period.series.map((day) => day.revenue);
-  return h.section
-    .attr("aria-label", "Key figures")
-    .class(
-      "grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-4",
-    )
-    .children(
+  return CardGrid(h, {
+    columns: "grid-cols-2 lg:grid-cols-4",
+    children: [
       Kpi(h, {
         label: "Revenue",
         value: formatPrice(period.revenue),
@@ -132,5 +128,6 @@ export const KpiGrid = <M>(
             : null,
         ],
       }),
-    );
+    ],
+  }).attr("aria-label", "Key figures");
 };

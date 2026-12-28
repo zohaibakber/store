@@ -18,7 +18,7 @@ export const NotFound = <M>(h: Html.H<M>) =>
     .class("min-h-[calc(100svh-4rem)]")
     .children(
       EmptyHeader(h).children(
-        EmptyMedia(h, { variant: "icon" }).children(Icon(h, RouteBlockIcon)),
+        EmptyMedia(h).children(Icon(h, RouteBlockIcon)),
         EmptyTitle(h).children("Page not found"),
         EmptyDescription(h).children("No page at this address."),
       ),

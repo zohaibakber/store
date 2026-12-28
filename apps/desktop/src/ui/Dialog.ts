@@ -1,5 +1,4 @@
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
-import type { VariantProps } from "class-variance-authority";
 import type { View } from "effect/ui";
 import type * as Component from "effect/ui/Component";
 import type { Html } from "effect/ui/html";
@@ -9,13 +8,14 @@ import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
 import {
   modalBackdrop,
+  modalClose,
   modalDescription,
   modalFooter,
-  modalPopup,
-  modalPopupBottomStick,
+  modalHeader,
+  modalPanel,
+  modalScroller,
+  modalSurface,
   modalTitle,
-  modalViewport,
-  modalViewportBottomStick,
   resolveOverlayChildren,
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
@@ -24,62 +24,35 @@ export { Dialog, DialogTrigger } from "effect/ui/kit";
 
 export type DialogParts = Component.Headless.Parts<typeof Dialog>;
 
+export const dialogViewport =
+  "fixed inset-0 z-50 grid grid-rows-[1fr_auto_3fr] justify-items-center p-4";
+
+export const dialogSurface = `row-start-2 max-w-lg ${modalSurface} data-ending-style:scale-98 data-starting-style:scale-98`;
+
 export const DialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   dialog: DialogParts,
-  options: {
-    readonly children: C | (() => C);
-    readonly showCloseButton?: boolean;
-    readonly bottomStickOnMobile?: boolean;
-  },
-) => {
-  const { children, showCloseButton = true, bottomStickOnMobile = true } = options;
-  return dialog.portal(h.div)?.children(
+  options: { readonly children: C | (() => C) },
+) =>
+  dialog.portal(h.div)?.children(
     dialog.backdrop(slot(h.div, "dialog-backdrop", modalBackdrop)),
-    dialog
-      .viewport(
-        slot(
-          h.div,
-          "dialog-viewport",
-          modalViewport,
-          bottomStickOnMobile && modalViewportBottomStick,
-        ),
-      )
-      .children(
-        dialog
-          .popup(
-            slot(h.div, "dialog-popup", modalPopup, bottomStickOnMobile && modalPopupBottomStick),
-          )
-          .children(
-            resolveOverlayChildren(children),
-            showCloseButton &&
-              Button(h, {
-                element: dialog.close(h.button.attr("aria-label", "Close")),
-                size: "icon",
-                variant: "ghost",
-              })
-                .class("absolute inset-e-2 top-2")
-                .children(Icon(h, Cancel01Icon)),
-          ),
+    dialog.viewport(slot(h.div, "dialog-viewport", dialogViewport)).children(
+      dialog.popup(slot(h.div, "dialog-popup", dialogSurface)).children(
+        resolveOverlayChildren(options.children),
+        Button(h, {
+          element: dialog.close(h.button.attr("aria-label", "Close")),
+          size: "icon-sm",
+          variant: "ghost",
+        })
+          .class(modalClose)
+          .children(Icon(h, Cancel01Icon)),
       ),
-  );
-};
-
-export const DialogHeader = <M>(h: Html.H<M>) =>
-  slot(
-    h.div,
-    "dialog-header",
-    "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
+    ),
   );
 
-export const DialogFooter = <M>(h: Html.H<M>, options: VariantProps<typeof modalFooter> = {}) =>
-  slot(
-    h.div,
-    "dialog-footer",
-    modalFooter(options),
-    options.variant === "bare" &&
-      "in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pt-3",
-  );
+export const DialogHeader = <M>(h: Html.H<M>) => slot(h.div, "dialog-header", modalHeader);
+
+export const DialogFooter = <M>(h: Html.H<M>) => slot(h.div, "dialog-footer", modalFooter);
 
 export const DialogTitle = <M>(h: Html.H<M>, dialog: DialogParts) =>
   dialog.title(slot(h.h2, "dialog-title", modalTitle));
@@ -88,8 +61,6 @@ export const DialogDescription = <M>(h: Html.H<M>, dialog: DialogParts) =>
   dialog.description(slot(h.p, "dialog-description", modalDescription));
 
 export const DialogPanel = <M>(h: Html.H<M>) =>
-  slot(
-    h.div,
-    "dialog-panel",
-    "p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1",
-  ).forward((panel) => h.div.class("min-h-0 flex-1 overflow-y-auto").children(panel));
+  slot(h.div, "dialog-panel", modalPanel).forward((panel) =>
+    h.div.class(modalScroller).children(panel),
+  );

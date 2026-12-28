@@ -10,7 +10,6 @@ import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
-import { FrameCard } from "@/components/FrameCard";
 import { PageLoading } from "@/components/Loading";
 import {
   PageAction,
@@ -26,6 +25,7 @@ import { InvoiceDetail } from "@/queries/InvoiceDetail";
 import { InvoiceStaff } from "@/queries/InvoiceStaff";
 import { PrintReceiptAction } from "@/receipts/PrintReceiptAction";
 import { AppRoute } from "@/routes";
+import { Card } from "@/ui/Card";
 import {
   Table,
   TableBody,
@@ -81,7 +81,7 @@ const ItemsTable = <M>(h: Html.H<M>, invoice: Invoice) => {
               .class("max-w-0")
               .children(
                 h.span
-                  .class("block truncate leading-tight font-medium")
+                  .class("block truncate font-medium")
                   .attr("title", item.productName)
                   .children(item.productName),
               ),
@@ -148,9 +148,9 @@ const InvoiceDetailView = <M>(
         NewSaleLink(h),
       ),
     ),
-    FrameCard(h, {
+    Card(h, {
       description: `${formatCount(invoice.items.length, "line")} · ${formatCount(units, "unit")}`,
-      table: true,
+      flush: true,
       title: "Items",
       children: [ItemsTable(h, invoice)],
     }),

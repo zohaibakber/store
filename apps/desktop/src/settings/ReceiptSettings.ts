@@ -3,7 +3,6 @@ import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
 import { SegmentedRadio, type SegmentedOption } from "@/components/SegmentedRadio";
 import {
   RECEIPT_TEXT_LIMITS,
@@ -15,6 +14,7 @@ import {
 import { SAMPLE_RECEIPT } from "@/receipts/receipt";
 import { ReceiptSheet } from "@/receipts/ReceiptSheet";
 import { SessionProvider } from "@/session/SessionProvider";
+import { Card } from "@/ui/Card";
 import { Input } from "@/ui/Input";
 import { Separator } from "@/ui/Separator";
 import { Switch } from "@/ui/Switch";
@@ -147,20 +147,20 @@ export const ReceiptSettings = Html.component({
           control,
         );
 
-    return FrameCard(h, {
+    return Card(h, {
       title: "Receipts",
       description: "Saved on this device",
       children: [
         h.div.class("flex flex-col gap-4").children(
           h.div
-            .class("grid gap-4 sm:grid-cols-2")
+            .class("grid gap-4 grid-cols-2")
             .children(
               input("storeName", "Store name", "e.g. Ali's Pharmacy"),
               input("phone", "Phone", "e.g. 042 3571 0000"),
               area("address", "Address", "Shop, street and city"),
               area("registration", "Licence and tax numbers", "e.g. NTN 1234567-8"),
               h.div
-                .class("sm:col-span-2")
+                .class("col-span-2")
                 .children(area("footer", "Footer note", "e.g. return policy or a thank-you line")),
             ),
           Separator(h),
@@ -209,14 +209,14 @@ export const ReceiptSettings = Html.component({
           ),
           h.div
             .attr("data-paper-preview", "")
-            .class("overflow-x-auto rounded-lg bg-muted p-4")
+            .class("overflow-x-auto rounded-md bg-muted p-4")
             .children(
               ReceiptSheet(h, {
                 format,
                 paper: preview,
                 receipt: SAMPLE_RECEIPT,
                 storeName: receiptStoreName(format, organizationName),
-              }).class("mx-auto shadow-sm"),
+              }).class("mx-auto"),
             ),
         ),
       ],

@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { HISTORY_PAGE_SIZE } from "@/domain/HistoryPage";
 import { canonicalIds } from "@/domain/ReplicaRead";
 import { EMPTY, formatNumber } from "@/lib/format";
@@ -15,6 +14,7 @@ import { ProductDetail } from "@/queries/ProductDetail";
 import { StockMovementHistory } from "@/queries/StockMovementHistory";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
@@ -106,18 +106,18 @@ export const MovementsCard = Html.component({
       const batchNumber = batchNumbers.get(movement.batchId);
       const text = movement.note || (batchNumber ? `Batch ${batchNumber}` : null);
       return text
-        ? h.span.attr("title", text).class("block max-w-56 truncate leading-tight").children(text)
+        ? h.span.attr("title", text).class("block max-w-56 truncate").children(text)
         : muted();
     };
 
     const showTable = !movementsReady || movements.length > 0;
-    return FrameCard(h, {
+    return Card(h, {
       title: "Recent movements",
-      table: showTable,
+      flush: showTable,
       action:
         movements.length > MOVEMENT_PREVIEW || hasMore
           ? [
-              Button(h, { size: "xs", variant: "ghost" })
+              Button(h, { size: "sm", variant: "ghost" })
                 .on("click", MovementsCardMessage.ClickedToggleMovements())
                 .children(
                   model.expanded
@@ -192,7 +192,7 @@ export const MovementsCard = Html.component({
               h.div
                 .class("flex justify-center border-t p-2")
                 .children(
-                  Button(h, { size: "xs", variant: "ghost", loading: loadingMore })
+                  Button(h, { size: "sm", variant: "ghost", loading: loadingMore })
                     .on("click", MovementsCardMessage.ClickedLoadOlderMovements())
                     .children("Load older movements"),
                 ),

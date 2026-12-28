@@ -18,7 +18,7 @@ export const AuthScreen = <M>(h: Html.H<M>, options: { readonly standalone: bool
       options.standalone
         ? h.main
             .class(
-              "relative flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10",
+              "relative flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-8",
             )
             .children(WindowTitleBar(h), content)
         : h.main
@@ -74,8 +74,8 @@ export const PasswordInput = <M>(
         type: options.visible ? "text" : "password",
       }),
     }),
-    InputGroupAddon(h, { align: "inline-end" }).children(
-      Button(h, { size: "icon-xs", variant: "ghost" })
+    InputGroupAddon(h, "end").children(
+      Button(h, { size: "icon-sm", variant: "ghost" })
         .attrs({
           "aria-label": options.visible ? "Hide password" : "Show password",
           "aria-pressed": options.visible ? "true" : "false",

@@ -97,11 +97,11 @@ export const PublishSettings = Html.component({
           phase._tag === "Moving" && PublishProgressBar(h, phase.progress),
         ),
       elsewhere
-        ? Button(h, { size: "sm", variant: "outline" })
+        ? Button(h, { variant: "outline" })
             .class("shrink-0")
             .on("click", PublishSettingsMessage.ClickedCancelElsewhere())
             .children("Cancel that move")
-        : Button(h, { loading: phase._tag === "Moving", size: "sm", variant: "outline" })
+        : Button(h, { loading: phase._tag === "Moving", variant: "outline" })
             .class("shrink-0")
             .disabled(occupied || phase._tag === "Moving")
             .on("click", PublishSettingsMessage.ClickedMoveData())

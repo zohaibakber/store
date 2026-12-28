@@ -7,10 +7,10 @@ import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import {
   Sheet,
   SheetDescription,
@@ -125,7 +125,7 @@ const PlanningSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
 const FORM_ID = "planning-form";
 
 export const PlanningButton = <M>(h: Html.H<M>, onClick: M) =>
-  Button(h, { size: "sm", variant: "outline" })
+  Button(h, { variant: "outline" })
     .on("click", onClick)
     .children(Icon(h, Settings02Icon), "Planning");
 
@@ -216,9 +216,7 @@ export const PlanningSheet = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            class: "sm:max-w-xl",
-            showCloseButton: false,
-            variant: "inset",
+            class: "max-w-xl",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children("Planning"),
@@ -234,7 +232,7 @@ export const PlanningSheet = Html.component({
                 .children(
                   SheetPanel(h).children(
                     h.div.class("grid gap-4").children(
-                      FrameCard(h, {
+                      Card(h, {
                         flush: true,
                         title: "Reordering",
                         children: [
@@ -262,7 +260,7 @@ export const PlanningSheet = Html.component({
                           ),
                         ],
                       }),
-                      FrameCard(h, {
+                      Card(h, {
                         flush: true,
                         title: "Alerts",
                         children: [
@@ -278,10 +276,10 @@ export const PlanningSheet = Html.component({
                     ),
                   ),
                   SheetFooter(h).children(
-                    Button(h, { size: "sm", variant: "ghost" })
+                    Button(h, { variant: "ghost" })
                       .on("click", PlanningMessage.RequestedClosePlanning())
                       .children("Cancel"),
-                    Button(h, { size: "sm" }).attr("type", "submit").children("Save"),
+                    Button(h).attr("type", "submit").children("Save"),
                   ),
                 ),
               Button(h, { size: "icon", variant: "ghost" })

@@ -7,7 +7,14 @@ import { Autocomplete as KitAutocomplete, type InputElement } from "effect/ui/ki
 
 import { Icon } from "@/components/Icon";
 import { InputShell, type InputShellSize } from "@/ui/InputShell";
-import { inputAction, listEmpty, listGroupLabel, listItem, popupReset } from "@/ui/OverlayStyle";
+import {
+  inputAction,
+  listEmpty,
+  listGroupLabel,
+  listItem,
+  popupReset,
+  popupSurface,
+} from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
 export type AutocompleteParts = Component.Headless.Parts<typeof KitAutocomplete>;
@@ -37,32 +44,22 @@ export const AutocompleteInput = <M>(
   } = {},
 ) => {
   const { showClear = false, showTrigger = false, size = "default", startAddon } = options;
-  const actionEnd = size === "sm" ? "inset-e-0" : "inset-e-0.5";
   return autocomplete
-    .inputGroup(
-      slot(
-        h.div,
-        "autocomplete-input-group",
-        "relative w-full text-foreground not-has-[>*.w-full]:w-fit has-disabled:opacity-64",
-      ),
-    )
+    .inputGroup(slot(h.div, "autocomplete-input-group", "relative w-full"))
     .children(
       startAddon !== undefined &&
         h.div
           .attr("aria-hidden", "true")
           .attr("data-slot", "autocomplete-start-addon")
           .class(
-            "pointer-events-none absolute inset-y-0 inset-s-px z-10 flex items-center ps-[calc(--spacing(3)-1px)] opacity-80 has-[+[data-size=sm]]:ps-[calc(--spacing(2.5)-1px)] [&_svg]:-mx-0.5 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
+            "pointer-events-none absolute inset-y-0 inset-s-3 z-10 flex items-center text-muted-foreground",
           )
           .children(startAddon),
       autocomplete.input(
         InputShell(h, (options.element ?? h.input).attr("placeholder", options.placeholder), {
           class: [
-            startAddon !== undefined &&
-              "*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7)-1px)]",
-            size === "sm"
-              ? "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-6.5"
-              : "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-7",
+            startAddon !== undefined && "*:data-[slot=autocomplete-input]:ps-9",
+            "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-8",
             options.class,
           ],
           name: "autocomplete-input",
@@ -76,7 +73,6 @@ export const AutocompleteInput = <M>(
               h.button,
               "autocomplete-trigger",
               inputAction,
-              actionEnd,
               "has-[+[data-slot=autocomplete-clear]]:hidden",
             ),
           )
@@ -85,7 +81,7 @@ export const AutocompleteInput = <M>(
           ),
       showClear &&
         autocomplete
-          .clear({ element: slot(h.button, "autocomplete-clear", inputAction, actionEnd) })
+          .clear({ element: slot(h.button, "autocomplete-clear", inputAction) })
           ?.children(Icon(h, Cancel01Icon)),
     );
 };
@@ -99,16 +95,14 @@ export const AutocompletePopup = <M, C extends View.Children<M>>(
     .positioner(slot(h.div, "autocomplete-positioner", "z-50 select-none", popupReset))
     .children(
       h.span
-        .class(
-          "relative flex max-h-full max-w-(--available-width) min-w-(--anchor-width) origin-(--transform-origin) rounded-lg border bg-popover shadow-lg/5 transition-[scale,opacity] not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-        )
+        .class(`${popupSurface} max-h-full max-w-(--available-width) min-w-(--anchor-width)`)
         .children(
           autocomplete
             .popup(
               slot(
                 h.div,
                 "autocomplete-popup",
-                "flex max-h-[min(var(--available-height),23rem)] flex-1 flex-col text-foreground",
+                "flex max-h-[min(var(--available-height),23rem)] flex-1 flex-col",
               ),
             )
             .children(options.children),
@@ -130,7 +124,7 @@ export const AutocompleteItem = <M>(
   options: { readonly value: string },
 ) =>
   autocomplete.item({
-    element: slot(h.div, "autocomplete-item", "flex select-none", listItem),
+    element: slot(h.div, "autocomplete-item", "flex", listItem),
     value: options.value,
   });
 
@@ -140,7 +134,7 @@ export const AutocompleteGroup = <M>(
   options: { readonly group: string },
 ) =>
   autocomplete.group({
-    element: slot(h.div, "autocomplete-group", "[[role=group]+&]:mt-1.5"),
+    element: slot(h.div, "autocomplete-group", "[[role=group]+&]:mt-1"),
     group: options.group,
   });
 

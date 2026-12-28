@@ -275,7 +275,7 @@ export const BackupSettingsNoDeps = Html.component({
               h.dt.children("Back up to file"),
               h.dd.class("text-xs text-muted-foreground").children(offer.backUp),
             ),
-          Button(h, { loading: model.activity === "backingUp", size: "sm", variant: "outline" })
+          Button(h, { loading: model.activity === "backingUp", variant: "outline" })
             .class("shrink-0")
             .disabled(!offer.canBackUp || busy)
             .on("click", BackupSettingsMessage.ClickedBackUp())
@@ -290,7 +290,6 @@ export const BackupSettingsNoDeps = Html.component({
             ),
           Button(h, {
             loading: model.activity === "choosing" || model.activity === "restoring",
-            size: "sm",
             variant: "outline",
           })
             .class("shrink-0")

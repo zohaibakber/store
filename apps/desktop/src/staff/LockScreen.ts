@@ -497,7 +497,7 @@ export const LockScreen = Html.component({
                         ),
                       ),
                   ),
-            Button(h, { size: "sm", variant: "link" })
+            Button(h, { variant: "ghost" })
               .attr("type", "button")
               .class("self-center")
               .on("click", LockScreenMessage.ClickedForgotPin())

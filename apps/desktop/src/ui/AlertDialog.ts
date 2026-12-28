@@ -1,17 +1,14 @@
-import type { VariantProps } from "class-variance-authority";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type { AlertDialogParts } from "effect/ui/kit";
 
+import { dialogSurface, dialogViewport } from "@/ui/Dialog";
 import {
   modalBackdrop,
   modalDescription,
   modalFooter,
-  modalPopup,
-  modalPopupBottomStick,
+  modalHeader,
   modalTitle,
-  modalViewport,
-  modalViewportBottomStick,
   resolveOverlayChildren,
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
@@ -22,48 +19,26 @@ export type { AlertDialogParts } from "effect/ui/kit";
 export const AlertDialogPopup = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   alertDialog: AlertDialogParts,
-  options: { readonly children: C | (() => C); readonly bottomStickOnMobile?: boolean },
-) => {
-  const { children, bottomStickOnMobile = true } = options;
-  return alertDialog
+  options: { readonly children: C | (() => C) },
+) =>
+  alertDialog
     .portal(h.div)
     ?.children(
       alertDialog.backdrop(slot(h.div, "alert-dialog-backdrop", modalBackdrop)),
       alertDialog
-        .viewport(
-          slot(
-            h.div,
-            "alert-dialog-viewport",
-            modalViewport,
-            bottomStickOnMobile && modalViewportBottomStick,
-          ),
-        )
+        .viewport(slot(h.div, "alert-dialog-viewport", dialogViewport))
         .children(
           alertDialog
-            .popup(
-              slot(
-                h.div,
-                "alert-dialog-popup",
-                modalPopup,
-                bottomStickOnMobile && modalPopupBottomStick,
-              ),
-            )
-            .children(resolveOverlayChildren(children)),
+            .popup(slot(h.div, "alert-dialog-popup", dialogSurface))
+            .children(resolveOverlayChildren(options.children)),
         ),
     );
-};
 
 export const AlertDialogHeader = <M>(h: Html.H<M>) =>
-  slot(
-    h.div,
-    "alert-dialog-header",
-    "flex flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left",
-  );
+  slot(h.div, "alert-dialog-header", modalHeader);
 
-export const AlertDialogFooter = <M>(
-  h: Html.H<M>,
-  options: VariantProps<typeof modalFooter> = {},
-) => slot(h.div, "alert-dialog-footer", modalFooter(options));
+export const AlertDialogFooter = <M>(h: Html.H<M>) =>
+  slot(h.div, "alert-dialog-footer", modalFooter);
 
 export const AlertDialogTitle = <M>(h: Html.H<M>, alertDialog: AlertDialogParts) =>
   alertDialog.title(slot(h.h2, "alert-dialog-title", modalTitle));

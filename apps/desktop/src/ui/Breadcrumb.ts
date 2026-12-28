@@ -11,11 +11,11 @@ export const BreadcrumbList = <M>(h: Html.H<M>) =>
   slot(
     h.ol,
     "breadcrumb-list",
-    "flex flex-wrap items-center gap-1.5 text-sm wrap-break-word text-muted-foreground",
+    "flex flex-wrap items-center gap-2 text-sm wrap-break-word text-muted-foreground",
   );
 
 export const BreadcrumbItem = <M>(h: Html.H<M>) =>
-  slot(h.li, "breadcrumb-item", "inline-flex items-center gap-1.5");
+  slot(h.li, "breadcrumb-item", "inline-flex items-center gap-2");
 
 export function BreadcrumbLink<M>(
   h: Html.H<M>,
@@ -49,7 +49,4 @@ export const BreadcrumbEllipsis = <M>(h: Html.H<M>) =>
   slot(
     h.span.attrs({ "aria-hidden": "true", role: "presentation" }),
     "breadcrumb-ellipsis",
-  ).children(
-    Icon(h, MoreHorizontalIcon, { class: "size-4" }),
-    h.span.class("sr-only").children("More"),
-  );
+  ).children(Icon(h, MoreHorizontalIcon), h.span.class("sr-only").children("More"));

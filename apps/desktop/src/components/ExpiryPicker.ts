@@ -153,10 +153,10 @@ export const ExpiryPicker = Html.component({
               onUpdate: ({ value: text }) => ExpiryPickerMessage.UpdatedExpiryText({ text }),
               props: { disabled, value: model.typed ?? monthYearText(value) },
             }),
-            InputGroupAddon(h, { align: "inline-end" }).children(
+            InputGroupAddon(h, "end").children(
               popover
                 .trigger({
-                  element: Button(h, { size: "icon-xs", variant: "ghost" })
+                  element: Button(h, { size: "icon-sm", variant: "ghost" })
                     .attrs({ "aria-label": "Pick an expiry date", id: triggerId })
                     .disabled(disabled === true),
                 })

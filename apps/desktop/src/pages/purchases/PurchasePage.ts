@@ -16,13 +16,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
 import { Icon } from "@/components/Icon";
-import {
-  PageAction,
-  PageContent,
-  PageHeader,
-  PageHeading,
-  PageLayout,
-} from "@/components/PageLayout";
+import { PageAction, PageHeader, PageHeading, PageLayout } from "@/components/PageLayout";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { ToneBadge } from "@/components/StatusBadge";
 import { invalidationTags } from "@/domain/ReplicaTags";
@@ -219,7 +213,7 @@ export const PurchasePage = Html.component({
               ),
             open &&
               PageAction(h).children(
-                Button(h, { size: "sm", variant: "outline" })
+                Button(h, { variant: "outline" })
                   .disabled(!canClose)
                   .on("click", PurchasePageMessage.ClickedClose())
                   .children("Close"),
@@ -288,14 +282,12 @@ export const PurchasePage = Html.component({
               props: { order, supplier },
               onEmit: { RequestedClose: () => PurchasePageMessage.RequestedCloseReceive() },
             }),
-          PageContent(h).children(
-            PurchasingGateNotice(h, gate),
-            order.note
-              ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
-              : null,
-            LinesCard(h, order),
-            DeliveriesCard(h, { deliveries, open, order }),
-          ),
+          PurchasingGateNotice(h, gate),
+          order.note
+            ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
+            : null,
+          LinesCard(h, order),
+          DeliveriesCard(h, { deliveries, open, order }),
         );
       },
     }),

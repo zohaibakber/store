@@ -1,4 +1,4 @@
-import { Add01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Search01Icon, ShoppingBasket01Icon } from "@hugeicons/core-free-icons";
 import { PurchaseOrder, PurchaseOrderId, type Supplier } from "@store/contracts";
 import { PURCHASE_ORDER_TABS, type PurchaseOrderTab } from "@store/contracts/replica";
 import { formatPrice } from "@store/services/format";
@@ -11,11 +11,10 @@ import { Html } from "effect/ui/html";
 
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
-import { ToneBadge } from "@/components/StatusBadge";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
+import { ToneLabel } from "@/components/StatusBadge";
 import { titleOf } from "@/domain/RouteMeta";
 import { EMPTY, formatNumber } from "@/lib/format";
 import { formatDateTime, formatInvoiceTime } from "@/lib/format-date";
@@ -39,8 +38,8 @@ import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { ClockProvider } from "@/shell/ClockProvider";
 import { PrefetchHref } from "@/shell/PrefetchRoute";
-import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import {
   Empty,
   EmptyContent,
@@ -49,7 +48,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/ui/Empty";
-import { Input } from "@/ui/Input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 import { Tabs } from "@/ui/Tabs";
 
 const PurchaseOrderTabSchema = Schema.Literals(PURCHASE_ORDER_TABS);
@@ -223,7 +222,7 @@ export const PurchasesPage = Html.component({
     const failed = AsyncResult.isFailure(h.queries.orders) ? h.queries.orders : undefined;
 
     const newOrderButton = (variant: "default" | "outline") =>
-      Button(h, { size: "sm", variant })
+      Button(h, { variant })
         .disabled(gate.blocked)
         .on("click", PurchasesPageMessage.ClickedNewOrder())
         .children(Icon(h, Add01Icon), "New order");
@@ -243,12 +242,12 @@ export const PurchasesPage = Html.component({
       }
       if (!initial && total.value === 0 && !searching) {
         const empty = TAB_EMPTY[tab];
-        return FrameCard(h, {
+        return Card(h, {
           flush: true,
           children: [
             Empty(h).children(
               EmptyHeader(h).children(
-                EmptyMedia(h, { variant: "icon" }).children(Icon(h, ShoppingBasket01Icon)),
+                EmptyMedia(h).children(Icon(h, ShoppingBasket01Icon)),
                 EmptyTitle(h).children(empty.title),
                 EmptyDescription(h).children(empty.description),
               ),
@@ -298,7 +297,7 @@ export const PurchasesPage = Html.component({
         {
           key: "status",
           title: "Status",
-          cell: (order) => ToneBadge(h, PROGRESS_META[orderProgress(order)]),
+          cell: (order) => ToneLabel(h, PROGRESS_META[orderProgress(order)]),
         },
         {
           key: "lines",
@@ -359,23 +358,24 @@ export const PurchasesPage = Html.component({
     };
 
     return PageLayout(h).children(
-      PageToolbar(h).children(
+      PageHeader(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Purchases"),
-        h.div.class("me-auto w-64").children(
-          Input(h, {
-            size: "sm",
-            props: { value: search.q ?? "" },
-            onUpdate: ({ value }) => PurchasesPageMessage.UpdatedSearch({ text: value }),
-            element: h.input.attrs({
-              "aria-label": "Search by supplier",
-              placeholder: "Search by supplier",
-              type: "search",
+        InputGroup(h)
+          .class("me-auto w-64 min-w-32")
+          .children(
+            InputGroupAddon(h, "start").children(Icon(h, Search01Icon)),
+            InputGroupInput(h, {
+              props: { value: search.q ?? "" },
+              onUpdate: ({ value }) => PurchasesPageMessage.UpdatedSearch({ text: value }),
+              element: h.input.attrs({
+                "aria-label": "Search by supplier",
+                placeholder: "Search by supplier",
+                type: "search",
+              }),
             }),
-          }),
-        ),
+          ),
         Button(h, {
           element: h.a.attr("href", AppRoute.print(AppRoute.Suppliers())),
-          size: "sm",
           variant: "outline",
         }).children("Suppliers"),
         newOrderButton(
@@ -401,9 +401,7 @@ export const PurchasesPage = Html.component({
                   .children(
                     TAB_LABEL[value],
                     counts[value] !== "" &&
-                      Badge(h, { variant: "outline" })
-                        .class("tabular-nums")
-                        .children(counts[value]),
+                      h.span.class("text-muted-foreground tabular-nums").children(counts[value]),
                   ),
               ),
             ),

@@ -4,12 +4,12 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { THEME_OPTIONS, ThemePreference } from "@/domain/Theme";
 import { AppUpdater, AppUpdaterRequests } from "@/shell/AppUpdater";
 import { ThemeProvider, ThemeProviderMessage } from "@/shell/ThemeProvider";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 
 const GeneralSettingsMessage = UiSchema.TaggedEnum({
   PickedTheme: { preference: ThemePreference },
@@ -75,7 +75,7 @@ export const GeneralSettings = Html.component({
   view: (h) => {
     const supportsUpdates = import.meta.env.PROD;
     return h.div.class("contents").children(
-      FrameCard(h, {
+      Card(h, {
         title: "Appearance",
         children: [
           h.div.class("flex flex-wrap items-center justify-between gap-4").children(
@@ -108,13 +108,11 @@ export const GeneralSettings = Html.component({
                       group
                         .radio({ element: h.button, value: option.value })
                         .key(option.value)
-                        .class(
-                          "group flex cursor-pointer flex-col items-center gap-1.5 outline-none",
-                        )
+                        .class("group flex cursor-pointer flex-col items-center gap-2 outline-none")
                         .children(
                           h.span
                             .class(
-                              "relative block h-14 w-18 overflow-hidden rounded-lg shadow-xs transition-shadow group-not-data-checked:opacity-80 group-focus-visible:ring-2 group-focus-visible:ring-ring group-data-checked:ring-2 group-data-checked:ring-primary/48 group-data-checked:ring-offset-1 group-data-checked:ring-offset-background",
+                              "relative block h-14 w-18 overflow-hidden rounded-md transition-shadow group-not-data-checked:opacity-80 group-focus-visible:ring-2 group-focus-visible:ring-ring group-data-checked:ring-2 group-data-checked:ring-primary/48 group-data-checked:ring-offset-1 group-data-checked:ring-offset-background",
                             )
                             .children(thumbnail(h, option.value)),
                           h.span
@@ -127,7 +125,7 @@ export const GeneralSettings = Html.component({
           ),
         ],
       }),
-      FrameCard(h, {
+      Card(h, {
         title: "About Tabaaq",
         children: [
           h.dl
@@ -151,7 +149,7 @@ export const GeneralSettings = Html.component({
                           .class("text-xs text-muted-foreground")
                           .children("Asks GitHub if a newer desktop build is out."),
                       ),
-                    Button(h, { size: "sm", variant: "outline" })
+                    Button(h, { variant: "outline" })
                       .class("shrink-0")
                       .on("click", GeneralSettingsMessage.ClickedCheckForUpdates())
                       .children(Icon(h, ReloadIcon), "Check for updates"),

@@ -16,7 +16,7 @@ import { VirtualList } from "effect/ui/kit";
 import { tableWindow } from "@/components/DataTable";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
 import { failureCopy } from "@/inventory/errors";
@@ -37,6 +37,7 @@ import {
   AlertDialogTitle,
 } from "@/ui/AlertDialog";
 import { Button } from "@/ui/Button";
+import { CardSurface } from "@/ui/Card";
 import {
   Empty,
   EmptyContent,
@@ -45,7 +46,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/ui/Empty";
-import { Frame } from "@/ui/Frame";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
@@ -124,23 +124,23 @@ export const SuppliersPage = Html.component({
   view: (h, model) => {
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
     const addButton = () =>
-      Button(h, { size: "sm" })
+      Button(h)
         .disabled(gate.blocked)
         .on("click", SuppliersPageMessage.ClickedAddSupplier())
         .children(Icon(h, Add01Icon), "Add supplier");
     return AsyncResult.match(h.queries.suppliers, {
       onInitial: () =>
         PageLayout(h).children(
-          PageToolbar(h).children(
+          PageHeader(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
             addButton(),
           ),
           PurchasingGateNotice(h, gate),
-          Frame(h)
+          CardSurface(h)
             .attr("aria-busy", "true")
-            .class("w-full")
+            .class("*:data-[slot=table-container]:overflow-x-visible")
             .children(
-              Table(h, { variant: "card" })
+              Table(h)
                 .class("table-fixed")
                 .children(
                   TableHeader(h).children(
@@ -177,18 +177,18 @@ export const SuppliersPage = Html.component({
             : (suppliers.find((supplier) => supplier.id === model.sheet?.editing) ?? null);
         const deleting = suppliers.find((supplier) => supplier.id === model.deleting);
         return PageLayout(h).children(
-          PageToolbar(h).children(
+          PageHeader(h).children(
             PageHeading(h).class("me-auto").children("Suppliers"),
             addButton(),
           ),
           PurchasingGateNotice(h, gate),
-          Frame(h)
-            .class("w-full")
+          CardSurface(h)
+            .class("*:data-[slot=table-container]:overflow-x-visible")
             .children(
               suppliers.length === 0
                 ? Empty(h).children(
                     EmptyHeader(h).children(
-                      EmptyMedia(h, { variant: "icon" }).children(Icon(h, UserMultipleIcon)),
+                      EmptyMedia(h).children(Icon(h, UserMultipleIcon)),
                       EmptyTitle(h).children("No suppliers yet"),
                       EmptyDescription(h).children(
                         "Add the wholesalers and distributors you buy from, then send them purchase orders.",
@@ -200,7 +200,7 @@ export const SuppliersPage = Html.component({
                     key: "suppliers",
                     props: tableWindow(suppliers.map((supplier) => supplier.id)),
                     view: (list) =>
-                      list.table(Table(h, { variant: "card" }).class("table-fixed")).children(
+                      list.table(Table(h).class("table-fixed")).children(
                         TableHeader(h).children(
                           TableRow(h).children(
                             TableHead(h).class("w-72").children("Name"),
@@ -222,7 +222,7 @@ export const SuppliersPage = Html.component({
                                   .children(
                                     h.span
                                       .attr("title", supplier.name)
-                                      .class("block truncate leading-tight font-medium")
+                                      .class("block truncate font-medium")
                                       .children(supplier.name),
                                   ),
                                 TableCell(h).children(
@@ -243,7 +243,7 @@ export const SuppliersPage = Html.component({
                                       .children(supplier.note ?? EMPTY),
                                   ),
                                 TableCell(h).children(
-                                  h.div.class("-my-1 flex justify-end gap-1").children(
+                                  h.div.class("flex justify-end gap-1").children(
                                     Tooltip(h, {
                                       key: `edit-${supplier.id}`,
                                       props: {},
@@ -251,7 +251,7 @@ export const SuppliersPage = Html.component({
                                         h.span.class("contents").children(
                                           tooltip
                                             .trigger(
-                                              Button(h, { size: "icon-xs", variant: "ghost" })
+                                              Button(h, { size: "icon-sm", variant: "ghost" })
                                                 .attr("aria-label", `Edit ${supplier.name}`)
                                                 .disabled(gate.blocked)
                                                 .on(
@@ -265,7 +265,7 @@ export const SuppliersPage = Html.component({
                                           TooltipPopup(h, tooltip, { children: ["Edit"] }),
                                         ),
                                     }),
-                                    Button(h, { size: "icon-xs", variant: "ghost" })
+                                    Button(h, { size: "icon-sm", variant: "ghost" })
                                       .attr("aria-label", `Delete ${supplier.name}`)
                                       .disabled(gate.blocked)
                                       .on(

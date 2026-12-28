@@ -11,16 +11,16 @@ import { EMPTY, formatCount } from "@/lib/format";
 export const RECENT_INVOICE_LIMIT = 5;
 export const RESTOCK_PAGE_SIZE = 50;
 
-export type Tone = "error" | "warning" | "info" | "success" | "secondary";
+export type Tone = "error" | "warning" | "info" | "success" | "neutral";
 
 export const STATUS_META = {
   out: { label: "Out of stock", tone: "error", hint: "Selling product with nothing left" },
   critical: { label: "Running out", tone: "error", hint: "Runs out before a delivery arrives" },
   low: { label: "Reorder", tone: "warning", hint: "At or under the reorder point" },
-  dead: { label: "Not selling", tone: "secondary", hint: "No sales for the dead-stock period" },
+  dead: { label: "Not selling", tone: "neutral", hint: "No sales for the dead-stock period" },
   overstock: { label: "Overstocked", tone: "info", hint: "Far more cover than needed" },
   healthy: { label: "Healthy", tone: "success", hint: "Stock covers expected demand" },
-  inactive: { label: "Not stocked", tone: "secondary", hint: "No stock and no recent sales" },
+  inactive: { label: "Not stocked", tone: "neutral", hint: "No stock and no recent sales" },
 } satisfies Record<
   StockStatus,
   { readonly label: string; readonly tone: Tone; readonly hint: string }
@@ -67,7 +67,7 @@ export const formatOrder = (order: OrderSuggestion) =>
   formatCount(order.quantity, order.unit === "packs" ? "pack" : "unit");
 
 export const changeTone = (value: number | null): Tone =>
-  value === null || Math.abs(value) < 0.005 ? "secondary" : value > 0 ? "success" : "error";
+  value === null || Math.abs(value) < 0.005 ? "neutral" : value > 0 ? "success" : "error";
 
 const METHOD_LABEL = {
   ses: "Exponential smoothing",

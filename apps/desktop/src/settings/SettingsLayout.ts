@@ -11,7 +11,7 @@ import { Command, Router, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Icon, type IconData } from "@/components/Icon";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { AppRoute } from "@/routes";
 import {
   defaultSettingsSection,
@@ -45,13 +45,13 @@ export const SettingsLayout = <M, R>(
   },
 ) =>
   PageLayout(h, { width: "wide" }).children(
-    PageToolbar(h).children(PageHeading(h).class("me-auto").children("Settings")),
+    PageHeader(h).children(PageHeading(h).class("me-auto").children("Settings")),
     h.div.class("@container w-full").children(
       h.div.class("flex flex-col @min-[55rem]:flex-row").children(
         h.nav
           .attr("aria-label", "Settings")
           .class(
-            "mb-2 scrollbar-none overflow-x-auto border-b @min-[55rem]:sticky @min-[55rem]:top-4 @min-[55rem]:me-10 @min-[55rem]:mb-0 @min-[55rem]:w-44 @min-[55rem]:shrink-0 @min-[55rem]:self-start @min-[55rem]:overflow-visible @min-[55rem]:border-s @min-[55rem]:border-b-0",
+            "mb-2 scrollbar-none overflow-x-auto border-b @min-[55rem]:sticky @min-[55rem]:top-4 @min-[55rem]:me-8 @min-[55rem]:mb-0 @min-[55rem]:w-44 @min-[55rem]:shrink-0 @min-[55rem]:self-start @min-[55rem]:overflow-visible @min-[55rem]:border-s @min-[55rem]:border-b-0",
           )
           .children(
             h.div
@@ -67,12 +67,9 @@ export const SettingsLayout = <M, R>(
                       href: AppRoute.print(AppRoute.SettingsSection({ params: { section: item } })),
                     })
                     .class(
-                      "relative flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:text-foreground aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-2.5 aria-[current=page]:after:-bottom-1 aria-[current=page]:after:h-0.5 aria-[current=page]:after:bg-primary @min-[55rem]:aria-[current=page]:after:inset-x-auto @min-[55rem]:aria-[current=page]:after:inset-y-0 @min-[55rem]:aria-[current=page]:after:-left-1 @min-[55rem]:aria-[current=page]:after:h-auto @min-[55rem]:aria-[current=page]:after:w-0.5 sm:h-8",
+                      "relative flex shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:text-foreground aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-2 aria-[current=page]:after:-bottom-1 aria-[current=page]:after:h-0.5 aria-[current=page]:after:bg-primary @min-[55rem]:aria-[current=page]:after:inset-x-auto @min-[55rem]:aria-[current=page]:after:inset-y-0 @min-[55rem]:aria-[current=page]:after:-left-1 @min-[55rem]:aria-[current=page]:after:h-auto @min-[55rem]:aria-[current=page]:after:w-0.5 h-8",
                     )
-                    .children(
-                      Icon(h, sectionIcon(item), { class: "size-4" }),
-                      settingsSectionTitle(item),
-                    ),
+                    .children(Icon(h, sectionIcon(item)), settingsSectionTitle(item)),
                 ),
               ),
           ),

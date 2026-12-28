@@ -1,5 +1,4 @@
 import { SidebarLeftIcon, SidebarRight01Icon } from "@hugeicons/core-free-icons";
-import { cva, type VariantProps } from "class-variance-authority";
 import type { ClassValue } from "clsx";
 import * as Schema from "effect/Schema";
 import { UiSchema, type Component, type View } from "effect/ui";
@@ -7,37 +6,15 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
 import { Button } from "@/ui/Button";
-import { ScrollArea } from "@/ui/ScrollArea";
 import { slot } from "@/ui/Slot";
 
 const SIDEBAR_WIDTH = "15rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
 
-export const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-lg p-2 text-left text-sm ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pe-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:shrink-0 [&>svg:not([class*='size-'])]:size-4",
-  {
-    defaultVariants: {
-      size: "default",
-      variant: "default",
-    },
-    variants: {
-      size: {
-        default: "h-8 text-sm",
-        lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
-        sm: "h-7 text-xs",
-      },
-      variant: {
-        default: "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-        plain: "hover:bg-transparent hover:text-sidebar-accent-foreground",
-        outline:
-          "bg-background shadow-[0_0_0_1px_hsl(var(--sidebar-border))] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_hsl(var(--sidebar-accent))]",
-      },
-    },
-  },
-);
+const menuButton =
+  "peer/menu-button focus-ring flex h-8 w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm transition-colors group-data-[collapsible=icon]:size-8 hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:font-medium data-[active=true]:text-foreground [&>span:last-child]:truncate";
 
 const SidebarProviderMessage = UiSchema.TaggedEnum({
-  ChangedMobile: { mobile: Schema.Boolean },
   RequestedToggleSidebar: {},
 });
 
@@ -48,26 +25,22 @@ const SidebarProviderEvents = UiSchema.TaggedEnum({
 export const SidebarProvider = Html.component({
   name: "SidebarProvider",
   props: Schema.Struct({ open: Schema.Boolean }),
-  model: Schema.Struct({ mobile: Schema.Boolean }),
+  model: Schema.Null,
   message: SidebarProviderMessage,
   events: SidebarProviderEvents,
   shares: {
-    value: ({ model, props }) => ({ mobile: model.mobile, open: props.open }),
-    schema: Schema.Struct({ mobile: Schema.Boolean, open: Schema.Boolean }),
+    value: ({ props }) => ({ open: props.open }),
+    schema: Schema.Struct({ open: Schema.Boolean }),
     receives: ["RequestedToggleSidebar"],
   },
   restore: false,
 }).make({
-  init: () => ({ mobile: false }),
+  init: () => null,
   update: {
-    ChangedMobile: ($, { mobile }) => $.evolve({ mobile }),
     RequestedToggleSidebar: ($) =>
       $.emit(SidebarProviderEvents.RequestedOpen({ open: !$.props.open })),
   },
   subscriptions: () => [
-    HtmlSubscription.onMediaQuery("(width < 48rem)", (mobile) =>
-      SidebarProviderMessage.ChangedMobile({ mobile }),
-    ),
     HtmlSubscription.shortcuts([
       {
         key: "b",
@@ -77,8 +50,7 @@ export const SidebarProvider = Html.component({
       },
     ]),
   ],
-  parts: (p, model) => ({
-    mobile: model.mobile,
+  parts: (p) => ({
     open: p.props.open,
     state: p.props.open ? ("expanded" as const) : ("collapsed" as const),
   }),
@@ -91,75 +63,33 @@ export const SidebarWrapper = <M>(h: Html.H<M>) =>
   slot(
     h.div.style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON }),
     "sidebar-wrapper",
-    "group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar",
+    "flex w-full",
   );
-
-export interface SidebarOptions<C> {
-  readonly children: C;
-  readonly state: SidebarState;
-  readonly side?: "left" | "right";
-  readonly variant?: "sidebar" | "floating" | "inset";
-  readonly collapsible?: "offcanvas" | "icon" | "none";
-  readonly class?: ClassValue;
-}
 
 export const Sidebar = <M, const C extends View.Children<M>>(
   h: Html.H<M>,
-  options: SidebarOptions<C>,
-) => {
-  const {
-    children,
-    collapsible = "offcanvas",
-    side = "left",
-    state,
-    variant = "sidebar",
-  } = options;
-  if (collapsible === "none") {
-    return slot(
-      h.div,
-      "sidebar",
-      "flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground",
-      options.class,
-    ).children(children);
-  }
-  const inset = variant === "floating" || variant === "inset";
-  return h.div
+  options: { readonly children: C; readonly state: SidebarState; readonly class?: ClassValue },
+) =>
+  h.div
     .attrs({
-      "data-collapsible": state === "collapsed" ? collapsible : "",
-      "data-side": side,
+      "data-collapsible": options.state === "collapsed" ? "icon" : "",
       "data-slot": "sidebar",
-      "data-state": state,
-      "data-variant": variant,
+      "data-state": options.state,
     })
-    .attr("class", "group peer hidden text-sidebar-foreground md:block")
+    .attr("class", "group text-muted-foreground")
     .children(
       slot(
         h.div,
         "sidebar-gap",
-        inset
-          ? "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0 group-data-[side=right]:rotate-180 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
-          : "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0 group-data-[side=right]:rotate-180 group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+        "w-(--sidebar-width) transition-[width] duration-200 ease-linear group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
       ),
       slot(
         h.div,
         "sidebar-container",
-        "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
-        side === "left"
-          ? "left-0 group-data-[collapsible=offcanvas]:-left-(--sidebar-width)"
-          : "right-0 group-data-[collapsible=offcanvas]:-right-(--sidebar-width)",
-        inset
-          ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-          : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+        "fixed inset-y-0 left-0 z-10 flex w-(--sidebar-width) flex-col border-e bg-sidebar transition-[width] duration-200 ease-linear group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
         options.class,
-      ).children(
-        slot(
-          h.div.attr("data-sidebar", "sidebar"),
-          "sidebar-inner",
-          "flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
-        ).children(children),
-      ),
+      ).children(options.children),
     );
-};
 
 const SidebarTriggerMessage = UiSchema.TaggedEnum({ ClickedSidebarTrigger: {} });
 
@@ -173,11 +103,11 @@ export const SidebarTrigger = Html.component({
   update: ($) => $.send(SidebarProvider, SidebarProviderMessage.RequestedToggleSidebar()),
   view: (h) =>
     slot(
-      Button(h, { size: "icon", variant: "ghost" })
-        .attr("data-sidebar", "trigger")
-        .on("click", SidebarTriggerMessage.ClickedSidebarTrigger()),
+      Button(h, { size: "icon-sm", variant: "ghost" }).on(
+        "click",
+        SidebarTriggerMessage.ClickedSidebarTrigger(),
+      ),
       "sidebar-trigger",
-      "size-7",
     ).children(
       Icon(h, h.reads.provider.open ? SidebarLeftIcon : SidebarRight01Icon),
       h.span.attr("class", "sr-only").children("Toggle Sidebar"),
@@ -198,98 +128,61 @@ export const SidebarRail = Html.component({
     slot(
       h.button.attrs({
         "aria-label": "Toggle Sidebar",
-        "data-sidebar": "rail",
         tabindex: "-1",
         title: "Toggle Sidebar",
         type: "button",
       }),
       "sidebar-rail",
-      "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize [[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar [[data-side=left][data-collapsible=offcanvas]_&]:-right-2 [[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
+      "absolute inset-y-0 -right-2 z-20 w-4 cursor-w-resize after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 hover:after:bg-border group-data-[state=collapsed]:cursor-e-resize",
     ).on("click", SidebarRailMessage.ClickedSidebarRail()),
 });
 
 export const SidebarInset = <M>(h: Html.H<M>) =>
-  slot(
-    h.main,
-    "sidebar-inset",
-    "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2",
-  );
+  slot(h.main, "sidebar-inset", "relative flex w-full flex-1 flex-col bg-background");
 
 export const SidebarHeader = <M>(h: Html.H<M>) =>
-  slot(h.div.attr("data-sidebar", "header"), "sidebar-header", "flex flex-col gap-2 p-2");
+  slot(h.div, "sidebar-header", "flex flex-col gap-2 p-2");
 
 export const SidebarFooter = <M>(h: Html.H<M>) =>
-  slot(h.div.attr("data-sidebar", "footer"), "sidebar-footer", "flex flex-col gap-2 p-2");
+  slot(h.div, "sidebar-footer", "flex flex-col gap-2 p-2");
 
 export const SidebarContent = <M, const C extends View.Children<M>>(
   h: Html.H<M>,
   options: { readonly children: C },
 ) =>
-  ScrollArea(h, {
-    children: [
-      slot(
-        h.div.attr("data-sidebar", "content"),
-        "sidebar-content",
-        "flex h-full flex-col gap-2 group-data-[collapsible=icon]:overflow-hidden",
-      ).children(options.children),
-    ],
-    fill: true,
-    scrollFade: true,
-  });
+  slot(
+    h.div,
+    "sidebar-content",
+    "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden",
+  ).children(options.children);
 
 export const SidebarGroup = <M>(h: Html.H<M>) =>
-  slot(
-    h.div.attr("data-sidebar", "group"),
-    "sidebar-group",
-    "relative flex w-full min-w-0 flex-col p-2",
-  );
-
-export const SidebarGroupContent = <M>(h: Html.H<M>) =>
-  slot(h.div.attr("data-sidebar", "group-content"), "sidebar-group-content", "w-full text-sm");
+  slot(h.div, "sidebar-group", "flex w-full min-w-0 flex-col p-2");
 
 export const SidebarMenu = <M>(h: Html.H<M>) =>
-  slot(h.ul.attr("data-sidebar", "menu"), "sidebar-menu", "flex w-full min-w-0 flex-col gap-1");
+  slot(h.ul, "sidebar-menu", "flex w-full min-w-0 flex-col gap-0.5");
 
 export const SidebarMenuItem = <M>(h: Html.H<M>) =>
-  slot(h.li.attr("data-sidebar", "menu-item"), "sidebar-menu-item", "group/menu-item relative");
+  slot(h.li, "sidebar-menu-item", "group/menu-item relative");
 
 export const SidebarMenuBadge = <M>(h: Html.H<M>) =>
   slot(
-    h.div.attr("data-sidebar", "menu-badge"),
+    h.div,
     "sidebar-menu-badge",
-    "pointer-events-none absolute right-1 flex h-5 min-w-5 items-center justify-center rounded-lg px-1 font-mono text-xs font-medium text-sidebar-foreground tabular-nums select-none peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[active=true]/menu-button:text-sidebar-accent-foreground peer-data-[size=sm]/menu-button:top-1 peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 group-data-[collapsible=icon]:hidden",
+    "pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs font-medium tabular-nums select-none group-data-[collapsible=icon]:hidden",
   );
 
-export interface SidebarMenuButtonOptions<M, R, E, N, Tag extends string> extends VariantProps<
-  typeof sidebarMenuButtonVariants
-> {
+export interface SidebarMenuButtonOptions<M, R, E, N, Tag extends string> {
   readonly isActive?: boolean;
-  readonly element?: Html.Element<M, R, E, N, Tag> | undefined;
+  readonly element: Html.Element<M, R, E, N, Tag>;
 }
 
-export function SidebarMenuButton<M>(
-  h: Html.H<M>,
-  options?: VariantProps<typeof sidebarMenuButtonVariants> & { readonly isActive?: boolean },
-): Html.Element<M, never, Html.EventsOf<"button">, HTMLButtonElement, "button">;
-export function SidebarMenuButton<M, R, E, N, Tag extends string>(
-  h: Html.H<M>,
-  options: SidebarMenuButtonOptions<M, R, E, N, Tag> & {
-    readonly element: Html.Element<M, R, E, N, Tag>;
-  },
-): Html.Element<M, R, E, N, Tag>;
-export function SidebarMenuButton<M, R, E, N, Tag extends string>(
-  h: Html.H<M>,
-  options: SidebarMenuButtonOptions<M, R, E, N, Tag> = {},
-) {
-  const { element, isActive = false, ...variants } = options;
-  const size = variants.size ?? "default";
-  const base = sidebarMenuButtonVariants(variants);
-  const marks = {
-    "data-active": String(isActive),
-    "data-sidebar": "menu-button",
-    "data-size": size,
-  };
-  return element === undefined
-    ? slot(h.button.attr("type", "button").attrs(marks), "sidebar-menu-button", base)
-    : slot(element.attrs(marks), "sidebar-menu-button", base);
-}
+export const SidebarMenuButton = <M, R, E, N, Tag extends string>(
+  _h: Html.H<M>,
+  options: SidebarMenuButtonOptions<M, R, E, N, Tag>,
+) =>
+  slot(
+    options.element.attr("data-active", String(options.isActive ?? false)),
+    "sidebar-menu-button",
+    menuButton,
+  );

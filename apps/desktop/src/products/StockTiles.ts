@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { InsightsSummary } from "@/queries/InsightsSummary";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
+import { CardGrid } from "@/ui/Card";
 
 type TileSpec = {
   readonly label: string;
@@ -58,9 +59,7 @@ export const StockTiles = Html.component({
       return h.a
         .key(spec.view)
         .attr("href", AppRoute.print(AppRoute.Restock({ search: { view: spec.view } })))
-        .class(
-          "bg-background px-3 py-1.5 outline-none hover:bg-accent/40 focus-visible:bg-accent/40",
-        )
+        .class("outline-none hover:bg-accent focus-visible:bg-accent")
         .children(
           h.p.class("truncate text-xs text-muted-foreground").children(spec.label),
           h.p
@@ -77,16 +76,13 @@ export const StockTiles = Html.component({
             .children(count === null ? EMPTY : formatNumber(count)),
         );
     };
-    return h.div
-      .attr("aria-live", "polite")
-      .class(
-        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 md:grid-cols-6",
-      )
-      .children(
-        TILES.map(tile),
+    return CardGrid(h, {
+      columns: "grid-cols-[repeat(5,minmax(0,1fr))_minmax(max-content,1.5fr)]",
+      children: [
+        ...TILES.map(tile),
         h.div
           .key("stock-value")
-          .class("group relative bg-background px-3 py-1.5")
+          .class("group relative")
           .children(
             h.p
               .attr("title", "Stock value at cost")
@@ -104,7 +100,7 @@ export const StockTiles = Html.component({
                 "absolute inset-e-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
               )
               .children(
-                Button(h, { size: "icon-xs", variant: "ghost" })
+                Button(h, { size: "icon-sm", variant: "ghost" })
                   .attrs({
                     "aria-label": actionLabel,
                     "aria-pressed": model.valueVisible ? "true" : "false",
@@ -114,6 +110,7 @@ export const StockTiles = Html.component({
                   .children(Icon(h, model.valueVisible ? EyeClosedIcon : EyeIcon)),
               ),
           ),
-      );
+      ],
+    }).attr("aria-live", "polite");
   },
 });

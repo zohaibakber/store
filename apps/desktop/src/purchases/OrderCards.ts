@@ -7,12 +7,12 @@ import {
 import { formatPrice } from "@store/services/format";
 import type { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { EMPTY, formatCount } from "@/lib/format";
 import { formatDateTime } from "@/lib/format-date";
 import { formatDelta } from "@/products/stock";
 import { byProductName, formatLineQuantity, orderUnits } from "@/purchases/presentation";
 import { AppRoute } from "@/routes";
+import { Card } from "@/ui/Card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/ui/Empty";
 import { Kbd } from "@/ui/Kbd";
 import {
@@ -52,7 +52,7 @@ const lineRow = <M>(h: Html.H<M>, item: PurchaseOrderItem) => {
             )
             .attr("title", item.productName)
             .class(
-              "block truncate leading-tight font-medium outline-none hover:underline focus-visible:underline",
+              "block truncate font-medium outline-none hover:underline focus-visible:underline",
             )
             .children(item.productName),
         ),
@@ -77,9 +77,9 @@ const lineRow = <M>(h: Html.H<M>, item: PurchaseOrderItem) => {
 export const LinesCard = <M>(h: Html.H<M>, order: PurchaseOrder) => {
   const units = orderUnits(order.items);
   const lines = [...order.items].sort(byProductName);
-  return FrameCard(h, {
+  return Card(h, {
     description: `${formatCount(order.items.length, "line")} · ${formatCount(units.received, "unit")} of ${formatCount(units.ordered, "unit")} received`,
-    table: order.items.length > 0,
+    flush: true,
     title: "Lines",
     children: [
       order.items.length === 0
@@ -92,7 +92,7 @@ export const LinesCard = <M>(h: Html.H<M>, order: PurchaseOrder) => {
         : Table(h).children(
             TableHeader(h).children(
               TableRow(h).children(
-                TableHead(h).class("h-8 w-full min-w-48").children("Product"),
+                TableHead(h).class("w-full min-w-48").children("Product"),
                 endHead(h, "w-48", "Ordered"),
                 endHead(h, "w-32", "Received"),
                 endHead(h, "w-32", "Remaining"),
@@ -123,9 +123,9 @@ export const DeliveriesCard = <M>(
 ) => {
   const { deliveries, open, order } = options;
   const names = new Map(order.items.map((item) => [item.productId, item.productName]));
-  return FrameCard(h, {
+  return Card(h, {
     description: deliveries.length === 0 ? undefined : formatCount(deliveries.length, "receipt"),
-    table: deliveries.length > 0,
+    flush: true,
     title: "Deliveries",
     children: [
       deliveries.length === 0
@@ -144,10 +144,10 @@ export const DeliveriesCard = <M>(
             .children(
               TableHeader(h).children(
                 TableRow(h).children(
-                  TableHead(h).class("h-8 w-48").children("Date"),
-                  TableHead(h).class("h-8").children("Product"),
+                  TableHead(h).class("w-48").children("Date"),
+                  TableHead(h).children("Product"),
                   endHead(h, "w-40", "Quantity"),
-                  TableHead(h).class("h-8 w-64").children("Note"),
+                  TableHead(h).class("w-64").children("Note"),
                 ),
               ),
               TableBody(h).children(

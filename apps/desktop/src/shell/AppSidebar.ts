@@ -94,7 +94,6 @@ export const AppSidebar = <M>(
       SidebarFooter(h).children(NavUser(h, { key: "nav-user" })),
       SidebarRail(h, { key: "rail" }),
     ],
-    class: "top-10 h-auto",
-    collapsible: "icon",
+    class: "top-10",
     state: options.state,
   });

@@ -33,7 +33,7 @@ export const Icon = <M>(
     readonly label?: string;
   } = {},
 ) => {
-  const { label, size = 24, strokeWidth } = options;
+  const { label, size = 16, strokeWidth } = options;
   return h.svg
     .class(options.class)
     .attrs({

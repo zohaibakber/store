@@ -17,7 +17,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { DataTableColumn, nextSort } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { StatusLabel } from "@/components/StatusBadge";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { canonicalIds } from "@/domain/ReplicaRead";
@@ -42,7 +42,6 @@ import { ProductPage } from "@/queries/ProductPage";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { AppRoute } from "@/routes";
 import { PrefetchHref } from "@/shell/PrefetchRoute";
-import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 import { Kbd } from "@/ui/Kbd";
@@ -133,7 +132,7 @@ export const ProductsPageBody = Html.component({
     shown: Schema.Record(Schema.String, Schema.Boolean),
   }),
   message: ProductsPageMessage,
-  reads: { status: WorkspaceStatus, narrow: { provider: WorkspaceWidth, optional: true } },
+  reads: { status: WorkspaceStatus },
   queries: {
     categories: { query: Categories, restore: false, args: () => ({}) },
     facets: {
@@ -321,12 +320,7 @@ export const ProductsPageBody = Html.component({
     );
 
     const visible = (column: string) =>
-      model.shown[column] ??
-      (column === "aisle"
-        ? hasAisles && !h.reads.narrow
-        : column === "composition"
-          ? !h.reads.narrow
-          : !OFF_BY_DEFAULT.has(column));
+      model.shown[column] ?? (column === "aisle" ? hasAisles : !OFF_BY_DEFAULT.has(column));
 
     type Row = (typeof rows)[number];
     type Column = DataTableColumn<typeof ProductsPageMessage.Type, Row>;
@@ -376,7 +370,7 @@ export const ProductsPageBody = Html.component({
             .children(
               row.name,
               row.strength &&
-                h.span.class("ms-1.5 font-normal text-muted-foreground").children(row.strength),
+                h.span.class("ms-2 font-normal text-muted-foreground").children(row.strength),
             ),
       },
       {
@@ -402,7 +396,12 @@ export const ProductsPageBody = Html.component({
       },
       ...(manageStock ? [purchasePriceColumn] : []),
       { key: "aisle", title: "Aisle", sortable: true, cell: (row) => text(row.aisle) },
-      { key: "composition", title: "Composition", cell: (row) => text(row.composition) },
+      {
+        key: "composition",
+        title: "Composition",
+        wide: model.shown.composition === undefined,
+        cell: (row) => text(row.composition),
+      },
       {
         key: "unitsPerPack",
         title: "Units / pack",
@@ -442,7 +441,7 @@ export const ProductsPageBody = Html.component({
     const filtered = FILTER_COLUMNS.some((column) => filterValues[column] !== undefined);
 
     const search = InputGroup(h)
-      .class("w-64 shrink-0 me-auto")
+      .class("me-auto w-64 min-w-32")
       .children(
         InputGroupInput(h, {
           size: "sm",
@@ -459,10 +458,10 @@ export const ProductsPageBody = Html.component({
             })
             .on("keydown", ({ key }) => ProductsPageMessage.PressedSearchKey({ key })),
         }),
-        InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
-        InputGroupAddon(h, { align: "inline-end" }).children(
+        InputGroupAddon(h, "start").children(Icon(h, Search01Icon)),
+        InputGroupAddon(h, "end").children(
           searchValue !== ""
-            ? Button(h, { size: "icon-xs", variant: "ghost" })
+            ? Button(h, { size: "icon-sm", variant: "ghost" })
                 .attr("aria-label", "Clear search")
                 .on("click", ProductsPageMessage.ClickedClearSearch())
                 .children(Icon(h, Cancel01Icon))
@@ -513,7 +512,7 @@ export const ProductsPageBody = Html.component({
                     },
                   }),
                 ),
-                Button(h, { size: "sm", variant: "ghost" })
+                Button(h, { variant: "ghost" })
                   .class("self-end")
                   .disabled(!filtered)
                   .on("click", ProductsPageMessage.ClickedClearFilters())
@@ -569,7 +568,7 @@ export const ProductsPageBody = Html.component({
     });
 
     return PageLayout(h).children(
-      PageToolbar(h).children(
+      PageHeader(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Products"),
         search,
         filterMenu,
@@ -577,7 +576,6 @@ export const ProductsPageBody = Html.component({
         manageStock &&
           Button(h, {
             element: h.a.attr("href", AppRoute.print(AppRoute.NewProduct())),
-            size: "sm",
           }).children(Icon(h, Add01Icon), "Add product"),
       ),
       viewReports && StockTiles(h, { props: { context } }),

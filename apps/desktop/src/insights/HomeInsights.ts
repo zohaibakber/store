@@ -19,14 +19,12 @@ import {
   TopSellers,
 } from "@/insights/Sections";
 import { InsightsSummary } from "@/queries/InsightsSummary";
-import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 
 export const HomeInsights = Html.component({
   name: "HomeInsights",
   props: Schema.Struct({ context: InsightsContext, range: Schema.Literals(SALES_RANGE_DAYS) }),
   model: Schema.Null,
   message: Schema.Never,
-  reads: { narrow: { provider: WorkspaceWidth, optional: true } },
   queries: {
     summary: {
       query: InsightsSummary,
@@ -51,18 +49,18 @@ export const HomeInsights = Html.component({
       clear ? AttentionClear(h) : AttentionFeed(h, { class: "lg:col-span-2", summary });
     const stock = () => StockHealth(h, summary);
     const revenue = () => RevenueTrend(h, { period });
-    // The stock panel is its own scrollable row on narrow windows.
-    const overview = h.reads.narrow
-      ? [attention, stock, revenue]
-      : clear
-        ? [
-            attention,
-            () =>
-              h.div
-                .class("grid grid-cols-3 items-start gap-4")
-                .children(RevenueTrend(h, { class: "col-span-2", period }), stock()),
-          ]
-        : [() => h.div.class("grid grid-cols-3 gap-4").children(attention(), stock()), revenue];
+    const overview = clear
+      ? [
+          attention,
+          () =>
+            h.div
+              .class("grid grid-cols-1 items-start gap-4 lg:grid-cols-3")
+              .children(RevenueTrend(h, { class: "lg:col-span-2", period }), stock()),
+        ]
+      : [
+          () => h.div.class("grid grid-cols-1 gap-4 lg:grid-cols-3").children(attention(), stock()),
+          revenue,
+        ];
     const sections = [
       () => KpiGrid(h, { period, summary }),
       ...overview,
@@ -76,7 +74,7 @@ export const HomeInsights = Html.component({
           .children(ExpiringSoon(h, summary), RecentInvoices(h, { key: "recent", props: {} })),
     ];
     return VirtualList(h, {
-      key: h.reads.narrow ? "stacked" : "dashboard",
+      key: "dashboard",
       props: {
         count: sections.length,
         itemSize: 320,

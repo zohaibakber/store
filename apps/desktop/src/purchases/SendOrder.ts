@@ -34,7 +34,7 @@ import {
 } from "@/purchases/presentation";
 import { PurchaseOrderDetail } from "@/queries/PurchaseOrderDetail";
 import { Button } from "@/ui/Button";
-import { Group, GroupSeparator } from "@/ui/Group";
+import { Group } from "@/ui/Group";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator } from "@/ui/Menu";
 import { Toast, ToastProvider } from "@/ui/Toast";
 
@@ -319,7 +319,6 @@ export const SendOrderActionNoDeps = Html.component({
           shortcut: "S",
           variant,
         }),
-        GroupSeparator(h),
         Menu(h, {
           key: "more",
           props: { align: "end", items, open: model.menuOpen },
@@ -336,7 +335,7 @@ export const SendOrderActionNoDeps = Html.component({
             h.div.children(
               menu
                 .trigger({
-                  element: Button(h, { size: "icon-sm", variant })
+                  element: Button(h, { size: "icon", variant })
                     .attr("aria-label", "More ways to send")
                     .disabled(!canShare),
                 })

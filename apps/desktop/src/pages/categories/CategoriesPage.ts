@@ -11,7 +11,7 @@ import { VirtualList } from "effect/ui/kit";
 
 import { tableWindow } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { invalidationTags } from "@/domain/ReplicaTags";
 import { titleOf } from "@/domain/RouteMeta";
@@ -30,7 +30,7 @@ import {
   AlertDialogTitle,
 } from "@/ui/AlertDialog";
 import { Button } from "@/ui/Button";
-import { Frame } from "@/ui/Frame";
+import { CardSurface } from "@/ui/Card";
 import { Input } from "@/ui/Input";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
@@ -317,7 +317,7 @@ export const CategoriesPage = Html.component({
         : h.button
             .attrs({ title: "Click to rename", type: "button" })
             .class(
-              "max-w-full cursor-text truncate rounded-sm text-start leading-tight font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+              "max-w-full cursor-text truncate rounded-sm text-start font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
             )
             .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
             .children(category.name);
@@ -335,12 +335,12 @@ export const CategoriesPage = Html.component({
         ),
         TableCell(h).children(h.div.class("text-end tabular-nums").children(count(category))),
         TableCell(h).children(
-          h.div.class("-my-1 flex justify-end gap-1").children(
-            Button(h, { size: "icon-xs", variant: "ghost" })
+          h.div.class("flex justify-end gap-1").children(
+            Button(h, { size: "icon-sm", variant: "ghost" })
               .attrs({ "aria-label": `Rename ${category.name}`, title: "Rename" })
               .on("click", CategoriesPageMessage.ClickedRename({ id: category.id }))
               .children(Icon(h, PencilEdit02Icon)),
-            Button(h, { size: "icon-xs", variant: "ghost" })
+            Button(h, { size: "icon-sm", variant: "ghost" })
               .attr("aria-label", `Delete ${category.name}`)
               .on("click", CategoriesPageMessage.ClickedDelete({ id: category.id }))
               .children(Icon(h, Delete02Icon)),
@@ -379,7 +379,7 @@ export const CategoriesPage = Html.component({
         h.div
           .class("flex justify-end")
           .children(
-            Button(h, { size: "sm" })
+            Button(h)
               .disabled(!canSave)
               .on("click", CategoriesPageMessage.SubmittedNewCategory())
               .children("Add"),
@@ -388,7 +388,7 @@ export const CategoriesPage = Html.component({
     ] as const;
 
     return PageLayout(h).children(
-      PageToolbar(h).children(
+      PageHeader(h).children(
         PageHeading(h).class("me-auto").children("Categories"),
         h.span
           .class("text-sm text-muted-foreground tabular-nums")
@@ -396,17 +396,17 @@ export const CategoriesPage = Html.component({
             categoriesReady ? formatCount(categories.length, "category", "categories") : EMPTY,
           ),
       ),
-      Frame(h)
-        .class("w-full")
+      CardSurface(h)
+        .class("*:data-[slot=table-container]:overflow-x-visible")
         .children(
           VirtualList(h, {
             key: "categories",
             props: {
-              ...tableWindow(["new", ...categories.map((category) => category.id)], 43),
+              ...tableWindow(["new", ...categories.map((category) => category.id)]),
               sticky: [0],
             },
             view: (list) =>
-              list.table(Table(h, { variant: "card" })).children(
+              list.table(Table(h)).children(
                 TableHeader(h).children(
                   TableRow(h).children(
                     TableHead(h).class("w-full").children("Name"),
@@ -420,12 +420,12 @@ export const CategoriesPage = Html.component({
                             h.span.class("contents").children(
                               tooltip
                                 .trigger(
-                                  Button(h, { size: "icon-xs", variant: "ghost" }).attr(
+                                  Button(h, { size: "icon-sm", variant: "ghost" }).attr(
                                     "aria-label",
                                     "About selling in packs",
                                   ),
                                 )
-                                .children(Icon(h, InformationCircleIcon, { class: "size-3.5" })),
+                                .children(Icon(h, InformationCircleIcon)),
                               TooltipPopup(h, tooltip, {
                                 children: [h.div.class("max-w-72").children(PACKS_HINT)],
                               }),

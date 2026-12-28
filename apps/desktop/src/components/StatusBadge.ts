@@ -9,7 +9,7 @@ const DOT = {
   warning: "bg-warning",
   info: "bg-info",
   success: "bg-success",
-  secondary: "bg-muted-foreground/64",
+  neutral: "bg-muted-foreground/64",
 } satisfies Record<Tone, string>;
 
 const ToneDot = <M>(h: Html.H<M>, tone: Tone) =>
@@ -18,21 +18,25 @@ const ToneDot = <M>(h: Html.H<M>, tone: Tone) =>
 export const StatusDot = <M>(h: Html.H<M>, status: StockStatus) =>
   ToneDot(h, STATUS_META[status].tone);
 
-export const ToneBadge = <M>(
-  h: Html.H<M>,
-  meta: { readonly hint: string; readonly label: string; readonly tone: Tone },
-) =>
-  Badge(h, { variant: "outline" })
-    .attr("title", meta.hint)
-    .children(ToneDot(h, meta.tone), meta.label);
+interface ToneMeta {
+  readonly hint: string;
+  readonly label: string;
+  readonly tone: Tone;
+}
+
+/** A status next to a title. */
+export const ToneBadge = <M>(h: Html.H<M>, meta: ToneMeta) =>
+  Badge(h).attr("title", meta.hint).children(ToneDot(h, meta.tone), meta.label);
 
 export const StatusBadge = <M>(h: Html.H<M>, status: StockStatus) =>
   ToneBadge(h, STATUS_META[status]);
 
-export const StatusLabel = <M>(h: Html.H<M>, status: StockStatus) => {
-  const meta = STATUS_META[status];
-  return h.span
-    .class("inline-flex items-center gap-1.5")
+/** A status inside a table row or a list: a dot and plain text, so columns stay quiet. */
+export const ToneLabel = <M>(h: Html.H<M>, meta: ToneMeta) =>
+  h.span
+    .class("inline-flex items-center gap-2")
     .attr("title", meta.hint)
     .children(ToneDot(h, meta.tone), meta.label);
-};
+
+export const StatusLabel = <M>(h: Html.H<M>, status: StockStatus) =>
+  ToneLabel(h, STATUS_META[status]);

@@ -20,7 +20,6 @@ import * as Str from "effect/String";
 import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { canonicalIds } from "@/domain/ReplicaRead";
 import { invalidationTags } from "@/domain/ReplicaTags";
@@ -47,6 +46,7 @@ import {
   AutocompletePopup,
 } from "@/ui/Autocomplete";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/ui/Empty";
 import { NumberField } from "@/ui/NumberField";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
@@ -458,7 +458,7 @@ export const OrderBuilderNoDeps = Html.component({
                 results.map((product) =>
                   AutocompleteItem(h, autocomplete, { value: String(product.id) }).children(
                     h.span
-                      .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+                      .class("flex min-w-0 flex-1 items-baseline gap-2")
                       .children(
                         h.span.class("min-w-0 truncate").children(product.name),
                         product.strength !== null &&
@@ -515,20 +515,17 @@ export const OrderBuilderNoDeps = Html.component({
             .class("w-full max-w-0")
             .children(
               h.div
-                .class("flex min-w-0 flex-col gap-0.5")
+                .class("flex min-w-0 flex-col")
                 .children(
-                  h.span
-                    .attr("title", line.name)
-                    .class("truncate leading-tight font-medium")
-                    .children(line.name),
+                  h.span.attr("title", line.name).class("truncate font-medium").children(line.name),
                   details.length > 0 &&
                     h.span
-                      .class("truncate text-xs leading-tight text-muted-foreground tabular-nums")
+                      .class("truncate text-xs text-muted-foreground tabular-nums")
                       .children(details.join(" · ")),
                 ),
             ),
           TableCell(h)
-            .class("w-48")
+            .class("w-44")
             .children(
               h.div.class("flex items-center gap-1").children(
                 h.div.class("w-16").children(
@@ -595,7 +592,7 @@ export const OrderBuilderNoDeps = Html.component({
               ),
             ),
           TableCell(h)
-            .class("w-36")
+            .class("w-24")
             .children(
               h.span
                 .class(
@@ -607,7 +604,7 @@ export const OrderBuilderNoDeps = Html.component({
             ),
           TableCell(h).children(
             h.div
-              .class("w-40")
+              .class("w-36")
               .children(
                 supplierPicker(
                   `supplier-${line.productId}`,
@@ -619,7 +616,7 @@ export const OrderBuilderNoDeps = Html.component({
           ),
           TableCell(h).children(
             h.div.class("flex justify-end").children(
-              Button(h, { size: "icon-xs", variant: "ghost" })
+              Button(h, { size: "icon-sm", variant: "ghost" })
                 .attr("aria-label", `Remove ${line.name}`)
                 .on("click", OrderBuilderMessage.ClickedRemoveLine({ productId: line.productId }))
                 .children(Icon(h, Cancel01Icon)),
@@ -629,8 +626,8 @@ export const OrderBuilderNoDeps = Html.component({
     };
 
     const groupCard = (group: BuilderGroup<ResolvedLine>) =>
-      FrameCard(h, {
-        table: true,
+      Card(h, {
+        flush: true,
         title: group.supplier?.name ?? "Needs a supplier",
         description: `${formatCount(group.lines.length, "line")} · est. ${formatPrice(groupTotal(group.lines))}`,
         action:
@@ -665,9 +662,7 @@ export const OrderBuilderNoDeps = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            class: "sm:max-w-3xl",
-            showCloseButton: false,
-            variant: "inset",
+            class: "max-w-3xl",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children("New purchase order"),
@@ -684,9 +679,7 @@ export const OrderBuilderNoDeps = Html.component({
                     model.lines.length === 0
                       ? Empty(h).children(
                           EmptyHeader(h).children(
-                            EmptyMedia(h, { variant: "icon" }).children(
-                              Icon(h, ShoppingBasket01Icon),
-                            ),
+                            EmptyMedia(h).children(Icon(h, ShoppingBasket01Icon)),
                             EmptyTitle(h).children("No products yet"),
                             EmptyDescription(h).children(
                               "Search above to add products, or select rows on the Restock page and choose Order selected.",
@@ -699,7 +692,7 @@ export const OrderBuilderNoDeps = Html.component({
                   ),
               ),
               SheetFooter(h)
-                .class("sm:justify-between")
+                .class("justify-between")
                 .children(
                   h.p
                     .class("self-center text-sm text-muted-foreground tabular-nums")

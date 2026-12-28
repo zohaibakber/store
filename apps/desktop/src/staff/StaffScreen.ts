@@ -128,7 +128,7 @@ export const RecoveryCodeNoDeps = Html.component({
           .attrs({ "aria-label": "Recovery code", "data-testid": "recovery-code" })
           .class("text-center text-2xl font-medium tracking-widest break-all select-all")
           .children(Redacted.value(h.props.code)),
-        Button(h, { size: "sm", variant: "outline" })
+        Button(h, { variant: "outline" })
           .on("click", RecoveryCodeMessage.ClickedCopyCode())
           .children(Icon(h, Copy01Icon), "Copy code"),
         h.p

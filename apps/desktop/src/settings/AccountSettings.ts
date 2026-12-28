@@ -4,13 +4,13 @@ import * as Schema from "effect/Schema";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { SignOut } from "@/shell/NavUser";
 import { Avatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { PublishProvider, isMoving } from "@/workspace/PublishProvider";
 
 const AccountSettingsMessage = UiSchema.TaggedEnum({ ClickedLogOut: {} });
@@ -27,7 +27,7 @@ export const AccountSettingsNoDeps = Html.component({
   view: (h) => {
     const { snapshot } = h.reads.session;
     if (snapshot.status !== "authenticated") {
-      return FrameCard(h, {
+      return Card(h, {
         title: "Account",
         children: [
           h.div.class("flex items-center gap-4").children(
@@ -43,7 +43,6 @@ export const AccountSettingsNoDeps = Html.component({
               ),
             Button(h, {
               element: h.a.attr("href", AppRoute.print(AppRoute.SignIn())),
-              size: "sm",
             })
               .class("shrink-0")
               .children(Icon(h, Login01Icon), "Sign in to sync"),
@@ -52,7 +51,7 @@ export const AccountSettingsNoDeps = Html.component({
       });
     }
     const { user } = snapshot;
-    return FrameCard(h, {
+    return Card(h, {
       title: "Account",
       children: [
         h.div.class("flex items-center gap-3").children(
@@ -70,7 +69,7 @@ export const AccountSettingsNoDeps = Html.component({
               h.p.class("truncate text-sm font-medium").children(user.name),
               h.p.class("truncate text-xs text-muted-foreground").children(user.email),
             ),
-          Button(h, { size: "sm", variant: "destructive-outline" })
+          Button(h, { variant: "outline" })
             .disabled(isMoving(h.reads.publish))
             .attr("title", "Local data stays on this device until another account signs in.")
             .class("shrink-0")

@@ -138,16 +138,12 @@ export const MissingSaleLineRow = <M>(
             .class("max-w-0")
             .children(
               h.div
-                .class("flex min-w-0 items-baseline gap-1.5")
+                .class("flex min-w-0 items-baseline gap-2")
                 .children(
-                  h.span
-                    .class("shrink-0 leading-tight font-medium")
-                    .children("Product no longer available"),
+                  h.span.class("shrink-0 font-medium").children("Product no longer available"),
                   h.span
                     .attr("role", "alert")
-                    .class(
-                      "min-w-0 flex-1 basis-0 truncate text-xs leading-tight text-destructive-foreground",
-                    )
+                    .class("min-w-0 flex-1 basis-0 truncate text-xs text-destructive-foreground")
                     .children("Remove this line to complete the sale."),
                 ),
             ),
@@ -155,7 +151,7 @@ export const MissingSaleLineRow = <M>(
         .class("ps-3")
         .children(
           h.div
-            .class("-my-1.5 flex justify-end")
+            .class("flex justify-end")
             .children(
               Button(h, { size: "icon-sm", variant: "ghost" })
                 .attr("aria-label", "Remove line")
@@ -235,7 +231,7 @@ export const SaleLineRow = Html.component({
           return h.span.class("text-xs text-muted-foreground").children(EMPTY);
         const expiry = monthOf(only.expiresAt);
         return h.span
-          .class("flex min-w-0 flex-col leading-tight tabular-nums")
+          .class("flex min-w-0 flex-col tabular-nums")
           .children(
             h.span.class("truncate text-sm").children(only.batchNumber ?? EMPTY),
             expiry !== null &&
@@ -283,10 +279,10 @@ export const SaleLineRow = Html.component({
           .class("max-w-0")
           .children(
             h.div
-              .class("flex min-w-0 items-baseline gap-1.5")
+              .class("flex min-w-0 items-baseline gap-2")
               .children(
                 h.span
-                  .class("min-w-0 truncate leading-tight font-medium")
+                  .class("min-w-0 truncate font-medium")
                   .attr("title", product.name)
                   .children(product.name),
                 product.strength !== null &&
@@ -295,9 +291,7 @@ export const SaleLineRow = Html.component({
                     .children(product.strength),
                 error === null
                   ? h.span
-                      .class(
-                        "min-w-0 flex-1 basis-0 truncate text-xs leading-tight text-muted-foreground",
-                      )
+                      .class("min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground")
                       .children(
                         h.span
                           .class("max-xl:hidden")
@@ -306,13 +300,13 @@ export const SaleLineRow = Html.component({
                       )
                   : h.span
                       .attr("role", "alert")
-                      .class("shrink-0 text-xs leading-tight text-destructive-foreground")
+                      .class("shrink-0 text-xs text-destructive-foreground")
                       .children(error),
               ),
           ),
-        TableCell(h).children(h.div.class("-my-1.5").children(batchCell)),
+        TableCell(h).children(batchCell),
         TableCell(h).children(
-          h.div.class("-my-1.5 flex items-center gap-1").children(
+          h.div.class("flex items-center gap-1").children(
             h.div.class("w-16").children(
               NumberField(h, {
                 key: "quantity",
@@ -370,7 +364,7 @@ export const SaleLineRow = Html.component({
           ),
         ),
         TableCell(h).children(
-          h.div.class("-my-1.5 flex items-center justify-end gap-1.5").children(
+          h.div.class("flex items-center justify-end gap-2").children(
             priceChanged &&
               h.span
                 .class("text-xs text-muted-foreground tabular-nums line-through")
@@ -407,7 +401,7 @@ export const SaleLineRow = Html.component({
           .class("ps-3")
           .children(
             h.div
-              .class("-my-1.5 flex justify-end")
+              .class("flex justify-end")
               .children(
                 Button(h, { size: "icon-sm", variant: "ghost" })
                   .attr("aria-label", `Remove ${product.name}`)

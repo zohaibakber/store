@@ -4,9 +4,9 @@ import type { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
 import { EMPTY, formatCount } from "@/lib/format";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Input } from "@/ui/Input";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
 import { Separator } from "@/ui/Separator";
@@ -54,11 +54,11 @@ export const SaleSummary = <M>(
     readonly onComplete: M;
   },
 ) =>
-  FrameCard(h, {
+  Card(h, {
     title: "Summary",
     children: [
       h.div.class("flex flex-col gap-4").children(
-        h.div.class("grid gap-4 sm:grid-cols-2 xl:grid-cols-1").children(
+        h.div.class("grid gap-4 xl:grid-cols-1 grid-cols-2").children(
           FormField(h, {
             id: "customer-name",
             label: "Customer",
@@ -93,7 +93,7 @@ export const SaleSummary = <M>(
         ),
         Separator(h),
         h.dl
-          .class("flex flex-col gap-1.5 text-sm")
+          .class("flex flex-col gap-2 text-sm")
           .children(
             SummaryRow(
               h,

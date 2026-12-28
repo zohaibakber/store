@@ -30,8 +30,8 @@ import { DetailLoadError } from "@/components/DetailLoadError";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
 import { PageLoading } from "@/components/Loading";
-import { PageHeading, PageToolbar } from "@/components/PageLayout";
-import { StatusBadge } from "@/components/StatusBadge";
+import { PageHeading, PageHeader } from "@/components/PageLayout";
+import { StatusLabel } from "@/components/StatusBadge";
 import { ReadError } from "@/domain/ReadError";
 import { titleOf } from "@/domain/RouteMeta";
 import { buyListFile } from "@/insights/buy-list";
@@ -56,13 +56,11 @@ import { RestockPage } from "@/queries/RestockPage";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
-import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Checkbox } from "@/ui/Checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 import { Kbd } from "@/ui/Kbd";
-import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/ui/Select";
 import { Tabs } from "@/ui/Tabs";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
@@ -96,8 +94,6 @@ const RestockBodyMessage = UiSchema.TaggedEnum({
   ClickedClearSearch: {},
   PressedSlash: {},
   PickedView: { value: Schema.String },
-  RequestedOpenViewSelect: {},
-  RequestedCloseViewSelect: {},
   ClickedPreviousPage: {},
   ClickedNextPage: {},
   ChangedRestockPage: { expired: Schema.Boolean },
@@ -225,7 +221,6 @@ export const RestockBody = Html.component({
     appliedSearch: Schema.String,
     cursors: Schema.Array(Schema.NullOr(RestockCursor)),
     selected: Schema.Array(BuilderLine),
-    viewSelectOpen: Schema.Boolean,
     exporting: Schema.Boolean,
     builderOpen: Schema.Boolean,
     planning: Schema.Boolean,
@@ -233,11 +228,6 @@ export const RestockBody = Html.component({
   message: RestockBodyMessage,
   reads: {
     session: SessionProvider,
-    narrow: {
-      provider: WorkspaceWidth,
-      optional: true,
-      onChange: (narrow) => (narrow ? undefined : RestockBodyMessage.RequestedCloseViewSelect()),
-    },
   },
   queries: {
     summary: {
@@ -268,7 +258,6 @@ export const RestockBody = Html.component({
     appliedSearch: "",
     cursors: [null],
     selected: [],
-    viewSelectOpen: false,
     exporting: false,
     builderOpen: false,
     planning: false,
@@ -292,15 +281,13 @@ export const RestockBody = Html.component({
       PickedView: ({ value }) => {
         const view = RESTOCK_VIEWS.find((candidate) => candidate === value);
         return view === undefined
-          ? $.evolve({ viewSelectOpen: false })
-          : $.evolve({ cursors: [null], viewSelectOpen: false }).run(
+          ? $.model
+          : $.evolve({ cursors: [null] }).run(
               Router.patchSearch(AppRoute, $.props.route, {
                 view: view === DEFAULT_VIEW ? undefined : view,
               }).pipe(Command.asNoop),
             );
       },
-      RequestedOpenViewSelect: () => $.evolve({ viewSelectOpen: true }),
-      RequestedCloseViewSelect: () => $.evolve({ viewSelectOpen: false }),
       ClickedPreviousPage: () =>
         $.model.cursors.length > 1
           ? $.evolve({ cursors: (cursors) => cursors.slice(0, -1) })
@@ -395,10 +382,7 @@ export const RestockBody = Html.component({
     if (summary === null) {
       return h.div
         .class("flex w-full flex-col gap-4")
-        .children(
-          PageToolbar(h).children(heading),
-          InsightsBuilding(h, summaryResult.value.status),
-        );
+        .children(PageHeader(h).children(heading), InsightsBuilding(h, summaryResult.value.status));
     }
 
     const gate = purchasingGateOf(h.reads.session.workspace, h.queries.activity);
@@ -414,11 +398,11 @@ export const RestockBody = Html.component({
 
     const twoLine = (primary: string, secondary: string, title?: string) =>
       h.div
-        .class("-my-1 flex min-w-0 flex-col gap-0.5")
+        .class("flex min-w-0 flex-col")
         .attr("title", title)
         .children(
-          h.span.class("truncate text-sm leading-tight").children(primary),
-          h.span.class("truncate text-xs leading-tight text-muted-foreground").children(secondary),
+          h.span.class("truncate text-sm").children(primary),
+          h.span.class("truncate text-xs text-muted-foreground").children(secondary),
         );
 
     type Row = ProductInsight;
@@ -454,8 +438,8 @@ export const RestockBody = Html.component({
         title: "Product",
         cell: (row) =>
           h.div.class("w-40 max-w-40 lg:w-56 lg:max-w-56 xl:w-72 xl:max-w-72").children(
-            h.div.class("-my-1 flex min-w-0 flex-col gap-0.5").children(
-              h.span.class("truncate text-sm leading-tight").children(
+            h.div.class("flex min-w-0 flex-col").children(
+              h.span.class("truncate text-sm").children(
                 h.a
                   .attrs({ href: productHref(row.productId), title: row.name })
                   .class(
@@ -464,12 +448,12 @@ export const RestockBody = Html.component({
                   .children(row.name),
               ),
               h.span
-                .class("truncate text-xs leading-tight text-muted-foreground")
+                .class("truncate text-xs text-muted-foreground")
                 .children(`${row.categoryName ?? "Uncategorized"} · Class ${row.abc}`),
             ),
           ),
       },
-      { key: "status", title: "Status", cell: (row) => StatusBadge(h, row.status) },
+      { key: "status", title: "Status", cell: (row) => StatusLabel(h, row.status) },
       {
         key: "onHand",
         title: "On hand",
@@ -501,13 +485,11 @@ export const RestockBody = Html.component({
           row.order === null
             ? h.span.class("text-muted-foreground").children(EMPTY)
             : h.div
-                .class("-my-1 flex min-w-0 flex-col gap-0.5")
+                .class("flex min-w-0 flex-col")
                 .children(
+                  h.span.class("truncate text-sm font-medium").children(formatOrder(row.order)),
                   h.span
-                    .class("truncate text-sm leading-tight font-medium")
-                    .children(formatOrder(row.order)),
-                  h.span
-                    .class("truncate text-xs leading-tight text-muted-foreground")
+                    .class("truncate text-xs text-muted-foreground")
                     .children(
                       row.order.cost === null ? "No cost price" : formatPrice(row.order.cost),
                     ),
@@ -516,7 +498,7 @@ export const RestockBody = Html.component({
     ];
 
     const search = InputGroup(h)
-      .class("me-auto w-64 shrink-0")
+      .class("me-auto w-64 min-w-32")
       .children(
         InputGroupInput(h, {
           size: "sm",
@@ -533,10 +515,10 @@ export const RestockBody = Html.component({
             })
             .on("keydown", ({ key }) => RestockBodyMessage.PressedSearchKey({ key })),
         }),
-        InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
-        InputGroupAddon(h, { align: "inline-end" }).children(
+        InputGroupAddon(h, "start").children(Icon(h, Search01Icon)),
+        InputGroupAddon(h, "end").children(
           model.search !== ""
-            ? Button(h, { size: "icon-xs", variant: "ghost" })
+            ? Button(h, { size: "icon-sm", variant: "ghost" })
                 .attr("aria-label", "Clear search")
                 .on("click", RestockBodyMessage.ClickedClearSearch())
                 .children(Icon(h, Cancel01Icon))
@@ -544,56 +526,28 @@ export const RestockBody = Html.component({
         ),
       );
 
-    const viewItems =
-      h.reads.narrow &&
-      RESTOCK_VIEWS.map((value) => ({
-        value,
-        label: `${VIEW_LABEL[value]} · ${formatNumber(viewCount(summary, value))}`,
-      }));
-
-    const tabs =
-      !h.reads.narrow &&
-      Tabs(h, {
-        key: "view-tabs",
-        props: { tabs: RESTOCK_VIEWS.map((value) => ({ value })), value: view },
-        onEmit: { Selected: ({ value }) => RestockBodyMessage.PickedView({ value }) },
-        element: h.div.class("min-w-0 overflow-x-auto"),
-        view: (t) => [
-          t.list.attr("aria-label", "Stock view").children(
+    const tabs = Tabs(h, {
+      key: "view-tabs",
+      props: { tabs: RESTOCK_VIEWS.map((value) => ({ value })), value: view },
+      onEmit: { Selected: ({ value }) => RestockBodyMessage.PickedView({ value }) },
+      element: h.div.class("min-w-0 overflow-x-auto [scrollbar-width:none]"),
+      view: (t) => [
+        t.list
+          .attr("aria-label", "Stock view")
+          .children(
             RESTOCK_VIEWS.map((value) =>
-              t.tab(value).children(
-                VIEW_LABEL[value],
-                Badge(h, { variant: "outline" })
-                  .class("tabular-nums")
-                  .children(formatNumber(viewCount(summary, value))),
-              ),
+              t
+                .tab(value)
+                .children(
+                  VIEW_LABEL[value],
+                  h.span
+                    .class("text-muted-foreground tabular-nums")
+                    .children(formatNumber(viewCount(summary, value))),
+                ),
             ),
           ),
-        ],
-      });
-
-    const viewSelect =
-      viewItems &&
-      Select(h, {
-        key: "view-select",
-        props: { open: model.viewSelectOpen, value: view, items: viewItems },
-        onEmit: {
-          RequestedOpen: () => RestockBodyMessage.RequestedOpenViewSelect(),
-          RequestedClose: () => RestockBodyMessage.RequestedCloseViewSelect(),
-          Picked: ({ value }) => RestockBodyMessage.PickedView({ value: String(value) }),
-          Settled: () => undefined,
-        },
-        view: (select) =>
-          h.div.children(
-            SelectTrigger(h, select).attr("aria-label", "Stock view").class("w-56"),
-            select.mounted &&
-              SelectPopup(h, select, {
-                children: viewItems.map(({ label, value }) =>
-                  SelectItem(h, select, { children: [label], value }),
-                ),
-              }),
-          ),
-      });
+      ],
+    });
 
     const policy = context.policy;
     const policyInfo = Tooltip(h, {
@@ -603,7 +557,7 @@ export const RestockBody = Html.component({
         h.div(
           tooltip
             .trigger(
-              Button(h, { size: "icon-xs", variant: "ghost" }).attr(
+              Button(h, { size: "icon-sm", variant: "ghost" }).attr(
                 "aria-label",
                 "How suggestions work",
               ),
@@ -624,10 +578,11 @@ export const RestockBody = Html.component({
     });
 
     return h.div.class("flex w-full flex-col gap-3").children(
-      PageToolbar(h).children(
-        PageHeading(h).class("me-2 shrink-0").children("Restock"),
+      PageHeader(h).children(
+        PageHeading(h).class("shrink-0").children("Restock"),
+        policyInfo,
         search,
-        Button(h, { size: "sm", variant: "outline" })
+        Button(h, { variant: "outline" })
           .disabled(model.exporting || summary.inventory.reorderCount === 0)
           .on("click", RestockBodyMessage.ClickedExport())
           .children(Icon(h, Download01Icon), "Export"),
@@ -637,20 +592,20 @@ export const RestockBody = Html.component({
             .attr("aria-label", "Clear selection")
             .on("click", RestockBodyMessage.ClickedClearSelection())
             .children(Icon(h, Cancel01Icon)),
-        Button(h, { size: "sm" })
+        Button(h)
           .disabled(gate.blocked || model.selected.length === 0)
           .on("click", RestockBodyMessage.ClickedOrderSelected())
           .children(
             Icon(h, ShoppingBasket01Icon),
             "Order selected",
             model.selected.length > 0 &&
-              Badge(h, { variant: "secondary" }).children(
+              Badge(h).children(
                 h.span.class("tabular-nums").children(formatNumber(model.selected.length)),
               ),
           ),
       ),
       PurchasingGateNotice(h, gate),
-      h.div.class("flex items-center gap-2").children(tabs, viewSelect, policyInfo),
+      tabs,
       ListView(h, {
         initial,
         loading,

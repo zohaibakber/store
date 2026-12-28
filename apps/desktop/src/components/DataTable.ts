@@ -5,9 +5,8 @@ import { VirtualList } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { formatNumber } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { Button } from "@/ui/Button";
-import { Frame } from "@/ui/Frame";
+import { CardSurface } from "@/ui/Card";
 import { Skeleton } from "@/ui/Skeleton";
 import { slot } from "@/ui/Slot";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
@@ -33,6 +32,8 @@ export interface DataTableColumn<M, Row, R = never> {
   readonly cell: (row: Row) => View.Content<M, R> | string;
   readonly align?: "start" | "end";
   readonly sortable?: boolean;
+  /** Hidden below 1024px, so a table never runs off a small screen. */
+  readonly wide?: boolean;
 }
 
 export interface DataTableOptions<M, Row, R = never> {
@@ -54,7 +55,7 @@ const sortIcon = (sort: SortState | undefined, key: string) =>
 
 // The app shell scrolls vertically. Skip the table's horizontal overflow
 // wrapper and account for the heading in the accessibility tree.
-export const tableWindow = (keys: ReadonlyArray<string>, itemSize = 42) => ({
+export const tableWindow = (keys: ReadonlyArray<string>, itemSize = 40) => ({
   keys,
   itemSize,
   initialCount: 6,
@@ -91,15 +92,12 @@ export const DataTable = <M, Row, R = never>(
           .children(
             column.title,
             Icon(h, sortIcon(sort, column.key), {
-              class: cn(
-                "size-4 shrink-0 opacity-80",
-                sort?.key !== column.key && "text-muted-foreground",
-              ),
+              class: sort?.key === column.key ? undefined : "opacity-64",
             }),
           )
       : h.div.children(column.head ?? column.title);
     return TableHead(h)
-      .class("sticky top-0 z-10 h-8 bg-background bg-linear-to-b from-muted/72 to-muted/72")
+      .class("sticky top-0 z-10 bg-card", column.wide === true && "max-lg:hidden")
       .attr(
         "aria-sort",
         !sortable
@@ -118,7 +116,10 @@ export const DataTable = <M, Row, R = never>(
   };
   const cell = (column: DataTableColumn<M, Row, R>, row: Row) =>
     TableCell(h)
-      .class(column.align === "end" && "text-end tabular-nums")
+      .class(
+        column.align === "end" && "text-end tabular-nums",
+        column.wide === true && "max-lg:hidden",
+      )
       .children(column.cell(row));
   const rowElement = (row: Row) => {
     let tableRow = TableRow(h).key(rowKey(row));
@@ -133,7 +134,7 @@ export const DataTable = <M, Row, R = never>(
   };
   const cells = (row: Row) => columns.map((column) => cell(column, row));
   const heading = () => TableHeader(h).children(TableRow(h).children(columns.map(header)));
-  const table = () => Table(h, { variant: "card" });
+  const table = () => Table(h);
   const body = () =>
     rows.length === 0
       ? loading
@@ -185,8 +186,8 @@ export const DataTable = <M, Row, R = never>(
             ),
         });
   return slot(h.div, "data-table", "flex w-full flex-col").children(
-    Frame(h)
-      .class("w-full *:data-[slot=table-container]:overflow-x-visible")
+    CardSurface(h)
+      .class("*:data-[slot=table-container]:overflow-x-visible")
       .children(content, footer),
   );
 };
@@ -207,7 +208,7 @@ export const DataTablePagination = <M>(h: Html.H<M>, options: DataTablePaginatio
   return slot(
     h.div,
     "data-table-pagination",
-    "flex min-h-8 items-center justify-between gap-2",
+    "flex min-h-10 items-center justify-between gap-2 border-t px-4 py-1",
   ).children(
     h.p
       .attr("class", "text-xs text-muted-foreground tabular-nums")

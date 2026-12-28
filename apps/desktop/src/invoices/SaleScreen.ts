@@ -16,7 +16,6 @@ import * as Str from "effect/String";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html, HtmlMount, HtmlSubscription } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { PageLayout } from "@/components/PageLayout";
 import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
 import { invalidationTags } from "@/domain/ReplicaTags";
@@ -47,6 +46,7 @@ import {
   AlertDialogTitle,
 } from "@/ui/AlertDialog";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Toast, ToastProvider } from "@/ui/Toast";
 import { ReceiptFormatProvider } from "@/workspace/ReceiptFormatProvider";
@@ -442,8 +442,8 @@ export const SaleScreenNoDeps = Html.component({
                 SaleScreenMessage.PickedProduct({ quantity, recent }),
             },
           }),
-          FrameCard(h, {
-            table: true,
+          Card(h, {
+            flush: true,
             title: "Items",
             description:
               sale.lines.length > 0
@@ -456,19 +456,19 @@ export const SaleScreenNoDeps = Html.component({
                   TableHeader(h).children(
                     TableRow(h).children(
                       TableHead(h)
-                        .class("h-8 w-8")
+                        .class("w-8")
                         .children(h.span.class("block text-end").children("#")),
-                      TableHead(h).class("h-8").children("Product"),
-                      TableHead(h).class("h-8 w-24 xl:w-28 2xl:w-32").children("Batch"),
-                      TableHead(h).class("h-8 w-36").children("Qty"),
+                      TableHead(h).children("Product"),
+                      TableHead(h).class("w-24 xl:w-28").children("Batch"),
+                      TableHead(h).class("w-36").children("Qty"),
                       TableHead(h)
-                        .class("h-8 w-20 xl:w-28 2xl:w-36")
+                        .class("w-20 xl:w-28")
                         .children(h.span.class("block text-end").children("Price")),
                       TableHead(h)
-                        .class("h-8 w-24 2xl:w-28")
+                        .class("w-24")
                         .children(h.span.class("block text-end").children("Total")),
                       TableHead(h)
-                        .class("h-8 w-12")
+                        .class("w-12")
                         .children(h.span.class("sr-only").children("Remove")),
                     ),
                   ),
@@ -584,7 +584,7 @@ export const SaleScreenNoDeps = Html.component({
 });
 
 const CHIP =
-  "inline-flex h-8 max-w-64 items-center gap-1.5 rounded-md border bg-background px-2.5 text-sm outline-none";
+  "inline-flex h-8 max-w-64 items-center gap-2 rounded-md border bg-background px-2 text-sm outline-none";
 
 const RecentQuickAdd = (
   h: Html.H<SaleScreenMessage>,
@@ -600,7 +600,7 @@ const RecentQuickAdd = (
     h.p.class("text-xs text-muted-foreground").children("No items yet. Add a recent product:"),
     h.ul
       .attr("aria-label", "Recent products")
-      .class("flex flex-wrap gap-1.5")
+      .class("flex flex-wrap gap-2")
       .children(
         recents.map((recent) => {
           const product = stock.get(recent.id);

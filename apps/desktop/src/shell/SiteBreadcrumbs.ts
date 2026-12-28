@@ -85,10 +85,10 @@ const Crumbs = <M>(h: Html.H<M>, route: AppRoute, leaf: string | undefined) => {
             return [
               index > 0 &&
                 BreadcrumbSeparator(h)
-                  .key(`${crumb.label}-separator`)
+                  .key(`${index}-separator`)
                   .class("shrink-0", index < last && "max-lg:hidden"),
               BreadcrumbItem(h)
-                .key(crumb.label)
+                .key(String(index))
                 .class(
                   "min-w-0",
                   isCurrent ? "shrink" : "max-w-40 shrink-0",
