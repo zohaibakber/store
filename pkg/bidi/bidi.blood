@@ -1,0 +1,324 @@
+namespace bidi
+
+/// How the thing that will draw a run treats the characters it is given.
+@derive(Copy, Eq)
+pub enum Shaper {
+    /// HarfBuzz told to guess, as `ui` on Linux does: the direction comes from the script.
+    ScriptGuessing
+    /// Draws left to right whatever the script, as `ui` on Windows does.
+    LeftToRight
+    /// Runs its own UAX #9 pass, as CoreText does.
+    Bidirectional
+}
+
+/// A stretch of one direction and one script group.
+pub struct Run {
+    /// The characters in the order they were typed.
+    pub text: str
+    pub rtl: bool
+    /// Whether these are Arabic-script characters, which need an Arabic face.
+    pub arabic: bool
+}
+
+pub struct Paragraph {
+    /// The paragraph direction, from the first strong letter.
+    pub rtl: bool
+    /// Left to right across the screen.
+    pub runs: Vec<Run>
+}
+
+priv const OTHER: u8 = 0
+priv const ARABIC: u8 = 1
+priv const HEBREW: u8 = 2
+priv const COMMON: u8 = 3
+
+@derive(Copy)
+priv struct Cluster {
+    from: u64
+    to: u64
+    first: u32
+}
+
+/// Fences `text`, such as a product's name, so it is read on its own and cannot take digits or
+/// punctuation from the sentence around it. Write `"Archive ${isolate(name)}?"`.
+pub fn isolate(text: str) -> str {
+    let open = std.text.from_scalar(FIRST_STRONG_ISOLATE)
+    let close = std.text.from_scalar(POP_ISOLATE)
+    "$open$text$close"
+}
+
+/// False for text that reads left to right from end to end and so can be drawn as it is.
+pub fn needs_reorder(text: str) -> bool {
+    for c in text.chars() {
+        let cp = c
+        if cp >= 0x590 && (is_rtl_class(ui.tokens.bidi_class(cp)) || cp >= 0x600 && cp <= 0x6ff) { return true }
+    }
+    false
+}
+
+/// Whether the first strong letter is right to left, as `dir="auto"` decides.
+pub fn is_rtl(text: str) -> bool {
+    let depth: u64 = 0
+    for c in text.chars() {
+        if opens_isolate(c) { depth += 1 }
+        else if c == POP_ISOLATE { depth = depth.saturating_sub(1) }
+        if depth > 0 { continue }
+        let class = ui.tokens.bidi_class(c)
+        if class == ui.tokens.BIDI_L { return false }
+        if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL { return true }
+    }
+    false
+}
+
+pub fn paragraph(text: str) -> Paragraph {
+    paragraph_in(text, is_rtl(text))
+}
+
+/// For one line of a wrapped paragraph, whose direction the whole paragraph decided.
+pub fn paragraph_in(text: str, rtl: bool) -> Paragraph {
+    let clusters: Vec<Cluster> = []
+    let levels: Vec<u8> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.cluster_bounded(text, at, text.len()).end
+        let to = if next > at { next } else { at + 1 }
+        let piece: view str = text[at..to]
+        let class = ui.tokens.BidiCluster.new()
+        let first: u32 = 0
+        for c in piece.chars() {
+            if first == 0 { first = c + 0 }
+            class.push(c)
+        }
+        // An isolate is one neutral to the text around it; what it holds is laid out on its own.
+        if opens_isolate(first) { to = after_isolate(text, at) }
+        clusters.push(Cluster { from: at, to, first })
+        levels.push(if opens_isolate(first) { ui.tokens.BIDI_ON } else { class.finish() })
+        at = to
+    }
+    pair_brackets(clusters, mut levels, rtl)
+    ui.tokens.bidi_resolve_implicit_in_place(mut levels, rtl)
+    let spans: Vec<ui.tokens.BidiRun> = []
+    ui.tokens.bidi_coalesce_and_reorder(levels.view_of(), mut spans)
+    let runs: Vec<Run> = []
+    for i in 0..spans.len() {
+        split_by_script(text, clusters, spans[i], mut runs)
+    }
+    Paragraph { rtl, runs }
+}
+
+/// The characters in the order they appear on screen, left to right.
+pub fn visual(text: str) -> str {
+    let p = paragraph(text)
+    let out = ""
+    for i in 0..p.runs.len() {
+        let shown = p.runs[i].input(.LeftToRight)
+        out = "$out$shown"
+    }
+    out
+}
+
+/// What to hand `shaper` so this run comes out in reading order.
+pub fn Run.input(r: Run, shaper: Shaper) -> str {
+    let as_typed = match shaper {
+        .LeftToRight => !r.rtl
+        .ScriptGuessing => has_rtl_script(r.text) == r.rtl
+        .Bidirectional => !r.rtl || has_rtl_script(r.text)
+    }
+    if as_typed { r.text.clone() } else { reversed(r.text) }
+}
+
+priv fn is_rtl_class(class: u8) -> bool {
+    class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL || class == ui.tokens.BIDI_AN
+}
+
+priv fn script(cp: u32) -> u8 {
+    if cp >= 0x21 && cp <= 0x7e { return OTHER }
+    if (cp >= 0x600 && cp <= 0x6ff) || (cp >= 0x750 && cp <= 0x77f) || (cp >= 0x8a0 && cp <= 0x8ff)
+        || (cp >= 0xfb50 && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfefe) {
+        return ARABIC
+    }
+    if cp >= 0x590 && cp <= 0x5ff { return HEBREW }
+    if ui.tokens.bidi_class(cp) == ui.tokens.BIDI_L { return OTHER }
+    COMMON
+}
+
+/// Whether a shaper that guesses from the script would lay this out right to left.
+priv fn has_rtl_script(text: str) -> bool {
+    for c in text.chars() {
+        let cp = c
+        let common = cp == 0x60c || cp == 0x61b || cp == 0x61f || cp == 0x640
+        let s = script(cp)
+        if !common && (s == ARABIC || s == HEBREW) { return true }
+    }
+    false
+}
+
+priv fn mirrored(cp: u32) -> u32 {
+    match cp {
+        0x28 => 0x29
+        0x29 => 0x28
+        0x3c => 0x3e
+        0x3e => 0x3c
+        0x5b => 0x5d
+        0x5d => 0x5b
+        0x7b => 0x7d
+        0x7d => 0x7b
+        0xab => 0xbb
+        0xbb => 0xab
+        0x2039 => 0x203a
+        0x203a => 0x2039
+        0x2264 => 0x2265
+        0x2265 => 0x2264
+        _ => cp
+    }
+}
+
+/// `text` back to front by grapheme cluster, with brackets turned to face the other way.
+priv fn reversed(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.cluster_bounded(text, at, text.len()).end
+        let to = if next > at { next } else { at + 1 }
+        let piece: view str = text[at..to]
+        let turned = ""
+        for c in piece.chars() {
+            let one = std.text.from_scalar(mirrored(c))
+            turned = "$turned$one"
+        }
+        out = "$turned$out"
+        at = to
+    }
+    out
+}
+
+/// Cuts one level run where the script group changes; spaces and shared punctuation stay with
+/// what came before them.
+priv fn split_by_script(text: str, clusters: Vec<Cluster>, span: ui.tokens.BidiRun, mut runs: Vec<Run>) {
+    let end = span.start + span.len
+    let rtl = span.is_rtl()
+    let parts: Vec<Run> = []
+    let start = span.start
+    let group = COMMON
+    for i in span.start..end {
+        let fenced = opens_isolate(clusters[i].first)
+        let s = if fenced { COMMON } else { script(clusters[i].first) }
+        if s == COMMON && !fenced { continue }
+        if i > start && (fenced || group != COMMON && s != group) {
+            let part: view str = text[clusters[start].from..clusters[i].from]
+            parts.push(Run { text: "$part", rtl, arabic: group == ARABIC })
+            start = i
+        }
+        group = s
+        if fenced {
+            let part: view str = text[clusters[i].from..clusters[i].to]
+            parts.push(Run { text: "$part", rtl, arabic: false })
+            start = i + 1
+        }
+    }
+    if start < end {
+        let part: view str = text[clusters[start].from..clusters[end - 1].to]
+        parts.push(Run { text: "$part", rtl, arabic: group == ARABIC })
+    }
+    for i in 0..parts.len() {
+        let k = if rtl { parts.len() - 1 - i } else { i }
+        let mark = std.text.decode_char(parts[k].text, 0).c
+        if opens_isolate(mark) {
+            push_isolated(parts[k].text, mut runs)
+        } else {
+            runs.push(Run { text: parts[k].text.clone(), rtl, arabic: parts[k].arabic })
+        }
+    }
+}
+
+priv const LEFT_ISOLATE: u32 = 0x2066
+priv const RIGHT_ISOLATE: u32 = 0x2067
+priv const FIRST_STRONG_ISOLATE: u32 = 0x2068
+priv const POP_ISOLATE: u32 = 0x2069
+
+priv fn opens_isolate(cp: u32) -> bool {
+    cp == LEFT_ISOLATE || cp == RIGHT_ISOLATE || cp == FIRST_STRONG_ISOLATE
+}
+
+/// The end of the isolate opening at `from`: past its matching pop, or the end of the text.
+priv fn after_isolate(text: str, from: u64) -> u64 {
+    let depth: u64 = 0
+    let at = from
+    while at < text.len() {
+        let step = std.text.decode_char(text, at)
+        at += step.len
+        if opens_isolate(step.c) { depth += 1 }
+        else if step.c == POP_ISOLATE {
+            depth -= 1
+            if depth == 0 { return at }
+        }
+    }
+    text.len()
+}
+
+priv fn push_isolated(fenced: str, mut runs: Vec<Run>) {
+    let open = std.text.decode_char(fenced, 0)
+    let to = fenced.len()
+    let close = std.text.from_scalar(POP_ISOLATE)
+    if fenced.ends_with(close) { to -= close.len() }
+    let body: view str = fenced[open.len..to]
+    let held = "$body"
+    let rtl = if open.c == FIRST_STRONG_ISOLATE { is_rtl(held) } else { open.c == RIGHT_ISOLATE }
+    let inner = paragraph_in(held, rtl)
+    for i in 0..inner.runs.len() {
+        runs.push(Run { text: inner.runs[i].text.clone(), rtl: inner.runs[i].rtl, arabic: inner.runs[i].arabic })
+    }
+}
+
+/// Rule N0: a pair of brackets takes one direction, from what it holds and what comes before it.
+priv fn pair_brackets(clusters: Vec<Cluster>, mut classes: Vec<u8>, rtl: bool) {
+    let open: Vec<u64> = []
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..clusters.len() {
+        let cp = clusters[i].first
+        if cp == 0x28 || cp == 0x5b || cp == 0x7b {
+            open.push(i)
+        } else if cp == 0x29 || cp == 0x5d || cp == 0x7d {
+            let depth = open.len()
+            while depth > 0 {
+                if mirrored(clusters[open[depth - 1]].first) == cp {
+                    pairs.push((open[depth - 1], i))
+                    while open.len() >= depth { let _ = open.pop() ?? 0 }
+                    break
+                }
+                depth -= 1
+            }
+        }
+    }
+    let base = if rtl { ui.tokens.BIDI_R } else { ui.tokens.BIDI_L }
+    let other = if rtl { ui.tokens.BIDI_L } else { ui.tokens.BIDI_R }
+    for p in 0..pairs.len() {
+        let (from, to) = pairs[p]
+        let before = base
+        let inside_base = false
+        let inside_other = false
+        let letter = base
+        for i in 0..to {
+            let class = classes[i] & 0x7f
+            let strong = if class == ui.tokens.BIDI_L {
+                letter = class
+                class
+            } else if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL {
+                letter = class
+                ui.tokens.BIDI_R
+            } else if class == ui.tokens.BIDI_AN {
+                ui.tokens.BIDI_R
+            } else if class == ui.tokens.BIDI_EN {
+                if letter == ui.tokens.BIDI_L { ui.tokens.BIDI_L } else { ui.tokens.BIDI_R }
+            } else {
+                continue
+            }
+            if i < from { before = strong }
+            else if i > from && strong == base { inside_base = true }
+            else if i > from { inside_other = true }
+        }
+        let found = if inside_base { base } else if inside_other { if before == other { other } else { base } } else { continue }
+        classes[from] = found
+        classes[to] = found
+    }
+}
