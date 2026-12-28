@@ -1,0 +1,84 @@
+namespace shop
+
+priv fn push_grouped_u64(mut out: str, n: u64) {
+    let digits: str = ""
+    digits.push_u64(n)
+    let len = digits.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        let b = digits.byte(i)
+        out.push_char(std.text.Char(b.to_u32()))
+    }
+}
+
+/// Formats an integer count using `Intl.NumberFormat("en-PK")` grouping.
+pub fn format_count(count: i64) -> str {
+    let out: str = ""
+    let mag: u64 = if count < 0 {
+        out.push("-")
+        wrapping_neg_to_u64(count)
+    } else {
+        count.to_u64()
+    }
+    push_grouped_u64(mut out, mag)
+    out
+}
+
+@overflow(wrap)
+priv fn wrapping_neg_to_u64(x: i64) -> u64 {
+    0u64 - x.to_u64()
+}
+
+/// Formats a money amount in paisa using `en-PK` PKR currency formatting, or `—` when absent.
+pub fn format_price(amount: Option<Money>) -> str {
+    let .Some(m) = amount else { return "—" }
+    let whole = m.paisa / 100
+    let frac = m.paisa % 100
+    let out: str = "Rs\u{a0}"
+    push_grouped_u64(mut out, whole)
+    if frac != 0 {
+        out.push(".")
+        if frac < 10 { out.push("0") }
+        out.push_u64(frac)
+    }
+    out
+}
+
+/// Formats an order or invoice number padded with leading zeros to at least four digits.
+pub fn format_order_number(number: Positive) -> str {
+    let n: u64 = number.n
+    let digits: str = ""
+    digits.push_u64(n)
+    let len = digits.len()
+    if len >= 4 { return digits }
+    let out: str = ""
+    for _ in 0..(4 - len) { out.push("0") }
+    out.push(digits)
+    out
+}
+
+priv fn is_js_space(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || c == 0xFEFF
+}
+
+/// Returns up to two uppercased initial characters from whitespace-separated words in `name`.
+pub fn initials(name: str) -> str {
+    let out: str = ""
+    let count: u64 = 0
+    let in_word = false
+    let i: u64 = 0
+    while i < name.len() {
+        let dec = std.text.decode_char(name, i)
+        if is_js_space(dec.c) {
+            in_word = false
+        } else if !in_word {
+            in_word = true
+            let up = std.text.upper_char(dec.c)
+            out.push_char(up)
+            count += 1
+            if count == 2 { return out }
+        }
+        i += dec.len
+    }
+    out
+}

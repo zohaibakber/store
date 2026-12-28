@@ -1,0 +1,7 @@
+/// The message a shop sends its supplier with a purchase order, and the WhatsApp link that carries it.
+Package {
+    name: "purchasing"
+    version: "0.1.0"
+    caps: [.Clock]
+    deps: [Dep { name: "shop", caps: [.Clock] }]
+}

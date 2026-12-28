@@ -1,0 +1,91 @@
+namespace purchasing
+
+priv fn sample_order(
+    order_number: u64,
+    total_paisa: u64,
+    expected_at: Option<u64>,
+    note: Option<str>,
+) -> shop.PurchaseOrder fails { std.json.Bad } {
+    let expected: Option<shop.Positive> = match expected_at {
+        .Some(ms) => .Some(shop.Positive.new(ms)),
+        .None => .None,
+    }
+    let decoded_note: Option<shop.Note> = match note {
+        .Some(n) => .Some(std.json.decode<shop.Note>(std.json.encode(n))?),
+        .None => .None,
+    }
+    shop.PurchaseOrder {
+        order_number: shop.Positive.new(order_number)
+        supplier_id: shop.Id.new<shop.Supplier>("sup-1")
+        status: .Draft
+        note: decoded_note
+        sent_at: .None
+        expected_at: expected
+        total: shop.Money { paisa: total_paisa }
+    }
+}
+
+priv fn sample_line(
+    name: str,
+    qty: u64,
+    kind: shop.Measure,
+    pack_cost: Option<u64>,
+) -> shop.PurchaseOrder.Line {
+    let cost: Option<shop.Money> = match pack_cost {
+        .Some(p) => .Some(shop.Money { paisa: p }),
+        .None => .None,
+    }
+    shop.PurchaseOrder.Line {
+        purchase_order_id: shop.Id.new<shop.PurchaseOrder>("po-1")
+        product_id: shop.Id.new<shop.Product>("prod-1")
+        product_name: shop.Name.new(name)
+        quantity: shop.Positive.new(qty)
+        quantity_type: kind
+        base_unit_quantity: shop.Positive.new(qty)
+        pack_cost: cost
+    }
+}
+
+priv fn sample_supplier(name: str) -> shop.Supplier {
+    shop.Supplier {
+        name: shop.Name.new(name)
+        phone: .None
+        note: .None
+    }
+}
+
+priv fn fmt_date(ms: u64) -> str { "D($ms)" }
+
+priv fn fmt_qty(line: shop.PurchaseOrder.Line) -> str {
+    let q: u64 = line.quantity.n
+    let noun = if line.quantity_type is .Pack { "pack" } else { "unit" }
+    let s = if q == 1 { "" } else { "s" }
+    "$q $noun$s"
+}
+
+test "purchase order text and cost total match TypeScript" {
+    let order = sample_order(42, 125000, .Some(1700086400000), .Some("Call before delivery"))?
+    let lines: Vec<shop.PurchaseOrder.Line> = [sample_line("Panadol 500mg", 10, .Pack, .Some(12500))]
+    let expected = "Purchase order #0042\nFrom: City Care\nTo: Getz Pharma\nDate: D(1700000000000)\nExpected: D(1700086400000)\n\n1. Panadol 500mg - 10 packs @ Rs\u{a0}125 per pack\n\nTotal: Rs\u{a0}1,250\n\nNote: Call before delivery"
+    assert order_cost_total(order, lines.view_of()) == .Some(shop.Money { paisa: 125000 })
+    assert order_text(.Some("City Care"), order, 1700000000000, lines.view_of(), .Some(sample_supplier("Getz Pharma")), fmt_date, fmt_qty) == expected
+
+    let empty: Vec<shop.PurchaseOrder.Line> = []
+    assert order_cost_total(order, empty.view_of()) == .None
+    let unpriced: Vec<shop.PurchaseOrder.Line> = [sample_line("Brufen", 1, .Unit, .None)]
+    assert order_cost_total(order, unpriced.view_of()) == .None
+}
+
+test "whatsapp links match encodeURIComponent and URL guards" {
+    assert whatsapp_link(.Some("۰۳۰۰۱۲۳۴۵۶۷"), "hi") == .NoPhone
+    assert whatsapp_link(.Some("123456789012345678901"), "hi") == .NoPhone
+    assert whatsapp_link(.Some("+92 300-1234567"), "A!'()*~-_.\n💊") == .Ready {
+        url: "https://wa.me/923001234567?text=A!'()*~-_.%0A%F0%9F%92%8A"
+    }
+    assert is_whatsapp_url("https://wa.me/923001234567?text=hi%20there")
+    assert !is_whatsapp_url("https://wa.me:443/923001234567")
+    assert is_whatsapp_url("https://wa.me/923001234567#")
+    assert !is_whatsapp_url("https://wa.me/923001234567#frag")
+    assert !is_whatsapp_url("https://wa.me/123456789012345678901")
+    assert !is_whatsapp_url("https://user@wa.me/923001234567")
+}
