@@ -8,14 +8,22 @@ blood check
 blood lint
 ```
 
-Install the compiler that `workspace.blood` pins from [Blood's releases](https://github.com/anomalyco/blood/releases). It needs Clang 16 or later.
+`workspace.blood` pins Blood 0.0.25, which needs Clang 16 or later. To install it on macOS or Linux:
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.25
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+[STATUS.md](STATUS.md) says what is ported and what is left.
 
 | Package | Replaces |
 |---|---|
 | [`shop`](shop) | `contracts/src/{store,catalog}`, `sync/src/local-authority`, the rules in `sync/src/replica/projection.ts`, `db/src/shared` |
-| [`authority`](authority) | `apps/server/src/authority`, `apps/server/src/inventory`, `db/src/authority` |
+| [`authority`](authority) | `apps/server/src/authority` apart from its live sockets, `db/src/authority` |
 | [`access`](access) | `packages/auth/src/{jwt,model}.ts` |
-| [`account`](account) | `apps/auth`, `packages/auth`, `db/src/auth` |
+| [`account`](account) | `apps/auth`, `packages/auth` apart from its client, `db/src/auth` |
 
 ## What differs from the TypeScript
 
