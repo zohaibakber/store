@@ -26,9 +26,10 @@ priv const STYLE: str = """
 /// scheme is the app's own.
 priv fn opened_app(link: str) -> http.Response {
     let url = html.Url.raw_trusted(link.clone())
+    let target = html.json(link)
     page(200, "Signed in. Tabaaq", "You're signed in", "You can close this tab and return to Tabaaq.", html"""
         <p><a href="$url">Open Tabaaq</a></p>
-        <script>location.replace($link)</script>
+        <script>location.replace($target)</script>
         """)
 }
 
