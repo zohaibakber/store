@@ -68,7 +68,7 @@ pub enum Command {
     RecoverOwner { code: str, pin: str }
     RenewRecoveryCode
     SetAutoLock { minutes: u64 }
-    SetAppearance { appearance: str }
+    SetAppearance { appearance: kit.Appearance }
 }
 
 pub fn Command.invalidates(command: Command) -> Vec<Tag> {

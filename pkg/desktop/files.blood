@@ -35,7 +35,7 @@ pub fn Files.appearance(f: Files) -> kit.Appearance needs { std.sys.Fs } {
     appearance_of(saved.appearance)
 }
 
-pub fn appearance_of(name: str) -> kit.Appearance {
+priv fn appearance_of(name: str) -> kit.Appearance {
     match name {
         "light" => .Light
         "dark" => .Dark
@@ -43,8 +43,16 @@ pub fn appearance_of(name: str) -> kit.Appearance {
     }
 }
 
-pub fn Files.save_appearance(f: Files, appearance: str) -> bool needs { std.sys.Fs } {
-    f.write("settings.json", std.json.encode(Settings { appearance: appearance.clone() }))
+priv fn appearance_name(appearance: kit.Appearance) -> str {
+    match appearance {
+        .System => "system",
+        .Light => "light",
+        .Dark => "dark",
+    }
+}
+
+pub fn Files.save_appearance(f: Files, appearance: kit.Appearance) -> bool needs { std.sys.Fs } {
+    f.write("settings.json", std.json.encode(Settings { appearance: appearance_name(appearance) }))
 }
 
 pub fn Files.profile(f: Files) -> Option<Profile> needs { std.sys.Fs } {

@@ -2,25 +2,23 @@ namespace desktop
 
 pub const VERSION: str = "0.1.0"
 
-@derive(std.Json)
-priv enum GeneralDo { Theme { value: str } }
+@derive(Copy)
+pub enum GeneralMsg { Theme(kit.Appearance) }
 
-pub fn general_settings_screen() -> Screen { Screen { draw: general_draw, on: general_on, done: general_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
-
-priv fn choice(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, on: bool) {
+priv fn choice(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, appearance: kit.Appearance, on: bool) {
     let spec = kit.ButtonSpec { kind: if on { .Default } else { .Outline } }
-    kit.button(mut v, key, label, spec, t, act(GeneralDo.Theme { value: key.clone() }))
+    kit.button(mut v, key, label, spec, t, .Screen(.General(.Theme(appearance))))
 }
 
-priv fn general_draw(m: Model, mut v: ui.View<Msg>) {
+pub fn general_draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     kit.card(mut v, "appearance", "Appearance", t) { mut v =>
         kit.text(mut v, "theme", "Theme", kit.TEXT_SM, .Medium, t.fg)
         note(mut v, t, "hint", "System follows this device\u{2019}s light or dark setting.")
         v.row("choices", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-            choice(mut v, t, "system", "System", m.appearance is .System)
-            choice(mut v, t, "light", "Light", m.appearance is .Light)
-            choice(mut v, t, "dark", "Dark", m.appearance is .Dark)
+            choice(mut v, t, "system", "System", .System, m.appearance is .System)
+            choice(mut v, t, "light", "Light", .Light, m.appearance is .Light)
+            choice(mut v, t, "dark", "Dark", .Dark, m.appearance is .Dark)
         }
     }
     kit.card(mut v, "about", "About Tabaaq", t) { mut v =>
@@ -28,13 +26,8 @@ priv fn general_draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn general_on(mut t: Turn, action: str) {
-    let decoded = std.json.decode<GeneralDo>(action) catch { std.json.Bad { .. } => return }
-    match decoded {
-        .Theme { value } => t.run(.SetAppearance { appearance: value.clone() })
+pub fn general_update(msg: GeneralMsg, mut t: Turn) {
+    match msg {
+        .Theme(appearance) => t.run(.SetAppearance { appearance })
     }
-}
-
-priv fn general_done(mut t: Turn, outcome: Outcome) {
-    if outcome is .Failed { message, .. } { t.toast(message) }
 }

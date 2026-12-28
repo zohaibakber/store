@@ -1,49 +1,72 @@
 namespace desktop
 
-@derive(std.Json, std.Default)
-priv struct StaffForm {
-    dialog: str,
-    id: str,
-    name: str,
-    role: str,
-    pin: str,
-    again: str,
-    minutes: str,
-    busy: bool,
-    error: str,
+pub struct PersonForm {
+    pub name: str,
+    pub role: staff.AssignableRole,
+    pub pin: str,
+    pub again: str,
 }
 
-@derive(std.Json)
-priv enum StaffDo {
-    Open { dialog: str, id: str, name: str, role: str }
-    Name { value: str }
-    Role { value: str }
-    Pin { value: str }
-    Again { value: str }
-    Minutes { value: str }
+pub struct EditForm {
+    pub id: str,
+    /// The name it was opened with, for the title.
+    pub was: str,
+    pub owner: bool,
+    pub form: PersonForm,
+}
+
+pub struct Target { pub id: str, pub name: str }
+
+pub enum StaffDialog {
+    Closed
+    Owner(PersonForm)
+    Add(PersonForm)
+    Edit(EditForm)
+    Remove(Target)
+    Renew
+    TurnOff
+}
+
+pub struct StaffSettings {
+    pub dialog: StaffDialog,
+    /// The idle time as typed, until it is saved.
+    pub minutes: Option<str>,
+    pub busy: bool,
+    pub error: str,
+}
+
+pub enum StaffMsg {
+    SetUpOwner
+    Add
+    Edit { id: str, name: str, role: staff.Role }
+    Remove { id: str, name: str }
+    Renew
+    TurnOff
+    Name(str)
+    Role(staff.AssignableRole)
+    Pin(str)
+    Again(str)
+    Minutes(str)
     Close
     Save
     Confirm
-    SaveMinutes { current: str }
+    SaveMinutes(str)
 }
 
-pub fn staff_settings_screen() -> Screen { Screen { draw: staff_draw, on: staff_on, done: staff_done, reads: staff_reads, dialog: staff_dialog, overlay: staff_overlay } }
+pub fn StaffSettings.start() -> StaffSettings { StaffSettings { dialog: .Closed, minutes: .None, busy: false, error: "" } }
 
-priv fn staff_reads(_route: Route) -> Vec<Read> { [.StaffEvents] }
+priv fn to_staff(move msg: StaffMsg) -> Msg { .Screen(.Staff(move msg)) }
 
-priv fn open(dialog: str, id: str, name: str, role: str) -> Msg {
-    act(StaffDo.Open { dialog: dialog.clone(), id: id.clone(), name: name.clone(), role: role.clone() })
-}
+priv fn blank(name: str, role: staff.AssignableRole) -> PersonForm { PersonForm { name: name.clone(), role, pin: "", again: "" } }
 
-priv fn staff_draw(m: Model, mut v: ui.View<Msg>) {
+pub fn staff_draw(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    let s = local_of<StaffForm>(m.local)
     match m.gate {
         .Some(.Solo) => {
             kit.card(mut v, "staff", "Staff", t) { mut v =>
                 kit.text(mut v, "pins", "Staff PINs", kit.TEXT_SM, .Medium, t.fg)
                 note(mut v, t, "alone", "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.")
-                kit.button(mut v, "turn-on", "Turn on staff PINs", kit.ButtonSpec { kind: .Default }, t, open("owner", "", "", ""))
+                kit.button(mut v, "turn-on", "Turn on staff PINs", kit.ButtonSpec { kind: .Default }, t, to_staff(.SetUpOwner))
             }
         }
         .Some(.Unlocked { staff, auto_lock_minutes, .. }) => {
@@ -51,7 +74,7 @@ priv fn staff_draw(m: Model, mut v: ui.View<Msg>) {
                 v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     kit.text(mut v, "count", "${staff.len()} on this computer", kit.TEXT_SM, .Regular, t.muted_fg)
                     v.space()
-                    kit.button(mut v, "add", "Add staff", kit.ButtonSpec { kind: .Default, icon: .Some(.UserAdd01) }, t, open("add", "", "", "cashier"))
+                    kit.button(mut v, "add", "Add staff", kit.ButtonSpec { kind: .Default, icon: .Some(.UserAdd01) }, t, to_staff(.Add))
                 }
                 for i in 0..staff.len() {
                     let member = staff[i].clone()
@@ -60,41 +83,30 @@ priv fn staff_draw(m: Model, mut v: ui.View<Msg>) {
                         kit.text(mut v, "name", member.name, kit.TEXT_SM, .Medium, t.fg)
                         kit.text(mut v, "role", role_label(member.role), kit.TEXT_XS, .Regular, t.muted_fg)
                         v.space()
-                        kit.button(mut v, "edit", "Edit", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, open("edit", id, member.name, member.role.sql_text()))
+                        kit.button(mut v, "edit", "Edit", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_staff(.Edit { id: id.clone(), name: member.name.clone(), role: member.role }))
                         if !(member.role is .Owner) {
-                            kit.button(mut v, "remove", "Remove", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, open("remove", id, member.name, ""))
+                            kit.button(mut v, "remove", "Remove", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_staff(.Remove { id: id.clone(), name: member.name.clone() }))
                         }
                     }
                 }
             }
-            let saved = "$auto_lock_minutes"
-            let shown = if s.minutes.is_empty() { saved.clone() } else { s.minutes.clone() }
+            let shown = match s.minutes {
+                .Some(typed) => typed.clone()
+                .None => "$auto_lock_minutes"
+            }
             kit.card(mut v, "locking", "Locking and recovery", t) { mut v =>
-                field(mut v, t, "idle", "Lock when idle", shown, { move value => act(StaffDo.Minutes { value }) })
+                field(mut v, t, "idle", "Lock when idle", shown, { move value => to_staff(.Minutes(value)) })
                 note(mut v, t, "idle-hint", "Minutes without mouse or keyboard before the app asks for a PIN. From 1 to ${staff_max_idle()}, normally ${staff_default_idle()}.")
-                kit.button(mut v, "save-idle", "Save", kit.ButtonSpec {}, t, act(StaffDo.SaveMinutes { current: shown.clone() }))
+                kit.button(mut v, "save-idle", "Save", kit.ButtonSpec {}, t, to_staff(.SaveMinutes(shown.clone())))
                 note(mut v, t, "code-hint", "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.")
-                kit.button(mut v, "new-code", "New recovery code", kit.ButtonSpec {}, t, open("renew", "", "", ""))
+                kit.button(mut v, "new-code", "New recovery code", kit.ButtonSpec {}, t, to_staff(.Renew))
                 note(mut v, t, "alone-hint", "Removes every staff member and stops the app locking.")
-                kit.button(mut v, "turn-off", "Turn off staff PINs", kit.ButtonSpec { kind: .Destructive }, t, open("off", "", "", ""))
+                kit.button(mut v, "turn-off", "Turn off staff PINs", kit.ButtonSpec { kind: .Destructive }, t, to_staff(.TurnOff))
             }
             activity(m, mut v, t)
         }
         _ => {}
     }
-}
-
-priv fn staff_dialog(m: Model) -> str {
-    let s = local_of<StaffForm>(m.local)
-    match s.dialog {
-        "owner" | "add" | "edit" => "form"
-        "remove" | "renew" | "off" => "confirm"
-        _ => ""
-    }
-}
-
-priv fn staff_overlay(m: Model, mut v: ui.View<Msg>) {
-    dialogs(mut v, m.theme(), local_of<StaffForm>(m.local))
 }
 
 priv fn staff_max_idle() -> u64 { staff.MAX_AUTO_LOCK_MINUTES }
@@ -134,128 +146,162 @@ priv fn sentence(e: staff.Event) -> str {
     }
 }
 
-priv fn dialogs(mut v: ui.View<Msg>, t: kit.Theme, s: StaffForm) {
-    let close = act(StaffDo.Close)
+pub fn staff_dialog(s: StaffSettings) -> Option<Dialog> {
     match s.dialog {
-        "owner" | "add" | "edit" => {
-            let title = match s.dialog {
-                "owner" => "Turn on staff PINs"
-                "add" => "Add staff"
-                _ => "Edit ${bidi.isolate(s.name)}"
-            }
-            kit.dialog(mut v, "form", title, t, close.clone()) { mut v =>
-                if s.dialog == "owner" {
-                    note(mut v, t, "owner", "You become the owner. The app will ask for a PIN when it starts and after it has been left idle.")
-                }
-                problem(mut v, t, "error", s.error)
-                field(mut v, t, "name", "Name", s.name, { move value => act(StaffDo.Name { value }) })
-                if s.dialog != "owner" && s.role != "owner" {
-                    note(mut v, t, "role-hint", "A cashier sells. A manager also manages stock and sees reports.")
-                    v.row("role", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-                        for option in ["cashier", "manager"] {
-                            let label = if option == "cashier" { "Cashier" } else { "Manager" }
-                            let spec = kit.ButtonSpec { kind: if s.role == option { .Default } else { .Outline } }
-                            kit.button(mut v, option, label, spec, t, act(StaffDo.Role { value: option.clone() }))
-                        }
-                    }
-                }
-                let pin_label = if s.dialog == "edit" { "New PIN" } else { "PIN" }
-                secret(mut v, t, "pin", pin_label, s.pin, { move value => act(StaffDo.Pin { value }) })
-                note(mut v, t, "pin-hint", if s.dialog == "edit" { "Leave empty to keep the current PIN. $PIN_HINT" } else { PIN_HINT.clone() })
-                secret(mut v, t, "again", "$pin_label again", s.again, { move value => act(StaffDo.Again { value }) })
-                let save = if s.dialog == "owner" { "Turn on" } else if s.dialog == "add" { "Add" } else { "Save" }
-                primary(mut v, t, "save", save, s.busy, act(StaffDo.Save))
-                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, close.clone())
-                v.key(.Enter, ui.Mods {}, act(StaffDo.Save))
-            }
-        }
-        "remove" | "renew" | "off" => {
-            let title = match s.dialog {
-                "remove" => "Remove ${bidi.isolate(s.name)}?"
-                "renew" => "Make a new recovery code?"
-                _ => "Turn off staff PINs?"
-            }
-            let detail = match s.dialog {
-                "remove" => "They will no longer be able to unlock the app. Sales they made keep their name."
-                "renew" => "The code you wrote down before stops working. The new code is shown once."
-                _ => "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale."
-            }
-            let go = match s.dialog {
-                "remove" => "Remove"
-                "renew" => "Make a new code"
-                _ => "Turn off"
-            }
-            kit.dialog(mut v, "confirm", title, t, close.clone()) { mut v =>
-                note(mut v, t, "detail", detail)
-                problem(mut v, t, "error", s.error)
-                primary(mut v, t, "go", go, s.busy, act(StaffDo.Confirm))
-                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, close.clone())
-            }
-        }
-        _ => {}
+        .Closed => .None
+        .Owner(_) | .Add(_) | .Edit(_) => .Some(.Form)
+        .Remove(_) | .Renew | .TurnOff => .Some(.Confirm)
     }
 }
 
-priv fn save(mut t: Turn, mut s: StaffForm) {
-    let name = s.name.trim().clone()
-    let keeps_pin = s.dialog == "edit" && s.pin.is_empty() && s.again.is_empty()
-    if name.is_empty() {
-        s.error = "Enter a name."
-    } else if shop.utf16_len(name) > staff.MAX_NAME_LENGTH {
-        s.error = "Use ${staff_max_name()} characters or fewer."
-    } else if !keeps_pin && staff.Pin.parse(s.pin) is .None {
-        s.error = PIN_HINT.clone()
-    } else if !keeps_pin && s.pin != s.again {
-        s.error = "The two PINs do not match."
-    } else {
-        s.busy = true
-        s.error = ""
-        match s.dialog {
-            "owner" => t.run(.SetUpOwner { name, pin: s.pin.clone() })
-            "add" => t.run(.AddStaff { name, role: if s.role == "manager" { .Manager } else { .Cashier }, pin: s.pin.clone() })
-            _ => {
-                let role: staff.Role = if s.role == "owner" { .Owner } else if s.role == "manager" { .Manager } else { .Cashier }
-                t.run(.UpdateStaff { id: s.id.clone(), name, role, pin: s.pin.clone() })
+priv fn person(mut v: ui.View<Msg>, t: kit.Theme, s: StaffSettings, title: str, form: PersonForm, pin_label: str, pin_hint: str, save_label: str, about: str, choose_role: bool) {
+    kit.dialog(mut v, Dialog.Form.key(), title, t, to_staff(.Close)) { mut v =>
+        if !about.is_empty() { note(mut v, t, "about", about) }
+        problem(mut v, t, "error", s.error)
+        field(mut v, t, "name", "Name", form.name, { move value => to_staff(.Name(value)) })
+        if choose_role {
+            note(mut v, t, "role-hint", "A cashier sells. A manager also manages stock and sees reports.")
+            v.row("role", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+                let cashier = form.role is .Cashier
+                kit.button(mut v, "cashier", "Cashier", kit.ButtonSpec { kind: if cashier { .Default } else { .Outline } }, t, to_staff(.Role(.Cashier)))
+                kit.button(mut v, "manager", "Manager", kit.ButtonSpec { kind: if cashier { .Outline } else { .Default } }, t, to_staff(.Role(.Manager)))
             }
         }
+        secret(mut v, t, "pin", pin_label, form.pin, { move value => to_staff(.Pin(value)) })
+        note(mut v, t, "pin-hint", pin_hint)
+        secret(mut v, t, "again", "$pin_label again", form.again, { move value => to_staff(.Again(value)) })
+        primary(mut v, t, "save", save_label, s.busy, to_staff(.Save))
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_staff(.Close))
+        v.key(.Enter, ui.Mods {}, to_staff(.Save))
+    }
+}
+
+priv fn confirm(mut v: ui.View<Msg>, t: kit.Theme, s: StaffSettings, title: str, detail: str, go: str) {
+    kit.dialog(mut v, Dialog.Confirm.key(), title, t, to_staff(.Close)) { mut v =>
+        note(mut v, t, "detail", detail)
+        problem(mut v, t, "error", s.error)
+        primary(mut v, t, "go", go, s.busy, to_staff(.Confirm))
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_staff(.Close))
+    }
+}
+
+pub fn staff_overlay(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    match s.dialog {
+        .Closed => {}
+        .Owner(form) => person(mut v, t, s, "Turn on staff PINs", form, "PIN", PIN_HINT.clone(), "Turn on", "You become the owner. The app will ask for a PIN when it starts and after it has been left idle.", false)
+        .Add(form) => person(mut v, t, s, "Add staff", form, "PIN", PIN_HINT.clone(), "Add", "", true)
+        .Edit(edit) => person(mut v, t, s, "Edit ${bidi.isolate(edit.was)}", edit.form, "New PIN", "Leave empty to keep the current PIN. $PIN_HINT", "Save", "", !edit.owner)
+        .Remove(who) => confirm(mut v, t, s, "Remove ${bidi.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove")
+        .Renew => confirm(mut v, t, s, "Make a new recovery code?", "The code you wrote down before stops working. The new code is shown once.", "Make a new code")
+        .TurnOff => confirm(mut v, t, s, "Turn off staff PINs?", "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale.", "Turn off")
+    }
+}
+
+priv fn checked(form: PersonForm, keeps_pin: bool) -> Result<str, str> {
+    let name = form.name.trim().clone()
+    if name.is_empty() { return .Err("Enter a name.") }
+    if shop.utf16_len(name) > staff.MAX_NAME_LENGTH { return .Err("Use ${staff_max_name()} characters or fewer.") }
+    if !keeps_pin && staff.Pin.parse(form.pin) is .None { return .Err(PIN_HINT.clone()) }
+    if !keeps_pin && form.pin != form.again { return .Err("The two PINs do not match.") }
+    .Ok(name)
+}
+
+priv fn save(mut s: StaffSettings, mut t: Turn) {
+    let command: Result<Command, str> = match s.dialog {
+        .Owner(form) => match checked(form, false) {
+            .Ok(name) => .Ok(.SetUpOwner { name, pin: form.pin.clone() })
+            .Err(why) => .Err(why)
+        }
+        .Add(form) => match checked(form, false) {
+            .Ok(name) => .Ok(.AddStaff { name, role: form.role, pin: form.pin.clone() })
+            .Err(why) => .Err(why)
+        }
+        .Edit(edit) => match checked(edit.form, edit.form.pin.is_empty() && edit.form.again.is_empty()) {
+            .Ok(name) => {
+                let role: staff.Role = if edit.owner { .Owner } else if edit.form.role is .Manager { .Manager } else { .Cashier }
+                .Ok(.UpdateStaff { id: edit.id.clone(), name, role, pin: edit.form.pin.clone() })
+            }
+            .Err(why) => .Err(why)
+        }
+        .Closed | .Remove(_) | .Renew | .TurnOff => return
+    }
+    match command {
+        .Ok(command) => {
+            t.run(command)
+            s.busy = true
+            s.error = ""
+        }
+        .Err(why) => s.error = why
     }
 }
 
 priv fn staff_max_name() -> u64 { staff.MAX_NAME_LENGTH }
 
-priv fn staff_on(mut t: Turn, action: str) {
-    let decoded = std.json.decode<StaffDo>(action) catch { std.json.Bad { .. } => return }
-    let s = local_of<StaffForm>(t.local)
-    match decoded {
-        .Open { dialog, id, name, role } => {
-            s = std.Default.default<StaffForm>()
-            s.dialog = dialog.clone()
-            s.id = id.clone()
-            s.name = name.clone()
-            s.role = role.clone()
+priv fn changed(move form: PersonForm, msg: StaffMsg) -> PersonForm {
+    let form = move form
+    if msg is .Name(value) { form.name = value.clone() }
+    if msg is .Role(role) { form.role = role }
+    if msg is .Pin(value) { form.pin = digits(value, staff.MAX_PIN_LENGTH) }
+    if msg is .Again(value) { form.again = digits(value, staff.MAX_PIN_LENGTH) }
+    form
+}
+
+priv fn edited_staff(move dialog: StaffDialog, msg: StaffMsg) -> StaffDialog {
+    match move dialog {
+        .Owner(form) => .Owner(changed(move form, msg))
+        .Add(form) => .Add(changed(move form, msg))
+        .Edit(edit) => {
+            let edit = move edit
+            let form = std.mem.replace(mut edit.form, blank("", .Cashier))
+            edit.form = changed(move form, msg)
+            .Edit(edit)
         }
-        .Name { value } => s.name = value.clone()
-        .Role { value } => s.role = value.clone()
-        .Pin { value } => s.pin = digits(value, staff.MAX_PIN_LENGTH)
-        .Again { value } => s.again = digits(value, staff.MAX_PIN_LENGTH)
-        .Minutes { value } => s.minutes = digits(value, 3)
-        .Close => s = std.Default.default<StaffForm>()
-        .Save => {
-            if !s.busy { save(mut t, mut s) }
+        .Closed => .Closed
+        .Remove(who) => .Remove(who)
+        .Renew => .Renew
+        .TurnOff => .TurnOff
+    }
+}
+
+priv fn open(mut s: StaffSettings, move dialog: StaffDialog) {
+    s.dialog = move dialog
+    s.busy = false
+    s.error = ""
+}
+
+pub fn staff_update(mut s: StaffSettings, msg: StaffMsg, mut t: Turn) {
+    match msg {
+        .SetUpOwner => open(mut s, .Owner(blank("", .Cashier)))
+        .Add => open(mut s, .Add(blank("", .Cashier)))
+        .Edit { id, name, role } => open(mut s, .Edit(EditForm {
+            id: id.clone()
+            was: name.clone()
+            owner: role is .Owner
+            form: blank(name, if role is .Manager { .Manager } else { .Cashier })
+        }))
+        .Remove { id, name } => open(mut s, .Remove(Target { id: id.clone(), name: name.clone() }))
+        .Renew => open(mut s, .Renew)
+        .TurnOff => open(mut s, .TurnOff)
+        .Name(_) | .Role(_) | .Pin(_) | .Again(_) => {
+            let dialog = std.mem.replace(mut s.dialog, .Closed)
+            s.dialog = edited_staff(move dialog, msg)
         }
+        .Minutes(value) => s.minutes = .Some(digits(value, 3))
+        .Close => open(mut s, .Closed)
+        .Save => if !s.busy { save(mut s, mut t) },
         .Confirm => {
-            if !s.busy {
-                s.busy = true
-                match s.dialog {
-                    "remove" => t.run(.RemoveStaff { id: s.id.clone() })
-                    "renew" => t.run(.RenewRecoveryCode)
-                    "off" => t.run(.TurnOffStaff)
-                    _ => s.busy = false
-                }
+            if s.busy { return }
+            match s.dialog {
+                .Remove(who) => t.run(.RemoveStaff { id: who.id.clone() })
+                .Renew => t.run(.RenewRecoveryCode)
+                .TurnOff => t.run(.TurnOffStaff)
+                .Closed | .Owner(_) | .Add(_) | .Edit(_) => return
             }
+            s.busy = true
         }
-        .SaveMinutes { current } => {
-            let minutes = std.num.parse_u64(current) catch { _ => 0 }
+        .SaveMinutes(typed) => {
+            let minutes = std.num.parse_u64(typed) catch { _ => 0 }
             if minutes >= 1 && minutes <= staff.MAX_AUTO_LOCK_MINUTES {
                 t.run(.SetAutoLock { minutes })
             } else {
@@ -263,17 +309,14 @@ priv fn staff_on(mut t: Turn, action: str) {
             }
         }
     }
-    keep(mut t, s)
 }
 
-priv fn staff_done(mut t: Turn, outcome: Outcome) {
-    let s = local_of<StaffForm>(t.local)
+pub fn staff_done(mut s: StaffSettings, outcome: Outcome, mut t: Turn) {
     match outcome {
         .Failed { message, .. } => {
             s.busy = false
-            if s.dialog.is_empty() { t.toast(message) } else { s.error = message.clone() }
+            if s.dialog is .Closed { t.toast(message) } else { s.error = message.clone() }
         }
-        _ => s = std.Default.default<StaffForm>()
+        _ => s = StaffSettings.start()
     }
-    keep(mut t, s)
 }

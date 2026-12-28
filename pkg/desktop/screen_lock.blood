@@ -1,29 +1,37 @@
 namespace desktop
 
-@derive(std.Json, std.Default)
-priv struct Lock {
-    picked: str,
-    pin: str,
-    again: str,
-    code: str,
-    recovering: bool,
-    busy: bool,
-    error: str,
+pub const PIN_HINT: str = "Use 4 to 6 digits."
+
+/// `picked` is a staff id; with one person on the device there is nothing to pick.
+pub struct PinStep { pub picked: Option<str>, pub pin: str }
+
+pub struct RecoverStep { pub code: str, pub pin: str, pub again: str }
+
+pub enum LockStep {
+    Pin(PinStep)
+    Recover(RecoverStep)
 }
 
-@derive(std.Json)
-priv enum LockDo {
-    Pick { id: str }
-    Pin { value: str }
-    Again { value: str }
-    Code { value: str }
+pub struct Lock {
+    pub step: LockStep,
+    pub busy: bool,
+    pub error: str,
+}
+
+pub enum LockMsg {
+    Pick(str)
+    Pin(str)
+    Again(str)
+    Code(str)
     Back
     Forgot
-    Submit
-    Unlock { id: str }
+    Recover
+    Unlock(str)
 }
 
-pub fn lock_screen() -> Screen { Screen { draw: lock_draw, on: lock_on, done: lock_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
+pub fn Lock.start() -> Lock { Lock { step: .Pin(PinStep { picked: .None, pin: "" }), busy: false, error: "" } }
+
+priv fn to_lock(move msg: LockMsg) -> Msg { .Screen(.Lock(move msg)) }
 
 priv fn members(m: Model) -> Vec<staff.Member> {
     match m.gate {
@@ -40,35 +48,40 @@ pub fn role_label(role: staff.Role) -> str {
     }
 }
 
-priv fn lock_draw(m: Model, mut v: ui.View<Msg>) {
+pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    let s = local_of<Lock>(m.local)
     let all = members(m)
-    if s.recovering {
-        heading(mut v, t, "Reset the owner PIN", "Enter the recovery code you wrote down when staff PINs were turned on, then choose a new owner PIN.")
-        field(mut v, t, "code", "Recovery code", s.code, { move value => act(LockDo.Code { value }) })
-        secret(mut v, t, "pin", "New owner PIN", s.pin, { move value => act(LockDo.Pin { value }) })
-        secret(mut v, t, "again", "New owner PIN again", s.again, { move value => act(LockDo.Again { value }) })
-        problem(mut v, t, "error", s.error)
-        primary(mut v, t, "submit", "Reset owner PIN", s.busy, act(LockDo.Submit))
-        kit.button(mut v, "back", "Back", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, act(LockDo.Back))
-        v.key(.Escape, ui.Mods {}, act(LockDo.Back))
-        v.key(.Enter, ui.Mods {}, act(LockDo.Submit))
-        return
+    let typed = match s.step {
+        .Recover(r) => {
+            heading(mut v, t, "Reset the owner PIN", "Enter the recovery code you wrote down when staff PINs were turned on, then choose a new owner PIN.")
+            field(mut v, t, "code", "Recovery code", r.code, { move value => to_lock(.Code(value)) })
+            secret(mut v, t, "pin", "New owner PIN", r.pin, { move value => to_lock(.Pin(value)) })
+            secret(mut v, t, "again", "New owner PIN again", r.again, { move value => to_lock(.Again(value)) })
+            problem(mut v, t, "error", s.error)
+            primary(mut v, t, "submit", "Reset owner PIN", s.busy, to_lock(.Recover))
+            kit.button(mut v, "back", "Back", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, to_lock(.Back))
+            v.key(.Escape, ui.Mods {}, to_lock(.Back))
+            v.key(.Enter, ui.Mods {}, to_lock(.Recover))
+            return
+        }
+        .Pin(p) => p
     }
-    let picked = if all.len() == 1 { "${all[0].id}" } else { s.picked.clone() }
+    let picked = match typed.picked {
+        .Some(id) => id.clone()
+        .None => if all.len() == 1 { "${all[0].id}" } else { "" }
+    }
     let at = all.find_index({ member => "${member.id}" == picked })
     match at {
         .Some(i) => {
             heading(mut v, t, all[i].name, role_label(all[i].role))
-            secret(mut v, t, "pin", "PIN", s.pin, { move value => act(LockDo.Pin { value }) })
+            secret(mut v, t, "pin", "PIN", typed.pin, { move value => to_lock(.Pin(value)) })
             problem(mut v, t, "error", s.error)
-            primary(mut v, t, "submit", "Unlock", s.busy, act(LockDo.Unlock { id: picked.clone() }))
+            primary(mut v, t, "submit", "Unlock", s.busy, to_lock(.Unlock(picked.clone())))
             if all.len() > 1 {
-                kit.button(mut v, "back", "Someone else", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, act(LockDo.Back))
-                v.key(.Escape, ui.Mods {}, act(LockDo.Back))
+                kit.button(mut v, "back", "Someone else", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, to_lock(.Back))
+                v.key(.Escape, ui.Mods {}, to_lock(.Back))
             }
-            v.key(.Enter, ui.Mods {}, act(LockDo.Unlock { id: picked.clone() }))
+            v.key(.Enter, ui.Mods {}, to_lock(.Unlock(picked.clone())))
         }
         .None => {
             heading(mut v, t, "Who is using the app?", "Pick your name, then type your PIN.")
@@ -76,65 +89,79 @@ priv fn lock_draw(m: Model, mut v: ui.View<Msg>) {
                 for i in 0..all.len() {
                     let label = "${bidi.isolate(all[i].name)}  \u{00b7}  ${role_label(all[i].role)}"
                     let id = "${all[i].id}"
-                    kit.button(mut v, id, label, kit.ButtonSpec { size: .Lg, fill: true }, t, act(LockDo.Pick { id: id.clone() }))
+                    kit.button(mut v, id, label, kit.ButtonSpec { size: .Lg, fill: true }, t, to_lock(.Pick(id.clone())))
                 }
             }
         }
     }
-    kit.button(mut v, "forgot", "Forgot owner PIN", kit.ButtonSpec { kind: .Ghost }, t, act(LockDo.Forgot))
+    kit.button(mut v, "forgot", "Forgot owner PIN", kit.ButtonSpec { kind: .Ghost }, t, to_lock(.Forgot))
 }
 
 priv fn is_pin(text: str) -> bool { staff.Pin.parse(text) is .Some(_) }
 
-priv fn lock_on(mut t: Turn, action: str) {
-    let decoded = std.json.decode<LockDo>(action) catch { std.json.Bad { .. } => return }
-    let s = local_of<Lock>(t.local)
-    match decoded {
-        .Pick { id } => {
-            s = std.Default.default<Lock>()
-            s.picked = id.clone()
-        }
-        .Pin { value } => s.pin = digits(value, staff.MAX_PIN_LENGTH)
-        .Again { value } => s.again = digits(value, staff.MAX_PIN_LENGTH)
-        .Code { value } => s.code = value.clone()
-        .Back => s = std.Default.default<Lock>()
-        .Forgot => {
-            s = std.Default.default<Lock>()
-            s.recovering = true
-        }
-        .Submit => {
-            if !s.busy {
-                if s.recovering {
-                    if !s.code.trim().is_empty() {
-                        if !is_pin(s.pin) {
-                            s.error = PIN_HINT
-                        } else if s.pin != s.again {
-                            s.error = "The two PINs do not match."
-                        } else {
-                            s.busy = true
-                            s.error = ""
-                            t.run(.RecoverOwner { code: s.code.trim().clone(), pin: s.pin.clone() })
-                        }
-                    }
-                }
-            }
-        }
-        .Unlock { id } => {
-            if !s.busy && is_pin(s.pin) {
-                s.busy = true
-                s.error = ""
-                t.run(.Unlock { id: id.clone(), pin: std.mem.take(mut s.pin) })
-            }
-        }
+priv fn recover(mut s: Lock, mut t: Turn) {
+    let .Recover(r) = s.step else { return }
+    let code = r.code.trim().clone()
+    if s.busy || code.is_empty() { return }
+    if !is_pin(r.pin) {
+        s.error = PIN_HINT.clone()
+    } else if r.pin != r.again {
+        s.error = "The two PINs do not match."
+    } else {
+        t.run(.RecoverOwner { code, pin: r.pin.clone() })
+        s.busy = true
+        s.error = ""
     }
-    keep(mut t, s)
 }
 
-pub const PIN_HINT: str = "Use 4 to 6 digits."
+priv fn edited_lock(move step: LockStep, msg: LockMsg) -> LockStep {
+    match move step {
+        .Pin(p) => {
+            let p = move p
+            if msg is .Pin(value) { p.pin = digits(value, staff.MAX_PIN_LENGTH) }
+            .Pin(p)
+        }
+        .Recover(r) => {
+            let r = move r
+            if msg is .Pin(value) { r.pin = digits(value, staff.MAX_PIN_LENGTH) }
+            if msg is .Again(value) { r.again = digits(value, staff.MAX_PIN_LENGTH) }
+            if msg is .Code(value) { r.code = value.clone() }
+            .Recover(r)
+        }
+    }
+}
 
-priv fn lock_done(mut t: Turn, outcome: Outcome) {
-    let s = local_of<Lock>(t.local)
+priv fn unlock(mut s: Lock, id: str, mut t: Turn) {
+    if s.busy { return }
+    let .Pin(p) = s.step else { return }
+    if !is_pin(p.pin) { return }
+    t.run(.Unlock { id: id.clone(), pin: p.pin.clone() })
+    s.step = .Pin(PinStep { picked: match p.picked { .Some(who) => .Some(who.clone()), .None => .None }, pin: "" })
+    s.busy = true
+    s.error = ""
+}
+
+pub fn lock_update(mut s: Lock, msg: LockMsg, mut t: Turn) {
+    match msg {
+        .Pick(id) => {
+            s = Lock.start()
+            s.step = .Pin(PinStep { picked: .Some(id.clone()), pin: "" })
+        }
+        .Pin(_) | .Again(_) | .Code(_) => {
+            let step = std.mem.replace(mut s.step, .Pin(PinStep { picked: .None, pin: "" }))
+            s.step = edited_lock(move step, msg)
+        }
+        .Back => s = Lock.start(),
+        .Forgot => {
+            s = Lock.start()
+            s.step = .Recover(RecoverStep { code: "", pin: "", again: "" })
+        }
+        .Recover => recover(mut s, mut t),
+        .Unlock(id) => unlock(mut s, id, mut t),
+    }
+}
+
+pub fn lock_done(mut s: Lock, outcome: Outcome) {
     s.busy = false
     if outcome is .Failed { message, .. } { s.error = message.clone() }
-    keep(mut t, s)
 }

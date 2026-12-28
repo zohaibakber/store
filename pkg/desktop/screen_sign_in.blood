@@ -1,26 +1,34 @@
 namespace desktop
 
-@derive(std.Json, std.Default)
-priv struct SignIn {
-    step: str,
-    email: str,
-    password: str,
-    code: str,
-    name: str,
-    challenge_id: str,
-    development_code: str,
-    busy: str,
-    error: str,
-    invalid: str,
-    visible: bool,
+pub struct PasswordStep { pub email: str, pub password: str, pub visible: bool }
+
+pub struct CodeStep { pub email: str, pub challenge_id: str, pub development_code: Option<str>, pub code: str }
+
+pub struct RegistrationStep { pub email: str, pub name: str, pub password: str, pub visible: bool }
+
+/// Where signing in has got to. Each step holds only what it asks for.
+pub enum Step {
+    Email(str)
+    Password(PasswordStep)
+    Code(CodeStep)
+    Registration(RegistrationStep)
 }
 
-@derive(std.Json)
-priv enum SignInDo {
-    Email { value: str }
-    Password { value: str }
-    Code { value: str }
-    Name { value: str }
+@derive(Copy, Eq)
+pub enum Busy { Idle, Email, Google }
+
+pub struct SignIn {
+    pub step: Step,
+    pub busy: Busy,
+    pub error: str,
+    pub invalid: str,
+}
+
+pub enum SignInMsg {
+    Email(str)
+    Password(str)
+    Code(str)
+    Name(str)
     Visible
     Submit
     Google
@@ -28,175 +36,179 @@ priv enum SignInDo {
     Skip
 }
 
-pub fn sign_in_screen() -> Screen { Screen { draw: sign_in_draw, on: sign_in_on, done: sign_in_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
+pub fn SignIn.start() -> SignIn { SignIn { step: .Email(""), busy: .Idle, error: "", invalid: "" } }
 
-priv fn password_field(mut v: ui.View<Msg>, t: kit.Theme, s: SignIn) {
-    if s.visible {
-        field(mut v, t, "password", "Password", s.password, { move value => act(SignInDo.Password { value }) })
+priv fn to_sign_in(move msg: SignInMsg) -> Msg { .Screen(.SignIn(move msg)) }
+
+priv fn password_field(mut v: ui.View<Msg>, t: kit.Theme, password: str, visible: bool) {
+    if visible {
+        field(mut v, t, "password", "Password", password, { move value => to_sign_in(.Password(value)) })
     } else {
-        secret(mut v, t, "password", "Password", s.password, { move value => act(SignInDo.Password { value }) })
+        secret(mut v, t, "password", "Password", password, { move value => to_sign_in(.Password(value)) })
     }
-    let label = if s.visible { "Hide password" } else { "Show password" }
-    kit.button(mut v, "visible", label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, act(SignInDo.Visible))
+    let label = if visible { "Hide password" } else { "Show password" }
+    kit.button(mut v, "visible", label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_sign_in(.Visible))
 }
 
 priv fn another_email(mut v: ui.View<Msg>, t: kit.Theme) {
-    kit.button(mut v, "another", "Use another email", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, act(SignInDo.AnotherEmail))
+    kit.button(mut v, "another", "Use another email", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_sign_in(.AnotherEmail))
 }
 
-priv fn sign_in_draw(m: Model, mut v: ui.View<Msg>) {
+pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    let s = local_of<SignIn>(m.local)
-    let busy = !s.busy.is_empty()
+    let busy = s.busy != .Idle
     problem(mut v, t, "error", s.error)
     match s.step {
-        "password" => {
-            heading(mut v, t, "Enter your password", "Signing in as ${s.email}.")
-            password_field(mut v, t, s)
+        .Password(p) => {
+            heading(mut v, t, "Enter your password", "Signing in as ${bidi.isolate(p.email)}.")
+            password_field(mut v, t, p.password, p.visible)
             problem(mut v, t, "invalid", s.invalid)
-            primary(mut v, t, "submit", "Sign in", busy, act(SignInDo.Submit))
+            primary(mut v, t, "submit", "Sign in", busy, to_sign_in(.Submit))
             another_email(mut v, t)
         }
-        "otp" => {
-            let code = if s.development_code.is_empty() { "" } else { " Development code: ${s.development_code}" }
-            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${s.email}.$code")
-            field(mut v, t, "code", "One-time code", s.code, { move value => act(SignInDo.Code { value }) })
+        .Code(c) => {
+            let code = match c.development_code {
+                .Some(sent) => " Development code: $sent"
+                .None => ""
+            }
+            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${bidi.isolate(c.email)}.$code")
+            field(mut v, t, "code", "One-time code", c.code, { move value => to_sign_in(.Code(value)) })
             problem(mut v, t, "invalid", s.invalid)
-            primary(mut v, t, "submit", "Verify", busy, act(SignInDo.Submit))
+            primary(mut v, t, "submit", "Verify", busy, to_sign_in(.Submit))
             another_email(mut v, t)
         }
-        "registration" => {
-            heading(mut v, t, "Create your account", "Create an account for ${s.email}.")
-            field(mut v, t, "name", "Name", s.name, { move value => act(SignInDo.Name { value }) })
-            password_field(mut v, t, s)
+        .Registration(r) => {
+            heading(mut v, t, "Create your account", "Create an account for ${bidi.isolate(r.email)}.")
+            field(mut v, t, "name", "Name", r.name, { move value => to_sign_in(.Name(value)) })
+            password_field(mut v, t, r.password, r.visible)
             if s.invalid.is_empty() {
                 note(mut v, t, "hint", "Use 10 to 100 characters. No leading or trailing spaces.")
             }
             problem(mut v, t, "invalid", s.invalid)
-            primary(mut v, t, "submit", "Create account", busy, act(SignInDo.Submit))
+            primary(mut v, t, "submit", "Create account", busy, to_sign_in(.Submit))
             another_email(mut v, t)
         }
-        _ => {
+        .Email(email) => {
             heading(mut v, t, "Sign in to Tabaaq", "")
-            field(mut v, t, "email", "Email", s.email, { move value => act(SignInDo.Email { value }) })
+            field(mut v, t, "email", "Email", email, { move value => to_sign_in(.Email(value)) })
             problem(mut v, t, "invalid", s.invalid)
-            primary(mut v, t, "submit", "Continue", busy, act(SignInDo.Submit))
+            primary(mut v, t, "submit", "Continue", busy, to_sign_in(.Submit))
             note(mut v, t, "or", "Or")
             let google = kit.ButtonSpec { fill: true, disabled: busy }
-            kit.button(mut v, "google", "Continue with Google", google, t, act(SignInDo.Google))
-            kit.button(mut v, "skip", "Continue without an account", kit.ButtonSpec { kind: .Ghost, fill: true }, t, act(SignInDo.Skip))
+            kit.button(mut v, "google", "Continue with Google", google, t, to_sign_in(.Google))
+            kit.button(mut v, "skip", "Continue without an account", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sign_in(.Skip))
             note(mut v, t, "stays", "Products, stock and sales stay on this device. Sign in later to sync them.")
         }
     }
-    v.key(.Enter, ui.Mods {}, act(SignInDo.Submit))
+    v.key(.Enter, ui.Mods {}, to_sign_in(.Submit))
 }
 
 priv fn normalized(email: str) -> str { std.text.lower(email.trim()) }
 
-priv fn submit(mut t: Turn, mut s: SignIn) {
-    if !s.busy.is_empty() { return }
-    s.invalid = ""
-    match s.step {
-        "password" => {
-            if s.password.is_empty() {
-                s.invalid = "Enter your password."
-                return
-            }
-            t.request(.Password { email: s.email.clone(), password: s.password.clone() })
+/// Asks the server for this step's answer, or says what is wrong with what was typed.
+priv fn ask(step: Step) -> Result<NetCommand, str> {
+    match step {
+        .Password(p) => {
+            if p.password.is_empty() { return .Err("Enter your password.") }
+            .Ok(.Password { email: p.email.clone(), password: p.password.clone() })
         }
-        "otp" => {
-            let code = s.code.trim().clone()
-            if code.len() != 6 || digits(code, 6) != code {
-                s.invalid = "Enter the 6-digit code."
-                return
-            }
-            t.request(.Code { email: s.email.clone(), challenge_id: s.challenge_id.clone(), code })
+        .Code(c) => {
+            let code = c.code.trim().clone()
+            if code.len() != 6 || digits(code, 6) != code { return .Err("Enter the 6-digit code.") }
+            .Ok(.Code { email: c.email.clone(), challenge_id: c.challenge_id.clone(), code })
         }
-        "registration" => {
-            let name = s.name.trim().clone()
-            if name.is_empty() {
-                s.invalid = "Enter your name."
-                return
-            }
-            if s.password.is_empty() {
-                s.invalid = "Choose a password."
-                return
-            }
-            if !is_new_password(s.password) {
-                s.invalid = "Use 10 to 100 characters. No leading or trailing spaces."
-                return
-            }
-            t.request(.Register { email: s.email.clone(), name, password: s.password.clone() })
+        .Registration(r) => {
+            let name = r.name.trim().clone()
+            if name.is_empty() { return .Err("Enter your name.") }
+            if r.password.is_empty() { return .Err("Choose a password.") }
+            if !is_new_password(r.password) { return .Err("Use 10 to 100 characters. No leading or trailing spaces.") }
+            .Ok(.Register { email: r.email.clone(), name, password: r.password.clone() })
         }
-        _ => {
-            let email = normalized(s.email)
-            if email.is_empty() {
-                s.invalid = "Enter your email."
-                return
-            }
-            if !is_email(email) {
-                s.invalid = "Enter a valid email address."
-                return
-            }
-            s.email = email.clone()
-            t.request(.Identify { email })
+        .Email(typed) => {
+            let email = normalized(typed)
+            if email.is_empty() { return .Err("Enter your email.") }
+            if !is_email(email) { return .Err("Enter a valid email address.") }
+            .Ok(.Identify { email })
         }
     }
-    s.busy = "email"
-    s.error = ""
 }
 
-priv fn sign_in_on(mut t: Turn, action: str) {
-    let decoded = std.json.decode<SignInDo>(action) catch { std.json.Bad { .. } => return }
-    let s = local_of<SignIn>(t.local)
-    match decoded {
-        .Email { value } => s.email = value.clone()
-        .Password { value } => s.password = value.clone()
-        .Code { value } => s.code = value.clone()
-        .Name { value } => s.name = value.clone()
-        .Visible => s.visible = !s.visible
-        .Submit => submit(mut t, mut s)
+priv fn submit(mut s: SignIn, mut t: Turn) {
+    if s.busy != .Idle { return }
+    s.invalid = ""
+    match ask(s.step) {
+        .Ok(command) => {
+            t.request(command)
+            s.busy = .Email
+            s.error = ""
+        }
+        .Err(invalid) => s.invalid = invalid
+    }
+}
+
+priv fn typed(move step: Step, msg: SignInMsg) -> Step {
+    match move step {
+        .Email(email) => .Email(if msg is .Email(value) { value.clone() } else { email }),
+        .Password(p) => {
+            let p = move p
+            if msg is .Password(value) { p.password = value.clone() }
+            if msg is .Visible { p.visible = !p.visible }
+            .Password(p)
+        }
+        .Code(c) => {
+            let c = move c
+            if msg is .Code(value) { c.code = value.clone() }
+            .Code(c)
+        }
+        .Registration(r) => {
+            let r = move r
+            if msg is .Name(value) { r.name = value.clone() }
+            if msg is .Password(value) { r.password = value.clone() }
+            if msg is .Visible { r.visible = !r.visible }
+            .Registration(r)
+        }
+    }
+}
+
+pub fn sign_in_update(mut s: SignIn, msg: SignInMsg, mut t: Turn) {
+    match msg {
+        .Email(_) | .Password(_) | .Code(_) | .Name(_) | .Visible => {
+            let step = std.mem.replace(mut s.step, .Email(""))
+            s.step = typed(move step, msg)
+        }
+        .Submit => submit(mut s, mut t),
         .Google => {
-            if s.busy.is_empty() {
-                s.busy = "google"
+            if s.busy == .Idle {
+                s.busy = .Google
                 s.error = ""
                 t.request(.Google)
             }
         }
-        .AnotherEmail => s = std.Default.default<SignIn>()
-        .Skip => t.go(home())
+        .AnotherEmail => s = SignIn.start(),
+        .Skip => t.go(home()),
     }
-    keep(mut t, s)
 }
 
-priv fn sign_in_done(mut t: Turn, outcome: Outcome) {
-    let s = local_of<SignIn>(t.local)
-    s.busy = ""
+pub fn sign_in_done(mut s: SignIn, outcome: Outcome, mut t: Turn) {
+    s.busy = .Idle
     match outcome {
         .Route(route) => {
-            match route {
-                .Password { email } => {
-                    s.step = "password"
-                    s.email = email.clone()
-                }
-                .Otp { email, challenge_id, development_code } => {
-                    s.step = "otp"
-                    s.email = email.clone()
-                    s.challenge_id = challenge_id.clone()
-                    s.development_code = match development_code {
-                        .Some(sent) => sent.clone()
-                        .None => ""
+            s.step = match route {
+                .Password { email } => .Password(PasswordStep { email: email.clone(), password: "", visible: false }),
+                .Otp { email, challenge_id, development_code } => .Code(CodeStep {
+                    email: email.clone()
+                    challenge_id: challenge_id.clone()
+                    development_code: match development_code {
+                        .Some(sent) => .Some(sent.clone()),
+                        .None => .None,
                     }
-                }
-                .Registration { email } => {
-                    s.step = "registration"
-                    s.email = email.clone()
-                }
+                    code: ""
+                }),
+                .Registration { email } => .Registration(RegistrationStep { email: email.clone(), name: "", password: "", visible: false }),
             }
         }
-        .SignedIn(_) => t.go(home())
-        .Failed { message, .. } => s.error = message.clone()
+        .SignedIn(_) => t.go(home()),
+        .Failed { message, .. } => s.error = message.clone(),
         _ => {}
     }
-    keep(mut t, s)
 }

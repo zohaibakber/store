@@ -14,7 +14,7 @@ pub struct Slot {
 pub struct Model {
     pub history: History,
     pub epoch: u64 = 0,
-    pub local: str = "",
+    pub screen: ScreenState,
     pub gate: Option<staff.State> = .None,
     pub profile: Option<Profile> = .None,
     pub slots: Vec<Slot> = [],
@@ -36,7 +36,7 @@ pub enum Msg {
     Go(Route)
     Back
     Forward
-    Screen(str)
+    Screen(ScreenMsg)
     Answered { ticket: u64, answer: Answer }
     Done { epoch: u64, outcome: Outcome, changed: Vec<Tag> }
     Changed(Vec<Tag>)
@@ -53,6 +53,7 @@ pub enum Msg {
 pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool) -> Model {
     let m = Model {
         history: History.start(route)
+        screen: .Placeholder
         generations: Vec.filled<u64>(TAGS, 1)
         appearance
         system_dark
@@ -97,12 +98,6 @@ pub fn Model.answer(m: Model, read: Read) -> Option<view Answer> {
     .None
 }
 
-/// The screen on show: the lock when locked, otherwise the route's.
-pub fn Model.screen(m: Model) -> Screen {
-    if m.covered() { return lock_screen() }
-    screen_for(m.history.current)
-}
-
 pub fn Model.allowed(m: Model) -> bool {
     m.history.current is .SignIn || m.permits(m.history.current.permission())
 }
@@ -117,9 +112,7 @@ priv fn stamp_of(m: Model, read: Read) -> u64 {
 pub fn Model.sync_reads(mut m: Model) {
     let wanted: Vec<Read> = [.Gate, .Account]
     if !m.covered() && m.allowed() {
-        let screen = m.screen()
-        let reads = screen.reads
-        for read in reads(m.history.current) {
+        for read in screen_reads(m.screen) {
             if !wanted.contains(read) { wanted.push(read) }
         }
     }
@@ -147,7 +140,7 @@ pub fn Model.sync_reads(mut m: Model) {
 
 priv fn Model.arrive(mut m: Model) {
     m.epoch += 1
-    m.local = ""
+    m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
     m.search_open = false
 }
 
@@ -174,30 +167,36 @@ priv fn Model.apply_gate(mut m: Model, state: staff.State) {
     if !locked && was_covered { m.arrive() }
 }
 
-priv fn Model.run_screen(mut m: Model, action: Option<str>, move outcome: Option<Outcome>, mut cmds: ui.Cmds<Msg>) {
-    let screen = m.screen()
+enum ToScreen {
+    Message(ScreenMsg)
+    Answer(Outcome)
+}
+
+priv fn Model.run_screen(mut m: Model, move input: ToScreen, mut cmds: ui.Cmds<Msg>) {
     let turn = Turn {
-        local: std.mem.take(mut m.local)
         route: m.history.current.clone()
         jobs: []
         goto: .None
         toasts: []
+        in_a_second: .None
         epoch: m.epoch
     }
-    if action is .Some(text) {
-        let on = screen.on
-        on(mut turn, text)
+    match move input {
+        .Message(msg) => {
+            let now = std.mem.replace(mut m.screen, .Placeholder)
+            m.screen = update_screen(move now, move msg, mut turn)
+        }
+        .Answer(outcome) => {
+            let now = std.mem.replace(mut m.screen, .Placeholder)
+            m.screen = screen_done(move now, outcome, mut turn)
+        }
     }
-    if move outcome is .Some(o) {
-        let done = screen.done
-        done(mut turn, o)
-    }
-    m.local = turn.local.clone()
     for title in turn.toasts { m.toast(title, mut cmds) }
     for job in turn.jobs {
-        if job is .Run { command: .SetAppearance { appearance }, .. } { m.appearance = appearance_of(appearance) }
+        if job is .Run { command: .SetAppearance { appearance }, .. } { m.appearance = appearance }
     }
     m.jobs.append_move(std.mem.take(mut turn.jobs))
+    if std.mem.take(mut turn.in_a_second) is .Some(later) { cmds.after(std.time.millis(1000), .Screen(move later)) }
     if turn.goto is .Some(route) {
         m.history.go(route)
         m.arrive()
@@ -241,7 +240,7 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Forward => {
             if m.history.forward() { m.arrive() }
         }
-        .Screen(action) => m.run_screen(.Some(action.clone()), Option<Outcome>.None, mut cmds)
+        .Screen(own) => m.run_screen(.Message(move own), mut cmds)
         .Answered { ticket, answer } => {
             let at = m.slots.find_index({ slot => slot.ticket == ticket })
             if at is .Some(i) {
@@ -258,7 +257,7 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if outcome is .SignedIn(profile) { m.profile = .Some(profile.clone()) }
             if outcome is .RecoveryCode(code) && !m.covered() { m.recovery_code = code.clone() }
             if epoch == m.epoch {
-                m.run_screen(.None, .Some(move outcome), mut cmds)
+                m.run_screen(.Answer(move outcome), mut cmds)
             } else if outcome is .Failed { message, .. } {
                 if !m.covered() { m.toast(message, mut cmds) }
             }

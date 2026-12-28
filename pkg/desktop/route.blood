@@ -17,9 +17,12 @@ pub enum Route {
     Invoice { invoice_id: str }
     Purchases { tab: str, new: bool, q: str }
     Purchase { order_id: str, receive: bool }
-    SettingsSection { section: str }
+    SettingsSection { section: Section }
     NotFound
 }
+
+@derive(Copy, Eq, Show)
+pub enum Section { Account, Organization, Receipts, Data, General, Staff }
 
 pub fn home() -> Route { .Home { range: 30 } }
 pub fn products() -> Route { .Products { q: "", category: "", aisle: "", composition: "", strength: "" } }
@@ -27,7 +30,7 @@ pub fn restock() -> Route { .Restock { view: "" } }
 pub fn invoices() -> Route { .Invoices { q: "" } }
 pub fn new_sale() -> Route { .NewInvoice { add: "" } }
 pub fn purchases() -> Route { .Purchases { tab: "open", new: false, q: "" } }
-pub fn settings(section: str) -> Route { .SettingsSection { section: section.clone() } }
+pub fn settings(section: Section) -> Route { .SettingsSection { section } }
 
 pub fn Route.title(route: Route) -> str {
     match route {
@@ -45,20 +48,19 @@ pub fn Route.title(route: Route) -> str {
         .Invoice { .. } => "Invoice",
         .Purchases { .. } => "Purchases",
         .Purchase { .. } => "Purchase order",
-        .SettingsSection { section } => section_title(section),
+        .SettingsSection { section } => section.title(),
         .NotFound => "Not found",
     }
 }
 
-pub fn section_title(section: str) -> str {
+pub fn Section.title(section: Section) -> str {
     match section {
-        "account" => "Account",
-        "organization" => "Organization",
-        "receipts" => "Receipts",
-        "data" => "Data",
-        "general" => "General",
-        "staff" => "Staff",
-        _ => "Settings",
+        .Account => "Account",
+        .Organization => "Organization",
+        .Receipts => "Receipts",
+        .Data => "Data",
+        .General => "General",
+        .Staff => "Staff",
     }
 }
 

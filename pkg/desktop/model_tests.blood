@@ -26,8 +26,8 @@ priv fn send(mut m: Model, move msg: Msg) {
 
 test "a locked app shows and answers nothing else" {
     let m = started(unlocked())
-    send(mut m, .Go(settings("staff")))
-    send(mut m, .Screen(std.json.encode("ignored")))
+    send(mut m, .Go(settings(.Staff)))
+    send(mut m, .Screen(.Account(.LogOut)))
     send(mut m, .Search(true))
     send(mut m, .Lock)
 
@@ -55,7 +55,7 @@ priv fn drawn(m: Model, key: str) -> bool {
 
 test "a late answer for a left screen is dropped" {
     let m = started(unlocked())
-    send(mut m, .Go(settings("staff")))
+    send(mut m, .Go(settings(.Staff)))
     let at = m.slots.find_index({ slot => slot.read is .StaffEvents })
     assert at is .Some(_)
     let ticket = if at is .Some(i) { m.slots[i].ticket } else { 0 }

@@ -1,15 +1,148 @@
 namespace desktop
 
-/// One line per screen. Add yours above the placeholders.
-pub fn screen_for(route: Route) -> Screen {
+/// The state of the screen on show. It is made on arrival and gone on leaving.
+pub enum ScreenState {
+    Placeholder
+    SignIn(SignIn)
+    Lock(Lock)
+    Account
+    General
+    Staff(StaffSettings)
+}
+
+pub enum ScreenMsg {
+    SignIn(SignInMsg)
+    Lock(LockMsg)
+    Account(AccountMsg)
+    General(GeneralMsg)
+    Staff(StaffMsg)
+}
+
+/// What one screen message or command answer asks for.
+pub struct Turn {
+    pub route: Route,
+    pub jobs: Vec<Job>,
+    pub goto: Option<Route>,
+    pub toasts: Vec<str>,
+    /// Sent back to the screen one second from now.
+    pub in_a_second: Option<ScreenMsg>,
+    pub epoch: u64,
+}
+
+pub fn Turn.run(mut t: Turn, move command: Command) {
+    t.jobs.push(.Run { epoch: t.epoch, command: move command })
+}
+
+pub fn Turn.request(mut t: Turn, move command: NetCommand) {
+    t.jobs.push(.Net { epoch: t.epoch, command: move command })
+}
+
+pub fn Turn.go(mut t: Turn, route: Route) { t.goto = .Some(route.clone()) }
+
+pub fn Turn.toast(mut t: Turn, title: str) { t.toasts.push(title.clone()) }
+
+pub fn ScreenState.start(route: Route) -> ScreenState {
     match route {
-        .SignIn => sign_in_screen(),
+        .SignIn => .SignIn(SignIn.start()),
         .SettingsSection { section } => match section {
-            "account" => account_settings_screen(),
-            "general" => general_settings_screen(),
-            "staff" => staff_settings_screen(),
-            _ => placeholder_screen(),
+            .Account => .Account,
+            .General => .General,
+            .Staff => .Staff(StaffSettings.start()),
+            .Organization | .Receipts | .Data => .Placeholder,
         },
-        _ => placeholder_screen(),
+        _ => .Placeholder,
+    }
+}
+
+pub fn draw_screen(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
+    match state {
+        .Placeholder => placeholder_draw(m, mut v),
+        .SignIn(s) => sign_in_draw(s, m, mut v),
+        .Lock(s) => lock_draw(s, m, mut v),
+        .Account => account_draw(m, mut v),
+        .General => general_draw(m, mut v),
+        .Staff(s) => staff_draw(s, m, mut v),
+    }
+}
+
+/// A message for a screen that is no longer on show is dropped. Blood cannot change an enum's
+/// payload in place, so each screen is taken out, changed and put back.
+pub fn update_screen(move state: ScreenState, move msg: ScreenMsg, mut t: Turn) -> ScreenState {
+    match move state {
+        .SignIn(s) => {
+            let s = move s
+            if msg is .SignIn(own) { sign_in_update(mut s, own, mut t) }
+            .SignIn(s)
+        }
+        .Lock(s) => {
+            let s = move s
+            if msg is .Lock(own) { lock_update(mut s, own, mut t) }
+            .Lock(s)
+        }
+        .Staff(s) => {
+            let s = move s
+            if msg is .Staff(own) { staff_update(mut s, own, mut t) }
+            .Staff(s)
+        }
+        .Account => {
+            if msg is .Account(own) { account_update(own, mut t) }
+            .Account
+        }
+        .General => {
+            if msg is .General(own) { general_update(own, mut t) }
+            .General
+        }
+        .Placeholder => .Placeholder,
+    }
+}
+
+pub fn screen_done(move state: ScreenState, outcome: Outcome, mut t: Turn) -> ScreenState {
+    match move state {
+        .SignIn(s) => {
+            let s = move s
+            sign_in_done(mut s, outcome, mut t)
+            .SignIn(s)
+        }
+        .Lock(s) => {
+            let s = move s
+            lock_done(mut s, outcome)
+            .Lock(s)
+        }
+        .Staff(s) => {
+            let s = move s
+            staff_done(mut s, outcome, mut t)
+            .Staff(s)
+        }
+        .Account => {
+            if outcome is .Failed { message, .. } { t.toast(message) }
+            .Account
+        }
+        .General => {
+            if outcome is .Failed { message, .. } { t.toast(message) }
+            .General
+        }
+        .Placeholder => .Placeholder,
+    }
+}
+
+pub fn screen_reads(state: ScreenState) -> Vec<Read> {
+    match state {
+        .Staff(_) => [.StaffEvents],
+        _ => [],
+    }
+}
+
+/// The dialog the screen has up.
+pub fn screen_dialog(state: ScreenState) -> Option<Dialog> {
+    match state {
+        .Staff(s) => staff_dialog(s),
+        _ => .None,
+    }
+}
+
+pub fn draw_overlay(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
+    match state {
+        .Staff(s) => staff_overlay(s, m, mut v),
+        _ => {}
     }
 }
