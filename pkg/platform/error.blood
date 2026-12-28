@@ -6,7 +6,6 @@ pub enum Error {
     InvalidInput { message: str }
     Cancelled
     Failed { message: str }
-    StateMismatch
     TimedOut
     AlreadyUsed
 }

@@ -94,16 +94,35 @@ pub layer Places.Live: Places needs { std.sys.Env, std.sys.Fs } {
 
     fn ensure_private(dir: str) fails { Error } {
         validate_file_path(dir)?
-        if std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false } {
-            return
-        }
         try {
-            if (try { std.path.parent(dir)? }) is .Ok(parent) {
-                std.sys.Fs.make_dir_all(parent)?
+            if !(std.sys.Fs.exists(dir)?) {
+                if (try { std.path.parent(dir)? }) is .Ok(parent) {
+                    std.sys.Fs.make_dir_all(parent)?
+                }
+                std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR_MODE)?
             }
-            std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR_MODE)?
+            let fd = std.sys.Fs.open(dir, .ReadNonBlockNoFollow)?
+            let st_res = try { std.sys.Fs.stat_fd(fd)? }
+            if st_res is .Err(_) {
+                std.sys.close_quiet(move fd)
+                fail .Failed { message: "could not inspect private directory" }
+            }
+            let .Ok(st) = st_res else {
+                std.sys.close_quiet(move fd)
+                fail .Failed { message: "could not inspect private directory" }
+            }
+            if st.kind != .Dir {
+                std.sys.close_quiet(move fd)
+                fail .InvalidInput { message: "private path is not a directory" }
+            }
+            let mode_res = try { std.sys.set_file_mode(fd, PRIVATE_DIR_MODE)? }
+            std.sys.close_quiet(move fd)
+            if mode_res is .Err(_) {
+                fail .Failed { message: "could not restrict private directory permissions" }
+            }
         } catch {
             std.sys.IoError { .. } => fail .Failed { message: "could not create private directory" },
+            _ => ?,
         }
     }
 }

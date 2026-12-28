@@ -95,16 +95,3 @@ pub fn validate_extension(ext: str) fails { Error } {
         }
     }
 }
-
-/// Validates an OAuth state token before listening.
-pub fn validate_state(state: str) fails { Error } {
-    if state.len() == 0 || state.len() > 512 {
-        fail .InvalidInput { message: "OAuth state length is out of range" }
-    }
-    for i in 0..state.len() {
-        let b = state.byte(i)
-        if b <= ' ' || b >= 0x7F {
-            fail .InvalidInput { message: "OAuth state contains disallowed characters" }
-        }
-    }
-}

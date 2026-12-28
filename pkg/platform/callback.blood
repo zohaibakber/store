@@ -1,12 +1,18 @@
 namespace platform
 
+priv const MAX_REQUEST_BYTES: u64 = 8192
+priv const MAX_PENDING_CLIENTS: u64 = 16
+priv const CLIENT_TIMEOUT_NS: u64 = 2_000_000_000
+priv const POLL_SLEEP_NS: i64 = 10_000_000
+
 priv const SUCCESS_HTML: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Tabaaq</title></head><body><h1>Sign-in complete</h1><p>You can go back to Tabaaq.</p></body></html>"
 priv const ERROR_HTML: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Tabaaq</title></head><body><h1>Sign-in failed</h1><p>You can close this tab and try again in Tabaaq.</p></body></html>"
 
+/// Result of a loopback OAuth redirect. The server omits `state`; a planted code is rejected by
+/// PKCE on exchange.
 @derive(Eq, Show)
 pub struct CallbackResult {
     pub code: str
-    pub state: str
 }
 
 priv fn http_response(status: str, body: str) -> str {
@@ -56,12 +62,35 @@ priv fn slice_owned(s: str, from: u64, to: u64) -> str {
     b.to_str() ?? ""
 }
 
-/// Extracts `(code, state, error)` from an HTTP request target like `/callback?code=a&state=b`.
-pub fn parse_callback_query(target: str) -> (Option<str>, Option<str>, Option<str>) {
+priv fn headers_complete(buf: [u8]) -> bool {
+    let n = buf.len()
+    if n >= 4 {
+        for i in 0..(n - 3) {
+            if buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
+                return true
+            }
+        }
+    }
+    if n >= 2 {
+        for i in 0..(n - 1) {
+            if buf[i] == '\n' && buf[i + 1] == '\n' {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Splits a request target into `(path, code, error)`.
+pub fn parse_callback_target(target: str) -> (str, Option<str>, Option<str>) {
     let code: Option<str> = .None
-    let state: Option<str> = .None
     let err: Option<str> = .None
-    let q_idx = try { target.find("?")? } catch { std.NotFound { .. } => return (code, state, err) }
+    let q_idx = try {
+        target.find("?")?
+    } catch {
+        std.NotFound { .. } => return (target.clone(), code, err),
+    }
+    let path = slice_owned(target, 0, q_idx)
     let query = slice_owned(target, q_idx + 1, target.len())
     let parts = query.split("&")
     for pair in parts {
@@ -70,49 +99,71 @@ pub fn parse_callback_query(target: str) -> (Option<str>, Option<str>, Option<st
         let v_raw = slice_owned(pair, eq_idx + 1, pair.len())
         let v = decode_query_value(v_raw)
         if k == "code" { code = .Some(v) }
-        else if k == "state" { state = .Some(v) }
         else if k == "error" { err = .Some(v) }
     }
-    (code, state, err)
+    (path, code, err)
 }
 
-/// Parses the first HTTP request line and validates the OAuth callback against `expected_state`.
-pub fn handle_callback_request(request: str, expected_state: str) -> (str, Result<CallbackResult, Error>) {
+priv fn has_expected_host(lines: Vec<str>, expected_port: u16) -> bool {
+    let want = "127.0.0.1:$expected_port"
+    let found = false
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if line.len() == 0 { break }
+        let colon = try { line.find(":")? } catch { std.NotFound { .. } => continue }
+        let name = slice_owned(line, 0, colon)
+        if std.text.eq_ignore_ascii_case(name, "host") {
+            let val = slice_owned(line, colon + 1, line.len()).trim()
+            if val != want { return false }
+            found = true
+        }
+    }
+    found
+}
+
+/// Outcome of classifying one HTTP request on the callback listener.
+@derive(Eq, Show)
+pub enum CallbackDecision {
+    /// Complete callback carrying an authorization code. Close listener and return it.
+    FinishOk { code: str }
+    /// Complete callback carrying an OAuth `error` query param. Close listener and fail.
+    FinishErr { message: str }
+    /// Unrelated, malformed, or wrong-host request. Reply and keep listening.
+    Ignore
+}
+
+/// Parses one complete HTTP request header block and decides whether it finishes sign-in.
+pub fn classify_callback_request(request: str, expected_port: u16) -> (str, CallbackDecision) {
     let lines = request.lines()
     if lines.len() == 0 {
-        return (http_response("400 Bad Request", ERROR_HTML), .Err(.InvalidInput { message: "empty request" }))
+        return (http_response("400 Bad Request", ERROR_HTML), .Ignore)
     }
     let parts = lines[0].trim().split(" ")
     if parts.len() < 2 || parts[0] != "GET" {
-        return (http_response("400 Bad Request", ERROR_HTML), .Err(.InvalidInput { message: "expected GET request" }))
+        return (http_response("400 Bad Request", ERROR_HTML), .Ignore)
     }
-    let target = parts[1]
-    if !target.starts_with("/callback") {
-        return (http_response("404 Not Found", ERROR_HTML), .Err(.InvalidInput { message: "unexpected callback path" }))
+    if !has_expected_host(lines, expected_port) {
+        return (http_response("400 Bad Request", ERROR_HTML), .Ignore)
     }
-    let (code_opt, state_opt, err_opt) = parse_callback_query(target)
+    let (path, code_opt, err_opt) = parse_callback_target(parts[1])
+    if path != "/callback" {
+        return (http_response("404 Not Found", ERROR_HTML), .Ignore)
+    }
     if err_opt is .Some(msg) {
-        return (http_response("400 Bad Request", ERROR_HTML), .Err(.Failed { message: msg }))
+        if msg.len() > 0 {
+            return (http_response("400 Bad Request", ERROR_HTML), .FinishErr { message: msg })
+        }
     }
-    let got_state = match state_opt {
-        .Some(s) => s,
-        .None => return (http_response("400 Bad Request", ERROR_HTML), .Err(.StateMismatch)),
+    match code_opt {
+        .Some(c) if c.len() > 0 => (http_response("200 OK", SUCCESS_HTML), .FinishOk { code: c }),
+        _ => (http_response("400 Bad Request", ERROR_HTML), .Ignore),
     }
-    if !std.crypto.ct_eq(got_state, expected_state) {
-        return (http_response("400 Bad Request", ERROR_HTML), .Err(.StateMismatch))
-    }
-    let code = match code_opt {
-        .Some(c) if c.len() > 0 => c,
-        _ => return (http_response("400 Bad Request", ERROR_HTML), .Err(.InvalidInput { message: "missing authorization code" })),
-    }
-    (http_response("200 OK", SUCCESS_HTML), .Ok(CallbackResult { code, state: got_state }))
 }
 
 /// One-shot loopback listener on `127.0.0.1` with an OS-assigned port.
 pub struct LiveCallback {
     priv fd: std.os.Fd
     pub port: u16
-    priv used: bool
 }
 
 pub fn LiveCallback.redirect_uri(cb: LiveCallback) -> str {
@@ -128,9 +179,40 @@ priv fn close_quiet(move fd: std.os.Fd) needs { std.sys.Net } {
     }
 }
 
+priv fn reply_and_close(move client: std.os.Fd, resp: str) needs { std.sys.Net } {
+    let _ = try {
+        std.sys.Net.send(client, resp)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = try {
+        std.sys.Net.shutdown_write(client)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    close_quiet(move client)
+}
+
+priv linear struct PendingClient {
+    fd: std.os.Fd
+    buf: std.bytes.Bytes
+    deadline_ns: u64
+}
+
+priv fn close_pending(move c: PendingClient) needs { std.sys.Net } {
+    let PendingClient { fd, .. } = c
+    close_quiet(move fd)
+}
+
+priv fn close_all_pending(move pending: Vec<PendingClient>) needs { std.sys.Net } {
+    Vec.drain_with(move pending) { move c => close_pending(move c) }
+}
+
 pub fn LiveCallback.start() -> LiveCallback needs { std.sys.Net } fails { Error } {
     let addr = std.sys.SocketAddr.localhost(0)
-    let opts = std.sys.ListenOptions { reuse_addr: false, reuse_port: false, backlog: 4, v6_only: .None }
+    let opts = std.sys.ListenOptions { reuse_addr: false, reuse_port: false, backlog: 8, v6_only: .None }
     let fd = try {
         std.sys.Net.listen(addr, opts)?
     } catch {
@@ -152,71 +234,110 @@ pub fn LiveCallback.start() -> LiveCallback needs { std.sys.Net } fails { Error 
             fail .Failed { message: "could not read loopback callback port" }
         },
     }
-    LiveCallback { fd, port, used: false }
+    LiveCallback { fd, port }
 }
 
-/// Waits for a single OAuth redirect matching `expected_state`, replies with the completion page,
-/// and closes the listener so subsequent requests are refused.
-pub fn LiveCallback.wait(move cb: LiveCallback, expected_state: str, timeout_ms: u64) -> CallbackResult
+/// Waits for a valid `GET /callback?code=...` (or `?error=...`) on `127.0.0.1:<port>`, replying
+/// with the completion page and closing the listener. Ignores unrelated, malformed, silent, or
+/// wrong-host connections so they cannot abort or block the real redirect. Setting `cancel` ends
+/// the wait promptly and closes the port.
+pub fn LiveCallback.wait(move cb: LiveCallback, timeout_ms: u64, cancel: Atomic<bool>) -> CallbackResult
     needs { std.sys.Net, std.sys.Clock } fails { Error }
 {
-    if cb.used {
-        close_quiet(move cb.fd)
-        fail .AlreadyUsed
-    }
-    let state_res = try { validate_state(expected_state)? }
-    if state_res is .Err(e) {
-        close_quiet(move cb.fd)
-        fail e
-    }
     let start_ns = std.sys.Clock.now()
     let timeout_ns = timeout_ms * 1_000_000
+    let overall_deadline = start_ns + timeout_ns
+    let pending: Vec<PendingClient> = Vec.new_linear()
+
     loop () {
-        let accepted: Result<Option<std.os.Fd>, Error> = try {
-            let client = std.sys.Net.accept_nonblocking(cb.fd)?
-            .Ok(.Some(client))
-        } catch {
-            std.sys.IoError { kind: .WouldBlock, .. } => .Ok(.None),
-            std.sys.IoError { .. } => .Err(.Failed { message: "accept failed" }),
+        if cancel.load(.Acquire) {
+            close_all_pending(move pending)
+            close_quiet(move cb.fd)
+            fail .Cancelled
         }
-        match accepted {
-            .Ok(.Some(client)) => {
-                let buf = std.bytes.Bytes.with_capacity(4096)
-                let _ = try { std.sys.Net.recv_upto(client, mut buf, 4096)? } catch { std.sys.IoError { .. } => 0 }
+        let now_ns = std.sys.Clock.now()
+        if now_ns >= overall_deadline {
+            close_all_pending(move pending)
+            close_quiet(move cb.fd)
+            fail .TimedOut
+        }
+
+        loop () {
+            let next: Option<std.os.Fd> = try {
+                let client = std.sys.Net.accept_nonblocking(cb.fd)?
+                .Some(client)
+            } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => .None,
+                std.sys.IoError { .. } => .None,
+            }
+            match next {
+                .Some(client) => {
+                    if pending.len() >= MAX_PENDING_CLIENTS {
+                        reply_and_close(move client, http_response("503 Service Unavailable", ERROR_HTML))
+                    } else {
+                        let client_dl = now_ns + CLIENT_TIMEOUT_NS
+                        let dl = if client_dl < overall_deadline { client_dl } else { overall_deadline }
+                        pending.push_linear(PendingClient {
+                            fd: client
+                            buf: std.bytes.Bytes.with_capacity(1024)
+                            deadline_ns: dl
+                        })
+                    }
+                },
+                .None => break,
+            }
+        }
+
+        let keep: Vec<PendingClient> = Vec.new_linear()
+        while (try pending.pop_linear()).ok() is .Some(c) {
+            let PendingClient { fd, buf, deadline_ns } = c
+            let cur_now = std.sys.Clock.now()
+            if cur_now >= deadline_ns || buf.len() >= MAX_REQUEST_BYTES {
+                close_quiet(move fd)
+                continue
+            }
+            let room = MAX_REQUEST_BYTES - buf.len()
+            let read_res: Result<u64, bool> = try {
+                .Ok(std.sys.Net.recv_upto(fd, mut buf, room)?)
+            } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => .Err(true),
+                std.sys.IoError { .. } => .Err(false),
+            }
+            let closed = match read_res {
+                .Ok(0) => true,
+                .Ok(_) => false,
+                .Err(true) => false,
+                .Err(false) => true,
+            }
+            if headers_complete(buf.view_of()) {
                 let req = buf.to_str() ?? ""
-                let (resp, outcome) = handle_callback_request(req, expected_state)
-                let _ = try {
-                    std.sys.Net.send(client, resp)?
-                    true
-                } catch {
-                    std.sys.IoError { .. } => false,
+                let (resp, decision) = classify_callback_request(req, cb.port)
+                reply_and_close(move fd, resp)
+                match decision {
+                    .FinishOk { code } => {
+                        close_all_pending(move keep)
+                        close_all_pending(move pending)
+                        close_quiet(move cb.fd)
+                        return CallbackResult { code }
+                    },
+                    .FinishErr { message } => {
+                        close_all_pending(move keep)
+                        close_all_pending(move pending)
+                        close_quiet(move cb.fd)
+                        fail .Failed { message }
+                    },
+                    .Ignore => (),
                 }
-                let _ = try {
-                    std.sys.Net.shutdown_write(client)?
-                    true
-                } catch {
-                    std.sys.IoError { .. } => false,
-                }
-                close_quiet(move client)
-                close_quiet(move cb.fd)
-                match outcome {
-                    .Ok(r) => return r,
-                    .Err(e) => fail e,
-                }
-            },
-            .Ok(.None) => {
-                let elapsed = std.sys.Clock.now() - start_ns
-                if elapsed >= timeout_ns {
-                    close_quiet(move cb.fd)
-                    fail .TimedOut
-                }
-                std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
-            },
-            .Err(e) => {
-                close_quiet(move cb.fd)
-                fail e
-            },
+            } else if closed || buf.len() >= MAX_REQUEST_BYTES {
+                close_quiet(move fd)
+            } else {
+                keep.push_linear(PendingClient { fd, buf, deadline_ns })
+            }
         }
+        close_all_pending(move pending)
+        pending = move keep
+
+        std.sys.Clock.sleep(std.time.Duration { ns: POLL_SLEEP_NS })
     }
 }
 
@@ -226,40 +347,37 @@ pub fn LiveCallback.close(move cb: LiveCallback) needs { std.sys.Net } {
 
 /// Service interface for receiving a single OAuth callback in tests or production.
 pub service SignInCallback {
-    fn wait(expected_state: str, timeout_ms: u64) -> CallbackResult fails { Error }
+    fn wait(expected_port: u16, timeout_ms: u64) -> CallbackResult fails { Error }
 }
 
 pub struct MemoryCallback {
-    pub request: Option<str>
+    pub requests: Vec<str>
     pub used: bool = false
 }
 
 pub layer SignInCallback.Memory(state: view Mutex<MemoryCallback>): SignInCallback {
-    fn wait(expected_state: str, timeout_ms: u64) -> CallbackResult fails { Error } {
+    fn wait(expected_port: u16, timeout_ms: u64) -> CallbackResult fails { Error } {
         let _ = timeout_ms
-        validate_state(expected_state)?
-        let (already, req_opt) = state.with { s =>
+        let (already, reqs) = state.with { s =>
             if s.used {
-                let none: Option<str> = .None
-                (true, none)
+                let empty: Vec<str> = []
+                (true, empty)
             } else {
                 s.used = true
-                let r: Option<str> = match s.request {
-                    .Some(txt) => .Some(txt.clone()),
-                    .None => .None,
-                }
-                (false, r)
+                let copy: Vec<str> = []
+                for r in s.requests { copy.push(r.clone()) }
+                (false, copy)
             }
         }
         if already { fail .AlreadyUsed }
-        let req = match req_opt {
-            .Some(r) => r,
-            .None => fail .TimedOut,
+        for req in reqs {
+            let (_, decision) = classify_callback_request(req, expected_port)
+            match decision {
+                .FinishOk { code } => return CallbackResult { code },
+                .FinishErr { message } => fail .Failed { message },
+                .Ignore => (),
+            }
         }
-        let (_, outcome) = handle_callback_request(req, expected_state)
-        match outcome {
-            .Ok(r) => r,
-            .Err(e) => fail e,
-        }
+        fail .TimedOut
     }
 }

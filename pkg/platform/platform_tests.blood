@@ -65,45 +65,148 @@ test "missing dialog tools report Unavailable" {
     }
 }
 
-test "callback rejects wrong state, accepts valid state once, and reports timeout" {
-    let (bad_resp, bad_out) = handle_callback_request("GET /callback?code=abc&state=wrong HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "expected")
-    assert(bad_resp.starts_with("HTTP/1.1 400 Bad Request"))
-    assert(bad_out is .Err(.StateMismatch))
+test "callback classifies exact path, host header, favicon, and single-use memory layer" {
+    let (_, fav) = classify_callback_request("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
+    assert(fav == .Ignore)
 
-    let (ok_resp, ok_out) = handle_callback_request("GET /callback?code=auth%2B123&state=expected HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "expected")
+    let (_, prefix) = classify_callback_request("GET /callbackX?code=abc HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
+    assert(prefix == .Ignore)
+
+    let (_, bad_host) = classify_callback_request("GET /callback?code=abc HTTP/1.1\r\nHost: evil.example:4123\r\n\r\n", 4123)
+    assert(bad_host == .Ignore)
+
+    let (_, bad_port) = classify_callback_request("GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1:9999\r\n\r\n", 4123)
+    assert(bad_port == .Ignore)
+
+    let (ok_resp, ok_dec) = classify_callback_request("GET /callback?code=auth%2B123 HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
     assert(ok_resp.starts_with("HTTP/1.1 200 OK"))
     assert(ok_resp.contains("You can go back to Tabaaq."))
-    assert(ok_out == .Ok(CallbackResult { code: "auth+123", state: "expected" }))
+    assert(ok_dec == .FinishOk { code: "auth+123" })
 
     let mem = Mutex.new(MemoryCallback {
-        request: .Some("GET /callback?code=abc&state=s1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        requests: [
+            "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
+            "GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
+        ]
         used: false
     })
     let first_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
-        try { SignInCallback.wait("s1", 1000)? }
+        try { SignInCallback.wait(4123, 1000)? }
     }
     let second_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
-        try { SignInCallback.wait("s1", 1000)? }
+        try { SignInCallback.wait(4123, 1000)? }
     }
     let _ = Mutex.into_inner(move mem)
-    assert(first_res is .Ok(CallbackResult { code: "abc", state: "s1" }))
+    assert(first_res is .Ok(CallbackResult { code: "abc" }))
     assert(second_res is .Err(.AlreadyUsed))
-
-    let empty = Mutex.new(MemoryCallback { request: .None, used: false })
-    let timed: Result<CallbackResult, Error> = provide { SignInCallback.Memory(empty) } {
-        try { SignInCallback.wait("s1", 1000)? }
-    }
-    let _ = Mutex.into_inner(move empty)
-    assert(timed is .Err(.TimedOut))
 }
 
-test "live loopback callback times out when no browser connects" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+priv fn send_quiet(port: u16, data: str) needs { std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let fd = try { std.sys.Net.connect(addr, .None)? } catch { std.sys.IoError { .. } => return }
+    let _ = try { std.sys.Net.send(fd, data)?; true } catch { std.sys.IoError { .. } => false }
+    let buf = std.bytes.Bytes.with_capacity(512)
+    let _ = try { std.sys.Net.recv_upto(fd, mut buf, 512)? } catch { std.sys.IoError { .. } => 0 }
+    close_quiet(move fd)
+}
+
+test "live callback survives silent socket, favicon, wrong path, and split request" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let cb = LiveCallback.start()?
-        assert(cb.port > 0)
-        assert(cb.redirect_uri().starts_with("http://127.0.0.1:"))
-        let res = try { LiveCallback.wait(move cb, "state-123", 40)? }
-        assert(res is .Err(.TimedOut))
+        let port = cb.port
+        assert(port > 0)
+        let cancel = Atomic.new(false)
+        let got: Result<CallbackResult, Error> = scope {
+            let client_task = fork {
+                let addr = std.sys.SocketAddr.localhost(port)
+                let silent_res = try { std.sys.Net.connect(addr, .None)? }
+                send_quiet(port, "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+                send_quiet(port, "GET /callbackX?code=nope HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+                send_quiet(port, "GET /callback?code=wronghost HTTP/1.1\r\nHost: evil.example:$port\r\n\r\n")
+
+                let split_res = try { std.sys.Net.connect(addr, .None)? }
+                match move split_res {
+                    .Ok(split) => {
+                        let _ = try { std.sys.Net.send(split, "GET /callback?code=live-")?; true } catch { std.sys.IoError { .. } => false }
+                        std.sys.Clock.sleep(std.time.Duration { ns: 200_000_000 })
+                        let _ = try { std.sys.Net.send(split, "ok-42 HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?; true } catch { std.sys.IoError { .. } => false }
+                        let resp_buf = std.bytes.Bytes.with_capacity(1024)
+                        let _ = try { std.sys.Net.recv_upto(split, mut resp_buf, 1024)? } catch { std.sys.IoError { .. } => 0 }
+                        let resp_text = resp_buf.to_str() ?? ""
+                        assert(resp_text.starts_with("HTTP/1.1 200 OK"))
+                        assert(resp_text.contains("You can go back to Tabaaq."))
+                        close_quiet(move split)
+                    },
+                    .Err(_) => (),
+                }
+                match move silent_res {
+                    .Ok(silent) => close_quiet(move silent),
+                    .Err(_) => (),
+                }
+            }
+            let res = try { LiveCallback.wait(move cb, 2500, cancel)? }
+            std.tasks.Task.join_ok(move client_task)
+            res
+        }
+        assert(got == .Ok(CallbackResult { code: "live-ok-42" }))
+
+        let second_conn = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? }
+        let refused = match second_conn {
+            .Err(_) => true,
+            .Ok(fd) => {
+                close_quiet(move fd)
+                false
+            },
+        }
+        assert(refused)
+    }
+}
+
+test "live loopback callback cancels promptly and times out when idle" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let cb1 = LiveCallback.start()?
+        let cancel = Atomic.new(false)
+        let res1 = try { LiveCallback.wait(move cb1, 40, cancel)? }
+        assert(res1 is .Err(.TimedOut))
+
+        let cb2 = LiveCallback.start()?
+        let port2 = cb2.port
+        let cancel2 = Atomic.new(false)
+        let res2: Result<CallbackResult, Error> = scope {
+            let stopper = fork {
+                std.sys.Clock.sleep(std.time.Duration { ns: 30_000_000 })
+                cancel2.store(true, .Release)
+            }
+            let r = try { LiveCallback.wait(move cb2, 5000, cancel2)? }
+            std.tasks.Task.join_ok(move stopper)
+            r
+        }
+        assert(res2 is .Err(.Cancelled))
+
+        let second_conn = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port2), .None)? }
+        let refused = match second_conn {
+            .Err(_) => true,
+            .Ok(fd) => {
+                close_quiet(move fd)
+                false
+            },
+        }
+        assert(refused)
+    }
+}
+
+test "ensure_private tightens an existing world-readable directory to 0700" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-priv-")?
+        let dir = std.path.join(tmp.path(), "secret")
+        let res: Option<u16> = try {
+            std.sys.Fs.create_dir_mode(dir, 493)?
+            Places.ensure_private(dir)?
+            let st = std.sys.Fs.stat(dir)?
+            st.mode & 0o777u16
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert(res == .Some(0o700u16))
     }
 }
 

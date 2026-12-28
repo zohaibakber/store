@@ -92,56 +92,54 @@ priv fn kdialog_save_args(opts: SaveOptions) -> Vec<str> {
     args
 }
 
-priv fn run_dialog(move zenity_args: Vec<str>, move kdialog_args: Vec<str>) -> Option<str>
+priv fn try_dialog_cmd(program: str, move args: Vec<str>) -> Option<(i32, str, str)>
     needs { std.sys.Process } fails { Error }
 {
-    let z = std.sys.command("zenity")
-    z.args = zenity_args
-    let z_res: Result<(i32, str, str), Error> = try {
-        .Ok(run_cmd_allow_exit(z)?)
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    try {
+        let out = std.sys.Process.run(cmd)?
+        .Some((0, out.stdout, out.stderr))
     } catch {
-        Error.Unavailable { message } => .Err(.Unavailable { message }),
-        Error.InvalidInput { message } => .Err(.InvalidInput { message }),
-        Error.Cancelled => .Err(.Cancelled),
-        Error.Failed { message } => .Err(.Failed { message }),
-        Error.StateMismatch => .Err(.StateMismatch),
-        Error.TimedOut => .Err(.TimedOut),
-        Error.AlreadyUsed => .Err(.AlreadyUsed),
+        std.sys.IoError { kind, .. } => {
+            match kind {
+                .NotFound => .None,
+                _ => fail .Failed { message: "$program failed" },
+            }
+        },
+        std.sys.Nonzero { output } => {
+            let code: i32 = match output.status {
+                .Code(c) => c.to_i32(),
+                .Signal(_) => -1,
+                .Unknown => -1,
+            }
+            .Some((code, output.stdout, output.stderr))
+        },
     }
-    match z_res {
-        .Ok((0, stdout, _)) => {
+}
+
+priv fn interpret_dialog(program: str, result: (i32, str, str)) -> Option<str> fails { Error } {
+    let (code, stdout, _) = result
+    match code {
+        0 => {
             let chosen = stdout.trim()
             if chosen.len() == 0 { .None } else { .Some(chosen) }
         },
-        .Ok((1, _, _)) => .None,
-        .Ok(_) => fail .Failed { message: "zenity failed" },
-        .Err(Error.Unavailable { .. }) => {
-            let k = std.sys.command("kdialog")
-            k.args = kdialog_args
-            let k_res: Result<(i32, str, str), Error> = try {
-                .Ok(run_cmd_allow_exit(k)?)
-            } catch {
-                Error.Unavailable { message } => .Err(.Unavailable { message }),
-                Error.InvalidInput { message } => .Err(.InvalidInput { message }),
-                Error.Cancelled => .Err(.Cancelled),
-                Error.Failed { message } => .Err(.Failed { message }),
-                Error.StateMismatch => .Err(.StateMismatch),
-                Error.TimedOut => .Err(.TimedOut),
-                Error.AlreadyUsed => .Err(.AlreadyUsed),
-            }
-            match k_res {
-                .Ok((0, stdout, _)) => {
-                    let chosen = stdout.trim()
-                    if chosen.len() == 0 { .None } else { .Some(chosen) }
-                },
-                .Ok((1, _, _)) => .None,
-                .Ok(_) => fail .Failed { message: "kdialog failed" },
-                .Err(Error.Unavailable { .. }) => fail .Unavailable { message: "no file dialog tool found (install zenity or kdialog)" },
-                .Err(e) => fail e,
-            }
-        },
-        .Err(e) => fail e,
+        1 => .None,
+        _ => fail .Failed { message: "$program failed" },
     }
+}
+
+priv fn run_dialog(move zenity_args: Vec<str>, move kdialog_args: Vec<str>) -> Option<str>
+    needs { std.sys.Process } fails { Error }
+{
+    if try_dialog_cmd("zenity", move zenity_args)? is .Some(z) {
+        return interpret_dialog("zenity", z)?
+    }
+    if try_dialog_cmd("kdialog", move kdialog_args)? is .Some(k) {
+        return interpret_dialog("kdialog", k)?
+    }
+    fail .Unavailable { message: "no file dialog tool found (install zenity or kdialog)" }
 }
 
 /// Linux implementation using `zenity`, falling back to `kdialog`. On macOS and Windows, wire
