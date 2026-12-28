@@ -1,0 +1,183 @@
+namespace replica
+
+/// Integrated commands this far behind the newest are forgotten. Rejected ones are kept.
+priv const KEPT_INTEGRATED: u64 = 256
+
+@derive(Copy, Eq, Show, std.Name, std.FromName)
+pub enum Status {
+    Pending
+    /// The server accepted it, and its commit has not arrived.
+    Accepted
+    Integrated
+    Rejected
+}
+
+impl sql.FromVal for Status {
+    fn from_val(v: sql.Val) -> Status fails { sql.Error } {
+        let .Some(status) = Status.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        status
+    }
+}
+
+impl sql.ToVal for Status {
+    fn to_val(x: Status) -> sql.Val fails { sql.Error } { sql.text(x.name()) }
+}
+
+impl sql.Param for Status {
+    fn write_sql(x: Status, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}
+
+/// Where one of this device's commands stands.
+@derive(Eq, Show, sql.Row)
+pub struct Progress {
+    pub status: Status
+    /// The JSON of the server's [[shop.Outcome]], or of its [[shop.Refusal]] of the request.
+    pub result: Option<str>
+}
+
+pub fn progress(operation: shop.Id<shop.Operation>) -> Option<Progress> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT status, result FROM outbox WHERE operation_id = $operation".query_opt<Progress>()?
+}
+
+@derive(sql.Row)
+priv struct Unsent {
+    priv operation_id: shop.Id<shop.Operation>
+    priv client_sequence: authority.Sequence
+    priv payload_hash: str
+    priv command: str
+}
+
+/// The oldest command the server has not decided. Asking again gives the same one until it is
+/// settled, so a device that stopped while sending it just sends it again.
+pub fn claim() -> Option<authority.Submission> needs { sql.Db } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            let next = sql"""
+                SELECT operation_id, client_sequence, payload_hash, command FROM outbox
+                WHERE status = ${Status.Pending} ORDER BY client_sequence LIMIT 1
+                """.query_opt<Unsent>()?
+            if s.registered && next is .Some(u) {
+                let _ = sql"UPDATE outbox SET sent = 1 WHERE operation_id = ${u.operation_id}".exec()?
+                .Some(authority.Submission {
+                    organization_id: s.organization_id.clone()
+                    epoch: s.epoch.clone()
+                    replica_id: s.replica_id.clone()
+                    client_sequence: u.client_sequence
+                    operation_id: u.operation_id.clone()
+                    payload_hash: u.payload_hash.clone()
+                    command: std.json.decode<shop.Command>(u.command) catch { std.json.Bad { .. } => fail sql.Error.Decode }
+                    after_commit_sequence: s.applied
+                    max_bytes: .None
+                })
+            } else {
+                .None
+            }
+        }
+    }?
+}
+
+@derive(sql.Row)
+priv struct Filed {
+    priv client_sequence: authority.Sequence
+    priv status: Status
+    priv payload_hash: str
+}
+
+/// Records what the server decided about a command, then takes in the commits that came with it.
+pub fn settle(answer: authority.Answer) -> Integrated needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    let receipt = settle_receipt(answer.receipt)?
+    if answer.page is .Some(page) {
+        let integrated = integrate(page)?
+        return Integrated { notice: merged(receipt, integrated.notice), outcome: integrated.outcome }
+    }
+    Integrated { notice: receipt, outcome: .Current }
+}
+
+priv fn settle_receipt(r: authority.Receipt) -> Notice needs { sql.Db } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            let filed = sql"""
+                SELECT client_sequence, status, payload_hash FROM outbox WHERE operation_id = ${r.operation_id}
+                """.query_opt<Filed>()?
+            if filed is .Some(f) {
+                if r.replica_id != s.replica_id || r.client_sequence != f.client_sequence || r.payload_hash != f.payload_hash {
+                    fail Error.ReceiptMismatch
+                }
+                let touched: Vec<Key> = []
+                let next: Status = match r.decision {
+                    .Rejected => .Rejected,
+                    .Accepted if r.commit_sequence <= s.applied => .Integrated,
+                    .Accepted => .Accepted,
+                }
+                match f.status {
+                    .Rejected => {},
+                    .Integrated => {
+                        if next is .Rejected { fail Error.ReceiptMismatch }
+                        keep_result(r, .Integrated)?
+                    },
+                    .Pending | .Accepted => {
+                        if next is .Accepted {
+                            keep_result(r, next)?
+                        } else {
+                            undo(mut touched)?
+                            keep_result(r, next)?
+                            redo(member_of(s), mut touched)?
+                        }
+                    },
+                }
+                notice(touched)?
+            } else {
+                Notice { version: s.version, changed: .Records { keys: [] } }
+            }
+        }
+    }?
+}
+
+priv fn keep_result(r: authority.Receipt, status: Status) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE outbox SET status = $status, commit_sequence = ${r.commit_sequence}, result = ${r.result}
+        WHERE operation_id = ${r.operation_id}
+        """.exec()?
+}
+
+/// Records that the server turned a request down without deciding its command, which is kept and
+/// claimed again. `SnapshotRequired` also means that the records can no longer be followed.
+pub fn refused(operation: shop.Id<shop.Operation>, refusal: shop.Refusal) -> Notice needs { sql.Db } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let _ = load_state()?
+            let _ = sql"""
+                UPDATE outbox SET result = ${std.json.encode(refusal)}
+                WHERE operation_id = $operation AND status = ${Status.Pending}
+                """.exec()?
+            if refusal.code is .SnapshotRequired { set_coverage(.NeedsSnapshot)? }
+            notice([])?
+        }
+    }?
+}
+
+priv fn forget_old() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        DELETE FROM outbox WHERE status = ${Status.Integrated}
+            AND client_sequence + $KEPT_INTEGRATED < (SELECT next_client_sequence FROM replica)
+        """.exec()?
+}
+
+priv fn merged(first: Notice, second: Notice) -> Notice {
+    let changed: Changed = match first.changed {
+        .Everything => .Everything,
+        .Records { keys } => match second.changed {
+            .Everything => .Everything,
+            .Records { keys: more } => {
+                let all = keys.clone()
+                for key in more {
+                    if !all.contains(key) { all.push(key.clone()) }
+                }
+                .Records { keys: all }
+            },
+        },
+    }
+    Notice { version: second.version, changed }
+}

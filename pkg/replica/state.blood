@@ -84,7 +84,7 @@ priv fn load_state() -> State needs { sql.Db } fails { Error, sql.Error } {
     stored_state()? ?? fail .NotOpen
 }
 
-priv fn State.member(s: State) -> shop.Member {
+priv fn member_of(s: State) -> shop.Member {
     shop.Member { organization_id: s.organization_id.clone(), user_id: s.user_id.clone() }
 }
 
