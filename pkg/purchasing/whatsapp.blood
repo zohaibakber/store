@@ -1,8 +1,8 @@
 namespace purchasing
 
-pub const WHATSAPP_URL_PREFIX: str = "https://wa.me/"
+priv const WHATSAPP_URL_PREFIX: str = "https://wa.me/"
 
-pub const WHATSAPP_URL_MAX_LENGTH: u64 = 2000
+priv const WHATSAPP_URL_MAX_LENGTH: u64 = 2000
 
 /// Result of building a WhatsApp share link for an order message.
 @derive(Eq, Show)
@@ -26,7 +26,7 @@ priv fn is_uri_component_safe(b: u8) -> bool {
 }
 
 /// Encodes `text` the way JavaScript's `encodeURIComponent` does, keeping `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
-pub fn encode_uri_component(text: str) -> str {
+priv fn encode_uri_component(text: str) -> str {
     let out: str = ""
     for i in 0..text.len() {
         let b = text.byte(i)
@@ -43,7 +43,7 @@ pub fn encode_uri_component(text: str) -> str {
 }
 
 /// Strips non-ASCII-digit characters and returns the digits when 1..=20 digits remain.
-pub fn whatsapp_phone(phone: Option<str>) -> Option<str> {
+priv fn whatsapp_phone(phone: Option<str>) -> Option<str> {
     let .Some(raw) = phone else { return .None }
     let digits: str = ""
     for i in 0..raw.len() {

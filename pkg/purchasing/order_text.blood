@@ -23,7 +23,7 @@ priv fn push_header(
     supplier: Option<shop.Supplier>,
     format_date: u64 -> str,
 ) {
-    let header: Vec<str> = ["Purchase order #${format_order_number(order.order_number)}"]
+    let header: Vec<str> = ["Purchase order #${shop.format_order_number(order.order_number)}"]
     if present(store_name) is .Some(store) { header.push("From: $store") }
     if supplier is .Some(sup) {
         let name: str = sup.name.text
@@ -52,7 +52,7 @@ priv fn push_lines(
         let qty = format_quantity(line)
         let row: str = "${i + 1}. $name - $qty"
         if line.pack_cost is .Some(cost) {
-            row.push(" @ ${format_price(.Some(cost))} per pack")
+            row.push(" @ ${shop.format_price(.Some(cost))} per pack")
         }
         items.push(row)
     }
@@ -73,7 +73,7 @@ pub fn order_text(
     push_header(mut sections, store_name, order, created_at, supplier, format_date)
     push_lines(mut sections, lines, format_quantity)
     if order_cost_total(order, lines) is .Some(total) {
-        sections.push("Total: ${format_price(.Some(total))}")
+        sections.push("Total: ${shop.format_price(.Some(total))}")
     }
     if order.note is .Some(note) {
         let raw_note: str = note.text

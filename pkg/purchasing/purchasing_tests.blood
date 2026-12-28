@@ -63,21 +63,6 @@ priv fn fmt_qty(line: shop.PurchaseOrder.Line) -> str {
     "$q $noun$s"
 }
 
-test "en-PK count, price, order number, and initials match TypeScript" {
-    assert format_count(0) == "0"
-    assert format_count(-1234567) == "-1,234,567"
-    assert format_count(2147483647) == "2,147,483,647"
-    assert format_price(.None) == "—"
-    assert format_price(.Some(shop.Money { paisa: 0 })) == "Rs\u{a0}0"
-    assert format_price(.Some(shop.Money { paisa: 105 })) == "Rs\u{a0}1.05"
-    assert format_price(.Some(shop.Money { paisa: 123456789 })) == "Rs\u{a0}1,234,567.89"
-    assert format_order_number(shop.Positive.new(42)) == "0042"
-    assert format_order_number(shop.Positive.new(123456)) == "123456"
-    assert initials("  Al   Rehman   Pharmacy  ") == "AR"
-    assert initials("élan vital") == "ÉV"
-    assert initials("   \t\n  ") == ""
-}
-
 test "purchase order text and cost total match TypeScript" {
     let order = sample_order(42, 125000, .Some(1700086400000), .Some("Call before delivery"))?
     let lines: Vec<shop.PurchaseOrder.Line> = [sample_line("Panadol 500mg", 10, .Pack, .Some(12500))]

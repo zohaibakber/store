@@ -1,4 +1,4 @@
-/// Purchase order messages, cost totals, WhatsApp links, and en-PK display formatting.
+/// The message a shop sends its supplier with a purchase order, and the WhatsApp link that carries it.
 Package {
     name: "purchasing"
     version: "0.1.0"

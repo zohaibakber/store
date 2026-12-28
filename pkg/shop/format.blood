@@ -1,4 +1,4 @@
-namespace purchasing
+namespace shop
 
 priv fn push_grouped_u64(mut out: str, n: u64) {
     let digits: str = ""
@@ -30,7 +30,7 @@ priv fn wrapping_neg_to_u64(x: i64) -> u64 {
 }
 
 /// Formats a money amount in paisa using `en-PK` PKR currency formatting, or `—` when absent.
-pub fn format_price(amount: Option<shop.Money>) -> str {
+pub fn format_price(amount: Option<Money>) -> str {
     let .Some(m) = amount else { return "—" }
     let whole = m.paisa / 100
     let frac = m.paisa % 100
@@ -45,7 +45,7 @@ pub fn format_price(amount: Option<shop.Money>) -> str {
 }
 
 /// Formats an order or invoice number padded with leading zeros to at least four digits.
-pub fn format_order_number(number: shop.Positive) -> str {
+pub fn format_order_number(number: Positive) -> str {
     let n: u64 = number.n
     let digits: str = ""
     digits.push_u64(n)
