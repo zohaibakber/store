@@ -1,0 +1,202 @@
+namespace desktop
+
+@derive(std.Json, std.Default)
+priv struct SignIn {
+    step: str,
+    email: str,
+    password: str,
+    code: str,
+    name: str,
+    challenge_id: str,
+    development_code: str,
+    busy: str,
+    error: str,
+    invalid: str,
+    visible: bool,
+}
+
+@derive(std.Json)
+priv enum SignInDo {
+    Email { value: str }
+    Password { value: str }
+    Code { value: str }
+    Name { value: str }
+    Visible
+    Submit
+    Google
+    AnotherEmail
+    Skip
+}
+
+pub fn sign_in_screen() -> Screen { Screen { draw: sign_in_draw, on: sign_in_on, done: sign_in_done, reads: no_reads } }
+
+priv fn password_field(mut v: ui.View<Msg>, t: kit.Theme, s: SignIn) {
+    if s.visible {
+        field(mut v, t, "password", "Password", s.password, { move value => act(SignInDo.Password { value }) })
+    } else {
+        secret(mut v, t, "password", "Password", s.password, { move value => act(SignInDo.Password { value }) })
+    }
+    let label = if s.visible { "Hide password" } else { "Show password" }
+    kit.button(mut v, "visible", label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, act(SignInDo.Visible))
+}
+
+priv fn another_email(mut v: ui.View<Msg>, t: kit.Theme) {
+    kit.button(mut v, "another", "Use another email", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, act(SignInDo.AnotherEmail))
+}
+
+priv fn sign_in_draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let s = local_of<SignIn>(m.local)
+    let busy = !s.busy.is_empty()
+    problem(mut v, t, "error", s.error)
+    match s.step {
+        "password" => {
+            heading(mut v, t, "Enter your password", "Signing in as ${s.email}.")
+            password_field(mut v, t, s)
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Sign in", busy, act(SignInDo.Submit))
+            another_email(mut v, t)
+        }
+        "otp" => {
+            let code = if s.development_code.is_empty() { "" } else { " Development code: ${s.development_code}" }
+            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${s.email}.$code")
+            field(mut v, t, "code", "One-time code", s.code, { move value => act(SignInDo.Code { value }) })
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Verify", busy, act(SignInDo.Submit))
+            another_email(mut v, t)
+        }
+        "registration" => {
+            heading(mut v, t, "Create your account", "Create an account for ${s.email}.")
+            field(mut v, t, "name", "Name", s.name, { move value => act(SignInDo.Name { value }) })
+            password_field(mut v, t, s)
+            if s.invalid.is_empty() {
+                note(mut v, t, "hint", "Use 10 to 100 characters. No leading or trailing spaces.")
+            }
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Create account", busy, act(SignInDo.Submit))
+            another_email(mut v, t)
+        }
+        _ => {
+            heading(mut v, t, "Sign in to Tabaaq", "")
+            field(mut v, t, "email", "Email", s.email, { move value => act(SignInDo.Email { value }) })
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Continue", busy, act(SignInDo.Submit))
+            note(mut v, t, "or", "Or")
+            let google = kit.ButtonSpec { fill: true, disabled: busy }
+            kit.button(mut v, "google", "Continue with Google", google, t, act(SignInDo.Google))
+            kit.button(mut v, "skip", "Continue without an account", kit.ButtonSpec { kind: .Ghost, fill: true }, t, act(SignInDo.Skip))
+            note(mut v, t, "stays", "Products, stock and sales stay on this device. Sign in later to sync them.")
+        }
+    }
+    v.key(.Enter, ui.Mods {}, act(SignInDo.Submit))
+}
+
+priv fn normalized(email: str) -> str { std.text.lower(email.trim()) }
+
+priv fn submit(mut t: Turn, mut s: SignIn) {
+    if !s.busy.is_empty() { return }
+    s.invalid = ""
+    match s.step {
+        "password" => {
+            if s.password.is_empty() {
+                s.invalid = "Enter your password."
+                return
+            }
+            t.request(.Password { email: s.email.clone(), password: s.password.clone() })
+        }
+        "otp" => {
+            let code = s.code.trim().clone()
+            if code.len() != 6 || digits(code, 6) != code {
+                s.invalid = "Enter the 6-digit code."
+                return
+            }
+            t.request(.Code { challenge_id: s.challenge_id.clone(), code })
+        }
+        "registration" => {
+            let name = s.name.trim().clone()
+            if name.is_empty() {
+                s.invalid = "Enter your name."
+                return
+            }
+            if s.password.is_empty() {
+                s.invalid = "Choose a password."
+                return
+            }
+            if !is_new_password(s.password) {
+                s.invalid = "Use 10 to 100 characters. No leading or trailing spaces."
+                return
+            }
+            t.request(.Register { email: s.email.clone(), name, password: s.password.clone() })
+        }
+        _ => {
+            let email = normalized(s.email)
+            if email.is_empty() {
+                s.invalid = "Enter your email."
+                return
+            }
+            if !is_email(email) {
+                s.invalid = "Enter a valid email address."
+                return
+            }
+            s.email = email.clone()
+            t.request(.Identify { email })
+        }
+    }
+    s.busy = "email"
+    s.error = ""
+}
+
+priv fn sign_in_on(mut t: Turn, action: str) {
+    let decoded = std.json.decode<SignInDo>(action) catch { std.json.Bad { .. } => return }
+    let s = local_of<SignIn>(t.local)
+    match decoded {
+        .Email { value } => s.email = value.clone()
+        .Password { value } => s.password = value.clone()
+        .Code { value } => s.code = value.clone()
+        .Name { value } => s.name = value.clone()
+        .Visible => s.visible = !s.visible
+        .Submit => submit(mut t, mut s)
+        .Google => {
+            if s.busy.is_empty() {
+                s.busy = "google"
+                s.error = ""
+                t.request(.Google)
+            }
+        }
+        .AnotherEmail => s = std.Default.default<SignIn>()
+        .Skip => t.go(home())
+    }
+    keep(mut t, s)
+}
+
+priv fn sign_in_done(mut t: Turn, outcome: Outcome) {
+    let s = local_of<SignIn>(t.local)
+    s.busy = ""
+    match outcome {
+        .Route(route) => {
+            match route {
+                .Password { email } => {
+                    s.step = "password"
+                    s.email = email.clone()
+                }
+                .Otp { email, challenge_id, development_code } => {
+                    s.step = "otp"
+                    s.email = email.clone()
+                    s.challenge_id = challenge_id.clone()
+                    s.development_code = match development_code {
+                        .Some(sent) => sent.clone()
+                        .None => ""
+                    }
+                }
+                .Registration { email } => {
+                    s.step = "registration"
+                    s.email = email.clone()
+                }
+            }
+        }
+        .SignedIn(_) => t.go(home())
+        .Failed { message, .. } => s.error = message.clone()
+        _ => {}
+    }
+    keep(mut t, s)
+}

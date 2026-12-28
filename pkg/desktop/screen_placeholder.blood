@@ -1,0 +1,9 @@
+namespace desktop
+
+/// What a route shows until its screen is written.
+pub fn placeholder_screen() -> Screen { Screen { draw: placeholder_draw, on: no_on, done: no_done, reads: no_reads } }
+
+priv fn placeholder_draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.empty(mut v, "empty", .Package, m.history.current.title(), "This screen is not built yet.", t) { mut _v => {} }
+}

@@ -1,0 +1,37 @@
+namespace desktop
+
+@derive(std.Json)
+priv enum AccountDo { SignIn, LogOut }
+
+pub fn account_settings_screen() -> Screen { Screen { draw: account_draw, on: account_on, done: account_done, reads: no_reads } }
+
+priv fn account_draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.card(mut v, "account", "Account", t) { mut v =>
+        match m.profile {
+            .None => {
+                kit.text(mut v, "device", "This device", kit.TEXT_SM, .Medium, t.fg)
+                note(mut v, t, "local", "Products, stock and sales are saved on this device only. Sign in to sync them across devices.")
+                kit.button(mut v, "sign-in", "Sign in to sync", kit.ButtonSpec { kind: .Default, icon: .Some(.Login01) }, t, act(AccountDo.SignIn))
+            }
+            .Some(profile) => {
+                kit.text(mut v, "name", profile.name, kit.TEXT_SM, .Medium, t.fg)
+                kit.text(mut v, "email", profile.email, kit.TEXT_XS, .Regular, t.muted_fg)
+                note(mut v, t, "stays", "Local data stays on this device until another account signs in.")
+                kit.button(mut v, "log-out", "Log out", kit.ButtonSpec { icon: .Some(.Logout) }, t, act(AccountDo.LogOut))
+            }
+        }
+    }
+}
+
+priv fn account_on(mut t: Turn, action: str) {
+    let decoded = std.json.decode<AccountDo>(action) catch { std.json.Bad { .. } => return }
+    match decoded {
+        .SignIn => t.go(.SignIn)
+        .LogOut => t.request(.SignOut)
+    }
+}
+
+priv fn account_done(mut t: Turn, outcome: Outcome) {
+    if outcome is .Failed { message, .. } { t.toast(message) }
+}

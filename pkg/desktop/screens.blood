@@ -1,0 +1,15 @@
+namespace desktop
+
+/// One line per screen. Add yours above the placeholders.
+pub fn screen_for(route: Route) -> Screen {
+    match route {
+        .SignIn => sign_in_screen(),
+        .SettingsSection { section } => match section {
+            "account" => account_settings_screen(),
+            "general" => general_settings_screen(),
+            "staff" => staff_settings_screen(),
+            _ => placeholder_screen(),
+        },
+        _ => placeholder_screen(),
+    }
+}

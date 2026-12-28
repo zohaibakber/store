@@ -1,0 +1,64 @@
+namespace desktop
+
+/// The small files beside the database: the theme, and who is signed in.
+pub struct Files {
+    pub data: str,
+}
+
+@derive(std.Json, std.Default)
+priv struct Settings { appearance: str }
+
+priv fn Files.path(f: Files, name: str) -> str { std.path.join(f.data, name) }
+
+priv fn Files.read(f: Files, name: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(f.path(name)) catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+}
+
+/// Writes beside the file and renames over it, so a crash leaves the old one whole.
+priv fn Files.write(f: Files, name: str, text: str) -> bool needs { std.sys.Fs } {
+    let target = f.path(name)
+    let next = "$target.next"
+    try {
+        std.sys.write_text(next, text)?
+        std.sys.Fs.rename(next, target)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn Files.appearance(f: Files) -> kit.Appearance needs { std.sys.Fs } {
+    let saved = std.json.decode<Settings>(f.read("settings.json")) catch { std.json.Bad { .. } => return .System }
+    appearance_of(saved.appearance)
+}
+
+pub fn appearance_of(name: str) -> kit.Appearance {
+    match name {
+        "light" => .Light
+        "dark" => .Dark
+        _ => .System
+    }
+}
+
+pub fn Files.save_appearance(f: Files, appearance: str) -> bool needs { std.sys.Fs } {
+    f.write("settings.json", std.json.encode(Settings { appearance: appearance.clone() }))
+}
+
+pub fn Files.profile(f: Files) -> Option<Profile> needs { std.sys.Fs } {
+    try {
+        .Some(std.json.decode<Profile>(f.read("account.json"))?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Files.save_profile(f: Files, profile: Profile) -> bool needs { std.sys.Fs } {
+    f.write("account.json", std.json.encode(profile))
+}
+
+pub fn Files.forget_profile(f: Files) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(f.path("account.json"))
+}

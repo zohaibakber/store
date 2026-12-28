@@ -1,0 +1,138 @@
+namespace desktop
+
+priv struct Entry { label: str, icon: kit.Icon, route: Route }
+
+priv fn entries(m: Model) -> Vec<Entry> {
+    let all: Vec<Entry> = [
+        Entry { label: "Search  Ctrl+K", icon: .Search01, route: .NotFound }
+        Entry { label: "New Sale", icon: .PlusSignCircle, route: new_sale() }
+        Entry { label: "Home", icon: .Home01, route: home() }
+        Entry { label: "Products", icon: .Tag, route: products() }
+        Entry { label: "Categories", icon: .Tags, route: .Categories }
+        Entry { label: "Purchases", icon: .ShoppingBasket01, route: purchases() }
+        Entry { label: "Suppliers", icon: .UserGroup, route: .Suppliers }
+        Entry { label: "Restock", icon: .Package, route: restock() }
+        Entry { label: "Invoices", icon: .Invoice01, route: invoices() }
+        Entry { label: "Settings", icon: .Settings01, route: settings("account") }
+    ]
+    let shown: Vec<Entry> = []
+    for i in 0..all.len() {
+        if i == 0 || m.permits(all[i].route.permission()) {
+            shown.push(Entry { label: all[i].label.clone(), icon: all[i].icon, route: all[i].route.clone() })
+        }
+    }
+    shown
+}
+
+/// Settings sections in the sidebar order of `sections.ts`. Staff stays listed for the owner and a lone user.
+pub fn settings_sections(m: Model) -> Vec<str> {
+    let staff_shown = match m.gate {
+        .Some(.Solo) => true
+        .Some(.Unlocked { actor, .. }) => actor.role is .Owner
+        _ => false
+    }
+    let sections: Vec<str> = ["account"]
+    if m.profile is .Some(_) { sections.push("organization") }
+    sections.push("receipts")
+    sections.push("data")
+    sections.push("general")
+    if staff_shown { sections.push("staff") }
+    sections
+}
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let screen = m.screen()
+    let body = screen.draw
+    let surface = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.fg) })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: surface }) { mut v =>
+        v.on_input({ move e => if e.kind is .Move && m.touch_due { .Send(.Activity) } else { .Pass } })
+        if m.gate is .None {
+            v.rect("blank", ui.Box { w: .Fill, h: .Fill, style: surface })
+        } else if m.covered() || m.history.current is .SignIn {
+            v.col("alone", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.col("card", ui.Box { w: .Fixed { pt: 384.0 }, h: .Hug, gap: 24.0 }) { mut v => body(m, mut v) }
+            }
+        } else {
+            main_frame(m, mut v, t, body)
+        }
+        if !m.covered() {
+            search_stub(m, mut v, t)
+            recovery(m, mut v, t)
+            kit.toasts(mut v, "toasts", m.toasts.view_of(), t, { id => .Dismiss(id) })
+        }
+    }
+    if !m.covered() {
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Search(true))
+        v.key(.Left, ui.Mods { opt: true }, .Back)
+        v.key(.Right, ui.Mods { opt: true }, .Forward)
+    }
+}
+
+priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme, body: fn(Model, mut ui.View<Msg>)) {
+    let list = entries(m)
+    let items: Vec<kit.NavItem> = []
+    let current: u64 = list.len()
+    let area = m.history.current.area()
+    for i in 0..list.len() {
+        items.push(kit.NavItem { label: list[i].label.clone(), icon: list[i].icon })
+        if i > 0 && list[i].route.area() == area { current = i }
+    }
+    kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => if i == 0 { .Search(true) } else { .Go(list[i].route.clone()) } }) { mut v =>
+        let back: Option<Msg> = if m.history.past.is_empty() { .None } else { .Some(.Back) }
+        kit.page_header(mut v, "header", m.history.current.title(), 900.0, back, t) { mut _v => {} }
+        let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
+            if !m.allowed() {
+                forbidden(m, mut v, t)
+            } else if m.history.current is .SettingsSection { .. } {
+                settings_frame(m, mut v, t, body)
+            } else {
+                body(m, mut v)
+            }
+        }
+    }
+}
+
+priv fn settings_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme, body: fn(Model, mut ui.View<Msg>)) {
+    let sections = settings_sections(m)
+    let chosen: u64 = sections.len()
+    if m.history.current is .SettingsSection { section } {
+        for i in 0..sections.len() {
+            if sections[i] == section { chosen = i }
+        }
+    }
+    v.row("settings", ui.Box { h: .Hug, gap: 24.0, align: .Start }) { mut v =>
+        v.col("sections", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0..sections.len() {
+                let spec = kit.ButtonSpec { kind: if i == chosen { .Default } else { .Ghost }, fill: true }
+                kit.button(mut v, sections[i], section_title(sections[i]), spec, t, .Go(settings(sections[i])))
+            }
+        }
+        v.col("section", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v => body(m, mut v) }
+    }
+}
+
+priv fn forbidden(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let cashier = m.role() is .Some(.Cashier)
+    kit.empty(mut v, "forbidden", .SquareLock02, "Your role does not allow this", "Ask the owner or a manager.", t) { mut v =>
+        let label = if cashier { "Go to New Sale" } else { "Return home" }
+        let route = if cashier { new_sale() } else { home() }
+        kit.button(mut v, "leave", label, kit.ButtonSpec { kind: .Default, size: .Sm }, t, .Go(route))
+    }
+}
+
+priv fn search_stub(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    if !m.search_open { return }
+    kit.dialog(mut v, "search", "Search", t, .Search(false)) { mut v =>
+        kit.text(mut v, "note", "Search is not built yet.", kit.TEXT_SM, .Regular, t.muted_fg)
+    }
+}
+
+priv fn recovery(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    if m.recovery_code.is_empty() { return }
+    kit.dialog(mut v, "recovery", "Write down your recovery code", t, .WrittenDown) { mut v =>
+        kit.text(mut v, "code", m.recovery_code, kit.TEXT_LG, .Medium, t.fg)
+        kit.button(mut v, "written", "I have written it down", kit.ButtonSpec { kind: .Default, fill: true }, t, .WrittenDown)
+    }
+}
