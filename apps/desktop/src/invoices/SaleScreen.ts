@@ -459,10 +459,10 @@ export const SaleScreenNoDeps = Html.component({
                         .class("w-8")
                         .children(h.span.class("block text-end").children("#")),
                       TableHead(h).children("Product"),
-                      TableHead(h).class("w-24 xl:w-28").children("Batch"),
+                      TableHead(h).class("w-24").children("Batch"),
                       TableHead(h).class("w-36").children("Qty"),
                       TableHead(h)
-                        .class("w-20 xl:w-28")
+                        .class("w-20 xl:w-24")
                         .children(h.span.class("block text-end").children("Price")),
                       TableHead(h)
                         .class("w-24")

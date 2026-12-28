@@ -278,31 +278,28 @@ export const SaleLineRow = Html.component({
         TableCell(h)
           .class("max-w-0")
           .children(
-            h.div
-              .class("flex min-w-0 items-baseline gap-2")
-              .children(
-                h.span
-                  .class("min-w-0 truncate font-medium")
-                  .attr("title", product.name)
-                  .children(product.name),
-                product.strength !== null &&
-                  h.span
-                    .class("min-w-0 shrink-[4] truncate text-muted-foreground")
-                    .children(product.strength),
-                error === null
-                  ? h.span
-                      .class("min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground")
-                      .children(
-                        h.span
-                          .class("max-xl:hidden")
-                          .children(product.category.name, hint !== null && " · "),
-                        hint,
-                      )
-                  : h.span
-                      .attr("role", "alert")
-                      .class("shrink-0 text-xs text-destructive-foreground")
-                      .children(error),
-              ),
+            h.span
+              .class("block truncate font-medium")
+              .attr("title", product.name)
+              .children(product.name),
+            error === null
+              ? h.span
+                  .class("block truncate text-xs text-muted-foreground")
+                  .children(
+                    [
+                      product.strength,
+                      priceChanged &&
+                        `usually ${formatPrice(suggestedPrice(product, line.quantityUnit))}`,
+                      hint ?? (priceChanged ? null : product.category.name),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  )
+              : h.span
+                  .attr("role", "alert")
+                  .class("block truncate text-xs text-destructive-foreground")
+                  .attr("title", error)
+                  .children(error),
           ),
         TableCell(h).children(batchCell),
         TableCell(h).children(
@@ -365,11 +362,7 @@ export const SaleLineRow = Html.component({
         ),
         TableCell(h).children(
           h.div.class("flex items-center justify-end gap-2").children(
-            priceChanged &&
-              h.span
-                .class("text-xs text-muted-foreground tabular-nums line-through")
-                .children(formatPrice(suggestedPrice(product, line.quantityUnit))),
-            h.div.class("w-16 xl:w-20").children(
+            h.div.class("w-16").children(
               NumberField(h, {
                 key: "price",
                 size: "sm",
