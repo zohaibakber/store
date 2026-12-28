@@ -76,15 +76,6 @@ test "receipt_of delegates formatting to shop helpers" {
     assert(format_datetime_with_offset(1_768_476_600_000, 300) == "15 Jan 2026, 4:30 PM")
 }
 
-test "bidi reorders RTL Urdu with embedded LTR Latin and digits" {
-    let runs = bidi_runs("پیناڈول 500 mg گولیاں")
-    assert(runs.len() == 3)
-    assert(runs[0].is_arabic)
-    assert(!runs[1].is_arabic)
-    assert(runs[1].text.contains("500"))
-    assert(runs[2].is_arabic)
-}
-
 test "bold Helvetica width differs from regular for headings and totals" {
     provide { UrduShaperSys } {
         let reg_w = text_width_pt("Unit price", 9.0, .Regular)

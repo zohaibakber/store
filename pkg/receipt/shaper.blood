@@ -44,82 +44,6 @@ pub fn has_arabic(text: str) -> bool {
     false
 }
 
-priv fn is_ascii_letter(cp: u32) -> bool {
-    (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
-}
-
-priv fn is_ascii_digit(cp: u32) -> bool {
-    cp >= '0' && cp <= '9'
-}
-
-priv fn is_latin_char(cp: u32) -> bool {
-    is_ascii_letter(cp) || is_ascii_digit(cp) || (cp >= 0x00C0 && cp <= 0x024F)
-}
-
-@derive(Eq, Show)
-pub struct TextRun {
-    pub is_arabic: bool
-    pub rtl: bool
-    pub text: str
-}
-
-/// Detects base paragraph direction from the first strong character (Arabic -> RTL, else LTR).
-pub fn is_rtl_paragraph(text: str) -> bool {
-    for cp in text.chars() {
-        if is_arabic_char(cp) { return true }
-        if is_latin_char(cp) { return false }
-    }
-    false
-}
-
-/// Splits `text` into contiguous Arabic/Urdu and Latin/digit runs and reorders them into visual
-/// left-to-right order.
-pub fn bidi_runs(text: str) -> Vec<TextRun> {
-    let raw: Vec<TextRun> = []
-    if text.len() == 0 { return raw }
-    let rtl_base = is_rtl_paragraph(text)
-
-    let pos: u64 = 0
-    let run_start: u64 = 0
-    let cur_arabic = rtl_base
-    let started = false
-    while pos < text.len() {
-        let dec = std.text.decode_char(text, pos)
-        let cp = dec.c
-        let strong_ar = is_arabic_char(cp)
-        let strong_lt = is_latin_char(cp)
-        if !started {
-            if strong_ar {
-                cur_arabic = true
-                started = true
-            } else if strong_lt {
-                cur_arabic = false
-                started = true
-            }
-        } else if strong_ar && !cur_arabic {
-            raw.push(TextRun { is_arabic: false, rtl: false, text: slice_owned(text, run_start, pos) })
-            run_start = pos
-            cur_arabic = true
-        } else if strong_lt && cur_arabic {
-            raw.push(TextRun { is_arabic: true, rtl: true, text: slice_owned(text, run_start, pos) })
-            run_start = pos
-            cur_arabic = false
-        }
-        pos += dec.len
-    }
-    raw.push(TextRun { is_arabic: cur_arabic, rtl: cur_arabic, text: slice_owned(text, run_start, text.len()) })
-
-    if !rtl_base { return raw }
-
-    let out: Vec<TextRun> = Vec.with_capacity(raw.len())
-    let i = raw.len()
-    while i > 0 {
-        i -= 1
-        out.push(raw[i].clone())
-    }
-    out
-}
-
 @derive(Eq, Show)
 pub enum FontError {
     LoadFailed { message: str }
@@ -165,14 +89,14 @@ pub fn measure_text_pt(text: str, size_pt: f64, font: Font) -> f64 needs { UrduS
     if !has_arabic(text) {
         return latin_width_pt(text, size_pt, font)
     }
-    let runs = bidi_runs(text)
+    let line = bidi.paragraph(text)
     let total: f64 = 0.0
-    for run in runs {
-        if run.is_arabic {
+    for run in line.runs {
+        if run.arabic {
             let (_, w) = shape_arabic(run.text, run.rtl, size_pt, font)
             total += w
         } else {
-            total += latin_width_pt(run.text, size_pt, font)
+            total += latin_width_pt(run.input(.LeftToRight), size_pt, font)
         }
     }
     total

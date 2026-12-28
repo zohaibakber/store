@@ -5,7 +5,10 @@ Package {
     version: "0.1.0"
     caps: [.Clock]
     test_caps: [.Fs]
-    deps: [Dep { name: "shop", caps: [.Clock] }]
+    deps: [
+        Dep { name: "bidi" }
+        Dep { name: "shop", caps: [.Clock] }
+    ]
     ffi: Ffi {
         symbols: ["receipt_urdu_*"]
         common: Link {

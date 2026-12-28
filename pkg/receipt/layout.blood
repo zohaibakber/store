@@ -19,7 +19,7 @@ pub enum Color { Black, Muted }
 /// One drawing instruction on a page in top-down PDF points.
 @derive(Show)
 pub enum Draw {
-    Text { x: f64, y: f64, size: f64, font: Font, color: Color, align: Align, text: str }
+    Text { x: f64, y: f64, size: f64, font: Font, color: Color, align: Align, text: str, rtl: bool }
     Rule { x1: f64, y: f64, x2: f64, dashed: bool, color: Color }
 }
 
@@ -69,19 +69,26 @@ priv fn break_long_word(word: str, max_width: f64, size: f64, font: Font, mut ou
     }
 }
 
+/// One line of a wrapped paragraph, which reads in the direction the whole paragraph does.
+pub struct Wrapped {
+    pub text: str
+    pub rtl: bool
+}
+
 /// Wraps `text` (preserving explicit newlines) to fit within `max_width` points.
-pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
+pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<Wrapped>
     needs { UrduShaperSys }
 {
-    let out: Vec<str> = []
+    let out: Vec<Wrapped> = []
     if max_width <= 0.0 {
-        out.push(text.clone())
+        out.push(Wrapped { text: text.clone(), rtl: bidi.is_rtl(text) })
         return out
     }
     let paragraphs = text.lines()
     for para in paragraphs {
         let trimmed = para.trim()
         if trimmed.len() == 0 { continue }
+        let rtl = bidi.is_rtl(trimmed)
         let words = trimmed.split(" ")
         let line = ""
         for word in words {
@@ -95,7 +102,7 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
                     break_long_word(word, max_width, size, font, mut parts)
                     if parts.len() > 0 {
                         for pi in 0..(parts.len() - 1) {
-                            out.push(parts[pi].clone())
+                            out.push(Wrapped { text: parts[pi].clone(), rtl })
                         }
                         line = parts[parts.len() - 1].clone()
                     }
@@ -105,7 +112,7 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
                 if text_width_pt(cand, size, font) <= max_width {
                     line = cand
                 } else {
-                    out.push(line)
+                    out.push(Wrapped { text: line, rtl })
                     if word_w <= max_width {
                         line = word.clone()
                     } else {
@@ -114,7 +121,7 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
                         line = ""
                         if parts.len() > 0 {
                             for pi in 0..(parts.len() - 1) {
-                                out.push(parts[pi].clone())
+                                out.push(Wrapped { text: parts[pi].clone(), rtl })
                             }
                             line = parts[parts.len() - 1].clone()
                         }
@@ -122,7 +129,7 @@ pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str>
                 }
             }
         }
-        if line.len() > 0 { out.push(line) }
+        if line.len() > 0 { out.push(Wrapped { text: line, rtl }) }
     }
     out
 }
@@ -137,7 +144,11 @@ priv fn push_text(
     align: Align,
     text: str,
 ) {
-    ops.push(Draw.Text { x, y, size, font, color, align, text: text.clone() })
+    ops.push(Draw.Text { x, y, size, font, color, align, text: text.clone(), rtl: bidi.is_rtl(text) })
+}
+
+priv fn push_line(mut ops: Vec<Draw>, x: f64, y: f64, size: f64, font: Font, color: Color, align: Align, line: Wrapped) {
+    ops.push(Draw.Text { x, y, size, font, color, align, text: line.text.clone(), rtl: line.rtl })
 }
 
 priv fn push_rule(mut ops: Vec<Draw>, x1: f64, y: f64, x2: f64, dashed: bool, color: Color) {
@@ -159,7 +170,7 @@ priv fn push_wrapped(
     let cur_y = y
     let lines = wrap_text(text, max_width, size, font)
     for line in lines {
-        push_text(mut ops, x, cur_y + size, size, font, color, align, line)
+        push_line(mut ops, x, cur_y + size, size, font, color, align, line)
         cur_y += line_height
     }
     cur_y
@@ -268,7 +279,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     for idx in 0..receipt.lines.len() {
         let line = receipt.lines[idx]
         let name_lines = wrap_text(line.name, prod_w, row_size, .Regular)
-        let batch_lines: Vec<str> = if settings.show_batch {
+        let batch_lines: Vec<Wrapped> = if settings.show_batch {
             match line.batch {
                 .Some(b) => wrap_text(b, col_batch_w, row_size, .Regular),
                 .None => [],
@@ -292,11 +303,11 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
         std.text.push_u64(mut num_text, idx + 1)
         push_text(mut ops, x_num, text_y + row_size, row_size, .Regular, .Black, .Left, num_text)
         for li in 0..name_lines.len() {
-            push_text(mut ops, x_prod, text_y + row_size + li.to_f64() * row_lh, row_size, .Regular, .Black, .Left, name_lines[li])
+            push_line(mut ops, x_prod, text_y + row_size + li.to_f64() * row_lh, row_size, .Regular, .Black, .Left, name_lines[li])
         }
         if settings.show_batch {
             for bi in 0..batch_lines.len() {
-                push_text(mut ops, x_batch, text_y + row_size + bi.to_f64() * row_lh, row_size, .Regular, .Black, .Left, batch_lines[bi])
+                push_line(mut ops, x_batch, text_y + row_size + bi.to_f64() * row_lh, row_size, .Regular, .Black, .Left, batch_lines[bi])
             }
         }
         push_text(mut ops, x_qty, text_y + row_size, row_size, .Regular, .Black, .Right, line.quantity)
@@ -311,7 +322,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
         .Some(_) => 54.0,
         .None => 24.0,
     }
-    let footer_lines: Vec<str> = if settings.footer.trim().len() > 0 {
+    let footer_lines: Vec<Wrapped> = if settings.footer.trim().len() > 0 {
         wrap_text(settings.footer, content_w, 9.0, .Regular)
     } else {
         []
@@ -341,7 +352,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
     if footer_lines.len() > 0 {
         y += 8.0
         for fl in footer_lines {
-            push_text(mut ops, x_left, y + 9.0, 9.0, .Regular, .Muted, .Left, fl)
+            push_line(mut ops, x_left, y + 9.0, 9.0, .Regular, .Muted, .Left, fl)
             y += 13.5
         }
     }
