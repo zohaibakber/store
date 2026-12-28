@@ -1,0 +1,131 @@
+namespace receipt
+
+priv fn sample_item(
+    name: str,
+    batch: Option<str>,
+    qty: u64,
+    measure: shop.Measure,
+    price: u64,
+) -> shop.Invoice.Item {
+    shop.Invoice.Item {
+        invoice_id: shop.Id<shop.Invoice>.new("inv-1")
+        product_id: shop.Id<shop.Product>.new("prod-1")
+        batch_id: shop.Id<shop.Batch>.new("batch-1")
+        product_name: shop.Name.new(name)
+        batch_number: batch.clone()
+        quantity: shop.Positive.new(qty)
+        quantity_type: measure
+        base_unit_quantity: shop.Positive.new(qty)
+        sale_price: shop.Money { paisa: price }
+    }
+}
+
+priv fn sample_settings(paper: Paper, roll_width: RollWidth) -> Settings {
+    Settings {
+        store_name: "Al-Shifa Pharmacy"
+        phone: "042-35761234"
+        address: "12 Mall Road, Lahore\nNear GPO"
+        registration: "DL-44918-LHR"
+        footer: DEFAULT_FOOTER
+        paper
+        roll_width
+        show_batch: true
+    }
+}
+
+priv fn urdu_settings(paper: Paper, roll_width: RollWidth) -> Settings {
+    Settings {
+        store_name: "الشفاء میڈیکل اسٹور"
+        phone: "042-35761234"
+        address: "12 مال روڈ، لاہور"
+        registration: "DL-44918-LHR"
+        footer: "خریداری کا شکریہ۔"
+        paper
+        roll_width
+        show_batch: true
+    }
+}
+
+priv fn load_fonts() -> (Vec<u8>, Vec<u8>) needs { std.sys.Fs, UrduShaperSys } fails { std.sys.IoError, FontError } {
+    let reg = std.sys.Fs.read("pkg/receipt/fonts/NotoNaskhArabic-Regular.ttf")?
+    let bold = std.sys.Fs.read("pkg/receipt/fonts/NotoNaskhArabic-Bold.ttf")?
+    init_urdu_fonts(reg.view_of(), bold.view_of())?
+    (reg, bold)
+}
+
+test "receipt_of delegates formatting to shop helpers" {
+    let inv = shop.Invoice {
+        invoice_number: shop.Positive.new(128)
+        customer_name: .Some("Ayesha Khan")
+        total: shop.Money { paisa: 128_250 }
+    }
+    let items: Vec<shop.Invoice.Item> = [
+        sample_item("Panadol 500 mg tablets", .Some("PN-2291"), 2, .Pack, 45_000),
+        sample_item("Augmentin 625 mg tablets", .Some("AG-0417"), 6, .Unit, 5_500),
+        sample_item("ORS orange sachet", .None, 4, .Unit, 3_000),
+    ]
+    let r = receipt_of(inv, items.view_of(), 1_768_476_600_000, 300)
+    assert(r.number == shop.format_order_number(shop.Positive.new(128)))
+    assert(r.subtotal == shop.format_price(.Some(shop.Money { paisa: 135_000 })))
+    assert(r.discount == .Some(shop.format_price(.Some(shop.Money { paisa: 6_750 }))))
+    assert(r.total == shop.format_price(.Some(shop.Money { paisa: 128_250 })))
+    assert(r.lines[0].quantity == "2 packs")
+    assert(r.lines[1].quantity == "6 units")
+    assert(format_quantity(1, .Pack) == "1 pack")
+    assert(format_quantity(1000, .Unit) == "1,000 units")
+    assert(format_datetime_with_offset(1_768_476_600_000, 300) == "15 Jan 2026, 4:30 PM")
+}
+
+test "bidi reorders RTL Urdu with embedded LTR Latin and digits" {
+    let runs = bidi_runs("پیناڈول 500 mg گولیاں")
+    assert(runs.len() == 3)
+    assert(runs[0].is_arabic)
+    assert(!runs[1].is_arabic)
+    assert(runs[1].text.contains("500"))
+    assert(runs[2].is_arabic)
+}
+
+test "bold Helvetica width differs from regular for headings and totals" {
+    provide { UrduShaperSys } {
+        let reg_w = text_width_pt("Unit price", 9.0, .Regular)
+        let bold_w = text_width_pt("Unit price", 9.0, .Bold)
+        assert(bold_w > reg_w)
+    }
+}
+
+test "urdu and latin receipts generate valid vector PDFs" {
+    provide { std.sys.SystemFs, UrduShaperSys } {
+        let (reg, bold) = load_fonts()?
+
+        let one_item: Vec<shop.Invoice.Item> = [
+            sample_item("Panadol 500 mg tablets", .Some("PN-2291"), 2, .Pack, 45_000),
+        ]
+        let one_inv = shop.Invoice {
+            invoice_number: shop.Positive.new(128)
+            customer_name: .Some("Ayesha Khan")
+            total: shop.Money { paisa: 85_500 }
+        }
+        let one_r = receipt_of(one_inv, one_item.view_of(), 1_768_476_600_000, 300)
+        let one_pdf = to_pdf(layout(one_r, sample_settings(.A4, .Mm80), .None, .A4), reg.view_of(), bold.view_of())
+        let hdr: [u8] = one_pdf.view_of()[0..8]
+        assert(std.bytes.eq(hdr, "%PDF-1.4"))
+
+        let urdu_items: Vec<shop.Invoice.Item> = [
+            sample_item("پیناڈول 500 mg گولیاں", .Some("PN-2291"), 2, .Pack, 45_000),
+            sample_item("کھانسی کا شربت 120 ml", .Some("KS-884"), 1, .Unit, 18_500),
+            sample_item("اموکسسلین اور کلاوولینک ایسڈ 875 mg / 125 mg فلم کوٹڈ طویل اثر گولیاں اسپتال پیک", .Some("AX-2026-991"), 3, .Pack, 62_000),
+            sample_item("ORS orange sachet", .None, 4, .Unit, 3_000),
+        ]
+        let urdu_inv = shop.Invoice {
+            invoice_number: shop.Positive.new(409)
+            customer_name: .Some("محمد احمد خان")
+            total: shop.Money { paisa: 294_500 }
+        }
+        let urdu_r = receipt_of(urdu_inv, urdu_items.view_of(), 1_768_476_600_000, 300)
+        let urdu_pdf = to_pdf(layout(urdu_r, urdu_settings(.A4, .Mm80), .None, .A4), reg.view_of(), bold.view_of())
+        assert(urdu_pdf.len() > reg.len())
+        let tail_start = urdu_pdf.len() - 6
+        let tail: [u8] = urdu_pdf.view_of()[tail_start..urdu_pdf.len()]
+        assert(std.bytes.eq(tail, "%%EOF\n"))
+    }
+}

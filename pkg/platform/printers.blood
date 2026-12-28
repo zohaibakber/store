@@ -1,0 +1,154 @@
+namespace platform
+
+@derive(Copy, Eq, Show)
+pub enum PaperSize {
+    A4
+    Roll { width_mm: u64, height_mm: u64 }
+}
+
+@derive(Eq, Show)
+pub struct PrintJob {
+    pub printer: Option<str> = .None
+    pub pdf_path: str
+    pub paper: PaperSize = .A4
+    pub copies: u64 = 1
+}
+
+/// Lists printers, reports the default, and submits a PDF file without invoking a shell.
+pub service Printers {
+    fn list() -> Vec<str> fails { Error }
+    fn default_printer() -> Option<str> fails { Error }
+    fn print(job: PrintJob) fails { Error }
+}
+
+pub fn validate_print_job(job: PrintJob) fails { Error } {
+    validate_file_path(job.pdf_path)?
+    if job.printer is .Some(name) {
+        validate_printer_name(name)?
+    }
+    if job.copies < 1 || job.copies > 999 {
+        fail .InvalidInput { message: "copies must be between 1 and 999" }
+    }
+    match job.paper {
+        .A4 => (),
+        .Roll { width_mm, height_mm } => {
+            if width_mm < 20 || width_mm > 500 || height_mm < 20 || height_mm > 5000 {
+                fail .InvalidInput { message: "roll paper dimensions are out of range" }
+            }
+        },
+    }
+}
+
+priv fn media_option(paper: PaperSize) -> str {
+    match paper {
+        .A4 => "media=A4",
+        .Roll { width_mm, height_mm } => "media=Custom.${width_mm}x${height_mm}mm",
+    }
+}
+
+/// Parses `lpstat -a` output lines (`<name> accepting requests since ...`).
+pub fn parse_lpstat_list(stdout: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in stdout.lines() {
+        let line = raw.trim()
+        if line.len() == 0 { continue }
+        let parts = line.split(" ")
+        if parts.len() > 0 && parts[0].len() > 0 {
+            out.push(parts[0].clone())
+        }
+    }
+    out
+}
+
+/// Parses `lpstat -d` output (`system default destination: <name>`).
+pub fn parse_lpstat_default(stdout: str) -> Option<str> {
+    for raw in stdout.lines() {
+        let line = raw.trim()
+        if line.starts_with("system default destination:") {
+            let tail: view str = line[27..line.len()]
+            let name = tail.trim()
+            if name.len() > 0 { return .Some(name) }
+        }
+    }
+    .None
+}
+
+/// Builds the argument list passed to `lp` for a validated [[PrintJob]].
+pub fn lp_args(job: PrintJob) -> Vec<str> {
+    let args: Vec<str> = []
+    if job.printer is .Some(name) {
+        args.push("-d")
+        args.push(name.clone())
+    }
+    let copies_str = ""
+    std.text.push_u64(mut copies_str, job.copies)
+    args.push("-n")
+    args.push(copies_str)
+    args.push("-o")
+    args.push(media_option(job.paper))
+    args.push("--")
+    args.push(job.pdf_path.clone())
+    args
+}
+
+/// POSIX (`lp`/`lpstat`) implementation. Windows uses PowerShell and is untried on Linux.
+pub layer Printers.Live: Printers needs { std.sys.Process } {
+    fn list() -> Vec<str> fails { Error } {
+        let cmd = std.sys.command("lpstat")
+        cmd.args = ["-a"]
+        let out = run_cmd(cmd)?
+        parse_lpstat_list(out.stdout)
+    }
+
+    fn default_printer() -> Option<str> fails { Error } {
+        let cmd = std.sys.command("lpstat")
+        cmd.args = ["-d"]
+        let (code, stdout, _) = run_cmd_allow_exit(cmd)?
+        if code != 0 { return .None }
+        parse_lpstat_default(stdout)
+    }
+
+    fn print(job: PrintJob) fails { Error } {
+        validate_print_job(job)?
+        let cmd = std.sys.command("lp")
+        cmd.args = lp_args(job)
+        let _ = run_cmd(cmd)?
+    }
+}
+
+/// Windows (untried) notes: `powershell -NoProfile -Command` can list printers via
+/// `Get-Printer | Select-Object -ExpandProperty Name`, find the default via
+/// `(Get-CimInstance Win32_Printer | Where-Object Default).Name`, and print a PDF via
+/// `Start-Process -FilePath $pdf -Verb PrintTo -ArgumentList $printer`. Not wired here because
+/// this host is Linux and cannot execute Windows commands.
+pub struct MemoryPrinters {
+    pub printers: Vec<str>
+    pub default_name: Option<str>
+    pub submitted: Vec<PrintJob>
+}
+
+pub layer Printers.Memory(state: view Mutex<MemoryPrinters>): Printers {
+    fn list() -> Vec<str> fails { Error } {
+        state.with { s =>
+            let out: Vec<str> = []
+            for p in s.printers { out.push(p.clone()) }
+            out
+        }
+    }
+
+    fn default_printer() -> Option<str> fails { Error } {
+        state.with { s =>
+            match s.default_name {
+                .Some(n) => .Some(n.clone()),
+                .None => .None,
+            }
+        }
+    }
+
+    fn print(job: PrintJob) fails { Error } {
+        validate_print_job(job)?
+        state.with { s =>
+            s.submitted.push(job.clone())
+        }
+    }
+}

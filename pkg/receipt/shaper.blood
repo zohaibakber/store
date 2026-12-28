@@ -1,0 +1,179 @@
+namespace receipt
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct ShapedGlyph {
+    pub gid: u32
+    pub dx: f32
+    pub dy: f32
+    pub adv: f32
+}
+
+pub extern service UrduShaperSys {
+    fn init_font(bold: i32, data: [u8]) -> i32 = "receipt_urdu_init_font"
+    fn shape(
+        bold: i32,
+        rtl: i32,
+        size_pt: f32,
+        utf8: [u8],
+        mut out_glyphs: [ShapedGlyph],
+        mut out_count: u64,
+        mut out_width_pt: f32,
+    ) -> i32 = "receipt_urdu_shape"
+    fn metrics(
+        bold: i32,
+        mut out_upm: i32,
+        mut out_ascent: i32,
+        mut out_descent: i32,
+    ) -> i32 = "receipt_urdu_metrics"
+}
+
+/// Whether `cp` belongs to Arabic/Urdu script blocks (including presentation forms).
+pub fn is_arabic_char(cp: u32) -> bool {
+    (cp >= 0x0600 && cp <= 0x06FF)
+        || (cp >= 0x0750 && cp <= 0x077F)
+        || (cp >= 0x08A0 && cp <= 0x08FF)
+        || (cp >= 0xFB50 && cp <= 0xFDFF)
+        || (cp >= 0xFE70 && cp <= 0xFEFF)
+}
+
+/// Whether `text` contains any Arabic/Urdu codepoint.
+pub fn has_arabic(text: str) -> bool {
+    for cp in text.chars() {
+        if is_arabic_char(cp) { return true }
+    }
+    false
+}
+
+priv fn is_ascii_letter(cp: u32) -> bool {
+    (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+}
+
+priv fn is_ascii_digit(cp: u32) -> bool {
+    cp >= '0' && cp <= '9'
+}
+
+priv fn is_latin_char(cp: u32) -> bool {
+    is_ascii_letter(cp) || is_ascii_digit(cp) || (cp >= 0x00C0 && cp <= 0x024F)
+}
+
+@derive(Eq, Show)
+pub struct TextRun {
+    pub is_arabic: bool
+    pub rtl: bool
+    pub text: str
+}
+
+/// Detects base paragraph direction from the first strong character (Arabic -> RTL, else LTR).
+pub fn is_rtl_paragraph(text: str) -> bool {
+    for cp in text.chars() {
+        if is_arabic_char(cp) { return true }
+        if is_latin_char(cp) { return false }
+    }
+    false
+}
+
+/// Splits `text` into contiguous Arabic/Urdu and Latin/digit runs and reorders them into visual
+/// left-to-right order.
+pub fn bidi_runs(text: str) -> Vec<TextRun> {
+    let raw: Vec<TextRun> = []
+    if text.len() == 0 { return raw }
+    let rtl_base = is_rtl_paragraph(text)
+
+    let pos: u64 = 0
+    let run_start: u64 = 0
+    let cur_arabic = rtl_base
+    let started = false
+    while pos < text.len() {
+        let dec = std.text.decode_char(text, pos)
+        let cp = dec.c
+        let strong_ar = is_arabic_char(cp)
+        let strong_lt = is_latin_char(cp)
+        if !started {
+            if strong_ar {
+                cur_arabic = true
+                started = true
+            } else if strong_lt {
+                cur_arabic = false
+                started = true
+            }
+        } else if strong_ar && !cur_arabic {
+            raw.push(TextRun { is_arabic: false, rtl: false, text: slice_owned(text, run_start, pos) })
+            run_start = pos
+            cur_arabic = true
+        } else if strong_lt && cur_arabic {
+            raw.push(TextRun { is_arabic: true, rtl: true, text: slice_owned(text, run_start, pos) })
+            run_start = pos
+            cur_arabic = false
+        }
+        pos += dec.len
+    }
+    raw.push(TextRun { is_arabic: cur_arabic, rtl: cur_arabic, text: slice_owned(text, run_start, text.len()) })
+
+    if !rtl_base { return raw }
+
+    let out: Vec<TextRun> = Vec.with_capacity(raw.len())
+    let i = raw.len()
+    while i > 0 {
+        i -= 1
+        out.push(raw[i].clone())
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub enum FontError {
+    LoadFailed { message: str }
+}
+
+/// Initializes the HarfBuzz + FreeType Urdu shaper from raw Regular and Bold TTF bytes.
+pub fn init_urdu_fonts(regular_ttf: [u8], bold_ttf: [u8]) needs { UrduShaperSys } fails { FontError } {
+    if UrduShaperSys.init_font(0, regular_ttf) != 0 {
+        fail .LoadFailed { message: "failed to load Noto Naskh Arabic Regular" }
+    }
+    if UrduShaperSys.init_font(1, bold_ttf) != 0 {
+        fail .LoadFailed { message: "failed to load Noto Naskh Arabic Bold" }
+    }
+}
+
+/// Shapes an Arabic/Urdu UTF-8 run with HarfBuzz in the given direction into positioned glyph
+/// IDs and total width (pt).
+pub fn shape_arabic(text: str, rtl: bool, size_pt: f64, font: Font) -> (Vec<ShapedGlyph>, f64)
+    needs { UrduShaperSys }
+{
+    let cap: u64 = text.len() + 16
+    let glyphs: Vec<ShapedGlyph> = Vec.filled(cap, ShapedGlyph { gid: 0, dx: 0.0, dy: 0.0, adv: 0.0 })
+    let count: u64 = 0
+    let width: f32 = 0.0
+    let bold_flag: i32 = match font {
+        .Regular => 0,
+        .Bold => 1,
+    }
+    let rtl_flag: i32 = if rtl { 1 } else { 0 }
+    let bytes: [u8] = text
+    let _ = UrduShaperSys.shape(bold_flag, rtl_flag, size_pt.to_f32(), bytes, mut glyphs.slice_mut(0, cap), mut count, mut width)
+    let trimmed: Vec<ShapedGlyph> = Vec.with_capacity(count)
+    let n = if count < cap { count } else { cap }
+    for i in 0..n {
+        trimmed.push(glyphs[i])
+    }
+    (trimmed, width.to_f64())
+}
+
+/// Measures a single line of text (pure Latin, pure Urdu, or mixed) using exact Core-14 Helvetica
+/// metrics for Latin runs and exact HarfBuzz advance widths for Urdu/Arabic runs.
+pub fn measure_text_pt(text: str, size_pt: f64, font: Font) -> f64 needs { UrduShaperSys } {
+    if !has_arabic(text) {
+        return latin_width_pt(text, size_pt, font)
+    }
+    let runs = bidi_runs(text)
+    let total: f64 = 0.0
+    for run in runs {
+        if run.is_arabic {
+            let (_, w) = shape_arabic(run.text, run.rtl, size_pt, font)
+            total += w
+        } else {
+            total += latin_width_pt(run.text, size_pt, font)
+        }
+    }
+    total
+}
