@@ -51,6 +51,11 @@ pub type DeviceName = str where fits(self, 1, 100)
 pub type Code = str where self.len() == 6 && is_digits(self)
 pub type RefreshToken = str where fits(self, 1, 512)
 
+/// A saved token, or `None` for text that can't be one. The type's own constructor would trap.
+pub fn read_refresh_token(text: str) -> Option<RefreshToken> {
+    if fits(text, 1, 512) { .Some(RefreshToken(text.clone())) } else { .None }
+}
+
 /// RFC 7636 names for a secret only the asking device knows, and its hash.
 pub type Verifier = str where self.len() >= 43 && self.len() <= 128 && is_unreserved(self)
 pub type Challenge = str where self.len() == 43 && is_unreserved(self)

@@ -662,12 +662,41 @@ test "vault save failure keeps rotated tokens and retries save" {
             let t2 = Session.force_refresh("access-1")?
             assert(t2 == "access-2")
             assert(rec.count() == 1)
-            // Once vault recovers, next access_token retries saving the rotated refresh token.
+            // Once the vault recovers, the next refresh saves what it holds.
             fail_saves.with_mutex { mut flag => flag = false }
-            let t3 = Session.access_token()?
-            assert(t3 == "access-2")
+            assert(Session.force_refresh("access-2")? == "access-2")
             assert(!Session.tokens_unsaved())
             assert(store.peek() == .Some("refresh-2"))
         }
+    }
+}
+
+test "signing out right after a restart tells the server and empties the vault" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let store = MemoryVaultStore.new()
+        defer { store.release() }
+        let state = SessionState.new()
+        defer { state.release() }
+        let rec = Recorder.new()
+        defer { rec.release() }
+        let cfg = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/logout" },
+            200,
+            "{\"ok\":true}",
+        ))
+        provide {
+            http.Client.Stub(cfg),
+            RecordingClient(rec),
+            Accounts.Live(b),
+            Vault.Memory(store),
+            Session.Live(state),
+        } {
+            Vault.save("saved-refresh")?
+            Session.sign_out()?
+        }
+        assert(store.peek() is .None)
+        assert(rec.bodies()[0] == "{\"refreshToken\":\"saved-refresh\"}")
     }
 }

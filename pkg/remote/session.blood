@@ -9,6 +9,8 @@ pub service Session {
     fn access_token() -> str fails { Failure }
     fn force_refresh(refused_access_token: str) -> str fails { Failure }
     fn adopt(issued: IssuedSession) fails { Failure }
+    /// Forgets the session here first, then tells the server. A failure means the server was not
+    /// told, or the vault still holds a token the server has ended.
     fn sign_out() fails { Failure }
     fn is_signed_in() -> bool
     fn tokens_unsaved() -> bool
@@ -68,28 +70,14 @@ pub fn with_session<T: std.Clone>(call: str -> Result<T, Failure>) -> T needs { 
 pub layer Session.Live(state: SessionState): Session needs { Accounts, Vault, std.sys.Clock } {
     fn access_token() -> str fails { Failure } {
         let now = now_ms()
-        let cached: Option<(str, bool, str)> = state.inner.with_mutex { mut inner =>
+        let cached: Option<str> = state.inner.with_mutex { mut inner =>
             if inner.tokens is .Some(t) && t.access_expires_at > now + ACCESS_TOKEN_REFRESH_SKEW_MS {
-                .Some((t.access_token.expose(), inner.unsaved, t.refresh_token.expose()))
+                .Some(t.access_token.expose())
             } else {
                 .None
             }
         }
-        if cached is .Some((access, unsaved, refresh)) {
-            if unsaved {
-                let saved = try { Vault.save(refresh)?; true } catch {
-                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
-                }
-                if saved {
-                    state.inner.with_mutex { mut inner =>
-                        if inner.tokens is .Some(t) && t.refresh_token.expose() == refresh {
-                            inner.unsaved = false
-                        }
-                    }
-                }
-            }
-            return access
-        }
+        if cached is .Some(access) { return access }
         refresh_once(state, .None)?
     }
 
@@ -113,33 +101,28 @@ pub layer Session.Live(state: SessionState): Session needs { Accounts, Vault, st
     }
 
     fn sign_out() fails { Failure } {
-        let (old_owner, from_mem): (u64, Option<str>) = state.inner.with_mutex { mut inner =>
+        let (old_owner, refresh, forgotten): (u64, Option<str>, bool) = state.inner.with_mutex { mut inner =>
             let prev_owner = inner.owner
+            let held: Option<str> = match inner.tokens {
+                .Some(t) => .Some(t.refresh_token.expose()),
+                .None => Vault.load() catch {
+                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => .None,
+                },
+            }
             inner.owner += 1
             inner.unsaved = false
-            let prev_refresh: Option<str> = match inner.tokens {
-                .Some(t) => .Some(t.refresh_token.expose()),
-                .None => .None,
-            }
             inner.tokens = .None
             let cleared = try { Vault.clear()?; true } catch {
                 VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
             }
-            let _ = cleared
-            (prev_owner, prev_refresh)
+            (prev_owner, held, cleared)
         }
         let _ = state.flight.forget(old_owner)
-        let saved: Option<str> = match from_mem {
-            .Some(t) => .Some(t),
-            .None => Vault.load() catch {
-                VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => .None,
-            },
+        if refresh is .Some(text) && account.read_refresh_token(text) is .Some(token) {
+            Accounts.sign_out(token)?
         }
-        if saved is .Some(token) {
-            let n = shop.utf16_len(token)
-            if n >= 1 && n <= 512 {
-                Accounts.sign_out(account.RefreshToken(token))?
-            }
+        if !forgotten {
+            fail .Unavailable { retry_after_secs: .None, status: .None, message: "This computer could not forget the sign-in." }
         }
     }
 
@@ -226,8 +209,7 @@ priv fn do_refresh(state: SessionState, owner: u64, refused_token: Option<str>) 
             }
         },
     }
-    let rt_len = shop.utf16_len(refresh_token)
-    if rt_len < 1 || rt_len > 512 {
+    let .Some(presented) = account.read_refresh_token(refresh_token) else {
         state.inner.with_mutex { mut inner =>
             if inner.owner == owner {
                 inner.owner += 1
@@ -242,7 +224,7 @@ priv fn do_refresh(state: SessionState, owner: u64, refused_token: Option<str>) 
         return .Err(.SignedOut { message: "The session has expired." })
     }
     let refreshed: Result<account.SignedIn, Failure> = try {
-        .Ok(Accounts.refresh(account.RefreshToken(refresh_token))?)
+        .Ok(Accounts.refresh(presented)?)
     } catch {
         e => .Err(e),
     }
