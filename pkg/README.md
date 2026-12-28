@@ -27,6 +27,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`purchasing`](purchasing) | `services/src/purchasing`                                                                                                   |
 | [`insights`](insights)     | `services/src/insights`                                                                                                     |
 | [`staff`](staff)           | `client-db/src/staff`, `contracts/src/staff.ts`                                                                             |
+| [`replica`](replica)       | `packages/sync/src/replica`                                                                                                 |
 | [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
 | [`receipt`](receipt)       | `services/src/receipts`, and printing them                                                                                  |
 | [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
