@@ -274,7 +274,7 @@ export const OrderBuilderNoDeps = Html.component({
         if (reason !== "item-press") return $.evolve({ search: value });
         const found = AsyncResult.value($.queries.found);
         const product = Option.flatMapNullishOr(found, ({ products }) =>
-          products.find((candidate) => candidate.id === value || candidate.name === value),
+          products.find((candidate) => candidate.id === value),
         );
         const category = Option.flatMapNullishOr(found, ({ categories }) =>
           Option.match(product, {
@@ -433,7 +433,9 @@ export const OrderBuilderNoDeps = Html.component({
       props: {
         autoHighlight: "always",
         filter: "none",
-        items: results.map((product) => ({ label: product.name, value: String(product.id) })),
+        // A pick reports the label, and only when it differs from the text.
+        // The id always differs, so typing a full name still picks.
+        items: results.map(({ id }) => ({ label: String(id), value: String(id) })),
         open: model.searchOpen,
         value: model.search,
       },
