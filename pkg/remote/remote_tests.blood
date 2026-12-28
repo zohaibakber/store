@@ -392,19 +392,12 @@ test "rotated token survives crash between save and use" {
     }
 }
 
-test "vault file writes atomically with mode 0600" {
+test "secret service vault fails cleanly when tool is missing" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("remote-vault")?
-        defer { try { dir.close()? } }
-        let path = std.path.join(dir.path(), "refresh.token")
-        provide { Vault.File(path) } {
-            assert(Vault.load()? is .None)
-            Vault.save("rt-secret-value")?
-            assert(Vault.load()? == .Some("rt-secret-value"))
-            let st = std.sys.Fs.lstat(path)?
-            assert((st.mode & 511) == 384)
+        provide { Vault.SecretService("tabaaq-nonexistent-test", "no-such-account") } {
+            let loaded = Vault.load()?
+            assert(loaded is .None)
             Vault.clear()?
-            assert(Vault.load()? is .None)
         }
     }
 }
