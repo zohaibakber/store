@@ -95,10 +95,9 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// The dialog on show, so the keyboard can be moved into it as it opens.
-pub fn modal_of(m: Model) -> Option<kit.Modal> {
+priv fn dialog_on_show(m: Model) -> Option<Dialog> {
     if m.covered() { return .None }
-    let dialog: Option<Dialog> = if !m.recovery_code.is_empty() {
+    if !m.recovery_code.is_empty() {
         .Some(.Recovery)
     } else if m.search_open {
         .Some(.Search)
@@ -107,9 +106,27 @@ pub fn modal_of(m: Model) -> Option<kit.Modal> {
     } else {
         .None
     }
-    let .Some(dialog) = dialog else { return .None }
+}
+
+/// Where the keyboard belongs, if what is on show has an opinion.
+pub fn focus_of(m: Model) -> Option<ui.Id> {
+    if m.gate is .None { return .None }
+    match dialog_on_show(m) {
+        .Some(.Recovery) | .Some(.Search) => .None
+        .Some(_) => screen_focus(m.screen, m)
+        .None => if m.covered() || m.history.current is .SignIn { screen_focus(m.screen, m) } else { .None }
+    }
+}
+
+/// The dialog on show, so the keyboard can be moved into it and back out.
+pub fn modal_of(m: Model) -> Option<kit.Modal> {
+    let .Some(dialog) = dialog_on_show(m) else { return .None }
     let root = ui.key("app")
-    .Some(kit.Modal.dialog(root.child(dialog.key()), root))
+    let close = kit.Modal.dialog(root.child(dialog.key()), root)
+    .Some(match focus_of(m) {
+        .Some(field) => kit.Modal.on(field, root)
+        .None => close
+    })
 }
 
 priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {

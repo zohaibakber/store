@@ -228,9 +228,13 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
 }
 
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let was = modal_of(m)
+    let modal_was = modal_of(m)
+    let was = focus_of(m)
     update(mut m, move msg, mut cmds)
-    kit.follow_modal(mut cmds, was, modal_of(m))
+    let modal = modal_of(m)
+    if modal_was is .Some(_) || modal is .Some(_) { kit.follow_modal(mut cmds, modal_was, modal) }
+    let now = focus_of(m)
+    if modal is .None && now != was && now is .Some(field) { cmds.focus(field) }
 }
 
 priv fn idle_deadline(m: Model, current: u64, now_ns: u64) -> u64 {

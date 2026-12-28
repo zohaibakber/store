@@ -87,7 +87,7 @@ pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
             heading(mut v, t, "Who is using the app?", "Pick your name, then type your PIN.")
             v.col("members", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
                 for i in 0..all.len() {
-                    let label = "${bidi.isolate(all[i].name)}  \u{00b7}  ${role_label(all[i].role)}"
+                    let label = "${kit.isolate(all[i].name)}  \u{00b7}  ${role_label(all[i].role)}"
                     let id = "${all[i].id}"
                     kit.button(mut v, id, label, kit.ButtonSpec { size: .Lg, fill: true }, t, to_lock(.Pick(id.clone())))
                 }
@@ -95,6 +95,16 @@ pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
         }
     }
     kit.button(mut v, "forgot", "Forgot owner PIN", kit.ButtonSpec { kind: .Ghost }, t, to_lock(.Forgot))
+}
+
+pub fn lock_focus(s: Lock, m: Model) -> ui.Id {
+    let .Pin(p) = s.step else { return field_at(alone_id(), "code") }
+    let all = members(m)
+    if p.picked is .None && all.len() != 1 {
+        let first = if all.is_empty() { "" } else { "${all[0].id}" }
+        return alone_id().child("members").child(first).child("action")
+    }
+    field_at(alone_id(), "pin")
 }
 
 priv fn is_pin(text: str) -> bool { staff.Pin.parse(text) is .Some(_) }

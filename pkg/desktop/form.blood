@@ -1,42 +1,7 @@
 namespace desktop
 
-priv const BULLET: str = "\u{2022}"
-
-/// `ui` has no masked text field, so the field holds one bullet per character and the screen keeps the text.
-pub fn mask(secret: str) -> str {
-    let out = ""
-    for _c in secret.chars() { out.push(BULLET) }
-    out
-}
-
-/// The secret after the field changed from its bullets to `shown`: what was typed goes where it was typed.
-pub fn unmask(secret: str, shown: str) -> str {
-    let before: u64 = 0
-    let after: u64 = 0
-    let typed = ""
-    for c in shown.chars() {
-        if c == 0x2022 {
-            if typed.is_empty() { before += 1 } else { after += 1 }
-        } else {
-            std.text.push_char(mut typed, c)
-        }
-    }
-    let count: u64 = 0
-    for _c in secret.chars() { count += 1 }
-    let out = ""
-    let at: u64 = 0
-    for c in secret.chars() {
-        if at < before { std.text.push_char(mut out, c) }
-        at += 1
-    }
-    out.push(typed)
-    at = 0
-    for c in secret.chars() {
-        if at >= before && at + after >= count { std.text.push_char(mut out, c) }
-        at += 1
-    }
-    out
-}
+/// The width running text has in the narrowest place a screen puts it.
+priv const TEXT_W: f32 = 352.0
 
 pub fn digits(text: str, max: u64) -> str {
     let out = ""
@@ -49,34 +14,17 @@ pub fn digits(text: str, max: u64) -> str {
 pub fn heading(mut v: ui.View<Msg>, t: kit.Theme, title: str, detail: str) {
     v.col("heading", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         kit.text(mut v, "title", title, kit.TEXT_LG, .Medium, t.fg)
-        if !detail.is_empty() {
-            if bidi.needs_reorder(detail) {
-                kit.text(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg)
-            } else {
-                let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.muted_fg), text_align: .Some(.Center) })
-                v.text_box("detail", detail, .Fill, .Hug, st)
-            }
-        }
+        if !detail.is_empty() { kit.paragraph(mut v, "detail", detail, TEXT_W, kit.TEXT_SM, .Regular, t.muted_fg, .Center) }
     }
 }
 
 pub fn note(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
-    if bidi.needs_reorder(text) {
-        kit.text(mut v, key, text, kit.TEXT_SM, .Regular, t.muted_fg)
-        return
-    }
-    let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.muted_fg) })
-    v.text_box(key, text, .Fill, .Hug, st)
+    kit.paragraph(mut v, key, text, TEXT_W, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
 }
 
 pub fn problem(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
     if text.is_empty() { return }
-    if bidi.needs_reorder(text) {
-        kit.text(mut v, key, text, kit.TEXT_SM, .Regular, t.destructive_fg)
-        return
-    }
-    let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.destructive_fg) })
-    v.text_box(key, text, .Fill, .Hug, st)
+    kit.paragraph(mut v, key, text, TEXT_W, kit.TEXT_SM, .Regular, t.destructive_fg, .Start)
 }
 
 pub fn field(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, send: |move str| -> Msg) {
@@ -86,9 +34,13 @@ pub fn field(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str
 }
 
 pub fn secret(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, send: |move str| -> Msg) {
-    let shown = mask(value)
-    field(mut v, t, key, label, shown, { move typed => send(unmask(value, typed)) })
+    kit.labelled(mut v, key, label, t) { mut v =>
+        kit.input(mut v, "control", label, value, kit.FieldLook { secret: true }, t, send)
+    }
 }
+
+/// Where the input that [[field]] or [[secret]] draws with `key` is, inside `base`.
+pub fn field_at(base: ui.Id, key: str) -> ui.Id { kit.field_id(base.child(key).child("control")) }
 
 pub fn primary(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, busy: bool, move msg: Msg) {
     kit.button(mut v, key, label, kit.ButtonSpec { kind: .Default, fill: true, disabled: busy }, t, move msg)

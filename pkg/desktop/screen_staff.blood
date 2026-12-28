@@ -129,8 +129,8 @@ priv fn activity(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 }
 
 priv fn sentence(e: staff.Event) -> str {
-    let who = bidi.isolate(e.actor ?? "Someone")
-    let whom = bidi.isolate(e.subject ?? "a staff member")
+    let who = kit.isolate(e.actor ?? "Someone")
+    let whom = kit.isolate(e.subject ?? "a staff member")
     match e.kind {
         .OwnerSetUp => "$who turned on staff PINs and became the owner"
         .StaffAdded => "$who added $whom"
@@ -151,6 +151,14 @@ pub fn staff_dialog(s: StaffSettings) -> Option<Dialog> {
         .Closed => .None
         .Owner(_) | .Add(_) | .Edit(_) => .Some(.Form)
         .Remove(_) | .Renew | .TurnOff => .Some(.Confirm)
+    }
+}
+
+pub fn staff_focus(s: StaffSettings) -> Option<ui.Id> {
+    match s.dialog {
+        .Closed => .None
+        .Owner(_) | .Add(_) | .Edit(_) => .Some(field_at(panel_id(.Form), "name"))
+        .Remove(_) | .Renew | .TurnOff => .Some(panel_id(.Confirm).child("cancel").child("action"))
     }
 }
 
@@ -191,8 +199,8 @@ pub fn staff_overlay(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
         .Closed => {}
         .Owner(form) => person(mut v, t, s, "Turn on staff PINs", form, "PIN", PIN_HINT.clone(), "Turn on", "You become the owner. The app will ask for a PIN when it starts and after it has been left idle.", false)
         .Add(form) => person(mut v, t, s, "Add staff", form, "PIN", PIN_HINT.clone(), "Add", "", true)
-        .Edit(edit) => person(mut v, t, s, "Edit ${bidi.isolate(edit.was)}", edit.form, "New PIN", "Leave empty to keep the current PIN. $PIN_HINT", "Save", "", !edit.owner)
-        .Remove(who) => confirm(mut v, t, s, "Remove ${bidi.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove")
+        .Edit(edit) => person(mut v, t, s, "Edit ${kit.isolate(edit.was)}", edit.form, "New PIN", "Leave empty to keep the current PIN. $PIN_HINT", "Save", "", !edit.owner)
+        .Remove(who) => confirm(mut v, t, s, "Remove ${kit.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove")
         .Renew => confirm(mut v, t, s, "Make a new recovery code?", "The code you wrote down before stops working. The new code is shown once.", "Make a new code")
         .TurnOff => confirm(mut v, t, s, "Turn off staff PINs?", "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale.", "Turn off")
     }

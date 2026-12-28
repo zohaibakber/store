@@ -2,7 +2,7 @@ namespace kit
 
 /// A search field over a list the app filters. `count` and `item` describe the matches for `query`.
 /// The field is at `key/anchor/field/input`. It keeps focus while arrows move through the matches.
-pub fn combobox<Msg>(mut v: ui.View<Msg>, key: str, label: str, query: str, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, typed: |move str| -> Msg, send: |ListMsg| -> Msg) {
+pub fn combobox<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, query: str, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, typed: |move str| -> Msg, send: |ListMsg| -> Msg) {
     v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 2.0 }) { mut v =>
         v.stack("anchor", ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
             boxed(mut v, "field", label, query, FieldLook { icon: .Some(.Search01) }, t, typed) { mut v =>

@@ -132,6 +132,22 @@ pub fn screen_reads(state: ScreenState) -> Vec<Read> {
     }
 }
 
+/// Where the keyboard belongs when the screen or its dialog opens.
+pub fn screen_focus(state: ScreenState, m: Model) -> Option<ui.Id> {
+    match state {
+        .SignIn(s) => .Some(sign_in_focus(s)),
+        .Lock(s) => .Some(lock_focus(s, m)),
+        .Staff(s) => staff_focus(s),
+        _ => .None,
+    }
+}
+
+/// Where a screen drawn alone in the middle of the window starts.
+pub fn alone_id() -> ui.Id { ui.key("app").child("alone").child("card") }
+
+/// Where the content of the dialog that is up starts.
+pub fn panel_id(dialog: Dialog) -> ui.Id { ui.key("app").child(dialog.key()).child("center").child("panel") }
+
 /// The dialog the screen has up.
 pub fn screen_dialog(state: ScreenState) -> Option<Dialog> {
     match state {

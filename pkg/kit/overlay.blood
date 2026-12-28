@@ -89,6 +89,9 @@ pub fn Modal.sheet(at: ui.Id, back: ui.Id) -> Modal {
     Modal { inside: at.child("edge").child("panel").child("heading").child("close").child("action"), back }
 }
 
+/// A modal that puts the keyboard on `inside`, such as [[field_id]] of its first field.
+pub fn Modal.on(inside: ui.Id, back: ui.Id) -> Modal { Modal { inside, back } }
+
 /// Moves the keyboard into a modal as it opens and back out as it closes. [[run]] calls this after
 /// every message, so a screen only says which modal is up.
 pub fn follow_modal<Msg>(mut cmds: ui.Cmds<Msg>, was: Option<Modal>, now: Option<Modal>) {
