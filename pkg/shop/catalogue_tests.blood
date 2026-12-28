@@ -1,0 +1,84 @@
+namespace shop
+
+priv const EMPTY: Stock = Stock { packs: 0, units: 0 }
+
+priv fn stocked_shop() -> Vec<Write> {
+    [
+        a_category("general", "General", 0),
+        a_product("tablets", "general", 10, 0),
+        a_batch("lot", "tablets", Stock { packs: 2, units: 0 }, "mv-1", 0),
+    ]
+}
+
+test "a change of stock leaves a movement" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(stocked_shop())? == ACCEPTED
+        let recount = written("recount", [a_batch("lot", "tablets", Stock { packs: 1, units: 5 }, "mv-2", 1)])?
+        assert recount.changes.len() == 2
+        let m = std.json.decode<Movement>(recount.changes[1].row)?
+        assert (m.kind, m.pack_delta, m.unit_delta) == (.Adjustment, -1, 5)
+        let relabel = written("relabel", [a_batch("lot", "tablets", Stock { packs: 1, units: 5 }, "mv-3", 2)])?
+        assert relabel.changes.len() == 1
+        let b = stored<Batch>("lot")?
+        assert b.stamp.row_version == 3
+    }
+}
+
+test "a refused command leaves nothing behind" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        let d = written("half", [a_category("general", "General", 0), a_product("tablets", "gone", 1, 0)])?
+        assert d.outcome == .Rejected { code: .EntityRelationInvalid, message: "Category gone is not available in this organization." }
+        assert d.changes.is_empty()
+        assert find(Id.new<Category>("general"))? is .None
+    }
+}
+
+test "names, ids and versions must be the shop's own" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(stocked_shop())? == ACCEPTED
+        assert refusal([a_category("general", "Again", 0)])? == "Category general already exists."
+        assert refusal([a_category("other", "General", 0)])? == "Category name General is already in use."
+        assert refusal([a_category("gone", "Gone", 1)])? == "Category gone is no longer available."
+        assert refusal([.Category(removal("gone", 1))])? == "Category gone is no longer available."
+        assert refusal([a_batch("lot", "gone", EMPTY, "mv-x", 1)])? == "Product gone is not available in this organization."
+        assert refusal([a_batch("lot", "tablets", EMPTY, "mv-x", 7)])? == "Batch lot changed since it was read."
+        assert refusal([a_batch("new", "tablets", Stock { packs: 1, units: 0 }, "mv-1", 0)])? == "Movement mv-1 is already recorded."
+        assert refusal([a_batch("lot", "tablets", Stock { packs: MAX_AMOUNT + 1, units: 0 }, "mv-x", 1)])? == "A value in this command is out of range."
+    }
+}
+
+test "stock keeps its batch, product and category in place" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(stocked_shop())? == ACCEPTED
+        assert refusal([.Batch(.Delete { id: Id.new("lot"), expected_row_version: Positive.new(1) })])? == "Clear remaining stock before deleting this batch."
+        assert refusal([.Product(removal("tablets", 1))])? == "Clear remaining stock before deleting this product."
+        assert refusal([.Category(removal("general", 1))])? == "Move products to another category before deleting this category."
+        assert refusal([a_product("tablets", "general", 12, 9)])? == "Product tablets changed since units per pack was read."
+        assert refusal([a_product("tablets", "general", 12, 1)])? == "Change units per pack only after the product has no remaining stock."
+
+        let clearance: Vec<Write> = [
+            a_batch("lot", "tablets", EMPTY, "mv-2", 1),
+            a_product("tablets", "general", 12, 1),
+            .Batch(.Delete { id: Id.new("lot"), expected_row_version: Positive.new(2) }),
+            .Product(removal("tablets", 2)),
+            .Category(removal("general", 1)),
+        ]
+        assert refusal(clearance)? == ACCEPTED
+        assert find(Id.new<Category>("general"))? is .None
+    }
+}
+
+test "the last edit wins, except over a count of stock" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(stocked_shop())? == ACCEPTED
+        assert refusal([a_category("general", "Pain relief", 1)])? == ACCEPTED
+        assert refusal([a_category("general", "Painkillers", 1)])? == ACCEPTED
+        let c = stored<Category>("general")?
+        assert c.entity.name == Name.new("Painkillers") && c.stamp.row_version == 3
+    }
+}

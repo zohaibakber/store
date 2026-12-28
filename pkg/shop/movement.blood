@@ -1,0 +1,75 @@
+namespace shop
+
+/// One change to a batch's stock. Movements are only ever added.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Movement {
+    pub id: Id<Movement>
+    pub product_id: Id<Product>
+    pub batch_id: Id<Batch>
+    pub invoice_id: Option<Id<Invoice>>
+    pub purchase_order_id: Option<Id<PurchaseOrder>>
+    @std.Json(rename: "type") @sql.Row(column: "type")
+    pub kind: Movement.Kind
+    pub pack_delta: i64
+    pub unit_delta: i64
+    pub note: Option<str>
+    pub organization_id: str
+    pub actor_user_id: str
+    pub device_id: str
+    pub operation_id: str
+    pub created_at: u64
+}
+
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
+@std.Json(rename_all: "snake_case")
+pub enum Movement.Kind { StockIn, Sale, OpenPack, Adjustment }
+
+impl sql.FromVal for Movement.Kind {
+    fn from_val(v: sql.Val) -> Movement.Kind fails { sql.Error } {
+        let .Some(kind) = Movement.Kind.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        kind
+    }
+}
+
+impl sql.ToVal for Movement.Kind {
+    fn to_val(kind: Movement.Kind) -> sql.Val fails { sql.Error } { sql.text(kind.name()) }
+}
+
+
+/// A movement of nothing yet, for the caller to fill in.
+priv fn movement_of(c: Commit, id: Id<Movement>, kind: Movement.Kind, batch: Id<Batch>, product: Id<Product>) -> Movement {
+    Movement {
+        id: id.clone()
+        product_id: product.clone()
+        batch_id: batch.clone()
+        invoice_id: .None
+        purchase_order_id: .None
+        kind
+        pack_delta: 0
+        unit_delta: 0
+        note: .None
+        organization_id: c.by.organization_id.clone()
+        actor_user_id: c.by.user_id.clone()
+        device_id: c.device_id.clone()
+        operation_id: c.command_id.clone()
+        created_at: c.at
+    }
+}
+
+priv fn move_stock(mut c: Commit, m: Movement) needs { sql.Db } fails { Refusal, sql.Error } {
+    if m.pack_delta.unsigned_abs() > MAX_AMOUNT || m.unit_delta.unsigned_abs() > MAX_AMOUNT {
+        fail Refusal.out_of_range()
+    }
+    insert(.StockMovement, m) catch {
+        sql.Error.UniqueViolation => fail Refusal.conflict("Movement ${m.id} is already recorded."),
+        _ => ?,
+    }
+    c.changes.push(Change {
+        entity: .StockMovement
+        action: .Upsert
+        entity_id: m.id.text.clone()
+        row_version: 1
+        row: std.json.encode(m)
+    })
+}

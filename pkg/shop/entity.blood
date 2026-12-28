@@ -1,0 +1,45 @@
+namespace shop
+
+/// The kinds of record a shop keeps, in the order the wire format lists them.
+@derive(Copy, Eq, Show, std.Json, std.Variants)
+@std.Json(rename_all: "camelCase")
+pub enum Entity {
+    Category
+    Product
+    Batch
+    Invoice
+    InvoiceItem
+    StockMovement
+    Supplier
+    PurchaseOrder
+    PurchaseOrderItem
+}
+
+pub fn Entity.table(e: Entity) -> str from {} {
+    match e {
+        .Category => "categories",
+        .Product => "products",
+        .Batch => "batches",
+        .Invoice => "invoices",
+        .InvoiceItem => "invoice_items",
+        .StockMovement => "stock_movements",
+        .Supplier => "suppliers",
+        .PurchaseOrder => "purchase_orders",
+        .PurchaseOrderItem => "purchase_order_items",
+    }
+}
+
+/// What a refusal calls one of these.
+pub fn Entity.label(e: Entity) -> str from {} {
+    match e {
+        .Category => "Category",
+        .Product => "Product",
+        .Batch => "Batch",
+        .Invoice => "Invoice",
+        .InvoiceItem => "Invoice line",
+        .StockMovement => "Movement",
+        .Supplier => "Supplier",
+        .PurchaseOrder => "Purchase order",
+        .PurchaseOrderItem => "Order line",
+    }
+}

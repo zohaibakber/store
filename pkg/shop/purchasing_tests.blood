@@ -1,0 +1,100 @@
+namespace shop
+
+/// Two products and two suppliers, with order 1 drafted for thirty tablets and twenty syringes.
+priv fn drafted() -> Vec<Write> {
+    [
+        a_category("general", "General", 0),
+        a_product("tablets", "general", 10, 0),
+        a_product("syringes", "general", 1, 0),
+        a_supplier("acme", "Acme", 0),
+        a_supplier("globex", "Globex", 0),
+        an_order("po-1", 1, "acme", .Draft, 0),
+        a_line("tablet-line", "po-1", "tablets", 3, .Pack, 30, 0),
+        a_line("syringe-line", "po-1", "syringes", 20, .Unit, 20, 0),
+    ]
+}
+
+priv fn part_received() -> Vec<Write> {
+    let writes = drafted()
+    writes.push(an_order("po-1", 1, "acme", .Sent, 1))
+    writes.push(a_delivery("part", "tablets", "tablet-line", Stock { packs: 1, units: 5 }))
+    writes
+}
+
+test "a delivery is received against its order line" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(part_received())? == ACCEPTED
+        let d = written("rest", [a_delivery("rest", "tablets", "tablet-line", Stock { packs: 1, units: 5 })])?
+        assert [c.entity for c in d.changes] == [.Batch, .StockMovement, .PurchaseOrderItem]
+        let line = std.json.decode<Saved<PurchaseOrder.Item>>(d.changes[2].row)?
+        assert line.entity.received_base_units == 30
+        assert line.stamp.row_version == 3
+        assert std.json.decode<Movement>(d.changes[1].row)?.purchase_order_id == .Some(Id.new("po-1"))
+
+        assert refusal([a_delivery("wrong", "syringes", "tablet-line", Stock { packs: 0, units: 1 })])? == "The delivered batch is for a different product than the order line."
+        assert refusal([a_delivery("huge", "tablets", "tablet-line", Stock { packs: 300_000_000, units: 0 })])? == "A value in this command is out of range."
+        assert refusal([a_delivery("lost", "tablets", "gone", Stock { packs: 1, units: 0 })])? == "Order line gone is not available in this organization."
+    }
+}
+
+test "an order moves forward and then closes for good" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(drafted())? == ACCEPTED
+        assert refusal([an_order("po-2", 2, "acme", .Sent, 0)])? == "This purchase order cannot move to that status."
+        assert refusal([an_order("po-1", 1, "acme", .Closed, 1)])? == "This purchase order cannot move to that status."
+        assert refusal([an_order("po-1", 1, "acme", .Sent, 1)])? == ACCEPTED
+        assert refusal([.PurchaseOrder(removal("po-1", 2))])? == "Only a draft purchase order can be deleted."
+        assert refusal([an_order("po-1", 1, "acme", .Closed, 2)])? == ACCEPTED
+
+        let closed = "This purchase order is closed or cancelled and can no longer change."
+        assert refusal([an_order("po-1", 1, "acme", .Sent, 3)])? == closed
+        assert refusal([.PurchaseOrderItem(removal("tablet-line", 1))])? == closed
+        assert refusal([a_delivery("late", "tablets", "tablet-line", Stock { packs: 1, units: 0 })])? == closed
+    }
+}
+
+test "a taken order number is replaced by the next free one" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(drafted())? == ACCEPTED
+        assert refusal([an_order("po-2", 1, "globex", .Draft, 0), an_order("po-3", 1, "globex", .Draft, 0)])? == ACCEPTED
+        assert sql.column<u64>(sql"SELECT order_number FROM purchase_orders ORDER BY id")? == [1, 2, 3]
+        // An edit keeps the number the order already has.
+        assert refusal([an_order("po-3", 99, "acme", .Draft, 1)])? == ACCEPTED
+        let o = stored<PurchaseOrder>("po-3")?
+        assert o.entity.order_number.n == 3
+    }
+}
+
+test "received lines stay, and so do suppliers with orders" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(part_received())? == ACCEPTED
+        let received = "This order line has received stock and cannot be removed or moved."
+        assert refusal([.PurchaseOrderItem(removal("tablet-line", 2))])? == received
+        assert refusal([a_line("tablet-line", "po-1", "syringes", 1, .Unit, 1, 2)])? == received
+        assert refusal([a_line("syringe-line", "po-1", "tablets", 2, .Pack, 2, 1)])? == "The order line quantity does not match the product's units per pack."
+        assert refusal([a_line("stray", "gone", "tablets", 1, .Pack, 10, 0)])? == "Purchase order gone is not available in this organization."
+        assert refusal([.Supplier(removal("acme", 1))])? == "This supplier has purchase orders and cannot be deleted."
+        assert refusal([.Supplier(removal("globex", 7))])? == "Supplier globex changed since it was read."
+        assert refusal([a_supplier("other", "Acme", 0)])? == "Supplier name Acme is already in use."
+        assert refusal([an_order("po-2", 2, "gone", .Draft, 0)])? == "Supplier gone is not available in this organization."
+    }
+}
+
+test "a draft goes once its lines are gone, in one command" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(drafted())? == ACCEPTED
+        assert refusal([.PurchaseOrder(removal("po-1", 1))])? == "Remove the lines from this purchase order before deleting it."
+        let cleared: Vec<Write> = [
+            .PurchaseOrderItem(removal("tablet-line", 1)),
+            .PurchaseOrderItem(removal("syringe-line", 1)),
+            .PurchaseOrder(removal("po-1", 1)),
+            .Supplier(removal("acme", 1)),
+        ]
+        assert refusal(cleared)? == ACCEPTED
+    }
+}

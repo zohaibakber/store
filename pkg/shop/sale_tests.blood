@@ -1,0 +1,97 @@
+namespace shop
+
+/// Tablets in packs of ten: two packs and a loose one in `open`, three packs in `sealed`.
+priv fn tablets() -> Vec<Write> {
+    [
+        a_category("general", "General", 0),
+        a_product("tablets", "general", 10, 0),
+        a_batch("open", "tablets", Stock { packs: 2, units: 1 }, "mv-open", 0),
+        a_batch("sealed", "tablets", Stock { packs: 3, units: 0 }, "mv-sealed", 0),
+    ]
+}
+
+test "a sale becomes an invoice and takes its stock" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(tablets())? == ACCEPTED
+        let s = a_sale("s1", 1, [a_take("open", 6, "i1"), a_take("sealed", 12, "i2")])
+        s.input.customer_name = .Some("  Ada Lovelace  ")
+        let d = decided(.IssueInvoice { payload: s })?
+        assert d.outcome == .IssueInvoice { invoice_id: Id.new("invoice-s1"), invoice_number: Positive.new(1) }
+        // The invoice, two batches, and for each take its line, the packs it opened and the sale.
+        assert d.changes.len() == 9
+        let invoice = std.json.decode<Saved<Invoice>>(d.changes[0].row)?
+        assert invoice.entity == Invoice { invoice_number: Positive.new(1), customer_name: .Some("Ada Lovelace"), total: Money { paisa: 1_800 } }
+        assert stock_of("open")? == Stock { packs: 1, units: 5 }
+        assert stock_of("sealed")? == Stock { packs: 1, units: 8 }
+        let moved = sql"SELECT * FROM stock_movements WHERE type = 'open_pack' ORDER BY id".query_as<Movement>()?
+        assert [m.pack_delta for m in moved] == [-1, -2]
+        assert moved[0].id == Id.new<Movement>("mv-i1:open-pack")
+        assert moved[0].note == .Some("Opened for invoice #1")
+    }
+}
+
+test "two takes from one batch draw on the same stock" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(tablets())? == ACCEPTED
+        assert sale_refusal(a_sale("s1", 1, [a_take("open", 6, "i1"), a_take("open", 9, "i2")]))? == ACCEPTED
+        assert stock_of("open")? == Stock { packs: 0, units: 6 }
+        let b = stored<Batch>("open")?
+        assert b.stamp.row_version == 2
+        assert sale_refusal(a_sale("s2", 2, [a_take("open", 6, "i3"), a_take("open", 1, "i4")]))? == "Not enough stock for Product tablets: 0 available, 1 requested."
+        assert stock_of("open")? == Stock { packs: 0, units: 6 }
+    }
+}
+
+test "the last unit is sold once" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        let last: Vec<Write> = [
+            a_category("general", "General", 0),
+            a_product("tablets", "general", 1, 0),
+            a_batch("lot", "tablets", Stock { packs: 0, units: 1 }, "mv-1", 0),
+        ]
+        assert refusal(last)? == ACCEPTED
+        assert sale_refusal(a_sale("a", 1, [a_take("lot", 1, "i1")]))? == ACCEPTED
+        let second = decided(.IssueInvoice { payload: a_sale("b", 1, [a_take("lot", 1, "i2")]) })?
+        assert second.outcome == .Rejected { code: .InsufficientStock, message: "Not enough stock for Product tablets: 0 available, 1 requested." }
+    }
+}
+
+test "a taken invoice number is replaced by the next free one" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(tablets())? == ACCEPTED
+        assert sale_refusal(a_sale("s1", 1, [a_take("open", 1, "i1")]))? == ACCEPTED
+        assert sale_refusal(a_sale("s2", 7, [a_take("open", 1, "i2")]))? == ACCEPTED
+        let d = decided(.IssueInvoice { payload: a_sale("s3", 1, [a_take("open", 1, "i3")]) })?
+        assert d.outcome == .IssueInvoice { invoice_id: Id.new("invoice-s3"), invoice_number: Positive.new(8) }
+    }
+}
+
+test "a sale that does not add up is refused" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([schema()])?
+        assert refusal(tablets())? == ACCEPTED
+        assert sale_refusal(a_sale("s1", 1, [a_take("open", 1, "i1")]))? == ACCEPTED
+
+        assert sale_refusal(a_sale("s1", 2, [a_take("open", 1, "i2")]))? == "This invoice id is already in use."
+        assert sale_refusal(a_sale("s2", 2, [a_take("open", 1, "i1")]))? == "A record this command creates already exists."
+        assert sale_refusal(a_sale("s2", 2, [a_take("gone", 1, "i2")]))? == "The selected batch for Product tablets is gone."
+
+        let short = a_sale("s2", 2, [a_take("open", 1, "i2")])
+        short.input.items[0].quantity = Positive.new(2)
+        assert sale_refusal(short)? == "The sale allocations do not match the items."
+
+        let nothing = a_sale("s2", 2, [a_take("open", 1, "i2")])
+        nothing.input.items = []
+        assert sale_refusal(nothing)? == "Add at least one item to the sale."
+
+        let dear = a_take("open", 1, "i2")
+        for paisa in [3_000_000_000u64, std.u64.MAX] {
+            dear.sale_price = Money { paisa }
+            assert sale_refusal(a_sale("s2", 2, [dear.clone()]))? == "A value in this command is out of range."
+        }
+    }
+}

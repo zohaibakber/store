@@ -1,0 +1,98 @@
+namespace shop
+
+/// What the shop stores about one entity under an id and a [[shop.Stamp]].
+pub trait Record {
+    fn entity() -> Entity
+    /// Whether every quantity and amount stays within [[shop.MAX_AMOUNT]].
+    fn in_range(x: Self) -> bool
+}
+
+/// Who last wrote a record, with which command, and how often it has changed.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Stamp {
+    pub created_at: u64
+    pub updated_at: u64
+    pub organization_id: str
+    pub created_by_user_id: str
+    pub updated_by_user_id: str
+    pub device_id: str
+    pub operation_id: str
+    pub row_version: u64
+}
+
+/// A record as the shop keeps it. Columns and JSON members are flat: the id, then `T`'s, then the
+/// stamp's.
+@derive(Eq, Show)
+pub struct Saved<T> {
+    pub id: Id<T>
+    pub entity: T
+    pub stamp: Stamp
+}
+
+@derive(std.Json, sql.Row)
+priv struct Keyed<T> { id: Id<T> }
+
+/// Continues the object that ends just before `at` with the members of `x`.
+priv fn append_members<T: std.Json>(x: T, mut out: [u8], mut at: u64) {
+    at -= 1
+    let seam = at
+    x.to_json(mut out, mut at)
+    if seam < out.len() { out[seam] = ',' }
+}
+
+impl<T: std.Json> std.Json for Saved<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        Keyed { id: x.id.clone() }.to_json(mut out, mut at)
+        append_members(x.entity, mut out, mut at)
+        append_members(x.stamp, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Saved<T>>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let Keyed { id } = std.Json.from_json_at<Keyed<T>>(bytes, mut at, depth)?
+        at = start
+        let entity = std.Json.from_json_at<T>(bytes, mut at, depth)?
+        at = start
+        let stamp = std.Json.from_json_at<Stamp>(bytes, mut at, depth)?
+        Saved { id, entity, stamp }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Saved", found: .Missing }
+    }
+}
+
+impl<T: sql.Row> sql.Row for Saved<T> {
+    fn columns() -> Vec<str> {
+        let columns = Keyed<T>.columns()
+        columns.append_move(T.columns())
+        columns.append_move(Stamp.columns())
+        columns
+    }
+
+    fn from_indexed(r: sql.Record, map: [u32]) -> Self fails { sql.Error } {
+        let stamp_at = map.len() - Stamp.param_count()
+        let Keyed { id } = Keyed<T>.from_indexed(r, map[0..1])?
+        Saved {
+            id
+            entity: T.from_indexed(r, map[1..stamp_at])?
+            stamp: Stamp.from_indexed(r, map[stamp_at..map.len()])?
+        }
+    }
+}
+
+impl<T: sql.Params> sql.Params for Saved<T> {
+    fn param_count() -> u64 { 1 + T.param_count() + Stamp.param_count() }
+
+    fn encode_params(x: Self) -> Vec<sql.Val> fails { sql.Error } {
+        let vals = [sql.ToVal.to_val(x.id)?]
+        vals.append_move(x.entity.encode_params()?)
+        vals.append_move(x.stamp.encode_params()?)
+        vals
+    }
+}

@@ -1,0 +1,31 @@
+namespace shop
+
+/// A named group of products.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Category {
+    pub name: Name
+    pub tracks_packs: bool
+}
+
+impl Record for Category {
+    fn entity() -> Entity { .Category }
+    fn in_range(_: Self) -> bool { true }
+}
+
+priv fn write_category(e: Edit<Category>, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, row } => {
+            let stored = replaced(id, expected_row_version)?
+            require_free_name(id, row.name)?
+            c.save(id, move stored, row.clone())?
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(id, expected_row_version)?
+            if exists(sql"SELECT 1 FROM products WHERE category_id = $id")? {
+                fail Refusal.conflict("Move products to another category before deleting this category.")
+            }
+            c.delete(move stored)?
+        },
+    }
+}

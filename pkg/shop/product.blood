@@ -1,0 +1,58 @@
+namespace shop
+
+/// Something the shop sells.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Product {
+    pub name: Name
+    pub category_id: Id<Category>
+    pub aisle: Option<str>
+    pub composition: Option<str>
+    pub strength: Option<str>
+    pub units_per_pack: Positive
+    pub purchase_price: Option<Money>
+    pub retail_price: Option<Money>
+    pub unit_price: Option<Money>
+    pub visible: bool
+}
+
+impl Record for Product {
+    fn entity() -> Entity { .Product }
+
+    fn in_range(x: Self) -> bool {
+        x.units_per_pack.in_range() && in_range(x.purchase_price) && in_range(x.retail_price) && in_range(x.unit_price)
+    }
+}
+
+priv fn holds_stock(id: Id<Product>) -> bool needs { sql.Db } fails { sql.Error } {
+    exists(sql"SELECT 1 FROM batches WHERE product_id = $id AND (pack_quantity > 0 OR unit_quantity > 0)")?
+}
+
+priv fn write_product(e: Edit<Product>, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, row } => {
+            let stored = replaced(id, expected_row_version)?
+            let recategorized = true
+            if stored is .Some(old) {
+                recategorized = old.entity.category_id != row.category_id
+                if old.entity.units_per_pack != row.units_per_pack {
+                    if expected_row_version != .Some(Positive.new(old.stamp.row_version)) {
+                        fail Refusal.conflict("Product $id changed since units per pack was read.")
+                    }
+                    if holds_stock(id)? {
+                        fail Refusal.conflict("Change units per pack only after the product has no remaining stock.")
+                    }
+                }
+            }
+            if recategorized { let _ = require(row.category_id)? }
+            c.save(id, move stored, row.clone())?
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(id, expected_row_version)?
+            if holds_stock(id)? {
+                fail Refusal.conflict("Clear remaining stock before deleting this product.")
+            }
+            c.delete(move stored)?
+        },
+    }
+}

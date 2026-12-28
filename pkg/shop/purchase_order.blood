@@ -1,0 +1,202 @@
+namespace shop
+
+/// A request to a supplier.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct PurchaseOrder {
+    pub order_number: Positive
+    pub supplier_id: Id<Supplier>
+    pub status: PurchaseOrder.Status
+    pub note: Option<Note>
+    pub sent_at: Option<Positive>
+    pub expected_at: Option<Positive>
+    pub total: Money
+}
+
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
+@std.Json(rename_all: "snake_case")
+pub enum PurchaseOrder.Status { Draft, Sent, Closed, Cancelled }
+
+/// One product on a purchase order.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct PurchaseOrder.Line {
+    pub purchase_order_id: Id<PurchaseOrder>
+    pub product_id: Id<Product>
+    pub product_name: Name
+    pub quantity: Positive
+    pub quantity_type: Measure
+    pub base_unit_quantity: Positive
+    pub pack_cost: Option<Money>
+}
+
+/// An order line with what its deliveries have brought so far.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PurchaseOrder.Item {
+    @std.Json(flatten)
+    pub line: PurchaseOrder.Line
+    pub received_base_units: u64
+}
+
+/// A closed or cancelled order no longer changes.
+pub fn PurchaseOrder.Status.is_open(s: PurchaseOrder.Status) -> bool { s is .Draft | .Sent }
+
+pub fn PurchaseOrder.Status.can_become(from: PurchaseOrder.Status, to: PurchaseOrder.Status) -> bool {
+    match from {
+        .Draft => to is .Draft | .Sent | .Cancelled,
+        .Sent => to is .Sent | .Closed | .Cancelled,
+        .Closed | .Cancelled => false,
+    }
+}
+
+impl Record for PurchaseOrder {
+    fn entity() -> Entity { .PurchaseOrder }
+    fn in_range(x: Self) -> bool { x.order_number.in_range() && x.total.in_range() }
+}
+
+impl Record for PurchaseOrder.Item {
+    fn entity() -> Entity { .PurchaseOrderItem }
+
+    fn in_range(x: Self) -> bool {
+        x.line.quantity.in_range()
+            && x.line.base_unit_quantity.in_range()
+            && in_range(x.line.pack_cost)
+            && x.received_base_units <= MAX_AMOUNT
+    }
+}
+
+impl sql.Row for PurchaseOrder.Item {
+    fn columns() -> Vec<str> {
+        let columns = PurchaseOrder.Line.columns()
+        columns.push("received_base_units")
+        columns
+    }
+
+    fn from_indexed(r: sql.Record, map: [u32]) -> Self fails { sql.Error } {
+        let last = map.len() - 1
+        PurchaseOrder.Item {
+            line: PurchaseOrder.Line.from_indexed(r, map[0..last])?
+            received_base_units: sql.internal.decode_at<u64>(r, map, last)?
+        }
+    }
+}
+
+impl sql.Params for PurchaseOrder.Item {
+    fn param_count() -> u64 { PurchaseOrder.Line.param_count() + 1 }
+
+    fn encode_params(x: Self) -> Vec<sql.Val> fails { sql.Error } {
+        let vals = x.line.encode_params()?
+        vals.push(sql.ToVal.to_val(x.received_base_units)?)
+        vals
+    }
+}
+
+impl sql.FromVal for PurchaseOrder.Status {
+    fn from_val(v: sql.Val) -> PurchaseOrder.Status fails { sql.Error } {
+        let .Some(status) = PurchaseOrder.Status.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        status
+    }
+}
+
+impl sql.ToVal for PurchaseOrder.Status {
+    fn to_val(status: PurchaseOrder.Status) -> sql.Val fails { sql.Error } { sql.text(status.name()) }
+}
+
+priv fn not_open() -> Refusal {
+    Refusal {
+        code: .PurchaseOrderNotOpen
+        message: "This purchase order is closed or cancelled and can no longer change."
+    }
+}
+
+priv fn require_open(id: Id<PurchaseOrder>) needs { sql.Db } fails { Refusal, sql.Error } {
+    if !require(id)?.entity.status.is_open() { fail not_open() }
+}
+
+priv fn require_unreceived(item: PurchaseOrder.Item) fails { Refusal } {
+    if item.received_base_units > 0 {
+        fail Refusal {
+            code: .PurchaseOrderItemReceived
+            message: "This order line has received stock and cannot be removed or moved."
+        }
+    }
+}
+
+priv fn write_order(e: Edit<PurchaseOrder>, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, row } => {
+            let stored = replaced(id, expected_row_version)?
+            let order = row.clone()
+            let allowed = order.status is .Draft
+            let new_supplier = true
+            if stored is .Some(old) {
+                if !old.entity.status.is_open() { fail not_open() }
+                allowed = old.entity.status.can_become(order.status)
+                new_supplier = old.entity.supplier_id != order.supplier_id
+                order.order_number = old.entity.order_number
+            }
+            if !allowed {
+                fail Refusal {
+                    code: .PurchaseOrderTransitionInvalid
+                    message: "This purchase order cannot move to that status."
+                }
+            }
+            if new_supplier { let _ = require(order.supplier_id)? }
+            if stored is .None {
+                order.order_number = free_number(.PurchaseOrder, "order_number", order.order_number)?
+            }
+            c.save(id, move stored, move order)?
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(id, expected_row_version)?
+            if stored.entity.status != .Draft {
+                fail Refusal {
+                    code: .PurchaseOrderNotDraft
+                    message: "Only a draft purchase order can be deleted."
+                }
+            }
+            if exists(sql"SELECT 1 FROM purchase_order_items WHERE purchase_order_id = $id")? {
+                fail Refusal {
+                    code: .PurchaseOrderHasItems
+                    message: "Remove the lines from this purchase order before deleting it."
+                }
+            }
+            c.delete(move stored)?
+        },
+    }
+}
+
+priv fn write_order_line(e: Edit<PurchaseOrder.Line>, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, row } => {
+            let item_id = Id.new<PurchaseOrder.Item>(id.text)
+            let stored = replaced(item_id, expected_row_version)?
+            require_open(row.purchase_order_id)?
+            let received: u64 = 0
+            if stored is .Some(old) {
+                received = old.entity.received_base_units
+                let was = old.entity.line
+                require_open(was.purchase_order_id)?
+                if was.product_id != row.product_id || was.purchase_order_id != row.purchase_order_id {
+                    require_unreceived(old.entity)?
+                }
+            }
+            let product = require(row.product_id)?
+            if !row.quantity.in_range() { fail Refusal.out_of_range() }
+            if row.base_unit_quantity.n != row.quantity_type.base_units(row.quantity.n, product.entity.units_per_pack) {
+                fail Refusal {
+                    code: .PurchaseOrderItemQuantityInvalid
+                    message: "The order line quantity does not match the product's units per pack."
+                }
+            }
+            c.save(item_id, move stored, PurchaseOrder.Item { line: row.clone(), received_base_units: received })?
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(Id.new<PurchaseOrder.Item>(id.text), expected_row_version)?
+            require_open(stored.entity.line.purchase_order_id)?
+            require_unreceived(stored.entity)?
+            c.delete(move stored)?
+        },
+    }
+}

@@ -1,0 +1,13 @@
+namespace shop
+
+test "ids count characters the way JavaScript does" {
+    assert utf16_len("aé€😀") == 5
+    assert std.json.decode<Id<Money>>("\"p-1\"")? == Id.new<Money>("p-1")
+    assert (try std.json.decode<Id<Money>>("\"\"")).is_err()
+}
+test "zero is not a positive count" {
+    assert (try std.json.decode<Positive>("0")).is_err()
+    assert (try std.json.decode<Option<Positive>>("0")).is_err()
+    assert (try std.json.decode<Money>("-1")).is_err()
+    assert std.json.encode(Positive.new(3)) == "3"
+}

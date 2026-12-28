@@ -1,0 +1,29 @@
+namespace shop
+
+test "a sale of units opens only the packs it needs" {
+    let ten = Positive.new(10)
+    let held = Stock { packs: 2, units: 3 }
+    assert held.take(3, .Unit, ten) == .Some(Stock.Taken { left: Stock { packs: 2, units: 0 }, packs_opened: 0 })
+    assert held.take(4, .Unit, ten) == .Some(Stock.Taken { left: Stock { packs: 1, units: 9 }, packs_opened: 1 })
+    assert held.take(13, .Unit, ten) == .Some(Stock.Taken { left: Stock { packs: 1, units: 0 }, packs_opened: 1 })
+    assert held.take(23, .Unit, ten) == .Some(Stock.Taken { left: Stock { packs: 0, units: 0 }, packs_opened: 2 })
+    assert held.take(24, .Unit, ten) is .None
+}
+
+test "a sale of packs leaves the loose units" {
+    let held = Stock { packs: 2, units: 3 }
+    assert held.take(2, .Pack, Positive.new(10)) == .Some(Stock.Taken { left: Stock { packs: 0, units: 3 }, packs_opened: 0 })
+    assert held.take(3, .Pack, Positive.new(10)) is .None
+}
+
+test "taking stock never makes or loses a unit" (seed: u64, mut t: std.Tape) {
+    let units_per_pack = Positive.new(1 + t.pick(12))
+    let held = Stock { packs: t.pick(6), units: t.pick(30) }
+    let quantity = 1 + t.pick(100)
+    if held.take(quantity, .Unit, units_per_pack) is .Some(taken) {
+        assert taken.left.base_units(units_per_pack) + quantity == held.base_units(units_per_pack)
+        assert taken.left.packs + taken.packs_opened == held.packs
+    } else {
+        assert quantity > held.base_units(units_per_pack)
+    }
+}

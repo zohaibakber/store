@@ -1,0 +1,61 @@
+namespace shop
+
+/// How a quantity is counted: in loose units or in whole packs.
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
+@std.Json(rename_all: "snake_case")
+pub enum Measure { Unit, Pack }
+
+/// The packs and loose units a batch holds.
+@derive(Copy, Eq, Show)
+pub struct Stock { pub packs: u64, pub units: u64 }
+
+/// What a sale leaves in a batch, and the packs it broke open to get its loose units.
+@derive(Copy, Eq, Show)
+pub struct Stock.Taken { pub left: Stock, pub packs_opened: u64 }
+
+/// The loose units in `quantity`, given how many a pack holds.
+pub fn Measure.base_units(m: Measure, quantity: u64, units_per_pack: Positive) -> u64 {
+    match m {
+        .Unit => quantity,
+        .Pack => quantity * units_per_pack.n,
+    }
+}
+
+pub fn Stock.is_empty(s: Stock) -> bool { s.packs == 0 && s.units == 0 }
+
+pub fn Stock.base_units(s: Stock, units_per_pack: Positive) -> u64 {
+    s.packs * units_per_pack.n + s.units
+}
+
+/// How much of `s` a sale counted in `m` can take.
+pub fn Stock.available(s: Stock, m: Measure, units_per_pack: Positive) -> u64 {
+    match m {
+        .Unit => s.base_units(units_per_pack),
+        .Pack => s.packs,
+    }
+}
+
+/// Takes `quantity`, opening only the packs that the loose units cannot cover. `.None` when `s`
+/// holds too little.
+pub fn Stock.take(s: Stock, quantity: u64, m: Measure, units_per_pack: Positive) -> Option<Stock.Taken> {
+    if quantity > s.available(m, units_per_pack) { return .None }
+    match m {
+        .Pack => .Some(Stock.Taken { left: Stock { packs: s.packs - quantity, units: s.units }, packs_opened: 0 }),
+        .Unit => {
+            let opened = if quantity > s.units { (quantity - s.units - 1) / units_per_pack.n + 1 } else { 0 }
+            let units = s.units + opened * units_per_pack.n - quantity
+            .Some(Stock.Taken { left: Stock { packs: s.packs - opened, units }, packs_opened: opened })
+        },
+    }
+}
+
+impl sql.FromVal for Measure {
+    fn from_val(v: sql.Val) -> Measure fails { sql.Error } {
+        let .Some(m) = Measure.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        m
+    }
+}
+
+impl sql.ToVal for Measure {
+    fn to_val(m: Measure) -> sql.Val fails { sql.Error } { sql.text(m.name()) }
+}

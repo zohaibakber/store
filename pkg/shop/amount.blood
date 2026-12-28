@@ -1,0 +1,58 @@
+namespace shop
+
+/// The largest number a stored quantity, price or total may reach.
+pub const MAX_AMOUNT: u64 = 2_147_483_647
+
+/// An amount in Pakistani rupees, counted in paisa: Rs 12.50 is 1250.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+@std.Json(transparent)
+pub struct Money { pub paisa: u64 }
+
+/// A count of at least one.
+@derive(Copy, Eq, Ord, Hash, std.Json)
+@std.Json(transparent)
+pub struct Positive { pub n: std.NonZeroU64 }
+
+/// Traps on zero.
+pub fn Positive.new(n: u64) -> Positive { Positive { n: std.NonZeroU64(n) } }
+
+impl Show for Positive {
+    fn show(x: Positive, mut s: str) { s.push_u64(x.n) }
+}
+
+impl sql.FromVal for Money {
+    fn from_val(v: sql.Val) -> Money fails { sql.Error } { Money { paisa: sql.FromVal.from_val<u64>(v)? } }
+}
+
+impl sql.ToVal for Money {
+    fn to_val(m: Money) -> sql.Val fails { sql.Error } { sql.ToVal.to_val(m.paisa)? }
+}
+
+impl sql.FromVal for Positive {
+    fn from_val(v: sql.Val) -> Positive fails { sql.Error } {
+        let .Some(n) = std.NonZeroU64.check(sql.FromVal.from_val<u64>(v)?) else { fail .Decode }
+        Positive { n }
+    }
+}
+
+impl sql.ToVal for Positive {
+    fn to_val(x: Positive) -> sql.Val fails { sql.Error } {
+        let n: u64 = x.n
+        sql.ToVal.to_val(n)?
+    }
+}
+
+pub fn Money.in_range(m: Money) -> bool { m.paisa <= MAX_AMOUNT }
+
+pub fn Positive.in_range(x: Positive) -> bool { x.n <= MAX_AMOUNT }
+
+priv fn in_range(price: Option<Money>) -> bool {
+    match price {
+        .Some(m) => m.in_range(),
+        .None => true,
+    }
+}
+
+impl sql.Param for Positive {
+    fn write_sql(x: Positive, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}

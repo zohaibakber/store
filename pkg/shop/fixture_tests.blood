@@ -1,0 +1,163 @@
+/// Builders for the tests, in the shapes a device sends. A version of 0 creates the record.
+namespace shop
+
+priv const NOW: u64 = 1_700_000_000_000
+
+priv fn version(n: u64) -> Option<Positive> {
+    if n == 0 { .None } else { .Some(Positive.new(n)) }
+}
+
+priv fn upsert<T>(id: str, expected: u64, move row: T) -> Edit<T> {
+    .Upsert { id: Id.new(id), expected_row_version: version(expected), row }
+}
+
+priv fn removal<T>(id: str, expected: u64) -> Edit<T> {
+    .Delete { id: Id.new(id), expected_row_version: Positive.new(expected) }
+}
+
+priv fn a_category(id: str, name: str, expected: u64) -> Write {
+    .Category(upsert(id, expected, Category { name: Name.new(name), tracks_packs: true }))
+}
+
+priv fn a_product(id: str, category: str, units_per_pack: u64, expected: u64) -> Write {
+    .Product(upsert(id, expected, Product {
+        name: Name.new("Product $id")
+        category_id: Id.new(category)
+        aisle: .Some("A1")
+        composition: .None
+        strength: .Some("500mg")
+        units_per_pack: Positive.new(units_per_pack)
+        purchase_price: .Some(Money { paisa: 50 })
+        retail_price: .Some(Money { paisa: 100 })
+        unit_price: .Some(Money { paisa: 10 })
+        visible: true
+    }))
+}
+
+priv fn a_batch(id: str, product: str, stock: Stock, movement: str, expected: u64) -> Write {
+    batch_write(id, product, stock, movement, expected, .None)
+}
+
+priv fn a_delivery(id: str, product: str, line: str, stock: Stock) -> Write {
+    batch_write(id, product, stock, "mv-$id", 0, .Some(Delivery { purchase_order_item_id: Id.new(line) }))
+}
+
+priv fn batch_write(id: str, product: str, stock: Stock, movement: str, expected: u64, receipt: Option<Delivery>) -> Write {
+    .Batch(.Upsert {
+        id: Id.new(id)
+        expected_row_version: version(expected)
+        movement_id: Id.new(movement)
+        note: .None
+        row: Batch {
+            product_id: Id.new(product)
+            batch_number: .Some("B-1")
+            expires_at: .Some(Positive.new(NOW + 86_400_000))
+            pack_quantity: stock.packs
+            unit_quantity: stock.units
+        }
+        receipt: receipt.clone()
+    })
+}
+
+priv fn a_supplier(id: str, name: str, expected: u64) -> Write {
+    .Supplier(upsert(id, expected, Supplier { name: Name.new(name), phone: .None, note: .None }))
+}
+
+priv fn an_order(id: str, number: u64, supplier: str, status: PurchaseOrder.Status, expected: u64) -> Write {
+    .PurchaseOrder(upsert(id, expected, PurchaseOrder {
+        order_number: Positive.new(number)
+        supplier_id: Id.new(supplier)
+        status
+        note: .None
+        sent_at: .None
+        expected_at: .None
+        total: Money { paisa: 1_500 }
+    }))
+}
+
+priv fn a_line(id: str, order: str, product: str, quantity: u64, m: Measure, base_units: u64, expected: u64) -> Write {
+    .PurchaseOrderItem(upsert(id, expected, PurchaseOrder.Line {
+        purchase_order_id: Id.new(order)
+        product_id: Id.new(product)
+        product_name: Name.new("Product $product")
+        quantity: Positive.new(quantity)
+        quantity_type: m
+        base_unit_quantity: Positive.new(base_units)
+        pack_cost: .Some(Money { paisa: 500 })
+    }))
+}
+
+priv fn a_take(batch: str, quantity: u64, item: str) -> Sale.Take {
+    Sale.Take {
+        invoice_item_id: Id.new(item)
+        sale_movement_id: Id.new("mv-$item")
+        open_pack_movement_id: .None
+        product_id: Id.new("tablets")
+        batch_id: Id.new(batch)
+        quantity: Positive.new(quantity)
+        quantity_type: .Unit
+        sale_price: Money { paisa: 100 }
+        packs_opened: 0
+    }
+}
+
+/// Sells tablets, one line for all the takes together.
+priv fn a_sale(id: str, number: u64, takes: Vec<Sale.Take>) -> Sale {
+    let quantity: u64 = 0
+    for take in takes { quantity += take.quantity.n }
+    Sale {
+        command_id: id.clone()
+        device_id: "till"
+        occurred_at: Positive.new(NOW)
+        invoice_id: Id.new("invoice-$id")
+        invoice_number: Positive.new(number)
+        input: Sale.Cart {
+            customer_name: .None
+            items: [Sale.Line {
+                product_id: Id.new("tablets")
+                batch_id: .None
+                quantity: Positive.new(quantity)
+                quantity_type: takes[0].quantity_type
+                sale_price: takes[0].sale_price
+            }]
+        }
+        allocations: takes.clone()
+    }
+}
+
+priv fn decided(c: Command) -> Decision needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } { c.decide(Member { organization_id: "org-1", user_id: "cashier" })? }
+    }?
+}
+
+priv fn written(id: str, writes: Vec<Write>) -> Decision needs { sql.Db } fails { sql.Error } {
+    let payload = CatalogWrite { command_id: id.clone(), device_id: "till", occurred_at: Positive.new(NOW), writes: writes.clone() }
+    decided(.CatalogWrite { payload })?
+}
+
+priv const ACCEPTED: str = "accepted"
+
+/// `ACCEPTED`, or the refusal's message.
+priv fn refusal(writes: Vec<Write>) -> str needs { sql.Db } fails { sql.Error } {
+    written("edit", writes)?.refusal()
+}
+
+priv fn sale_refusal(s: Sale) -> str needs { sql.Db } fails { sql.Error } {
+    decided(.IssueInvoice { payload: s.clone() })?.refusal()
+}
+
+priv fn Decision.refusal(d: Decision) -> str {
+    match d.outcome {
+        .Rejected { code: _, message } => message.clone(),
+        .IssueInvoice { .. } | .CatalogWrite { .. } => ACCEPTED,
+    }
+}
+
+priv fn stored<T: Record + sql.Row>(id: str) -> Saved<T> needs { sql.Db } fails { sql.Error } {
+    find(Id.new<T>(id))? ?? fail .NotFound
+}
+
+priv fn stock_of(batch: str) -> Stock needs { sql.Db } fails { sql.Error } {
+    stored<Batch>(batch)?.entity.stock()
+}

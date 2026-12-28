@@ -1,0 +1,38 @@
+namespace shop
+
+/// The record of an accepted sale.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Invoice {
+    pub invoice_number: Positive
+    pub customer_name: Option<str>
+    pub total: Money
+}
+
+/// One batch's share of a sale, priced as it was sold.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Invoice.Item {
+    pub invoice_id: Id<Invoice>
+    pub product_id: Id<Product>
+    pub batch_id: Id<Batch>
+    pub product_name: Name
+    pub batch_number: Option<str>
+    pub quantity: Positive
+    pub quantity_type: Measure
+    pub base_unit_quantity: Positive
+    pub sale_price: Money
+}
+
+impl Record for Invoice {
+    fn entity() -> Entity { .Invoice }
+    fn in_range(x: Self) -> bool { x.invoice_number.in_range() && x.total.in_range() }
+}
+
+impl Record for Invoice.Item {
+    fn entity() -> Entity { .InvoiceItem }
+
+    fn in_range(x: Self) -> bool {
+        x.quantity.in_range() && x.base_unit_quantity.in_range() && x.sale_price.in_range()
+    }
+}

@@ -1,0 +1,38 @@
+namespace shop
+
+/// Why the shop turned a command down. A refused command leaves no change behind.
+@derive(Eq, Show, std.Json)
+pub struct Refusal {
+    pub code: Refusal.Code
+    pub message: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "SCREAMING_SNAKE_CASE")
+pub enum Refusal.Code {
+    InvalidOperation
+    InsufficientStock
+    InvoiceIdentityConflict
+    EntityConflict
+    EntityRelationInvalid
+    SupplierHasOrders
+    PurchaseOrderTransitionInvalid
+    PurchaseOrderNotOpen
+    PurchaseOrderNotDraft
+    PurchaseOrderHasItems
+    PurchaseOrderItemQuantityInvalid
+    PurchaseOrderItemReceived
+    PurchaseOrderReceiptProductMismatch
+}
+
+pub fn Refusal.conflict(message: str) -> Refusal {
+    Refusal { code: .EntityConflict, message: message.clone() }
+}
+
+pub fn Refusal.invalid(message: str) -> Refusal {
+    Refusal { code: .InvalidOperation, message: message.clone() }
+}
+
+pub fn Refusal.out_of_range() -> Refusal {
+    Refusal.invalid("A value in this command is out of range.")
+}

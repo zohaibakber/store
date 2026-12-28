@@ -1,0 +1,24 @@
+namespace shop
+
+priv fn sample() -> Saved<Category> {
+    Saved {
+        id: Id.new("general")
+        entity: Category { name: Name.new("General"), tracks_packs: true }
+        stamp: Stamp {
+            created_at: 1
+            updated_at: 2
+            organization_id: "org-1"
+            created_by_user_id: "user-1"
+            updated_by_user_id: "user-2"
+            device_id: "till"
+            operation_id: "op-1"
+            row_version: 3
+        }
+    }
+}
+
+test "a saved record is one flat JSON object" {
+    let text = std.json.encode(sample())
+    std.test.assert_eq("json", text, r#"{"id":"general","name":"General","tracksPacks":true,"createdAt":1,"updatedAt":2,"organizationId":"org-1","createdByUserId":"user-1","updatedByUserId":"user-2","deviceId":"till","operationId":"op-1","rowVersion":3}"#)
+    assert std.json.decode<Saved<Category>>(text)? == sample()
+}

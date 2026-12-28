@@ -1,0 +1,92 @@
+namespace shop
+
+/// A request to write or remove one record. `expected_row_version` is the version the editor saw,
+/// or `.None` for a record that does not exist yet.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "action", rename_all: "snake_case", rename_all_fields: "camelCase")
+pub enum Edit<T> {
+    Upsert { id: Id<T>, expected_row_version: Option<Positive>, row: T }
+    Delete { id: Id<T>, expected_row_version: Positive }
+}
+
+/// An [[shop.Edit]] that also says why the batch's stock changed, and which order line a delivery is
+/// for.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "action", rename_all: "snake_case", rename_all_fields: "camelCase")
+pub enum Batch.Edit {
+    Upsert {
+        id: Id<Batch>
+        expected_row_version: Option<Positive>
+        movement_id: Id<Movement>
+        note: Option<Note>
+        row: Batch
+        @std.Json(omit_empty)
+        receipt: Option<Delivery>
+    }
+    Delete { id: Id<Batch>, expected_row_version: Positive }
+}
+
+/// The order line that a new batch was delivered against.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Delivery { pub purchase_order_item_id: Id<PurchaseOrder.Item> }
+
+/// One edit to the catalogue. The wire format names the entity beside the edit's own members.
+@derive(Eq, Show)
+pub enum Write {
+    Category(Edit<Category>)
+    Product(Edit<Product>)
+    Batch(Batch.Edit)
+    Supplier(Edit<Supplier>)
+    PurchaseOrder(Edit<PurchaseOrder>)
+    PurchaseOrderItem(Edit<PurchaseOrder.Line>)
+}
+
+@derive(Copy, std.Json)
+priv struct Named { entity: Entity }
+
+priv fn write_edit<E: std.Json>(entity: Entity, edit: E, mut out: [u8], mut at: u64) {
+    Named { entity }.to_json(mut out, mut at)
+    append_members(edit, mut out, mut at)
+}
+
+impl std.Json for Write {
+    fn to_json(w: Self, mut out: [u8], mut at: u64) {
+        match w {
+            .Category(e) => write_edit(.Category, e, mut out, mut at),
+            .Product(e) => write_edit(.Product, e, mut out, mut at),
+            .Batch(e) => write_edit(.Batch, e, mut out, mut at),
+            .Supplier(e) => write_edit(.Supplier, e, mut out, mut at),
+            .PurchaseOrder(e) => write_edit(.PurchaseOrder, e, mut out, mut at),
+            .PurchaseOrderItem(e) => write_edit(.PurchaseOrderItem, e, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Write>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let Named { entity } = std.Json.from_json_at<Named>(bytes, mut at, depth)?
+        at = start
+        match entity {
+            .Category => .Category(std.Json.from_json_at(bytes, mut at, depth)?),
+            .Product => .Product(std.Json.from_json_at(bytes, mut at, depth)?),
+            .Batch => .Batch(std.Json.from_json_at(bytes, mut at, depth)?),
+            .Supplier => .Supplier(std.Json.from_json_at(bytes, mut at, depth)?),
+            .PurchaseOrder => .PurchaseOrder(std.Json.from_json_at(bytes, mut at, depth)?),
+            .PurchaseOrderItem => .PurchaseOrderItem(std.Json.from_json_at(bytes, mut at, depth)?),
+            .Invoice | .InvoiceItem | .StockMovement => fail std.json.Bad {
+                at: start
+                field: .Some("entity")
+                expected: "a catalogue entity"
+                found: .Str
+            },
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Write", found: .Missing }
+    }
+}

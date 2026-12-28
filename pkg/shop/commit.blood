@@ -1,0 +1,116 @@
+namespace shop
+
+/// A member of staff at work in one organization.
+@derive(Eq, Show)
+pub struct Member { pub organization_id: str, pub user_id: str }
+
+/// What one command writes: applied to the tables at once, and kept as changes for the replicas.
+@derive(Eq, Show)
+pub struct Commit {
+    pub by: Member
+    pub device_id: str
+    pub command_id: str
+    pub at: u64
+    pub changes: Vec<Change>
+}
+
+/// One written record, as the change log and the replicas carry it.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Change {
+    pub entity: Entity
+    pub action: Change.Action
+    pub entity_id: str
+    pub row_version: u64
+    /// The record's JSON. A delete carries the record it removed.
+    @std.Json(raw)
+    pub row: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Change.Action { Upsert, Delete }
+
+priv fn insert<R: sql.Row + sql.Params>(e: Entity, row: R) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.insert_many(e.table(), sql.Row.columns<R>(), [row.encode_params()?]) { vals, mut out =>
+        out.append_cloned(vals)
+    }?
+}
+
+pub fn Commit.new(by: Member, command_id: str, device_id: str, at: Positive) -> Commit {
+    Commit {
+        by: by.clone()
+        device_id: device_id.clone()
+        command_id: command_id.clone()
+        at: at.n
+        changes: []
+    }
+}
+
+priv fn Commit.stamp(c: Commit) -> Stamp {
+    Stamp {
+        created_at: c.at
+        updated_at: c.at
+        organization_id: c.by.organization_id.clone()
+        created_by_user_id: c.by.user_id.clone()
+        updated_by_user_id: c.by.user_id.clone()
+        device_id: c.device_id.clone()
+        operation_id: c.command_id.clone()
+        row_version: 1
+    }
+}
+
+priv fn Commit.restamp(c: Commit, move old: Stamp) -> Stamp {
+    Stamp {
+        created_at: old.created_at
+        created_by_user_id: old.created_by_user_id
+        row_version: old.row_version + 1
+        ..c.stamp()
+    }
+}
+
+priv fn Commit.log<T: Record + std.Json>(mut c: Commit, action: Change.Action, saved: Saved<T>) {
+    c.changes.push(Change {
+        entity: Record.entity<T>()
+        action
+        entity_id: saved.id.text.clone()
+        row_version: saved.stamp.row_version
+        row: std.json.encode(saved)
+    })
+}
+
+pub fn Commit.create<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, id: Id<T>, move entity: T) needs { sql.Db } fails { Refusal, sql.Error } {
+    if !entity.in_range() { fail Refusal.out_of_range() }
+    let saved = Saved { id: id.clone(), entity, stamp: c.stamp() }
+    insert(Record.entity<T>(), saved) catch {
+        sql.Error.UniqueViolation => fail Refusal.conflict("A record this command creates already exists."),
+        _ => ?,
+    }
+    c.log(.Upsert, saved)
+}
+
+pub fn Commit.update<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, move saved: Saved<T>) needs { sql.Db } fails { Refusal, sql.Error } {
+    if !saved.entity.in_range() { fail Refusal.out_of_range() }
+    let Saved { id, entity, stamp } = saved
+    let next = Saved { id, entity, stamp: c.restamp(stamp) }
+    let columns = Saved<T>.columns()
+    let vals = next.encode_params()?
+    let u = sql.Update.new(Record.entity<T>().table())?
+    for i in 1..columns.len() { u.set(columns[i], vals[i].clone())? }
+    u.where_eq("id", vals[0].clone())?
+    let _ = u.exec()?
+    c.log(.Upsert, next)
+}
+
+pub fn Commit.save<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, id: Id<T>, move stored: Option<Saved<T>>, move entity: T) needs { sql.Db } fails { Refusal, sql.Error } {
+    match move stored {
+        .None => c.create(id, move entity)?,
+        .Some(old) => c.update(Saved { entity, ..old })?,
+    }
+}
+
+pub fn Commit.delete<T: Record + std.Json>(mut c: Commit, move saved: Saved<T>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM ${sql.ident(Record.entity<T>().table())} WHERE id = ${saved.id}".exec()?
+    let Saved { id, entity, stamp } = saved
+    c.log(.Delete, Saved { id, entity, stamp: c.restamp(stamp) })
+}

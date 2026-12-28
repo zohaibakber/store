@@ -1,0 +1,113 @@
+namespace shop
+
+/// The length JavaScript gives `s`, which is what the wire format's limits count.
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xC0 { n += 1 }
+        if b >= 0xF0 { n += 1 }
+    }
+    n
+}
+
+priv fn is_label(s: str) -> bool { s.len() > 0 && utf16_len(s) <= 200 }
+
+priv fn is_phone(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
+    }
+    s.len() > 0 && s.len() <= 20
+}
+
+priv type Label = str where is_label(self)
+priv type NoteText = str where utf16_len(self) <= 500
+priv type Digits = str where is_phone(self)
+
+/// Names one `T`, so a batch's id cannot stand in for a product's.
+@derive(Eq, Ord, Hash, std.Json)
+@std.Json(transparent)
+pub struct Id<T> { pub text: Label }
+
+/// What the shop calls a category, product or supplier.
+@derive(Eq, std.Json)
+@std.Json(transparent)
+pub struct Name { pub text: Label }
+
+@derive(Eq, Show, std.Json)
+@std.Json(transparent)
+pub struct Note { pub text: NoteText }
+
+@derive(Eq, Show, std.Json)
+@std.Json(transparent)
+pub struct Phone { pub digits: Digits }
+
+/// Traps on text that is empty or longer than 200 characters.
+pub fn Id.new<T>(text: str) -> Id<T> { Id { text: Label(text.clone()) } }
+
+/// Traps on text that is empty or longer than 200 characters.
+pub fn Name.new(text: str) -> Name { Name { text: Label(text.clone()) } }
+
+impl<T> Show for Id<T> {
+    fn show(id: Self, mut s: str) { s.push(id.text) }
+}
+
+impl Show for Name {
+    fn show(name: Self, mut s: str) { s.push(name.text) }
+}
+
+impl<T> sql.FromVal for Id<T> {
+    fn from_val(v: sql.Val) -> Id<T> fails { sql.Error } {
+        let text = sql.FromVal.from_val<str>(v)?
+        if !is_label(text) { fail .Decode }
+        Id { text: Label(text) }
+    }
+}
+
+impl<T> sql.ToVal for Id<T> {
+    fn to_val(id: Id<T>) -> sql.Val fails { sql.Error } { sql.text(id.text) }
+}
+
+impl sql.FromVal for Name {
+    fn from_val(v: sql.Val) -> Name fails { sql.Error } {
+        let text = sql.FromVal.from_val<str>(v)?
+        if !is_label(text) { fail .Decode }
+        Name { text: Label(text) }
+    }
+}
+
+impl sql.ToVal for Name {
+    fn to_val(name: Name) -> sql.Val fails { sql.Error } { sql.text(name.text) }
+}
+
+impl sql.FromVal for Note {
+    fn from_val(v: sql.Val) -> Note fails { sql.Error } {
+        let text = sql.FromVal.from_val<str>(v)?
+        if utf16_len(text) > 500 { fail .Decode }
+        Note { text: NoteText(text) }
+    }
+}
+
+impl sql.ToVal for Note {
+    fn to_val(note: Note) -> sql.Val fails { sql.Error } { sql.text(note.text) }
+}
+
+impl sql.FromVal for Phone {
+    fn from_val(v: sql.Val) -> Phone fails { sql.Error } {
+        let digits = sql.FromVal.from_val<str>(v)?
+        if !is_phone(digits) { fail .Decode }
+        Phone { digits: Digits(digits) }
+    }
+}
+
+impl sql.ToVal for Phone {
+    fn to_val(phone: Phone) -> sql.Val fails { sql.Error } { sql.text(phone.digits) }
+}
+
+impl<T> sql.Param for Id<T> {
+    fn write_sql(id: Id<T>, mut b: sql.QueryBuilder) { b.push_to_val(id) }
+}
+
+impl sql.Param for Name {
+    fn write_sql(name: Name, mut b: sql.QueryBuilder) { b.push_to_val(name) }
+}

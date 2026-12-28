@@ -1,0 +1,84 @@
+namespace shop
+
+/// A request that something in the shop change.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all: "camelCase")
+pub enum Command {
+    IssueInvoice { payload: Sale }
+    CatalogWrite { payload: CatalogWrite }
+}
+
+/// Catalogue edits that are accepted or refused together, in order.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CatalogWrite {
+    pub command_id: str
+    pub device_id: str
+    pub occurred_at: Positive
+    pub writes: Vec<Write>
+}
+
+/// What the shop answered. This is the `result` of a command's receipt.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Outcome {
+    IssueInvoice { invoice_id: Id<Invoice>, invoice_number: Positive }
+    CatalogWrite { rows_written: u64 }
+    Rejected { code: Refusal.Code, message: str }
+}
+
+/// A command's outcome and the changes it made, which are none when it was refused.
+@derive(Eq, Show)
+pub struct Decision { pub outcome: Outcome, pub changes: Vec<Change> }
+
+pub fn Command.id(c: Command) -> str {
+    match c {
+        .IssueInvoice { payload } => payload.command_id.clone(),
+        .CatalogWrite { payload } => payload.command_id.clone(),
+    }
+}
+
+/// Accepts or refuses `c` for `by`. Must run in a transaction: an accepted command has then written
+/// its records, and a refused one has written nothing.
+pub fn Command.decide(c: Command, by: Member) -> Decision needs { sql.Db } fails { sql.Error } {
+    let decided: Result<Decision, Refusal> = try { .Ok(accept(c, by)?) } catch {
+        Refusal { code, message } => .Err(Refusal { code, message }),
+        _ => ?,
+    }
+    match move decided {
+        .Ok(decision) => decision,
+        .Err(refusal) => Decision {
+            outcome: .Rejected { code: refusal.code, message: refusal.message }
+            changes: []
+        },
+    }
+}
+
+priv fn accept(c: Command, by: Member) -> Decision needs { sql.Db } fails { Refusal, sql.Error } {
+    sql.savepoint() {
+        match c {
+            .IssueInvoice { payload } => {
+                let commit = Commit.new(by, payload.command_id, payload.device_id, payload.occurred_at)
+                let invoice_number = sell(payload, mut commit)?
+                let outcome = Outcome.IssueInvoice { invoice_id: payload.invoice_id.clone(), invoice_number }
+                Decision { outcome, changes: commit.changes }
+            },
+            .CatalogWrite { payload } => {
+                let commit = Commit.new(by, payload.command_id, payload.device_id, payload.occurred_at)
+                for w in payload.writes { write(w, mut commit)? }
+                Decision { outcome: .CatalogWrite { rows_written: payload.writes.len() }, changes: commit.changes }
+            },
+        }
+    }?
+}
+
+priv fn write(w: Write, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match w {
+        .Category(e) => write_category(e, mut c)?,
+        .Product(e) => write_product(e, mut c)?,
+        .Batch(e) => write_batch(e, mut c)?,
+        .Supplier(e) => write_supplier(e, mut c)?,
+        .PurchaseOrder(e) => write_order(e, mut c)?,
+        .PurchaseOrderItem(e) => write_order_line(e, mut c)?,
+    }
+}

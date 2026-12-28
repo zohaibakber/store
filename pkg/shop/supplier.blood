@@ -1,0 +1,35 @@
+namespace shop
+
+/// A business the shop buys from.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Supplier {
+    pub name: Name
+    pub phone: Option<Phone>
+    pub note: Option<Note>
+}
+
+impl Record for Supplier {
+    fn entity() -> Entity { .Supplier }
+    fn in_range(_: Self) -> bool { true }
+}
+
+priv fn write_supplier(e: Edit<Supplier>, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, row } => {
+            let stored = replaced(id, expected_row_version)?
+            require_free_name(id, row.name)?
+            c.save(id, move stored, row.clone())?
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(id, expected_row_version)?
+            if exists(sql"SELECT 1 FROM purchase_orders WHERE supplier_id = $id")? {
+                fail Refusal {
+                    code: .SupplierHasOrders
+                    message: "This supplier has purchase orders and cannot be deleted."
+                }
+            }
+            c.delete(move stored)?
+        },
+    }
+}

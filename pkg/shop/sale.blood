@@ -1,0 +1,181 @@
+namespace shop
+
+/// A request to sell one or more lines. Accepted, it becomes an [[shop.Invoice]] and one movement for
+/// each batch it took from.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Sale {
+    pub command_id: str
+    pub device_id: str
+    pub occurred_at: Positive
+    pub invoice_id: Id<Invoice>
+    /// The number the device proposed. The invoice gets another when this one is taken.
+    pub invoice_number: Positive
+    pub input: Sale.Cart
+    /// The batches the device took each line from, in the order of the lines.
+    pub allocations: Vec<Sale.Take>
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Sale.Cart {
+    pub customer_name: Option<str>
+    pub items: Vec<Sale.Line>
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Sale.Line {
+    pub product_id: Id<Product>
+    /// The batch the cashier picked, or `.None` to let the device choose.
+    pub batch_id: Option<Id<Batch>>
+    pub quantity: Positive
+    pub quantity_type: Measure
+    pub sale_price: Money
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Sale.Take {
+    pub invoice_item_id: Id<Invoice.Item>
+    pub sale_movement_id: Id<Movement>
+    pub open_pack_movement_id: Option<Id<Movement>>
+    pub product_id: Id<Product>
+    pub batch_id: Id<Batch>
+    pub quantity: Positive
+    pub quantity_type: Measure
+    pub sale_price: Money
+    pub packs_opened: u64
+}
+
+/// Whether the takes, in order, add up to exactly the lines.
+pub fn Sale.is_covered(s: Sale) -> bool {
+    let next: u64 = 0
+    for line in s.input.items {
+        let left: u64 = line.quantity.n
+        while left > 0 {
+            let .Some(take) = s.allocations.get_view(next) else { return false }
+            if !line.allows(take) || take.quantity.n > left { return false }
+            left -= take.quantity.n
+            next += 1
+        }
+    }
+    next == s.allocations.len()
+}
+
+pub fn Sale.Line.allows(line: Sale.Line, take: Sale.Take) -> bool {
+    let picked = match line.batch_id {
+        .Some(batch) => batch == take.batch_id,
+        .None => true,
+    }
+    picked
+        && take.product_id == line.product_id
+        && take.quantity_type == line.quantity_type
+        && take.sale_price == line.sale_price
+}
+
+pub fn Sale.total(s: Sale) -> Money fails { std.Overflow } {
+    let paisa: u64 = 0
+    for line in s.input.items {
+        paisa = paisa.checked_add(line.quantity.n.checked_mul(line.sale_price.paisa)?)?
+    }
+    Money { paisa }
+}
+
+/// A take whose batch has been read and drawn down.
+priv struct Drawn {
+    priv take: Sale.Take
+    priv product: Product
+    priv batch_number: Option<str>
+    priv packs_opened: u64
+}
+
+priv fn sell(s: Sale, mut c: Commit) -> Positive needs { sql.Db } fails { Refusal, sql.Error } {
+    if s.input.items.is_empty() { fail Refusal.invalid("Add at least one item to the sale.") }
+    if !s.is_covered() { fail Refusal.invalid("The sale allocations do not match the items.") }
+    if find(s.invoice_id)? is .Some(_) {
+        fail Refusal { code: .InvoiceIdentityConflict, message: "This invoice id is already in use." }
+    }
+
+    let batches = Map.new<Id<Batch>, Saved<Batch>>()
+    let drawn: Vec<Drawn> = []
+    for take in s.allocations {
+        drawn.push(draw(take, mut batches)?)
+    }
+    let total = s.total() catch { std.Overflow { .. } => fail Refusal.out_of_range() }
+    let number = free_number(.Invoice, "invoice_number", s.invoice_number)?
+    c.create(s.invoice_id, Invoice {
+        invoice_number: number
+        customer_name: match s.input.customer_name {
+            .Some(name) if !name.trim().is_empty() => .Some(name.trim()),
+            _ => .None,
+        }
+        total
+    })?
+    for (_, batch) in move batches.into_entries() { c.update(move batch)? }
+    for d in drawn { record_take(d, s.invoice_id, number, mut c)? }
+    number
+}
+
+/// Draws `take` from its batch in `batches`, which holds each batch as this sale leaves it.
+priv fn draw(take: Sale.Take, mut batches: Map<Id<Batch>, Saved<Batch>>) -> Drawn needs { sql.Db } fails { Refusal, sql.Error } {
+    let .Some(product) = find(take.product_id)? else {
+        fail Refusal { code: .InsufficientStock, message: "One of the products no longer exists." }
+    }
+    let name = product.entity.name
+    let batch = batches.remove(take.batch_id) ?? find(take.batch_id)? ?? fail gone(name)
+    if batch.entity.product_id != take.product_id { fail gone(name) }
+
+    let stock = batch.entity.stock()
+    let units_per_pack = product.entity.units_per_pack
+    let .Some(taken) = stock.take(take.quantity.n, take.quantity_type, units_per_pack) else {
+        fail Refusal {
+            code: .InsufficientStock
+            message: "Not enough stock for $name: ${stock.available(take.quantity_type, units_per_pack)} available, ${take.quantity} requested."
+        }
+    }
+    batch.entity.pack_quantity = taken.left.packs
+    batch.entity.unit_quantity = taken.left.units
+    let batch_number = batch.entity.batch_number.clone()
+    batches.insert(take.batch_id.clone(), move batch)
+    Drawn { take: take.clone(), product: product.entity, batch_number, packs_opened: taken.packs_opened }
+}
+
+priv fn gone(product: Name) -> Refusal {
+    Refusal { code: .InsufficientStock, message: "The selected batch for $product is gone." }
+}
+
+priv fn record_take(d: Drawn, invoice: Id<Invoice>, number: Positive, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    let take = d.take
+    let units_per_pack = d.product.units_per_pack
+    c.create(take.invoice_item_id, Invoice.Item {
+        invoice_id: invoice.clone()
+        product_id: take.product_id.clone()
+        batch_id: take.batch_id.clone()
+        product_name: d.product.name.clone()
+        batch_number: d.batch_number.clone()
+        quantity: take.quantity
+        quantity_type: take.quantity_type
+        base_unit_quantity: Positive.new(take.quantity_type.base_units(take.quantity.n, units_per_pack))
+        sale_price: take.sale_price
+    })?
+    if d.packs_opened > 0 {
+        let opened = d.packs_opened.to_i64()
+        let id = take.open_pack_movement_id.clone() ?? Id.new<Movement>("${take.sale_movement_id}:open-pack")
+        move_stock(mut c, Movement {
+            invoice_id: .Some(invoice.clone())
+            pack_delta: -opened
+            unit_delta: opened * units_per_pack.n.to_i64()
+            note: .Some("Opened for invoice #$number")
+            ..movement_of(c, id, .OpenPack, take.batch_id, take.product_id)
+        })?
+    }
+    let sold = take.quantity.n.to_i64()
+    move_stock(mut c, Movement {
+        invoice_id: .Some(invoice.clone())
+        pack_delta: if take.quantity_type is .Pack { -sold } else { 0 }
+        unit_delta: if take.quantity_type is .Unit { -sold } else { 0 }
+        note: .Some("Invoice #$number")
+        ..movement_of(c, take.sale_movement_id, .Sale, take.batch_id, take.product_id)
+    })?
+}

@@ -1,0 +1,55 @@
+namespace shop
+
+priv fn exists(q: sql.Query) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS($q)".scalar<bool>()?
+}
+
+pub fn find<T: Record + sql.Row>(id: Id<T>) -> Option<Saved<T>> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM ${sql.ident(Record.entity<T>().table())} WHERE id = $id".query_opt<Saved<T>>()?
+}
+
+/// The record another one refers to.
+priv fn require<T: Record + sql.Row>(id: Id<T>) -> Saved<T> needs { sql.Db } fails { Refusal, sql.Error } {
+    find(id)? ?? fail Refusal {
+        code: .EntityRelationInvalid
+        message: "${Record.entity<T>().label()} $id is not available in this organization."
+    }
+}
+
+/// The record an edit changes, which must still be the version the editor saw.
+priv fn current<T: Record + sql.Row>(id: Id<T>, expected: Positive) -> Saved<T> needs { sql.Db } fails { Refusal, sql.Error } {
+    let label = Record.entity<T>().label()
+    let stored = find(id)? ?? fail Refusal.conflict("$label $id is no longer available.")
+    if stored.stamp.row_version != expected.n {
+        fail Refusal.conflict("$label $id changed since it was read.")
+    }
+    stored
+}
+
+/// The record an edit replaces, or `.None` for one it creates. The last writer wins, so the stored
+/// version may be newer than the one the editor saw.
+priv fn replaced<T: Record + sql.Row>(id: Id<T>, expected: Option<Positive>) -> Option<Saved<T>> needs { sql.Db } fails { Refusal, sql.Error } {
+    let label = Record.entity<T>().label()
+    let stored = find(id)?
+    if expected is .None && stored is .Some(_) {
+        fail Refusal.conflict("$label $id already exists.")
+    }
+    if expected is .Some(_) && stored is .None {
+        fail Refusal.conflict("$label $id is no longer available.")
+    }
+    stored
+}
+
+priv fn require_free_name<T: Record>(id: Id<T>, name: Name) needs { sql.Db } fails { Refusal, sql.Error } {
+    if exists(sql"SELECT 1 FROM ${sql.ident(T.entity().table())} WHERE name = $name AND id <> $id")? {
+        fail Refusal.conflict("${T.entity().label()} name $name is already in use.")
+    }
+}
+
+/// `proposed` unless another record holds it, and then the next number after the highest.
+priv fn free_number(e: Entity, column: str, proposed: Positive) -> Positive needs { sql.Db } fails { sql.Error } {
+    let table = sql.ident(e.table())
+    let number = sql.ident(column)
+    if !exists(sql"SELECT 1 FROM $table WHERE $number = $proposed")? { return proposed }
+    Positive.new(sql"SELECT max($number) + 1 FROM $table".scalar<u64>()?)
+}

@@ -1,0 +1,87 @@
+namespace shop
+
+/// One lot of a product, with its own expiry and quantities.
+@derive(Eq, Show, std.Json, sql.Row, sql.Params)
+@std.Json(rename_all: "camelCase")
+pub struct Batch {
+    pub product_id: Id<Product>
+    pub batch_number: Option<str>
+    pub expires_at: Option<Positive>
+    pub pack_quantity: u64
+    pub unit_quantity: u64
+}
+
+pub fn Batch.stock(b: Batch) -> Stock { Stock { packs: b.pack_quantity, units: b.unit_quantity } }
+
+impl Record for Batch {
+    fn entity() -> Entity { .Batch }
+    fn in_range(x: Self) -> bool { x.pack_quantity <= MAX_AMOUNT && x.unit_quantity <= MAX_AMOUNT }
+}
+
+/// The order line that a delivery of `product` may be received against.
+priv fn delivery_line(d: Delivery, product: Id<Product>) -> Saved<PurchaseOrder.Item> needs { sql.Db } fails { Refusal, sql.Error } {
+    let item = require(d.purchase_order_item_id)?
+    if item.entity.line.product_id != product {
+        fail Refusal {
+            code: .PurchaseOrderReceiptProductMismatch
+            message: "The delivered batch is for a different product than the order line."
+        }
+    }
+    require_open(item.entity.line.purchase_order_id)?
+    item
+}
+
+priv fn write_batch(e: Batch.Edit, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    match e {
+        .Upsert { id, expected_row_version, movement_id, note, row, receipt } => {
+            let product = require(row.product_id)?
+            if receipt is .Some(_) && expected_row_version is .Some(_) {
+                fail Refusal.invalid("A delivery can only be recorded when its batch is created.")
+            }
+            let stored: Option<Saved<Batch>> = match expected_row_version {
+                .Some(version) => .Some(current(id, version)?),
+                .None => replaced(id, .None)?,
+            }
+            let before = Stock { packs: 0, units: 0 }
+            if stored is .Some(old) {
+                if old.entity.product_id != row.product_id {
+                    fail Refusal.conflict("Batch $id cannot move to another product.")
+                }
+                before = old.entity.stock()
+            }
+            let ordered: Option<Saved<PurchaseOrder.Item>> = match receipt {
+                .Some(delivery) => .Some(delivery_line(delivery, row.product_id)?),
+                .None => .None,
+            }
+            let after = row.stock()
+            c.save(id, move stored, row.clone())?
+            if after != before {
+                let kind: Movement.Kind = if expected_row_version is .None { .StockIn } else { .Adjustment }
+                move_stock(mut c, Movement {
+                    purchase_order_id: match ordered {
+                        .Some(item) => .Some(item.entity.line.purchase_order_id.clone()),
+                        .None => .None,
+                    }
+                    pack_delta: after.packs.to_i64() - before.packs.to_i64()
+                    unit_delta: after.units.to_i64() - before.units.to_i64()
+                    note: match note {
+                        .Some(n) => .Some(n.text.clone()),
+                        .None => .None,
+                    }
+                    ..movement_of(c, movement_id, kind, id, row.product_id)
+                })?
+            }
+            if move ordered is .Some(item) {
+                item.entity.received_base_units += after.base_units(product.entity.units_per_pack)
+                c.update(move item)?
+            }
+        },
+        .Delete { id, expected_row_version } => {
+            let stored = current(id, expected_row_version)?
+            if !stored.entity.stock().is_empty() {
+                fail Refusal.conflict("Clear remaining stock before deleting this batch.")
+            }
+            c.delete(move stored)?
+        },
+    }
+}
