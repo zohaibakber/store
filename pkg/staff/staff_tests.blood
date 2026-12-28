@@ -1,0 +1,189 @@
+namespace staff
+
+priv bundle TestEnv = {
+    std.sys.Clock.Test,
+    std.sys.Random.Live,
+    sql.sqlite.Memory,
+}
+
+priv fn expect_refusal<T>(res: Result<T, Error>, reason: RefusalReason) {
+    match res {
+        .Err(.Refused(r)) => assert r.reason == reason,
+        _ => assert false,
+    }
+}
+
+priv fn expect_throttled<T>(res: Result<T, Error>, retry_ms: u64) {
+    match res {
+        .Err(.Refused(r)) => {
+            assert r.reason == .Throttled
+            assert r.retry_after_ms == .Some(retry_ms)
+        },
+        _ => assert false,
+    }
+}
+
+test "solo mode, roles, permissions, last owner, and disabled gate" {
+    provide { TestEnv } {
+        let _ = sql.migrate([schema()])?
+        provide { Gate.Disabled } {
+            assert staff_state()? is .Disabled
+            assert authorize(.Sell)? is .None
+            expect_refusal(try set_up_owner(Name.new("Owner"), Pin.new("1234")), .Disabled)
+        }
+        provide { Gate.Live(16) } {
+            assert staff_state()? is .Solo
+            assert authorize(.Sell)? is .None
+            assert authorize(.ManageShop)? is .None
+            expect_refusal(try add_staff(Name.new("A"), .Cashier, Pin.new("1111")), .Locked)
+
+            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            assert staff_state()? is .Unlocked { .. }
+            expect_refusal(try set_up_owner(Name.new("Second"), Pin.new("5678")), .AlreadySetUp)
+
+            let manager = add_staff(Name.new("Manager"), .Manager, Pin.new("2222"))?
+            let cashier = add_staff(Name.new("Cashier"), .Cashier, Pin.new("3333"))?
+            expect_refusal(try add_staff(Name.new("cashier"), .Manager, Pin.new("9999")), .NameTaken)
+
+            let owner_id = match staff_state()? {
+                .Unlocked { actor, .. } => actor.id,
+                _ => fail Refusal.of(.Locked),
+            }
+            expect_refusal(try remove_staff(owner_id), .OwnerIsFixed)
+            expect_refusal(try update_staff(owner_id, Name.new("Owner"), .Manager, .None), .OwnerIsFixed)
+            expect_refusal(try update_staff(cashier.id, Name.new("Cashier"), .Owner, .None), .OwnerIsFixed)
+
+            lock()
+            assert staff_state()? is .Locked { .. }
+            expect_refusal(try authorize(.Sell), .Locked)
+
+            let _ = unlock(cashier.id, Pin.new("3333"))?
+            assert authorize(.Sell)? == .Some(cashier.id.clone())
+            expect_refusal(try authorize(.ManageStock), .Forbidden)
+            expect_refusal(try authorize(.ViewReports), .Forbidden)
+            expect_refusal(try authorize(.ManageShop), .Forbidden)
+
+            let _ = unlock(manager.id, Pin.new("2222"))?
+            assert authorize(.Sell)? == .Some(manager.id.clone())
+            assert authorize(.ManageStock)? == .Some(manager.id.clone())
+            assert authorize(.ViewReports)? == .Some(manager.id.clone())
+            expect_refusal(try authorize(.ManageShop), .Forbidden)
+
+            hand_over_draft("draft-1", cashier.id)?
+
+            let _ = unlock(owner_id, Pin.new("1234"))?
+            assert authorize(.ManageShop)? == .Some(owner_id.clone())
+        }
+    }
+}
+
+test "throttling persists across gate restart and events log throttled and removed members" {
+    provide { TestEnv } {
+        let _ = sql.migrate([schema()])?
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        let owner_id: StaffId = StaffId.new("none")
+        let cashier_id: StaffId = StaffId.new("none")
+        provide { Gate.Live(16) } {
+            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            owner_id = match staff_state()? {
+                .Unlocked { actor, .. } => actor.id,
+                _ => fail Refusal.of(.Locked),
+            }
+            cashier_id = add_staff(Name.new("Cashier"), .Cashier, Pin.new("4321"))?.id
+            for _ in 0..4 {
+                expect_refusal(try unlock(cashier_id, Pin.new("0000")), .WrongPin)
+            }
+            expect_throttled(try unlock(cashier_id, Pin.new("0000")), 30_000)
+        }
+        // Fresh in-memory Gate simulates a process restart over the same database.
+        provide { Gate.Live(16) } {
+            assert staff_state()? is .Locked { .. }
+            expect_throttled(try unlock(cashier_id, Pin.new("4321")), 30_000)
+            std.sys.Clock.Test.advance(std.time.seconds(29))
+            expect_refusal(try unlock(cashier_id, Pin.new("4321")), .Throttled)
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            expect_throttled(try unlock(cashier_id, Pin.new("0000")), 60_000)
+            std.sys.Clock.Test.advance(std.time.seconds(60))
+            assert unlock(cashier_id, Pin.new("4321"))?.id == cashier_id
+
+            let _ = unlock(owner_id, Pin.new("1234"))?
+            remove_staff(cashier_id)?
+            expect_refusal(try unlock(cashier_id, Pin.new("4321")), .UnknownStaff)
+            let events = staff_events()?
+            assert events.len() == 4
+            assert events[0].kind == .StaffRemoved && events[0].subject == .Some("Cashier")
+            assert events[1].kind == .UnlockThrottled && events[1].subject == .Some("Cashier")
+            assert events[2].kind == .StaffAdded && events[2].subject == .Some("Cashier")
+            assert events[3].kind == .OwnerSetUp && events[3].subject == .Some("Owner")
+        }
+    }
+}
+
+test "recovery replaces owner pin, renews code once, and turning staff off returns to solo" {
+    provide { TestEnv } {
+        let _ = sql.migrate([schema()])?
+        provide { Gate.Live(16) } {
+            let code = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            assert code.len() == 24
+            let owner_id = match staff_state()? {
+                .Unlocked { actor, .. } => actor.id,
+                _ => fail Refusal.of(.Locked),
+            }
+            lock()
+            expect_refusal(
+                try recover_owner(RecoveryCode.new("AAAA-AAAA-AAAA-AAAA-AAAA"), Pin.new("8888")),
+                .WrongRecoveryCode,
+            )
+            let lower_spaced = code.replace("-", " ")
+            let renewed = recover_owner(RecoveryCode.new(lower_spaced), Pin.new("8888"))?
+            assert renewed != code
+            assert staff_state()? is .Unlocked { .. }
+            lock()
+            expect_refusal(try recover_owner(RecoveryCode.new(code), Pin.new("9999")), .WrongRecoveryCode)
+            expect_refusal(try unlock(owner_id, Pin.new("1234")), .WrongPin)
+            let _ = unlock(owner_id, Pin.new("8888"))?
+
+            let rotated = renew_recovery_code()?
+            assert rotated != renewed
+            lock()
+            expect_refusal(try recover_owner(RecoveryCode.new(renewed), Pin.new("7777")), .WrongRecoveryCode)
+            let _ = recover_owner(RecoveryCode.new(rotated), Pin.new("7777"))?
+
+            turn_off_staff()?
+            assert staff_state()? is .Solo
+            expect_refusal(try unlock(owner_id, Pin.new("7777")), .UnknownStaff)
+            let _ = set_up_owner(Name.new("New Owner"), Pin.new("2468"))?
+            assert staff_state()? is .Unlocked { .. }
+        }
+    }
+}
+
+test "auto-lock expires from clock and secrets stay redacted in Show" {
+    provide { TestEnv } {
+        let _ = sql.migrate([schema()])?
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        provide { Gate.Live(16) } {
+            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            set_auto_lock(AutoLockMinutes.new(5))?
+            std.sys.Clock.Test.advance(std.time.seconds(4 * 60))
+            assert authorize(.ManageShop)? is .Some(_)
+            std.sys.Clock.Test.advance(std.time.seconds(4 * 60))
+            assert authorize(.ManageShop)? is .Some(_)
+            std.sys.Clock.Test.advance(std.time.seconds(5 * 60))
+            assert staff_state()? is .Locked { .. }
+            expect_refusal(try authorize(.Sell), .Locked)
+        }
+        let pin = Pin.new("9876")
+        let code = RecoveryCode.new("ABCD-EFGH-JKLM-NPQR-2345")
+        let v = seal_secret("9876", 16)?
+        assert std.text.show(pin) == "<redacted>"
+        assert std.text.show(code) == "<redacted>"
+        assert std.text.show(v) == "<redacted>"
+    }
+}
+
+test "verifies fixed TypeScript scrypt verifier vector" {
+    let ts_verifier = Verifier.from_stored("{\"cost\":16,\"salt\":\"THicvcJb9+N5U5gdGsN7vQ==\",\"key\":\"jn33t0Iru5AeY34hYF9QSzsPPZm48KVHvn/84nvR1YM=\"}")
+    assert verify_secret(ts_verifier, "1234")?
+    assert !verify_secret(ts_verifier, "1235")?
+}

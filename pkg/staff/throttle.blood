@@ -1,0 +1,44 @@
+namespace staff
+
+pub const THROTTLE_AFTER_ATTEMPTS: u64 = 5
+
+priv const FIRST_WINDOW_MS: u64 = 30_000
+priv const LONGEST_WINDOW_MS: u64 = 15 * 60_000
+
+@derive(Copy, Eq, Show)
+pub struct Counters {
+    pub failed_attempts: u64
+    pub locked_until: u64
+}
+
+pub fn no_failed_attempts() -> Counters {
+    Counters { failed_attempts: 0, locked_until: 0 }
+}
+
+pub fn throttle_window_ms(failed_attempts: u64) -> u64 {
+    if failed_attempts < THROTTLE_AFTER_ATTEMPTS { return 0 }
+    let shift = failed_attempts - THROTTLE_AFTER_ATTEMPTS
+    if shift >= 5 { return LONGEST_WINDOW_MS }
+    let window = FIRST_WINDOW_MS << shift
+    std.num.min(window, LONGEST_WINDOW_MS)
+}
+
+pub fn remaining_throttle_ms(counters: Counters, now: u64) -> u64 {
+    if counters.locked_until > now { counters.locked_until - now } else { 0 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct AttemptOutcome {
+    pub counters: Counters
+    pub window_ms: u64
+}
+
+pub fn after_wrong_attempt(counters: Counters, now: u64) -> AttemptOutcome {
+    let failed_attempts = counters.failed_attempts + 1
+    let window_ms = throttle_window_ms(failed_attempts)
+    let locked_until = if window_ms == 0 { 0 } else { now + window_ms }
+    AttemptOutcome {
+        counters: Counters { failed_attempts, locked_until }
+        window_ms
+    }
+}

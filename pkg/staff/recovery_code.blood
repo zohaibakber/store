@@ -1,0 +1,83 @@
+namespace staff
+
+priv const ALPHABET: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+pub const RECOVERY_CODE_LENGTH: u64 = 20
+
+pub fn recovery_code_from_bytes(bytes: [u8]) -> str {
+    let out: str = ""
+    let n = ALPHABET.len()
+    for i in 0..bytes.len() {
+        let ch = ALPHABET.byte(bytes[i].to_u64() % n)
+        let b = std.bytes.Bytes.new()
+        b.push_byte(ch)
+        out.push(b.to_str() ?? "")
+    }
+    out
+}
+
+pub fn format_recovery_code(code: str) -> str {
+    let out: str = ""
+    for i in 0..code.len() {
+        if i > 0 && i % 4 == 0 { out.push("-") }
+        let s: view str = code[i..i + 1]
+        out.push(s)
+    }
+    out
+}
+
+pub fn normalize_recovery_code(submitted: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(submitted.len())
+    let at: u64 = 0
+    while at < submitted.len() {
+        let d = std.text.decode_char(submitted, at)
+        let c: u32 = d.c
+        at += d.len
+        if c == 45 || is_space(c) { continue }
+        let up = if c >= 97 && c <= 122 { c - 32 } else { c }
+        push_scalar(mut b, up)
+    }
+    b.to_str() ?? ""
+}
+
+priv fn is_space(c: u32) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13 || c == 0x0B || c == 0x0C
+        || c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+priv fn push_scalar(mut b: std.bytes.Bytes, c: u32) {
+    if c < 0x80 {
+        b.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        b.push_byte((0xC0 | (c >> 6)).to_u8())
+        b.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x10000 {
+        b.push_byte((0xE0 | (c >> 12)).to_u8())
+        b.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        b.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        b.push_byte((0xF0 | (c >> 18)).to_u8())
+        b.push_byte((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        b.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        b.push_byte((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+pub struct IssuedRecoveryCode {
+    pub verifier: Verifier
+    pub shown: str
+}
+
+impl Show for IssuedRecoveryCode {
+    fn show(_issued: IssuedRecoveryCode, mut s: str) { s.push("<redacted>") }
+}
+
+pub fn issue_recovery_code(cost: u64 = KDF_COST) -> IssuedRecoveryCode
+    needs { std.sys.Random } fails { Error }
+{
+    let raw = std.sys.Random.bytes(RECOVERY_CODE_LENGTH) catch { e => fail .Random(e) }
+    let code = recovery_code_from_bytes(raw)
+    let verifier = seal_secret(code, cost)?
+    IssuedRecoveryCode { verifier, shown: format_recovery_code(code) }
+}
