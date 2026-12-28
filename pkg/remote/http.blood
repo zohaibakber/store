@@ -1,0 +1,194 @@
+namespace remote
+
+/// Maximum request body size sent to either server (1 MiB), matching `pinned-http.ts`.
+pub const MAX_REQUEST_BODY_BYTES: u64 = 1_048_576
+
+/// Default maximum response body size (8 MiB).
+pub const MAX_RESPONSE_BODY_BYTES: u64 = 8_388_608
+
+@derive(std.Json)
+priv struct WireErrorEnvelope {
+    error: Option<WireErrorBody>
+}
+
+@derive(std.Json)
+priv struct WireErrorBody {
+    code: Option<str>
+    message: Option<str>
+}
+
+priv fn timeout_ms(ms: u64) -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+}
+
+priv fn post_json<Req: std.Json, Resp: std.Json>(
+    base: BaseUrl,
+    path: str,
+    token: Option<str>,
+    body: Req,
+    deadline_ms: u64,
+) -> Resp needs { http.Client } fails { Failure } {
+    let json = std.json.encode(body)
+    post_raw_json<Resp>(base, path, token, json, deadline_ms)?
+}
+
+priv fn post_raw_json<Resp: std.Json>(
+    base: BaseUrl,
+    path: str,
+    token: Option<str>,
+    json: str,
+    deadline_ms: u64,
+) -> Resp needs { http.Client } fails { Failure } {
+    if json.len() > MAX_REQUEST_BODY_BYTES {
+        fail .Refused {
+            code: .Other { code: "REQUEST_TOO_LARGE" }
+            status: 0
+            message: "The request body exceeds the 1 MiB limit."
+        }
+    }
+    let req = http.ClientRequest.post(base.join(path))
+        .with_json_body(json)
+        .with_timeout(timeout_ms(deadline_ms))
+        .with_max_response_bytes(MAX_RESPONSE_BODY_BYTES)
+    let req = attach_bearer(move req, token)?
+    let resp = send(move req)?
+    decode_json<Resp>(resp)?
+}
+
+priv fn get_json<Resp: std.Json>(
+    base: BaseUrl,
+    path: str,
+    token: Option<str>,
+    deadline_ms: u64,
+) -> Resp needs { http.Client } fails { Failure } {
+    let req = http.ClientRequest.get(base.join(path))
+        .with_timeout(timeout_ms(deadline_ms))
+        .with_max_response_bytes(MAX_RESPONSE_BODY_BYTES)
+    let req = attach_bearer(move req, token)?
+    let resp = send(move req)?
+    decode_json<Resp>(resp)?
+}
+
+priv fn get_json_opt<Resp: std.Json>(
+    base: BaseUrl,
+    path: str,
+    token: Option<str>,
+    deadline_ms: u64,
+) -> Option<Resp> needs { http.Client } fails { Failure } {
+    let req = http.ClientRequest.get(base.join(path))
+        .with_timeout(timeout_ms(deadline_ms))
+        .with_max_response_bytes(MAX_RESPONSE_BODY_BYTES)
+    let req = attach_bearer(move req, token)?
+    let resp = try { send(move req)? } catch {
+        Failure.Refused { status: 404, .. } => return .None,
+        e => fail e,
+    }
+    .Some(decode_json<Resp>(resp)?)
+}
+
+priv fn attach_bearer(move req: http.ClientRequest, token: Option<str>) -> http.ClientRequest fails { Failure } {
+    match token {
+        .None => req,
+        .Some(t) => req.with_bearer(t) catch {
+            _ => fail .Unreachable { detail: "The authorization header could not be encoded." },
+        },
+    }
+}
+
+priv fn send(move req: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { Failure } {
+    let resp = http.Client.execute(req) catch {
+        err => fail map_client_error(err),
+    }
+    if resp.status >= 300 && resp.status < 400 {
+        fail .Refused {
+            code: .Other { code: "REDIRECT_REFUSED" }
+            status: resp.status
+            message: "The server answered with a redirect, which this client never follows."
+        }
+    }
+    if !resp.is_ok() {
+        fail map_error_response(resp.status, resp.retry_after_secs(), resp.bytes())
+    }
+    resp
+}
+
+priv fn decode_json<Resp: std.Json>(resp: http.ClientResponse) -> Resp fails { Failure } {
+    resp.json<Resp>() catch {
+        _ => fail .Malformed { detail: "The server sent a response that could not be decoded." },
+    }
+}
+
+priv fn map_client_error(err: http.ClientError) -> Failure {
+    match err {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .TimedOut { detail: "The request timed out." },
+            .Connect { .. } => .Unreachable { detail: "Could not reach the server." },
+            .Dns { .. } => .Unreachable { detail: "Could not resolve the server address." },
+            .Tls { .. } => .Unreachable { detail: "Secure connection to the server failed." },
+            .Transport { .. } => .Unreachable { detail: "The connection to the server failed." },
+            .BodyRead { .. } => .Unreachable { detail: "The response body could not be read." },
+            .Cancelled => .Unreachable { detail: "The request was cancelled." },
+            .InvalidUrl { .. } => .Unreachable { detail: "The server URL is invalid." },
+            .InvalidHeader { .. } => .Unreachable { detail: "A request header is invalid." },
+            .Insecure => .Unreachable { detail: "Insecure connections are not allowed." },
+            .PrivateAddress { .. } => .Unreachable { detail: "The server address is not allowed." },
+            .Downgrade { .. } => .Unreachable { detail: "HTTPS downgrade was refused." },
+            .BadRedirect { .. } | .TooManyRedirects { .. } => .Refused {
+                code: .Other { code: "REDIRECT_REFUSED" }
+                status: 0
+                message: "The server answered with a redirect, which this client never follows."
+            },
+        },
+        .Response { status, headers, body, kind, .. } => match kind {
+            .Status => map_error_response(status, parse_retry_after(headers), body),
+            .BodyTooLarge { .. } => .Malformed { detail: "The server response exceeded the size limit." },
+            .Decode { .. } | .Malformed { .. } => .Malformed { detail: "The server sent a response that could not be decoded." },
+        },
+    }
+}
+
+priv fn parse_retry_after(headers: http.ClientHeaders) -> Option<u64> {
+    let raw = headers.get("retry-after") ?? return .None
+    http.parse_retry_after_secs(raw)
+}
+
+priv fn map_error_response(status: u16, retry_after: Option<u64>, body: [u8]) -> Failure {
+    if retry_after is .Some(_) && (status == 408 || status == 429 || status >= 500) {
+        return .Unavailable {
+            retry_after_secs: retry_after
+            status: .Some(status)
+            message: extract_message(body) ?? "The server asked the client to retry later."
+        }
+    }
+    let env: Option<WireErrorEnvelope> = try { .Some(std.json.decode_bytes<WireErrorEnvelope>(body)?) } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if env is .Some(e) && e.error is .Some(inner) && inner.code is .Some(raw_code) {
+        let code = decode_refusal_code(raw_code)
+        let message = inner.message ?? "Request failed ($status)."
+        if status == 408 || status == 429 || status >= 500 {
+            return .Unavailable {
+                retry_after_secs: retry_after
+                status: .Some(status)
+                message
+            }
+        }
+        return .Refused { code, status, message }
+    }
+    let message = extract_message(body) ?? "Request failed ($status)."
+    if status == 408 || status == 429 || status >= 500 {
+        return .Unavailable { retry_after_secs: retry_after, status: .Some(status), message }
+    }
+    if status == 401 {
+        return .SignedOut { message }
+    }
+    .Refused { code: .Other { code: "REFUSED" }, status, message }
+}
+
+priv fn extract_message(body: [u8]) -> Option<str> {
+    let env = try { std.json.decode_bytes<WireErrorEnvelope>(body)? } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let inner = env.error ?? return .None
+    inner.message.clone()
+}

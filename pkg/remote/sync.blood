@@ -1,0 +1,162 @@
+namespace remote
+
+@derive(std.Json)
+priv struct ReadyManifest {
+    @std.Json(rename: "_tag")
+    tag: str
+    manifest: authority.Manifest
+}
+
+priv fn encode_segment(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+priv const REGISTER_TIMEOUT_MS: u64 = 15_000
+priv const SUBMIT_TIMEOUT_MS: u64 = 15_000
+priv const RECEIPT_TIMEOUT_MS: u64 = 30_000
+priv const PULL_TIMEOUT_MS: u64 = 30_000
+priv const ACQUIRE_SNAPSHOT_TIMEOUT_MS: u64 = 30_000
+priv const SNAPSHOT_PART_TIMEOUT_MS: u64 = 30_000
+priv const STAGE_IMPORT_PART_TIMEOUT_MS: u64 = 60_000
+priv const COMMIT_IMPORT_TIMEOUT_MS: u64 = 120_000
+priv const IMPORT_STATUS_TIMEOUT_MS: u64 = 30_000
+
+/// Client for the nine sync endpoints in `packages/contracts/src/sync/api.ts`.
+pub service Sync {
+    fn register_replica(access_token: str, input: authority.Register) -> authority.Registration fails { Failure }
+    fn submit_command(access_token: str, input: authority.Submission) -> authority.Answer fails { Failure }
+    fn receipt(access_token: str, operation_id: shop.Id<shop.Operation>) -> Option<authority.Receipt> fails { Failure }
+    fn pull(access_token: str, input: authority.Pull) -> authority.Page fails { Failure }
+    fn acquire_snapshot(access_token: str, input: authority.Acquire) -> authority.Manifest fails { Failure }
+    fn snapshot_part(access_token: str, snapshot_id: shop.Id<authority.Snapshot>, part_number: shop.Positive) -> authority.Snapshot.Payload fails { Failure }
+    fn stage_import_part(access_token: str, import_id: shop.Id<authority.Import>, part_number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { Failure }
+    fn commit_import(access_token: str, import_id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { Failure }
+    fn import_status(access_token: str, import_id: shop.Id<authority.Import>) -> authority.Import.Status fails { Failure }
+}
+
+/// Live `Sync` implementation over `http.Client`.
+pub layer Sync.Live(base: BaseUrl): Sync needs { http.Client } {
+    fn register_replica(access_token: str, input: authority.Register) -> authority.Registration fails { Failure } {
+        post_json<authority.Register, authority.Registration>(
+            base,
+            "/api/sync/replicas",
+            .Some(access_token.clone()),
+            input,
+            REGISTER_TIMEOUT_MS,
+        )?
+    }
+
+    fn submit_command(access_token: str, input: authority.Submission) -> authority.Answer fails { Failure } {
+        post_json<authority.Submission, authority.Answer>(
+            base,
+            "/api/sync/commands",
+            .Some(access_token.clone()),
+            input,
+            SUBMIT_TIMEOUT_MS,
+        )?
+    }
+
+    fn receipt(access_token: str, operation_id: shop.Id<shop.Operation>) -> Option<authority.Receipt> fails { Failure } {
+        let path = "/api/sync/receipts/${encode_segment(operation_id.text)}"
+        get_json_opt<authority.Receipt>(base, path, .Some(access_token.clone()), RECEIPT_TIMEOUT_MS)?
+    }
+
+    fn pull(access_token: str, input: authority.Pull) -> authority.Page fails { Failure } {
+        post_json<authority.Pull, authority.Page>(
+            base,
+            "/api/sync/pull",
+            .Some(access_token.clone()),
+            input,
+            PULL_TIMEOUT_MS,
+        )?
+    }
+
+    fn acquire_snapshot(access_token: str, input: authority.Acquire) -> authority.Manifest fails { Failure } {
+        let ready = post_json<authority.Acquire, ReadyManifest>(
+            base,
+            "/api/sync/snapshots",
+            .Some(access_token.clone()),
+            input,
+            ACQUIRE_SNAPSHOT_TIMEOUT_MS,
+        )?
+        if ready.tag != "ready" {
+            fail .Malformed { detail: "The snapshot response had an unexpected tag." }
+        }
+        ready.manifest
+    }
+
+    fn snapshot_part(
+        access_token: str,
+        snapshot_id: shop.Id<authority.Snapshot>,
+        part_number: shop.Positive,
+    ) -> authority.Snapshot.Payload fails { Failure } {
+        let part_num: u64 = part_number.n
+        let path = "/api/sync/snapshots/${encode_segment(snapshot_id.text)}/parts/$part_num"
+        let req = http.ClientRequest.get(base.join(path))
+            .with_timeout(timeout_ms(SNAPSHOT_PART_TIMEOUT_MS))
+            .with_max_response_bytes(MAX_RESPONSE_BODY_BYTES)
+        let req = attach_bearer(move req, .Some(access_token.clone()))?
+        let resp = send(move req)?
+        let payload = resp.text() catch {
+            _ => fail .Malformed { detail: "The snapshot part was not valid UTF-8." },
+        }
+        let _ = std.json.decode<authority.Snapshot.Part>(payload) catch {
+            std.json.Bad { .. } => fail .Malformed { detail: "The snapshot part could not be decoded." },
+        }
+        authority.Snapshot.Payload { payload: payload.clone(), sha256: authority.sha256_hex(payload) }
+    }
+
+    fn stage_import_part(
+        access_token: str,
+        import_id: shop.Id<authority.Import>,
+        part_number: shop.Positive,
+        payload: str,
+    ) -> authority.Import.PartReceipt fails { Failure } {
+        if part_number.n > authority.MAX_IMPORT_PARTS {
+            fail .Refused {
+                code: .Shop { code: .InvalidOperation }
+                status: 0
+                message: "An import holds between 1 and ${authority.MAX_IMPORT_PARTS} parts."
+            }
+        }
+        let part_num: u64 = part_number.n
+        let path = "/api/sync/imports/${encode_segment(import_id.text)}/parts/$part_num"
+        post_raw_json<authority.Import.PartReceipt>(
+            base,
+            path,
+            .Some(access_token.clone()),
+            payload,
+            STAGE_IMPORT_PART_TIMEOUT_MS,
+        )?
+    }
+
+    fn commit_import(
+        access_token: str,
+        import_id: shop.Id<authority.Import>,
+        input: authority.Import,
+    ) -> authority.Import.Result fails { Failure } {
+        let path = "/api/sync/imports/${encode_segment(import_id.text)}/commit"
+        post_json<authority.Import, authority.Import.Result>(
+            base,
+            path,
+            .Some(access_token.clone()),
+            input,
+            COMMIT_IMPORT_TIMEOUT_MS,
+        )?
+    }
+
+    fn import_status(
+        access_token: str,
+        import_id: shop.Id<authority.Import>,
+    ) -> authority.Import.Status fails { Failure } {
+        let path = "/api/sync/imports/${encode_segment(import_id.text)}"
+        get_json<authority.Import.Status>(
+            base,
+            path,
+            .Some(access_token.clone()),
+            IMPORT_STATUS_TIMEOUT_MS,
+        )?
+    }
+}
