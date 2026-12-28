@@ -1,0 +1,108 @@
+namespace remote
+
+priv const MAX_VAULT_BYTES: u64 = 4_096
+priv const VAULT_FILE_MODE: u32 = 384
+
+/// Failure reading or writing the refresh-token vault. Never contains token bytes.
+@derive(Eq, Show)
+pub enum VaultError {
+    ReadFailed { detail: str }
+    WriteFailed { detail: str }
+}
+
+/// Persistent storage for the device's refresh token.
+pub service Vault {
+    fn load() -> Option<str> fails { VaultError }
+    fn save(token: str) fails { VaultError }
+    fn clear() fails { VaultError }
+}
+
+/// Shared backing store for `Vault.Memory`, exposed so tests can inspect or reuse saved tokens.
+pub struct MemoryVaultStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<Option<str>>>
+}
+
+pub fn MemoryVaultStore.new() -> MemoryVaultStore {
+    MemoryVaultStore { inner: std.sync.Shared.new_mutex<Option<str>>(.None) }
+}
+
+pub fn MemoryVaultStore.share(s: MemoryVaultStore) -> MemoryVaultStore {
+    MemoryVaultStore { inner: s.inner.share() }
+}
+
+pub fn MemoryVaultStore.release(move s: MemoryVaultStore) {
+    let MemoryVaultStore { inner } = move s
+    std.sync.Shared.release_mutex(move inner)
+}
+
+pub fn MemoryVaultStore.peek(s: MemoryVaultStore) -> Option<str> {
+    s.inner.with_mutex { mut slot => slot.clone() }
+}
+
+/// In-memory `Vault` layer for tests and ephemeral sessions.
+pub layer Vault.Memory(store: MemoryVaultStore): Vault {
+    fn load() -> Option<str> fails { VaultError } {
+        store.inner.with_mutex { mut slot => slot.clone() }
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let copy = token.clone()
+        store.inner.with_mutex { mut slot =>
+            slot = .Some(copy)
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        store.inner.with_mutex { mut slot =>
+            slot = .None
+        }
+    }
+}
+
+/// File-backed `Vault` layer: written atomically and durably with mode `0600`.
+pub layer Vault.File(path: str): Vault needs { std.sys.Fs } {
+    fn load() -> Option<str> fails { VaultError } {
+        let exists = std.sys.Fs.exists(path) catch {
+            _ => fail .ReadFailed { detail: "Could not inspect the refresh-token file." },
+        }
+        if !exists { return .None }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_VAULT_BYTES) catch {
+            _ => fail .ReadFailed { detail: "Could not read the refresh-token file." },
+        }
+        let text = bytes.to_str() catch {
+            _ => fail .ReadFailed { detail: "The refresh-token file is not valid UTF-8." },
+        }
+        let trimmed = text.trim()
+        if trimmed.is_empty() { .None } else { .Some(trimmed) }
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let os_path = std.path.OsPath.from_str(path)
+        let staged = std.sys.AtomicFile.create_os(os_path, VAULT_FILE_MODE) catch {
+            _ => fail .WriteFailed { detail: "Could not stage the refresh-token file." },
+        }
+        let write_err: Option<std.sys.IoError> = try {
+            std.sys.AtomicFile.write_all(staged, std.bytes.of_str(token))?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        if write_err is .Some(_) {
+            std.sys.AtomicFile.abort(move staged)
+            fail .WriteFailed { detail: "Could not write the refresh-token file." }
+        }
+        std.sys.AtomicFile.commit_durable(move staged, .Stable) catch {
+            _ => fail .WriteFailed { detail: "Could not commit the refresh-token file." },
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        let exists = std.sys.Fs.exists(path) catch {
+            _ => fail .WriteFailed { detail: "Could not inspect the refresh-token file." },
+        }
+        if !exists { return }
+        std.sys.Fs.remove(path) catch {
+            _ => fail .WriteFailed { detail: "Could not remove the refresh-token file." },
+        }
+    }
+}

@@ -1,0 +1,63 @@
+namespace remote
+
+/// The refusal code sent by the accounts or sync server.
+@derive(Eq, Show)
+pub enum RefusalCode {
+    Shop { code: shop.Refusal.Code }
+    Account { code: account.Refusal.Code }
+    Other { code: str }
+}
+
+/// One failure enum a caller can act on for both accounts and sync HTTP calls.
+@derive(Eq, Show)
+pub enum Failure {
+    Unreachable { detail: str }
+    TimedOut { detail: str }
+    SignedOut { message: str }
+    Refused { code: RefusalCode, status: u16, message: str }
+    Malformed { detail: str }
+    Unavailable { retry_after_secs: Option<u64>, status: Option<u16>, message: str }
+}
+
+pub fn Failure.shop_code(f: Failure) -> Option<shop.Refusal.Code> {
+    match f {
+        .Refused { code: .Shop { code }, .. } => .Some(code),
+        _ => .None,
+    }
+}
+
+pub fn Failure.account_code(f: Failure) -> Option<account.Refusal.Code> {
+    match f {
+        .Refused { code: .Account { code }, .. } => .Some(code),
+        _ => .None,
+    }
+}
+
+pub fn Failure.is_signed_out(f: Failure) -> bool {
+    f is .SignedOut { .. }
+}
+
+pub fn is_session_ending_code(code: account.Refusal.Code) -> bool {
+    match code {
+        .InvalidRefreshToken
+            | .RefreshReuseDetected
+            | .RefreshExpired
+            | .AccountNotFound
+            | .Unauthenticated
+            | .SessionRevoked => true,
+        _ => false,
+    }
+}
+
+priv fn decode_refusal_code(raw: str) -> RefusalCode {
+    let quoted = std.json.encode(raw)
+    let shop_code: Option<shop.Refusal.Code> = try { .Some(std.json.decode<shop.Refusal.Code>(quoted)?) } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if shop_code is .Some(code) { return .Shop { code } }
+    let account_code: Option<account.Refusal.Code> = try { .Some(std.json.decode<account.Refusal.Code>(quoted)?) } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if account_code is .Some(code) { return .Account { code } }
+    .Other { code: raw.clone() }
+}
