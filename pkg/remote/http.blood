@@ -176,11 +176,8 @@ priv fn map_error_response(status: u16, retry_after: Option<u64>, body: [u8]) ->
         return .Refused { code, status, message }
     }
     let message = extract_message(body) ?? "Request failed ($status)."
-    if status == 408 || status == 429 || status >= 500 {
+    if status == 401 || status == 408 || status == 429 || status >= 500 {
         return .Unavailable { retry_after_secs: retry_after, status: .Some(status), message }
-    }
-    if status == 401 {
-        return .SignedOut { message }
     }
     .Refused { code: .Other { code: "REFUSED" }, status, message }
 }
