@@ -18,12 +18,12 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 [STATUS.md](STATUS.md) says what is ported and what is left.
 
-| Package | Replaces |
-|---|---|
-| [`shop`](shop) | `contracts/src/{store,catalog}`, `sync/src/local-authority`, the rules in `sync/src/replica/projection.ts`, `db/src/shared` |
-| [`authority`](authority) | `apps/server/src/authority` apart from its live sockets, `db/src/authority` |
-| [`access`](access) | `packages/auth/src/{jwt,model}.ts` |
-| [`account`](account) | `apps/auth`, `packages/auth` apart from its client, `db/src/auth` |
+| Package                  | Replaces                                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| [`shop`](shop)           | `contracts/src/{store,catalog}`, `sync/src/local-authority`, the rules in `sync/src/replica/projection.ts`, `db/src/shared` |
+| [`authority`](authority) | `apps/server/src/authority` apart from its live sockets, `db/src/authority`                                                 |
+| [`access`](access)       | `packages/auth/src/{jwt,model}.ts`                                                                                          |
+| [`account`](account)     | `apps/auth`, `packages/auth` apart from its client, `db/src/auth`                                                           |
 
 ## What differs from the TypeScript
 
