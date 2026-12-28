@@ -2,7 +2,7 @@
 
 As of 28 December 2026. `main` is untouched: merging there deploys production and publishes a desktop release, so keep this work on `blood`.
 
-`blood test` passes all 61 tests, and `blood check` and `blood lint` are clean. The TypeScript app was never run beside this, so matching JSON and hashes rest on fixed vectors from its tests and on values computed separately in Python. Nothing here has been deployed or run as a server.
+`blood check` is clean and every package's tests pass. `insights`, `purchasing` and `staff` were run beside the TypeScript on generated cases and agree with it. For `shop`, `authority` and `access`, matching JSON and hashes still rest on fixed vectors from the TypeScript's tests and on values computed separately in Python. Nothing here has been deployed or run as a server.
 
 ## Ported
 
@@ -11,6 +11,11 @@ As of 28 December 2026. `main` is untouched: merging there deploys production an
 - **`access`**: today's ES256 access tokens, signed and checked.
 - **`account`**: registering, passwords, one-time codes, sessions, Google sign-in, renaming an organization, rate limits, and the HTTP routes for all of it.
 - **`purchasing`**: the text of a purchase order and its WhatsApp link.
+- **`insights`**: demand forecasts, stock plans, alerts, and sales summaries.
+- **`staff`**: PINs, roles, lockout, the recovery code, and the idle lock.
+- **`remote`**: talking to the accounts and sync servers, keeping a session fresh, and the live socket.
+- **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls. Numbers written in Urdu digits print in the wrong order until `bidi` is in.
+- **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
 
 ## The remote server
 
@@ -22,15 +27,19 @@ The server's half of `account` and `access` has no user.
 
 ## Left, in a sensible order
 
-1. The device's side: its database (`replica`), talking to the server (`remote`), staff and PINs (`staff`), and the engine that joins them (`sync`).
-2. Reads and commands for the screens (`inventory`), insights and analytics.
-3. The desktop app: its design kit, receipts and printing, then the screens.
+1. The device's database (`replica`) and the engine that joins it to the server (`sync`).
+2. Reads and commands for the screens (`inventory`), and storing what `insights` works out (`analytics`).
+3. The desktop app: its design kit (`kit`), text that mixes Urdu and numbers (`bidi`), then the screens.
 4. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
 
 ## Deploy before the new app ships
 
 - **Google sign-in.** Blood's `ui` can't receive a `com.tabaaq.desktop:` link, so the app listens on `http://127.0.0.1:<port>/callback` for the answer. The accounts Worker allows that address from the `google-loopback-redirect` branch on.
 - **Live updates.** Blood's WebSocket client can offer one subprotocol, and today's app offers two, the second carrying the token. The API Worker also takes the token from an `Authorization` header from the `live-authorization-header` branch on.
+
+## Missing on Windows
+
+Nothing has been tried on Windows. Printing, file dialogs and keeping a sign-in are not written for it, and receipts need HarfBuzz and FreeType there.
 
 ## Decisions to make
 
