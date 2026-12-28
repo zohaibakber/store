@@ -1,0 +1,13 @@
+Package {
+    name: "sync"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "replica", caps: [.Clock, .Random] }
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

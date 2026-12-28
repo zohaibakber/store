@@ -1,0 +1,26 @@
+namespace sync
+
+@derive(Copy, Eq, Show)
+pub struct Transfer { pub parts_done: u64, pub parts_total: u64 }
+
+@derive(Eq, Show)
+pub enum Health {
+    Running { syncing: bool, transfer: Option<Transfer> }
+    StorageError { message: str }
+    UpdateRequired { message: str }
+    RecoveryRequired { message: str }
+}
+
+@derive(Eq, Show)
+pub struct Status {
+    pub health: Health
+    pub refreshing: bool
+    pub live: bool
+    pub last_caught_up_at: Option<u64>
+}
+
+priv const UPDATE: str = "This version of the app is too old to sync. Update it to continue. Pending changes are saved on this device."
+priv const RESTORED: str = "The sync authority was restored or re-keyed; unsent commands are preserved."
+priv const SIGN_IN: str = "Sign in again to resume syncing. Pending changes are saved on this device."
+priv const GARBLED: str = "The server sent responses this app could not read. Sync keeps retrying on its own. Pending changes are saved on this device."
+priv const REFUSED: str = "The server refused the sync request. Sync keeps retrying on its own. Pending changes are saved on this device."

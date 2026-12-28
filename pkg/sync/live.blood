@@ -1,0 +1,64 @@
+namespace sync
+
+/// A frame is a hint unless its entire range follows a copy known to be current.
+/// An epoch change must be confirmed by HTTP before stopping the replica.
+pub fn Machine.frame(mut m: Machine, p: replica.Position, frame: authority.Frame, now: u64) -> bool {
+    if m.action is .Stopped { return false }
+    let end = match frame {
+        .Resume { .. } => {
+            m.wake(false, now)
+            return false
+        },
+        .Wake { epoch, horizon } | .Hello { epoch, horizon } => {
+            if epoch == p.epoch && horizon.n <= p.cursor.n { return false }
+            if epoch == p.epoch { m.hint(horizon.n) }
+            m.wake(false, now)
+            return false
+        },
+        .Transactions { epoch, to_commit_sequence, .. } => {
+            if epoch != p.epoch {
+                m.wake(false, now)
+                return false
+            }
+            to_commit_sequence.n
+        },
+    }
+    if end <= p.cursor.n { return false }
+    let following = m.horizon == .Some(p.cursor.n) && p.coverage is .Downloaded
+    m.hint(end)
+    if following && m.action is .Sleep { .. } && !m.cooling && contiguous(frame, p.cursor.n) { return true }
+    m.wake(false, now)
+    false
+}
+
+priv fn contiguous(frame: authority.Frame, cursor: u64) -> bool {
+    let .Transactions { from_commit_sequence, to_commit_sequence, transactions, schema_version, .. } = frame else { return false }
+    if schema_version > replica.SCHEMA_VERSION || transactions.is_empty() || transactions[0].sequence != from_commit_sequence { return false }
+    let last = from_commit_sequence.n
+    if last > cursor + 1 { return false }
+    for i in 1..transactions.len() {
+        if transactions[i].sequence.n.saturating_sub(last) != 1 { return false }
+        last = transactions[i].sequence.n
+    }
+    last == to_commit_sequence.n
+}
+
+/// Reconnect attempts have their own clock so a broken socket never delays HTTP.
+pub struct Socket {
+    priv backoff: u64 = 1_000
+    priv opened: Option<u64> = .None
+    priv next: u64 = 0
+}
+
+pub fn Socket.new() -> Socket { Socket {} }
+
+pub fn Socket.opened(mut s: Socket, now: u64) { s.opened = .Some(now) }
+
+pub fn Socket.closed(mut s: Socket, t: Sample) {
+    if s.opened is .Some(at) && t.now.saturating_sub(at) >= 30_000 { s.backoff = 1_000 }
+    s.opened = .None
+    s.next = t.now.saturating_add(jitter(s.backoff, t.draw))
+    s.backoff = std.num.min(MINUTE, s.backoff * 2)
+}
+
+pub fn Socket.retry_at(s: Socket) -> u64 { s.next }

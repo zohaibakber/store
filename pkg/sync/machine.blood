@@ -1,0 +1,220 @@
+namespace sync
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Inspect
+    Register
+    Upload
+    Pull { digest: bool }
+    Snapshot
+    Download
+    Install
+    Sleep { until: u64 }
+    Stopped
+}
+
+@derive(Eq, Show)
+pub enum Failure {
+    Offline
+    RetryAfter { millis: u64 }
+    Malformed
+    Refused
+    Storage
+    SignedOut
+    Restored
+    Protocol(shop.Refusal)
+}
+
+/// One action runs at a time. Feed its result back only after the replica has committed it.
+/// A restart forgets all of this and begins again at the durable position.
+pub struct Machine {
+    priv action: Action = .Inspect
+    priv live: bool = false
+    priv visible: bool = true
+    priv horizon: Option<u64> = .None
+    priv caught_up: Option<u64> = .None
+    priv active: u64 = MINUTE
+    priv cooling: bool = false
+    priv suspects: u64 = 0
+    priv problem: Option<Health> = .None
+    priv blocked_upload: bool = false
+    priv transfer: Option<Transfer> = .None
+    priv recovered: bool = false
+    priv advanced: bool = false
+    priv again: bool = false
+}
+
+pub fn Machine.new() -> Machine { Machine {} }
+
+pub fn Machine.action(m: Machine) -> Action { m.action }
+
+pub fn Machine.status(m: Machine) -> Status {
+    let syncing = !(m.action is .Sleep { .. } || m.action is .Stopped)
+    Status {
+        health: m.problem.clone() ?? Health.Running { syncing, transfer: m.transfer }
+        refreshing: false
+        live: m.live
+        last_caught_up_at: m.caught_up
+    }
+}
+
+pub fn Machine.stop(mut m: Machine) {
+    m.live = false
+    m.action = .Stopped
+    m.transfer = .None
+}
+
+priv fn Machine.sleep(mut m: Machine, t: Sample, slow: bool) {
+    if m.advanced { m.active = MINUTE }
+    let delay = poll(m.active, m.visible, m.live, slow, t.draw)
+    if !slow && !m.live && m.visible { m.active = std.num.min(MAX_RETRY, m.active * 2) }
+    m.action = .Sleep { until: t.now.saturating_add(delay) }
+    m.transfer = .None
+}
+
+pub fn Machine.connection(mut m: Machine, live: bool, visible: bool, t: Sample) {
+    if m.action is .Stopped || (m.live == live && m.visible == visible) { return }
+    m.live = live
+    m.visible = visible
+    if m.action is .Sleep { .. } && !m.cooling && m.problem.is_none() { m.sleep(t, false) }
+}
+
+/// Explicit wakes are local writes, focus and restored connectivity. None cuts short Retry-After.
+pub fn Machine.wake(mut m: Machine, explicit: bool, now: u64) {
+    let .Sleep { until } = m.action else {
+        if explicit && !(m.action is .Stopped) { m.again = true }
+        return
+    }
+    if m.cooling && now < until { return }
+    if explicit {
+        m.active = MINUTE
+        m.blocked_upload = false
+    }
+    m.action = .Inspect
+}
+
+pub fn Machine.inspect(mut m: Machine, p: replica.Position, now: u64) {
+    if m.action is .Sleep { until } && now >= until { m.wake(false, now) }
+    if !(m.action is .Inspect) { return }
+    m.cooling = false
+    m.again = false
+    m.advanced = false
+    m.recovered = false
+    if p.announce {
+        m.action = .Register
+    } else {
+        m.registered(p, now)
+    }
+}
+
+pub fn Machine.registered(mut m: Machine, p: replica.Position, now: u64) {
+    if m.blocked_upload { m.drained(p, now) } else { m.action = .Upload }
+}
+
+priv fn Machine.pull(mut m: Machine, p: replica.Position, now: u64) {
+    let following = p.coverage is .Downloaded && p.cursor.n >= (m.horizon ?? 0)
+    m.action = .Pull { digest: following && due(p.verified_at, now) }
+}
+
+pub fn Machine.drained(mut m: Machine, p: replica.Position, now: u64) {
+    if p.coverage is .NeedsSnapshot || (p.coverage is .Empty && p.cursor.n == 0) {
+        m.action = .Snapshot
+    } else {
+        m.pull(p, now)
+    }
+}
+
+pub fn Machine.hint(mut m: Machine, horizon: u64) {
+    m.horizon = .Some(std.num.max(m.horizon ?? 0, horizon))
+}
+
+pub fn Machine.uploaded(mut m: Machine, horizon: u64, outdated: bool) {
+    m.hint(horizon)
+    m.advanced = true
+    m.action = if outdated { .Register } else { .Upload }
+}
+
+pub fn Machine.pulled(mut m: Machine, p: replica.Position, outcome: replica.Outcome, horizon: u64, t: Sample) {
+    m.hint(horizon)
+    if outcome is .NeedsSnapshot {
+        m.repair(t)
+    } else if outcome is .Gap || (p.cursor.n < horizon && outcome is .Current) {
+        m.failed(.Malformed, t)
+    } else {
+        m.advanced = m.advanced || outcome is .Applied
+        if p.cursor.n < (m.horizon ?? 0) && outcome is .Applied {
+            m.pull(p, t.now)
+            return
+        }
+        m.horizon = .Some(horizon)
+        m.caught_up = .Some(t.now)
+        m.suspects = 0
+        if !m.blocked_upload { m.problem = .None }
+        if m.again { m.action = .Inspect } else { m.sleep(t, false) }
+    }
+}
+
+priv fn Machine.repair(mut m: Machine, t: Sample) {
+    if m.recovered || m.action is .Snapshot || m.transfer.is_some() {
+        m.sleep(t, true)
+    } else {
+        m.action = .Snapshot
+    }
+}
+
+pub fn Machine.progress(mut m: Machine, transfer: Transfer) {
+    m.transfer = .Some(transfer)
+    m.action = if transfer.parts_done < transfer.parts_total { .Download } else { .Install }
+}
+
+pub fn Machine.installed(mut m: Machine) {
+    m.transfer = .None
+    m.recovered = true
+    m.advanced = true
+    m.action = .Pull { digest: false }
+}
+
+priv fn Machine.suspend(mut m: Machine, message: str) {
+    m.problem = .Some(.RecoveryRequired { message: message.clone() })
+    m.stop()
+}
+
+pub fn Machine.failed(mut m: Machine, failure: Failure, t: Sample) {
+    match failure {
+        .SignedOut => m.suspend(SIGN_IN),
+        .Restored => m.suspend(RESTORED),
+        .Protocol(r) => match r.code {
+            .EpochMismatch => m.suspend(RESTORED),
+            .SchemaVersionUnsupported => {
+                m.problem = .Some(.UpdateRequired { message: UPDATE })
+                m.stop()
+            },
+            .SnapshotRequired => m.repair(t),
+            .SnapshotUnavailable => m.sleep(t, true),
+            .ReplicaSequenceGap => {
+                m.problem = .Some(.RecoveryRequired { message: r.message.clone() })
+                m.blocked_upload = true
+                if m.action is .Upload { m.action = .Pull { digest: false } } else { m.sleep(t, true) }
+            },
+            _ => m.suspend(r.message),
+        },
+        .RetryAfter { millis } => {
+            m.cooling = true
+            m.transfer = .None
+            m.action = .Sleep { until: t.now.saturating_add(std.num.min(MAX_RETRY, millis)) }
+        },
+        .Offline => m.sleep(t, false),
+        .Storage => {
+            m.problem = .Some(.StorageError { message: "Replica storage failed." })
+            m.sleep(t, true)
+        },
+        .Malformed | .Refused => {
+            m.suspects = std.num.min(m.suspects + 1, 3)
+            if m.suspects == 3 {
+                let message = if failure is .Malformed { GARBLED } else { REFUSED }
+                m.problem = .Some(.RecoveryRequired { message })
+            }
+            m.sleep(t, true)
+        },
+    }
+}
