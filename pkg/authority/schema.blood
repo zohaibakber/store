@@ -1,0 +1,25 @@
+namespace authority
+
+/// Creates the decision log's tables, after [[shop.schema]].
+pub fn schema() -> sql.Migration {
+    sql.Migration { version: 2, name: "authority", up: """
+CREATE TABLE state(
+    id INTEGER PRIMARY KEY CHECK (id = 1), organization_id TEXT NOT NULL, incarnation TEXT NOT NULL,
+    epoch TEXT NOT NULL, horizon INTEGER NOT NULL, retention_floor INTEGER NOT NULL,
+    digest TEXT, digest_horizon INTEGER);
+
+CREATE TABLE commits(
+    sequence INTEGER PRIMARY KEY, operation_id TEXT NOT NULL, decision TEXT NOT NULL,
+    changes TEXT NOT NULL, byte_length INTEGER NOT NULL);
+
+CREATE TABLE receipts(
+    operation_id TEXT PRIMARY KEY, replica_id TEXT NOT NULL, client_sequence INTEGER NOT NULL,
+    payload_hash TEXT NOT NULL, decision TEXT NOT NULL, commit_sequence INTEGER NOT NULL,
+    result TEXT NOT NULL, received_at INTEGER NOT NULL, UNIQUE (replica_id, client_sequence));
+
+CREATE TABLE replicas(
+    replica_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, device_label TEXT,
+    last_client_sequence INTEGER NOT NULL, registered_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+    schema_version INTEGER NOT NULL, schema_version_at INTEGER NOT NULL);
+""" }
+}

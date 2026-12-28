@@ -106,8 +106,8 @@ priv fn a_sale(id: str, number: u64, takes: Vec<Sale.Take>) -> Sale {
     let quantity: u64 = 0
     for take in takes { quantity += take.quantity.n }
     Sale {
-        command_id: id.clone()
-        device_id: "till"
+        command_id: Id.new(id)
+        device_id: Id.new("till")
         occurred_at: Positive.new(NOW)
         invoice_id: Id.new("invoice-$id")
         invoice_number: Positive.new(number)
@@ -127,12 +127,12 @@ priv fn a_sale(id: str, number: u64, takes: Vec<Sale.Take>) -> Sale {
 
 priv fn decided(c: Command) -> Decision needs { sql.Db } fails { sql.Error } {
     sql.tx_write() { tx =>
-        provide { sql.InTx(tx.id()) } { c.decide(Member { organization_id: "org-1", user_id: "cashier" })? }
+        provide { sql.InTx(tx.id()) } { c.decide(Member { organization_id: Id.new("org-1"), user_id: Id.new("cashier") })? }
     }?
 }
 
 priv fn written(id: str, writes: Vec<Write>) -> Decision needs { sql.Db } fails { sql.Error } {
-    let payload = CatalogWrite { command_id: id.clone(), device_id: "till", occurred_at: Positive.new(NOW), writes: writes.clone() }
+    let payload = CatalogWrite { command_id: Id.new(id), device_id: Id.new("till"), occurred_at: Positive.new(NOW), writes: writes.clone() }
     decided(.CatalogWrite { payload })?
 }
 

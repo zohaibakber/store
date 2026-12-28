@@ -1,0 +1,34 @@
+namespace authority
+
+priv fn pull_from(after: u64) -> Pull {
+    Pull { epoch: "1", subscription: .Operational, after_commit_sequence: Sequence { n: after }, digest_version: .Some(DIGEST_VERSION), max_bytes: .None }
+}
+
+test "a page brings the commits after a sequence" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = registered("till", 2)?
+        for i in 1..=5 {
+            let _ = sent(cashier(), submission("till", i, i - 1, categories("op-$i", [a_category("c$i")])))?
+        }
+        let page = pull(cashier(), pull_from(2))?
+        assert [c.sequence.n for c in page.transactions] == [3, 4, 5]
+        assert page.next_commit_sequence == page.horizon
+        assert page.digest.is_some()
+
+        let s = state(cashier())?
+        let one = page_after(Sequence { n: 2 }, s, 1_000, 1)?
+        assert one.transactions.len() == 1
+        assert one.next_commit_sequence == Sequence { n: 3 }
+        assert page_after(Sequence { n: 0 }, s, 2, MAX_PAGE_BYTES)?.next_commit_sequence == Sequence { n: 2 }
+        assert pull(cashier(), pull_from(5))?.transactions.is_empty()
+        assert code(try_pull(pull_from(6))?) == .Some(.SnapshotRequired)
+    }
+}
+
+priv fn try_pull(p: Pull) -> Result<Page, shop.Refusal> needs { sql.Db } fails { sql.Error } {
+    try { Result<Page, shop.Refusal>.Ok(pull(cashier(), p)?) } catch {
+        shop.Refusal { code, message } => .Err(shop.Refusal { code, message }),
+        _ => ?,
+    }
+}

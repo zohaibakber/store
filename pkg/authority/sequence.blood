@@ -1,0 +1,32 @@
+namespace authority
+
+/// A place in a log. JSON carries it as decimal text, because JavaScript numbers run out first.
+@derive(Copy, Eq, Ord, Show)
+pub struct Sequence { pub n: u64 }
+
+priv fn is_decimal(text: str) -> bool {
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return false }
+    }
+    !text.is_empty()
+}
+
+impl std.Json for Sequence {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { "${x.n}".to_json(mut out, mut at) }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Sequence>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
+        if !is_decimal(text) { fail std.json.Bad { at: start, expected: "a decimal sequence", found: .Str } }
+        // Text too long for a number names a place past the end of any log.
+        Sequence { n: std.num.parse_u64(text) ?? std.u64.MAX }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Sequence", found: .Missing }
+    }
+}

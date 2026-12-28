@@ -1,0 +1,65 @@
+namespace authority
+
+priv fn cashier() -> shop.Member { shop.Member { organization_id: shop.Id.new("org-1"), user_id: shop.Id.new("cashier") } }
+
+priv fn someone_else() -> shop.Member { shop.Member { organization_id: shop.Id.new("org-1"), user_id: shop.Id.new("other") } }
+
+priv fn categories(id: str, writes: Vec<shop.Write>) -> shop.Command {
+    .CatalogWrite { payload: shop.CatalogWrite {
+        command_id: shop.Id.new(id)
+        device_id: shop.Id.new("till")
+        occurred_at: shop.Positive.new(1_700_000_000_000)
+        writes: writes.clone()
+    } }
+}
+
+priv fn a_category(id: str) -> shop.Write {
+    .Category(.Upsert {
+        id: shop.Id.new(id)
+        expected_row_version: .None
+        row: shop.Category { name: shop.Name.new("Category $id"), tracks_packs: true }
+    })
+}
+
+priv fn a_supplier(id: str) -> shop.Write {
+    .Supplier(.Upsert {
+        id: shop.Id.new(id)
+        expected_row_version: .None
+        row: shop.Supplier { name: shop.Name.new("Supplier $id"), phone: .None, note: .None }
+    })
+}
+
+/// The `n`th command of `replica`, sent when its copy stood at `after`.
+priv fn submission(replica: str, n: u64, after: u64, c: shop.Command) -> Submission {
+    Submission {
+        organization_id: shop.Id.new("org-1")
+        epoch: "1"
+        replica_id: shop.Id.new(replica)
+        client_sequence: Sequence { n }
+        operation_id: c.id()
+        payload_hash: payload_hash(c)
+        command: c.clone()
+        after_commit_sequence: Sequence { n: after }
+        max_bytes: .None
+    }
+}
+
+priv fn registered(replica: str, version: u64) -> Registration needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    register(cashier(), Register {
+        replica_id: shop.Id.new(replica)
+        device_label: .Some("The $replica")
+        schema_version: shop.Positive.new(version)
+    })?
+}
+
+/// Submits in a transaction of its own, as a server does.
+priv fn sent(by: shop.Member, s: Submission) -> Submitted needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { submit(by, s)? } }?
+}
+
+priv fn code<T>(r: Result<T, shop.Refusal>) -> Option<shop.Refusal.Code> {
+    match r {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e.code),
+    }
+}

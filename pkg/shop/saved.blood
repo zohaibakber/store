@@ -13,11 +13,11 @@ pub trait Record {
 pub struct Stamp {
     pub created_at: u64
     pub updated_at: u64
-    pub organization_id: str
-    pub created_by_user_id: str
-    pub updated_by_user_id: str
-    pub device_id: str
-    pub operation_id: str
+    pub organization_id: Id<Organization>
+    pub created_by_user_id: Id<User>
+    pub updated_by_user_id: Id<User>
+    pub device_id: Id<Device>
+    pub operation_id: Id<Operation>
     pub row_version: u64
 }
 

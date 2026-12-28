@@ -1,0 +1,67 @@
+namespace authority
+
+/// Bumped when the text that is hashed changes.
+pub const DIGEST_VERSION: u64 = 4
+
+priv const DOMAIN: str = "store.sync.partition-digest.v4"
+
+/// Hashes of every record's id and version. A replica whose digest at the same sequence differs has
+/// diverged, and `entities` says where.
+@derive(Eq, Show, std.Json)
+pub struct Digest {
+    pub version: u64
+    pub digest: str
+    pub count: u64
+    pub entities: Map<str, str>
+}
+
+@derive(sql.Row)
+priv struct Versioned { priv id: str, priv version: u64 }
+
+/// The digest of the records as they stand.
+pub fn digest() -> Digest needs { sql.Db } fails { sql.Error } {
+    let count: u64 = 0
+    let entities = Map.new<str, str>()
+    let hashes = ""
+    for e in shop.Entity.values() {
+        let records = versions(e)?
+        count += records.len()
+        let hash = entity_hash(e, records)
+        hashes.push("\n${e.name()}:$hash")
+        entities.insert(e.name(), hash)
+    }
+    Digest { version: DIGEST_VERSION, digest: sha256_hex("$DOMAIN\n$count$hashes"), count, entities }
+}
+
+/// The ids and versions in the order that their hashed lines sort, where `:` ends the id.
+priv fn versions(e: shop.Entity) -> Vec<Versioned> needs { sql.Db } fails { sql.Error } {
+    let version = sql.frag(if e is .StockMovement { "1" } else { "row_version" })
+    sql"SELECT id, $version AS version FROM ${sql.ident(e.table())} ORDER BY id || ':'".query_as<Versioned>()?
+}
+
+priv fn entity_hash(e: shop.Entity, records: Vec<Versioned>) -> str {
+    let hash = std.crypto.Sha256.new()
+    hash.update("$DOMAIN\n${e.name()}\n${records.len()}\n")
+    let line = ""
+    for i in 0..records.len() {
+        line.clear()
+        if i > 0 { line.push("\n") }
+        line.push(e.name())
+        line.push(":")
+        line.push(records[i].id)
+        line.push(":")
+        line.push_u64(records[i].version)
+        hash.update(line)
+    }
+    std.enc.hex_32(hash.finish())
+}
+
+/// The digest at `horizon`, which is the shop's last commit. It is worked out once per commit.
+priv fn digest_at(horizon: Sequence) -> Digest needs { sql.Db } fails { sql.Error } {
+    if sql"SELECT digest FROM state WHERE digest_horizon = $horizon".scalar_opt<str>()? is .Some(kept) {
+        if (try std.json.decode<Digest>(kept)) is .Ok(d) { return d }
+    }
+    let d = digest()?
+    let _ = sql"UPDATE state SET digest = ${std.json.encode(d)}, digest_horizon = $horizon".exec()?
+    d
+}

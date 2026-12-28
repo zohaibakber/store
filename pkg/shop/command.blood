@@ -8,12 +8,15 @@ pub enum Command {
     CatalogWrite { payload: CatalogWrite }
 }
 
+/// The most edits one command may hold.
+pub const MAX_WRITES: u64 = 1_000
+
 /// Catalogue edits that are accepted or refused together, in order.
 @derive(Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct CatalogWrite {
-    pub command_id: str
-    pub device_id: str
+    pub command_id: Id<Operation>
+    pub device_id: Id<Device>
     pub occurred_at: Positive
     pub writes: Vec<Write>
 }
@@ -31,7 +34,7 @@ pub enum Outcome {
 @derive(Eq, Show)
 pub struct Decision { pub outcome: Outcome, pub changes: Vec<Change> }
 
-pub fn Command.id(c: Command) -> str {
+pub fn Command.id(c: Command) -> Id<Operation> {
     match c {
         .IssueInvoice { payload } => payload.command_id.clone(),
         .CatalogWrite { payload } => payload.command_id.clone(),
@@ -64,6 +67,9 @@ priv fn accept(c: Command, by: Member) -> Decision needs { sql.Db } fails { Refu
                 Decision { outcome, changes: commit.changes }
             },
             .CatalogWrite { payload } => {
+                if payload.writes.is_empty() || payload.writes.len() > MAX_WRITES {
+                    fail Refusal.invalid("A command holds between 1 and $MAX_WRITES edits.")
+                }
                 let commit = Commit.new(by, payload.command_id, payload.device_id, payload.occurred_at)
                 for w in payload.writes { write(w, mut commit)? }
                 Decision { outcome: .CatalogWrite { rows_written: payload.writes.len() }, changes: commit.changes }
@@ -80,5 +86,22 @@ priv fn write(w: Write, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Err
         .Supplier(e) => write_supplier(e, mut c)?,
         .PurchaseOrder(e) => write_order(e, mut c)?,
         .PurchaseOrderItem(e) => write_order_line(e, mut c)?,
+    }
+}
+
+/// Whether `c` touches suppliers, purchase orders or deliveries, which the oldest devices cannot hold.
+pub fn Command.is_purchasing(c: Command) -> bool {
+    match c {
+        .IssueInvoice { .. } => false,
+        .CatalogWrite { payload } => {
+            for w in payload.writes {
+                match w {
+                    .Supplier(_) | .PurchaseOrder(_) | .PurchaseOrderItem(_) => return true,
+                    .Batch(.Upsert { receipt: .Some(_), .. }) => return true,
+                    _ => {},
+                }
+            }
+            false
+        },
     }
 }

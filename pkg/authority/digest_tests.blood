@@ -1,0 +1,16 @@
+namespace authority
+
+/// Worked out apart from this code, from the TypeScript contract.
+test "the digest covers every id and version in byte order" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = registered("till", 2)?
+        let _ = sent(cashier(), submission("till", 1, 0, categories("op-1", [a_category("é"), a_category("a"), a_category("a-b")])))?
+        let _ = sql"UPDATE categories SET row_version = 2 WHERE id = 'a-b'".exec()?
+        let d = digest()?
+        assert d.count == 3
+        std.test.assert_eq("category", d.entities.get("category")?, "7cf98e89b9dadc29e174a85008c543821ef298c68341ae3edc3b645cf36571af")
+        std.test.assert_eq("product", d.entities.get("product")?, "96e04621c6f547c139253a932880b3c8e89a1a3fe3897978fb4166a12cb8ecea")
+        std.test.assert_eq("digest", d.digest, "d6a0ce039e193446d5fee73b485d49eee09e531ff336c4f406b2c4a81e81608b")
+    }
+}

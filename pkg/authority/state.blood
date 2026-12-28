@@ -1,0 +1,50 @@
+namespace authority
+
+/// Where the shop's log stands. `horizon` is the last decision, and `retention_floor` the last one
+/// that is no longer kept.
+@derive(Eq, Show, sql.Row)
+pub struct State {
+    pub organization_id: shop.Id<shop.Organization>
+    pub incarnation: str
+    pub epoch: str
+    pub horizon: Sequence
+    pub retention_floor: Sequence
+}
+
+impl sql.FromVal for Sequence {
+    fn from_val(v: sql.Val) -> Sequence fails { sql.Error } { Sequence { n: sql.FromVal.from_val<u64>(v)? } }
+}
+
+impl sql.ToVal for Sequence {
+    fn to_val(x: Sequence) -> sql.Val fails { sql.Error } { sql.ToVal.to_val(x.n)? }
+}
+
+impl sql.Param for Sequence {
+    fn write_sql(x: Sequence, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+priv fn refusal(code: shop.Refusal.Code, message: str) -> shop.Refusal {
+    shop.Refusal { code, message: message.clone() }
+}
+
+/// The state of `by`'s shop, which exists once a replica has registered.
+pub fn state(by: shop.Member) -> State needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let stored = sql"SELECT * FROM state".query_opt<State>()?
+    if stored is .Some(s) && s.organization_id == by.organization_id { return s.clone() }
+    fail refusal(.EpochMismatch, "This organization inventory is not ready.")
+}
+
+priv fn opened(by: shop.Member) -> State needs { sql.Db, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let incarnation = fresh_id()?
+    let _ = sql"""
+        INSERT INTO state(id, organization_id, incarnation, epoch, horizon, retention_floor)
+        VALUES(1, ${by.organization_id}, $incarnation, '1', 0, 0) ON CONFLICT(id) DO NOTHING
+        """.exec()?
+    state(by)?
+}
+
+priv fn fresh_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.Uuid.v4()?.text().replace("-", "")
+}

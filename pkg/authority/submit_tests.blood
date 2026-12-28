@@ -1,0 +1,101 @@
+namespace authority
+
+test "a command is decided once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let r = registered("till", 2)?
+        assert (r.next_client_sequence, r.horizon) == (Sequence { n: 1 }, Sequence { n: 0 })
+
+        let s = submission("till", 1, 0, categories("op-1", [a_category("general")]))
+        let first = sent(cashier(), s)?
+        assert first.answer.receipt.decision == .Accepted
+        assert first.answer.page.is_some()
+        assert first.commit.is_some()
+
+        let again = sent(cashier(), s)?
+        assert again.answer == first.answer
+        assert again.commit is .None
+        assert receipt(cashier(), s.operation_id)? == .Some(first.answer.receipt.clone())
+        assert registered("till", 2)?.next_client_sequence == Sequence { n: 2 }
+    }
+}
+
+test "a refused command still takes its place in the log" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = registered("till", 2)?
+        let _ = sent(cashier(), submission("till", 1, 0, categories("op-1", [a_category("general")])))?
+        let refused = sent(cashier(), submission("till", 2, 1, categories("op-2", [a_category("general")])))?
+        assert refused.answer.receipt.decision == .Rejected
+        assert refused.answer.receipt.commit_sequence == Sequence { n: 2 }
+        std.test.assert_eq("result", refused.answer.receipt.result, r#"{"_tag":"rejected","code":"ENTITY_CONFLICT","message":"Category general already exists."}"#)
+        assert refused.commit.is_some()
+        assert refused.answer.page.is_some()
+    }
+}
+
+test "the answer is written the way devices read it" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let incarnation = registered("till", 2)?.incarnation
+        let c = categories("op-1", [a_category("general")])
+        let answer = sent(cashier(), submission("till", 1, 0, c))?.answer
+        let change = r#"{"entity":"category","action":"upsert","entityId":"general","rowVersion":1,"row":{"id":"general","name":"Category general","tracksPacks":true,"createdAt":1700000000000,"updatedAt":1700000000000,"organizationId":"org-1","createdByUserId":"cashier","updatedByUserId":"cashier","deviceId":"till","operationId":"op-1","rowVersion":1}}"#
+        let page = r#"{"epoch":"1","incarnation":"@incarnation","subscription":"operational","schemaVersion":1,"transactions":[{"commitSequence":"1","operationId":"op-1","decision":"accepted","changes":[@change]}],"nextCommitSequence":"1","horizon":"1","retentionFloor":"0"}"#
+            .replace("@incarnation", incarnation).replace("@change", change)
+        let expected = r#"{"operationId":"op-1","replicaId":"till","clientSequence":"1","payloadHash":"@hash","decision":"accepted","commitSequence":"1","result":{"_tag":"catalogWrite","rowsWritten":1},"page":@page}"#
+            .replace("@hash", payload_hash(c)).replace("@page", page)
+        std.test.assert_eq("answer", std.json.encode(answer), expected)
+    }
+}
+
+test "a submission must fit the shop, the replica and its own hash" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let s = submission("till", 1, 0, categories("op-1", [a_category("general")]))
+        assert code(refused(cashier(), s)?) == .Some(.EpochMismatch)
+        let _ = registered("till", 2)?
+
+        let other_shop = Submission { organization_id: shop.Id.new("org-2"), ..s.clone() }
+        assert code(refused(cashier(), other_shop)?) == .Some(.OrganizationMismatch)
+        let wrong_hash = Submission { payload_hash: "0", ..s.clone() }
+        assert code(refused(cashier(), wrong_hash)?) == .Some(.InvalidPayloadHash)
+        let old_epoch = Submission { epoch: "2", ..s.clone() }
+        assert code(refused(cashier(), old_epoch)?) == .Some(.EpochMismatch)
+        let stranger = Submission { replica_id: shop.Id.new("phone"), ..s.clone() }
+        assert code(refused(cashier(), stranger)?) == .Some(.ReplicaUnknown)
+        assert code(refused(someone_else(), s)?) == .Some(.ReplicaOwnedByOther)
+        let gap = Submission { client_sequence: Sequence { n: 5 }, ..s.clone() }
+        assert code(refused(cashier(), gap)?) == .Some(.ReplicaSequenceGap)
+
+        let _ = sent(cashier(), s)?
+        let reused = submission("till", 2, 1, categories("op-1", [a_category("other")]))
+        assert code(refused(cashier(), reused)?) == .Some(.OperationIdReused)
+        let misnamed = Submission { operation_id: shop.Id.new("op-9"), ..submission("till", 2, 1, categories("op-2", [a_category("other")])) }
+        assert sent(cashier(), misnamed)?.answer.receipt.result.contains("COMMAND_IDENTITY_MISMATCH")
+    }
+}
+
+priv fn refused(by: shop.Member, s: Submission) -> Result<Submitted, shop.Refusal> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    try { Result<Submitted, shop.Refusal>.Ok(sent(by, s)?) } catch {
+        shop.Refusal { code, message } => .Err(shop.Refusal { code, message }),
+        _ => ?,
+    }
+}
+
+test "purchases wait for devices that cannot hold them" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        std.sys.Clock.Test.advance(std.time.seconds(100 * 86_400))
+        assert registered("old", 1)?.lowest_active_schema_version == 1
+        assert registered("till", 2)?.lowest_active_schema_version == 1
+
+        let held = sent(cashier(), submission("till", 1, 0, categories("op-1", [a_supplier("acme")])))?
+        assert held.answer.receipt.result.contains("Update Tabaaq on The old before using suppliers and purchase orders.")
+
+        std.sys.Clock.Test.advance(std.time.seconds(15 * 86_400))
+        assert registered("till", 2)?.lowest_active_schema_version == 2
+        let free = sent(cashier(), submission("till", 2, 1, categories("op-2", [a_supplier("acme")])))?
+        assert free.answer.receipt.decision == .Accepted
+    }
+}

@@ -1,0 +1,43 @@
+namespace shop
+
+/// A stored record as snapshots and imports carry it.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Image {
+    pub entity: Entity
+    pub entity_id: str
+    pub row_version: u64
+    /// The record's JSON.
+    @std.Json(raw)
+    pub row: str
+}
+
+/// Up to `limit` records of kind `e` whose ids sort after `after`, in id order.
+pub fn Entity.images(e: Entity, after: str, limit: u64) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
+    match e {
+        .Category => saved_images<Category>(after, limit)?,
+        .Product => saved_images<Product>(after, limit)?,
+        .Batch => saved_images<Batch>(after, limit)?,
+        .Invoice => saved_images<Invoice>(after, limit)?,
+        .InvoiceItem => saved_images<Invoice.Item>(after, limit)?,
+        .Supplier => saved_images<Supplier>(after, limit)?,
+        .PurchaseOrder => saved_images<PurchaseOrder>(after, limit)?,
+        .PurchaseOrderItem => saved_images<PurchaseOrder.Item>(after, limit)?,
+        .StockMovement => [
+            Image { entity: e, entity_id: m.id.text.clone(), row_version: 1, row: std.json.encode(m) }
+            for m in after_id(e, after, limit).query_as<Movement>()?
+        ],
+    }
+}
+
+priv fn saved_images<T: Record + std.Json + sql.Row>(after: str, limit: u64) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
+    let e = Record.entity<T>()
+    [
+        Image { entity: e, entity_id: s.id.text.clone(), row_version: s.stamp.row_version, row: std.json.encode(s) }
+        for s in after_id(e, after, limit).query_as<Saved<T>>()?
+    ]
+}
+
+priv fn after_id(e: Entity, after: str, limit: u64) -> sql.Query {
+    sql"SELECT * FROM ${sql.ident(e.table())} WHERE id > $after ORDER BY id LIMIT $limit"
+}

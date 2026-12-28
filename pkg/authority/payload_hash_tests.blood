@@ -1,0 +1,24 @@
+/// The hashes come from the TypeScript implementation, which devices still run.
+namespace authority
+
+test "keys are hashed in order" {
+    let v = std.json.Value.parse(r#"{"b":1,"a":[2,{"z":null,"y":"é"}]}"#)?
+    std.test.assert_eq("nested", payload_hash(v), "ec16434fd977b8278695259ef46f4abb10fc5095b65acc000e1987bed40a04f9")
+    std.test.assert_eq("null", payload_hash(std.json.Value.Null), "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b")
+}
+
+priv const LAST_UNIT_SALE: str = r#"{"_tag":"issueInvoice","payload":{"commandId":"sale-a","deviceId":"replica-a","occurredAt":1700000000000,"invoiceId":"sale-a","invoiceNumber":1,"input":{"customerName":null,"items":[{"productId":"product-1","batchId":"batch-1","quantity":1,"quantityType":"unit","salePrice":100}]},"allocations":[{"invoiceItemId":"item-a","saleMovementId":"move-a","openPackMovementId":null,"productId":"product-1","batchId":"batch-1","quantity":1,"quantityType":"unit","salePrice":100,"packsOpened":0}]}}"#
+
+test "a sale hashes as its device hashed it" {
+    let sale = std.json.decode<shop.Command>(LAST_UNIT_SALE)?
+    std.test.assert_eq("sale", payload_hash(sale), "32deba780e9ff29bb64bf8e00351f7341f16d1c4360dc1773a689a3403980050")
+}
+
+test "a sequence is decimal text" {
+    assert std.json.encode(Sequence { n: 12 }) == r#""12""#
+    assert std.json.decode<Sequence>(r#""0012""#)? == Sequence { n: 12 }
+    assert std.json.decode<Sequence>(r#""99999999999999999999999""#)? == Sequence { n: std.u64.MAX }
+    for bad in ["12", r#""""#, r#""-1""#, r#""1.0""#, r#"" 1""#, r#""+1""#] {
+        assert (try std.json.decode<Sequence>(bad)).is_err()
+    }
+}

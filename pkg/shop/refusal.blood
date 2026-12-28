@@ -1,20 +1,32 @@
 namespace shop
 
-/// Why the shop turned a command down. A refused command leaves no change behind.
+/// Why a command or a request was turned down. A refused command leaves no change behind.
 @derive(Eq, Show, std.Json)
 pub struct Refusal {
     pub code: Refusal.Code
     pub message: str
 }
 
+/// The codes a device knows how to handle, on a refused command or a refused request.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "SCREAMING_SNAKE_CASE")
 pub enum Refusal.Code {
+    OrganizationMismatch
     InvalidOperation
+    OperationIdReused
     InsufficientStock
     InvoiceIdentityConflict
     EntityConflict
     EntityRelationInvalid
+    ReplicaSequenceGap
+    EpochMismatch
+    ReplicaUnknown
+    ReplicaOwnedByOther
+    CommandIdentityMismatch
+    InvalidPayloadHash
+    SnapshotRequired
+    SnapshotUnavailable
+    SchemaVersionUnsupported
     SupplierHasOrders
     PurchaseOrderTransitionInvalid
     PurchaseOrderNotOpen
@@ -23,6 +35,7 @@ pub enum Refusal.Code {
     PurchaseOrderItemQuantityInvalid
     PurchaseOrderItemReceived
     PurchaseOrderReceiptProductMismatch
+    ReplicaSchemaOutdated
 }
 
 pub fn Refusal.conflict(message: str) -> Refusal {

@@ -1,0 +1,118 @@
+namespace authority
+
+/// Replicas older than this version cannot hold suppliers and purchase orders.
+priv const PURCHASING_VERSION: u64 = 2
+
+/// How long a replica that has gone quiet can still hold back newer kinds of record.
+priv const ACTIVE_MS: u64 = 14 * 24 * 60 * 60_000
+
+priv const DAY_MS: u64 = 24 * 60 * 60_000
+
+/// One device's copy of the shop.
+@derive(Eq, Show, sql.Row)
+pub struct Replica {
+    pub replica_id: shop.Id<Replica>
+    pub owner_user_id: shop.Id<shop.User>
+    pub device_label: Option<str>
+    pub last_client_sequence: Sequence
+    pub schema_version: u64
+    pub schema_version_at: u64
+    pub last_seen_at: u64
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Register {
+    pub replica_id: shop.Id<Replica>
+    pub device_label: Option<str>
+    pub schema_version: shop.Positive
+}
+
+/// Where a registered replica picks up.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Registration {
+    pub replica_id: shop.Id<Replica>
+    pub next_client_sequence: Sequence
+    pub epoch: str
+    pub incarnation: str
+    pub retention_floor: Sequence
+    pub horizon: Sequence
+    pub schema_version: u64
+    pub lowest_active_schema_version: u64
+}
+
+/// Adds the replica, or renews it for the user who added it.
+pub fn register(by: shop.Member, r: Register) -> Registration needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let s = opened(by)?
+    let at = now()
+    let version: u64 = r.schema_version.n
+    let last = Sequence { n: 0 }
+    if find_replica(r.replica_id)? is .Some(known) {
+        require_owner(known, by)?
+        last = known.last_client_sequence
+        let label = if r.device_label is .None { known.device_label.clone() } else { r.device_label.clone() }
+        let version_at = if known.schema_version == version { known.schema_version_at } else { at }
+        let _ = sql"""
+            UPDATE replicas SET device_label = $label, last_seen_at = $at, schema_version = $version,
+                schema_version_at = $version_at
+            WHERE replica_id = ${r.replica_id}
+            """.exec()?
+    } else {
+        let _ = sql"""
+            INSERT INTO replicas VALUES(${r.replica_id}, ${by.user_id}, ${r.device_label}, 0, $at, $at, $version, $at)
+            """.exec()?
+    }
+    let lowest = version
+    for other in active_replicas(at)? { lowest = std.num.min(lowest, other.schema_version) }
+    Registration {
+        replica_id: r.replica_id.clone()
+        next_client_sequence: Sequence { n: last.n + 1 }
+        epoch: s.epoch
+        incarnation: s.incarnation
+        retention_floor: s.retention_floor
+        horizon: s.horizon
+        schema_version: WIRE_VERSION
+        lowest_active_schema_version: lowest
+    }
+}
+
+priv fn find_replica(id: shop.Id<Replica>) -> Option<Replica> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM replicas WHERE replica_id = $id".query_opt<Replica>()?
+}
+
+priv fn require_replica(id: shop.Id<Replica>, by: shop.Member) -> Replica needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let r = find_replica(id)? ?? fail refusal(.ReplicaUnknown, "This replica is not registered.")
+    require_owner(r, by)?
+    r
+}
+
+priv fn require_owner(r: Replica, by: shop.Member) fails { shop.Refusal } {
+    if r.owner_user_id != by.user_id {
+        fail refusal(.ReplicaOwnedByOther, "This replica belongs to another user.")
+    }
+}
+
+/// The replicas seen lately, latest first, without those that have since been updated.
+priv fn active_replicas(at: u64) -> Vec<Replica> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT * FROM replicas ORDER BY last_seen_at DESC, replica_id".query_as<Replica>()?
+    let since = at.saturating_sub(ACTIVE_MS)
+    [r.clone() for r in all if r.last_seen_at >= since && !was_updated(r, all)]
+}
+
+/// Whether `old` went quiet a day before some device first ran a newer version. An updated device
+/// registers anew, so that is most likely the same one.
+priv fn was_updated(old: Replica, all: [Replica]) -> bool {
+    for r in all {
+        if r.schema_version > old.schema_version && old.last_seen_at + DAY_MS < r.schema_version_at { return true }
+    }
+    false
+}
+
+/// The latest active replica that cannot hold a purchase, other than `except`.
+priv fn before_purchasing(at: u64, except: shop.Id<Replica>) -> Option<Replica> needs { sql.Db } fails { sql.Error } {
+    for r in active_replicas(at)? {
+        if r.schema_version < PURCHASING_VERSION && r.replica_id != except { return .Some(r.clone()) }
+    }
+    .None
+}

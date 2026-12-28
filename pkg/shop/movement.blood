@@ -14,10 +14,10 @@ pub struct Movement {
     pub pack_delta: i64
     pub unit_delta: i64
     pub note: Option<str>
-    pub organization_id: str
-    pub actor_user_id: str
-    pub device_id: str
-    pub operation_id: str
+    pub organization_id: Id<Organization>
+    pub actor_user_id: Id<User>
+    pub device_id: Id<Device>
+    pub operation_id: Id<Operation>
     pub created_at: u64
 }
 

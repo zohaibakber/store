@@ -1,0 +1,141 @@
+namespace authority
+
+/// A replica's command, numbered in the order it was made. `after_commit_sequence` is where the
+/// replica's own copy stands, so the answer can bring what it has missed.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Submission {
+    pub organization_id: shop.Id<shop.Organization>
+    pub epoch: str
+    pub replica_id: shop.Id<Replica>
+    pub client_sequence: Sequence
+    pub operation_id: shop.Id<shop.Operation>
+    pub payload_hash: str
+    pub command: shop.Command
+    pub after_commit_sequence: Sequence
+    pub max_bytes: Option<u64>
+}
+
+/// What became of a command. The same command always gets the same receipt.
+@derive(Eq, Show, std.Json, sql.Row)
+@std.Json(rename_all: "camelCase")
+pub struct Receipt {
+    pub operation_id: shop.Id<shop.Operation>
+    pub replica_id: shop.Id<Replica>
+    pub client_sequence: Sequence
+    pub payload_hash: str
+    pub decision: Verdict
+    pub commit_sequence: Sequence
+    /// The JSON of a [[shop.Outcome]].
+    @std.Json(raw)
+    pub result: str
+}
+
+/// A receipt, with the commits up to it when they fit.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Answer {
+    @std.Json(flatten)
+    pub receipt: Receipt
+    @std.Json(omit_empty)
+    pub page: Option<Page>
+}
+
+/// `commit` is the new commit to tell other replicas about, or `.None` when this command had been
+/// decided before.
+@derive(Eq, Show)
+pub struct Submitted { pub answer: Answer, pub commit: Option<Commit> }
+
+priv const MAX_ANSWER_COMMITS: u64 = 100
+
+/// Decides a command once and records the decision, accepted or not.
+pub fn submit(by: shop.Member, s: Submission) -> Submitted needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    if s.organization_id != by.organization_id {
+        fail refusal(.OrganizationMismatch, "The command does not belong to the active organization.")
+    }
+    if payload_hash(s.command) != s.payload_hash {
+        fail refusal(.InvalidPayloadHash, "The payload hash does not match.")
+    }
+    let st = state(by)?
+    if st.epoch != s.epoch { fail refusal(.EpochMismatch, "The replica epoch does not match.") }
+
+    if receipt_of(s.operation_id)? is .Some(known) {
+        if known.payload_hash != s.payload_hash { fail refusal(.OperationIdReused, "The command id was reused.") }
+        return Submitted { answer: answer(known, s, st)?, commit: .None }
+    }
+
+    let replica = require_replica(s.replica_id, by)?
+    let expected = replica.last_client_sequence.n + 1
+    if s.client_sequence.n != expected {
+        fail refusal(.ReplicaSequenceGap, "Expected client sequence $expected, received ${s.client_sequence.n}.")
+    }
+
+    let at = now()
+    let decided = decide(by, s, at)?
+    st.horizon.n += 1
+    let commit = Commit {
+        sequence: st.horizon
+        operation_id: s.operation_id.clone()
+        decision: if decided.outcome is .Rejected { .. } { .Rejected } else { .Accepted }
+        changes: std.json.encode(decided.changes)
+    }
+    let r = Receipt {
+        operation_id: s.operation_id.clone()
+        replica_id: s.replica_id.clone()
+        client_sequence: s.client_sequence
+        payload_hash: s.payload_hash.clone()
+        decision: commit.decision
+        commit_sequence: commit.sequence
+        result: std.json.encode(decided.outcome)
+    }
+    record(commit, r, at)?
+    Submitted { answer: answer(r, s, st)?, commit: .Some(commit) }
+}
+
+pub fn receipt(by: shop.Member, operation_id: shop.Id<shop.Operation>) -> Option<Receipt> needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let _ = state(by)?
+    receipt_of(operation_id)?
+}
+
+priv fn receipt_of(operation_id: shop.Id<shop.Operation>) -> Option<Receipt> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM receipts WHERE operation_id = $operation_id".query_opt<Receipt>()?
+}
+
+priv fn decide(by: shop.Member, s: Submission, at: u64) -> shop.Decision needs { sql.Db } fails { sql.Error } {
+    if s.command.id() != s.operation_id {
+        return rejected(.CommandIdentityMismatch, "The command id must match the envelope operation id.")
+    }
+    if s.command.is_purchasing() && before_purchasing(at, s.replica_id)? is .Some(old) {
+        let device = old.device_label.clone() ?? "another device"
+        return rejected(.ReplicaSchemaOutdated, "Update Tabaaq on $device before using suppliers and purchase orders.")
+    }
+    s.command.decide(by)?
+}
+
+priv fn rejected(code: shop.Refusal.Code, message: str) -> shop.Decision {
+    shop.Decision { outcome: .Rejected { code, message: message.clone() }, changes: [] }
+}
+
+priv fn record(c: Commit, r: Receipt, at: u64) needs { sql.Db } fails { sql.Error } {
+    let size = c.changes.len()
+    let decision = c.decision.name()
+    let _ = sql"UPDATE state SET horizon = ${c.sequence}".exec()?
+    let _ = sql"INSERT INTO commits VALUES(${c.sequence}, ${c.operation_id}, $decision, ${c.changes}, $size)".exec()?
+    let _ = sql"""
+        INSERT INTO receipts VALUES(${r.operation_id}, ${r.replica_id}, ${r.client_sequence}, ${r.payload_hash},
+            $decision, ${r.commit_sequence}, ${r.result}, $at)
+        """.exec()?
+    let _ = sql"""
+        UPDATE replicas SET last_client_sequence = ${r.client_sequence}, last_seen_at = $at
+        WHERE replica_id = ${r.replica_id}
+        """.exec()?
+}
+
+/// The receipt, with a page unless the replica needs a snapshot first.
+priv fn answer(r: Receipt, s: Submission, st: State) -> Answer needs { sql.Db } fails { sql.Error } {
+    let page: Option<Page> = try { .Some(page_after(s.after_commit_sequence, st, MAX_ANSWER_COMMITS, page_bytes(s.max_bytes))?) } catch {
+        shop.Refusal { .. } => .None,
+        _ => ?,
+    }
+    Answer { receipt: r.clone(), page }
+}

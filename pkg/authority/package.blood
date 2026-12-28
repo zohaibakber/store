@@ -1,0 +1,13 @@
+/// The shop's decision of record: it accepts or refuses each command once, and every replica catches
+/// up to that decision. Each call runs in the caller's transaction, on a database that holds one shop.
+Package {
+    name: "authority"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

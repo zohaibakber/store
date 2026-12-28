@@ -1,0 +1,33 @@
+namespace authority
+
+/// SHA-256 of `x` as JSON with every object's keys in order, so that two programs that write members
+/// in a different order agree on it.
+pub fn payload_hash<T: std.Json>(x: T) -> str {
+    let w = std.json.Writer.new()
+    let encoded = std.json.Value.parse(std.json.encode(x)) ?? .Null
+    write_sorted(mut w, encoded)
+    sha256_hex(w.finish())
+}
+
+pub fn sha256_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
+
+priv fn write_sorted(mut w: std.json.Writer, v: std.json.Value) {
+    match v {
+        .Object { keys, values } => {
+            let order = [i for i in 0..keys.len()]
+            order.sort_by { a, b => keys[a].cmp(keys[b]) }
+            w.begin_object()
+            for i in order {
+                w.key(keys[i])
+                write_sorted(mut w, values[i])
+            }
+            w.end_object()
+        },
+        .List { items } => {
+            w.begin_array()
+            for i in 0..items.len() { write_sorted(mut w, items[i]) }
+            w.end_array()
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => w.value(v),
+    }
+}

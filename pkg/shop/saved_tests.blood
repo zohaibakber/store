@@ -7,11 +7,11 @@ priv fn sample() -> Saved<Category> {
         stamp: Stamp {
             created_at: 1
             updated_at: 2
-            organization_id: "org-1"
-            created_by_user_id: "user-1"
-            updated_by_user_id: "user-2"
-            device_id: "till"
-            operation_id: "op-1"
+            organization_id: Id.new("org-1")
+            created_by_user_id: Id.new("user-1")
+            updated_by_user_id: Id.new("user-2")
+            device_id: Id.new("till")
+            operation_id: Id.new("op-1")
             row_version: 3
         }
     }

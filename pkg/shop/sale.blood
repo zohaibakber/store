@@ -5,8 +5,8 @@ namespace shop
 @derive(Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Sale {
-    pub command_id: str
-    pub device_id: str
+    pub command_id: Id<Operation>
+    pub device_id: Id<Device>
     pub occurred_at: Positive
     pub invoice_id: Id<Invoice>
     /// The number the device proposed. The invoice gets another when this one is taken.

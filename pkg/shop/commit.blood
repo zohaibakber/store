@@ -1,15 +1,11 @@
 namespace shop
 
-/// A member of staff at work in one organization.
-@derive(Eq, Show)
-pub struct Member { pub organization_id: str, pub user_id: str }
-
 /// What one command writes: applied to the tables at once, and kept as changes for the replicas.
 @derive(Eq, Show)
 pub struct Commit {
     pub by: Member
-    pub device_id: str
-    pub command_id: str
+    pub device_id: Id<Device>
+    pub command_id: Id<Operation>
     pub at: u64
     pub changes: Vec<Change>
 }
@@ -37,7 +33,7 @@ priv fn insert<R: sql.Row + sql.Params>(e: Entity, row: R) needs { sql.Db } fail
     }?
 }
 
-pub fn Commit.new(by: Member, command_id: str, device_id: str, at: Positive) -> Commit {
+pub fn Commit.new(by: Member, command_id: Id<Operation>, device_id: Id<Device>, at: Positive) -> Commit {
     Commit {
         by: by.clone()
         device_id: device_id.clone()

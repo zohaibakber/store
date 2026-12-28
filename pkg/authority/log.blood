@@ -1,0 +1,118 @@
+namespace authority
+
+/// The version of the pages and registrations below. It is not a replica's own schema version.
+priv const WIRE_VERSION: u64 = 1
+
+/// The most a page may weigh, and the least a replica may ask for.
+priv const MAX_PAGE_BYTES: u64 = 883_616
+priv const MIN_PAGE_BYTES: u64 = 65_536
+
+priv const MAX_PAGE_COMMITS: u64 = 1_000
+
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
+@std.Json(rename_all: "snake_case")
+pub enum Verdict { Accepted, Rejected }
+
+/// One decided command and the changes it made.
+@derive(Eq, Show, std.Json, sql.Row)
+@std.Json(rename_all: "camelCase")
+pub struct Commit {
+    @std.Json(rename: "commitSequence")
+    pub sequence: Sequence
+    pub operation_id: shop.Id<shop.Operation>
+    pub decision: Verdict
+    /// A JSON list of [[shop.Change]].
+    @std.Json(raw)
+    pub changes: str
+}
+
+/// The one stream of commits that every replica follows.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Subscription { Operational }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Pull {
+    pub epoch: str
+    pub subscription: Subscription
+    pub after_commit_sequence: Sequence
+    /// Set to [[authority.DIGEST_VERSION]] to get a digest with the last page.
+    pub digest_version: Option<u64>
+    pub max_bytes: Option<u64>
+}
+
+/// The commits after a sequence, in order.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Page {
+    pub epoch: str
+    pub incarnation: str
+    pub subscription: Subscription
+    pub schema_version: u64
+    pub transactions: Vec<Commit>
+    pub next_commit_sequence: Sequence
+    pub horizon: Sequence
+    pub retention_floor: Sequence
+    @std.Json(omit_empty)
+    pub digest: Option<Digest>
+}
+
+impl sql.FromVal for Verdict {
+    fn from_val(v: sql.Val) -> Verdict fails { sql.Error } {
+        let .Some(verdict) = Verdict.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        verdict
+    }
+}
+
+@derive(Copy, sql.Row)
+priv struct Sized { priv sequence: u64, priv byte_length: u64 }
+
+pub fn pull(by: shop.Member, p: Pull) -> Page needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let s = state(by)?
+    if s.epoch != p.epoch { fail refusal(.EpochMismatch, "The replica epoch does not match.") }
+    let page = page_after(p.after_commit_sequence, s, MAX_PAGE_COMMITS, page_bytes(p.max_bytes))?
+    if p.digest_version == .Some(DIGEST_VERSION) && page.next_commit_sequence == s.horizon {
+        page.digest = .Some(digest_at(s.horizon)?)
+    }
+    page
+}
+
+priv fn page_bytes(asked: Option<u64>) -> u64 {
+    std.num.clamp(asked.unwrap_or(MAX_PAGE_BYTES), MIN_PAGE_BYTES, MAX_PAGE_BYTES)
+}
+
+/// At most `max_commits` commits after `after`, stopping at `max_bytes`. A commit that is larger than
+/// that still comes, alone.
+priv fn page_after(after: Sequence, s: State, max_commits: u64, max_bytes: u64) -> Page needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    if after > s.horizon {
+        fail refusal(.SnapshotRequired, "This replica is ahead of the authority and needs recovery.")
+    }
+    if after < s.retention_floor {
+        fail refusal(.SnapshotRequired, "This replica is behind the retained history and needs a snapshot.")
+    }
+    let last = after.n
+    let used: u64 = 0
+    let sizes = sql"""
+        SELECT sequence, byte_length FROM commits WHERE sequence > $after ORDER BY sequence LIMIT $max_commits
+        """.query_as<Sized>()?
+    for c in sizes {
+        used += c.byte_length
+        if used > max_bytes && last > after.n { break }
+        last = c.sequence
+    }
+    let transactions = sql"""
+        SELECT * FROM commits WHERE sequence > $after AND sequence <= $last ORDER BY sequence
+        """.query_as<Commit>()?
+    Page {
+        epoch: s.epoch.clone()
+        incarnation: s.incarnation.clone()
+        subscription: .Operational
+        schema_version: WIRE_VERSION
+        transactions
+        next_commit_sequence: Sequence { n: last }
+        horizon: s.horizon
+        retention_floor: s.retention_floor
+        digest: .None
+    }
+}

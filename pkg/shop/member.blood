@@ -1,0 +1,23 @@
+namespace shop
+
+/// A member of staff at work in one organization.
+@derive(Eq, Show)
+pub struct Member {
+    pub organization_id: Id<Organization>
+    pub user_id: Id<User>
+}
+
+/// A business that keeps its shop here. Accounts own what an organization and a user are; the shop
+/// only knows them by id.
+@derive(Copy)
+pub struct Organization {}
+@derive(Copy)
+pub struct User {}
+
+/// A computer that sends commands.
+@derive(Copy)
+pub struct Device {}
+
+/// One command. The records it wrote carry its id.
+@derive(Copy)
+pub struct Operation {}
