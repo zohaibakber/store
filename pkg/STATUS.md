@@ -25,9 +25,12 @@ So the server's half of `account` and `access` has no user, and neither do the p
 3. The desktop app: its design kit, receipts and printing, then the screens.
 4. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
 
+## Deploy before the new app ships
+
+- **Google sign-in.** Blood's `ui` can't receive a `com.tabaaq.desktop:` link, so the app listens on `http://127.0.0.1:<port>/callback` for the answer. The accounts Worker allows that address from the `google-loopback-redirect` branch on.
+
 ## Decisions to make
 
-- **Google sign-in.** The accounts Worker only redirects to `com.tabaaq.desktop:`. Blood's `ui` can't receive such a link, so the app would listen on `127.0.0.1` for the answer instead, which needs a small change in `packages/auth/src/security.ts` and a deploy.
 - **The desktop window.** Blood's `ui` is at its best on macOS. On Linux it needs Vulkan and Clang 19, and Windows is experimental. No printing or automatic updates turned up in it. Keeping Electron avoids that and leaves the window in TypeScript.
 - **Error reports.** There is no Sentry package. `otel` sends traces and logs instead.
 
