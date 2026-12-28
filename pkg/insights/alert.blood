@@ -1,0 +1,241 @@
+namespace insights
+
+pub const MAX_ALERTS: u64 = 60
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Severity { Critical, Warning, Info, Positive }
+
+pub fn Severity.rank(s: Severity) -> u64 {
+    match s {
+        .Critical => 0,
+        .Warning => 1,
+        .Positive => 2,
+        .Info => 3,
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum AlertKind { Stockout, RunningOut, Reorder, Expired, ExpiryRisk, DeadStock, Overstock, RisingDemand, FallingDemand, MissingCosts, Truncated }
+
+pub fn AlertKind.name(k: AlertKind) -> str from {} {
+    match k {
+        .Stockout => "stockout",
+        .RunningOut => "runningOut",
+        .Reorder => "reorder",
+        .Expired => "expired",
+        .ExpiryRisk => "expiryRisk",
+        .DeadStock => "deadStock",
+        .Overstock => "overstock",
+        .RisingDemand => "risingDemand",
+        .FallingDemand => "fallingDemand",
+        .MissingCosts => "missingCosts",
+        .Truncated => "truncated",
+    }
+}
+
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Alert {
+    pub id: str
+    pub kind: AlertKind
+    pub severity: Severity
+    pub product_id: Option<shop.Id<shop.Product>>
+    pub title: str
+    pub detail: str
+    pub impact: f64
+}
+
+priv fn alert_for(insight: ProductInsight, kind: AlertKind, severity: Severity, move title: str, move detail: str, impact: f64) -> Alert {
+    Alert {
+        id: "${kind.name()}:${insight.product_id}"
+        kind
+        severity
+        product_id: .Some(insight.product_id.clone())
+        title
+        detail
+        impact
+    }
+}
+
+priv fn units_label(units: f64) -> str {
+    let rounded = js_round(units)
+    "${format_count(rounded)} ${if rounded == 1.0 { "unit" } else { "units" }}"
+}
+
+priv fn days_label(days: f64) -> str { "${number_text(days)} ${if days == 1.0 { "day" } else { "days" }}" }
+
+priv fn order_label(order: OrderSuggestion) -> str {
+    let one = order.quantity == 1
+    let noun: view str = match order.unit {
+        .Packs => if one { "pack" } else { "packs" },
+        .Units => if one { "unit" } else { "units" },
+    }
+    "${format_count(order.quantity.to_f64())} $noun"
+}
+
+priv fn money_of(value: Option<shop.Money>) -> f64 {
+    match value {
+        .Some(m) => m.paisa.to_f64(),
+        .None => 0.0,
+    }
+}
+
+/// What the owner should hear about one product.
+pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert> {
+    let alerts: Vec<Alert> = []
+    let name = ""
+    name.push(insight.name.text)
+    let buy = ""
+    if insight.order is .Some(order) {
+        buy = " Order ${order_label(order)}."
+    } else if insight.on_order_units > 0 {
+        buy = " ${units_label(insight.on_order_units.to_f64())} already on order."
+    }
+    let lead = policy.lead_days.to_f64()
+    let value = money_of(insight.stock_value_at_cost)
+    match insight.status {
+        .Out => {
+            let detail = if insight.lost_revenue_per_day > 0.0 {
+                "Missing about ${format_price(paisa(js_round(insight.lost_revenue_per_day)))} in sales a day.$buy"
+            } else {
+                "It sold ${units_label(insight.units90d.to_f64())} in the last 90 days.$buy"
+            }
+            alerts.push(alert_for(
+                insight, .Stockout, .Critical, "$name is out of stock", move detail,
+                insight.lost_revenue_per_day * std.f64.max(1.0, lead),
+            ))
+        },
+        .Critical => {
+            let cover = insight.days_of_cover ?? 0.0
+            alerts.push(alert_for(
+                insight, .RunningOut, .Critical,
+                "$name runs out in ${days_label(std.f64.max(0.0, cover.floor()))}",
+                "That is before a ${policy.lead_days}-day delivery could arrive.$buy",
+                insight.lost_revenue_per_day * std.f64.max(1.0, lead - cover),
+            ))
+        },
+        .Low => {
+            if insight.order is .Some(_) {
+                alerts.push(alert_for(
+                    insight, .Reorder, .Warning, "Reorder $name",
+                    "${units_label(insight.usable_units.to_f64())} left, below the reorder point of ${insight.reorder_point}.$buy",
+                    (insight.unit_price ?? 0.0) * insight.demand.daily_rate,
+                ))
+            }
+        },
+        .Dead => {
+            if value > 0.0 || insight.available_units > 0 {
+                let days = insight.days_since_last_sale ?? policy.dead_stock_days.to_i64()
+                let shelf = units_label(insight.available_units.to_f64())
+                let detail = match insight.stock_value_at_cost {
+                    .Some(cost) => "${format_price(cost)} tied up in $shelf.",
+                    .None => "$shelf sitting on the shelf.",
+                }
+                alerts.push(alert_for(
+                    insight, .DeadStock, .Info, "$name hasn't sold in $days+ days", move detail, value * 0.2,
+                ))
+            }
+        },
+        .Overstock => {
+            let cover = number_text(js_round(insight.days_of_cover ?? 0.0))
+            alerts.push(alert_for(
+                insight, .Overstock, .Info, "$name is overstocked",
+                "About $cover days of stock at the current pace.", value * 0.05,
+            ))
+        },
+        .Healthy | .Inactive => {},
+    }
+    if insight.expired_units > 0 {
+        let units = insight.expired_units.to_f64()
+        alerts.push(alert_for(
+            insight, .Expired, .Warning, "${units_label(units)} of $name expired",
+            "Remove them from the shelf and adjust the batch.", units * (insight.unit_cost ?? 0.0),
+        ))
+    }
+    if insight.expiry_risk_units > 0 {
+        let units = insight.expiry_risk_units.to_f64()
+        let detail = match insight.unit_cost {
+            .Some(cost) => "About ${format_price(paisa(js_round(units * cost)))} at cost. Consider a discount.",
+            .None => "Consider a discount or moving them to the front.",
+        }
+        alerts.push(alert_for(
+            insight, .ExpiryRisk, .Warning, "${units_label(units)} of $name may expire unsold", move detail,
+            units * (insight.unit_cost ?? insight.unit_price ?? 0.0),
+        ))
+    }
+    if insight.abc != .C && insight.demand.trend_ratio is .Some(ratio) {
+        let daily = insight.revenue90d.paisa.to_f64() / DEMAND_HISTORY_DAYS.to_f64()
+        if insight.demand.trend == .Rising {
+            alerts.push(alert_for(
+                insight, .RisingDemand, .Positive, "$name is selling ${one_decimal(ratio)}× faster",
+                "Compared with the previous six weeks. Plans already use the new pace.", daily,
+            ))
+        } else if insight.demand.trend == .Falling {
+            let percent = number_text(js_round((1.0 - ratio) * 100.0))
+            alerts.push(alert_for(
+                insight, .FallingDemand, .Info, "$name sales slowed by $percent%",
+                "Compared with the previous six weeks. Check price or placement.", daily / 2.0,
+            ))
+        }
+    }
+    alerts
+}
+
+pub fn missing_costs_alert(count: u64) -> Alert {
+    Alert {
+        id: "missingCosts"
+        kind: .MissingCosts
+        severity: .Info
+        product_id: .None
+        title: "Add purchase prices to $count selling ${if count == 1 { "product" } else { "products" }}"
+        detail: "Margins, stock value, and order costs leave those products out until then."
+        impact: 0.0
+    }
+}
+
+/// Most severe first, then largest impact, then by title.
+pub fn compare_alerts(left: Alert, right: Alert) -> Ordering {
+    let severity = left.severity.rank().cmp(right.severity.rank())
+    if severity != .Equal { return severity }
+    if right.impact > left.impact { return .Greater }
+    if right.impact < left.impact { return .Less }
+    locale_compare(left.title, right.title)
+}
+
+/// The shop's stock in money, or one product's part of it.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct InventoryTotals {
+    pub value_at_cost: shop.Money
+    pub value_at_retail: shop.Money
+    pub dead_stock_value: shop.Money
+    pub expiry_risk_value: shop.Money
+    pub expired_value: shop.Money
+    pub reorder_cost: shop.Money
+    pub reorder_count: u64
+    pub missing_cost_count: u64
+}
+
+pub fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
+    let none = shop.Money { paisa: 0 }
+    let at_cost = insight.stock_value_at_cost ?? none
+    let reorder_cost = none
+    let reorder_count: u64 = 0
+    if insight.order is .Some(order) {
+        reorder_cost = order.cost ?? none
+        reorder_count = 1
+    }
+    let each = insight.unit_cost ?? 0.0
+    InventoryTotals {
+        value_at_cost: at_cost
+        value_at_retail: insight.stock_value_at_retail ?? none
+        dead_stock_value: if insight.status == .Dead { at_cost } else { none }
+        expiry_risk_value: paisa(js_round(insight.expiry_risk_units.to_f64() * each))
+        expired_value: paisa(js_round(insight.expired_units.to_f64() * each))
+        reorder_cost
+        reorder_count
+        missing_cost_count: if insight.unit_cost.is_none() && insight.units90d > 0 { 1 } else { 0 }
+    }
+}
