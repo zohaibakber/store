@@ -1,0 +1,16 @@
+namespace authority
+
+test "live frames are written as devices read them" {
+    let one = Sequence { n: 1 }
+    let c = Commit { sequence: one, operation_id: shop.Id.new("op"), decision: .Accepted, changes: "[]" }
+    let frames: Vec<(Frame, str)> = [
+        (.Hello { epoch: "1", horizon: one }, r#"{"_tag":"hello","epoch":"1","horizon":"1"}"#)
+        (.Wake { epoch: "1", horizon: one }, r#"{"_tag":"wake","epoch":"1","horizon":"1"}"#)
+        (.Resume { epoch: "2", reason: .EpochChanged, from_commit_sequence: Sequence { n: 0 } }, r#"{"_tag":"resume","epoch":"2","reason":"epoch_changed","fromCommitSequence":"0"}"#)
+        (Frame.of_commit("1", c), r#"{"_tag":"transactions","epoch":"1","subscription":"operational","schemaVersion":1,"fromCommitSequence":"1","toCommitSequence":"1","transactions":[{"commitSequence":"1","operationId":"op","decision":"accepted","changes":[]}]}"#)
+    ]
+    for (frame, text) in frames {
+        assert std.json.encode(frame) == text
+        assert std.json.decode<Frame>(text)? == frame
+    }
+}

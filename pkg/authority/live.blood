@@ -1,0 +1,51 @@
+namespace authority
+
+/// What a server says on a replica's live socket. `Transactions` carries what a pull would have
+/// brought, `Wake` asks for a pull, and `Resume` for one from the start of a new epoch.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all: "snake_case", rename_all_fields: "camelCase")
+pub enum Frame {
+    Hello { epoch: str, horizon: Sequence }
+    Transactions {
+        epoch: str
+        subscription: Subscription
+        schema_version: u64
+        from_commit_sequence: Sequence
+        to_commit_sequence: Sequence
+        transactions: Vec<Commit>
+    }
+    Wake { epoch: str, horizon: Sequence }
+    Resume { epoch: str, reason: Frame.Reason, from_commit_sequence: Sequence }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Frame.Reason { EpochChanged }
+
+/// Hears of each new decision, once its transaction has committed.
+pub shareable service Commits {
+    fn committed(organization_id: shop.Id<shop.Organization>, epoch: str, origin: shop.Id<Replica>, c: Commit)
+}
+
+pub layer Commits.Unheard: Commits {
+    fn committed(_organization_id: shop.Id<shop.Organization>, _epoch: str, _origin: shop.Id<Replica>, _c: Commit) {}
+}
+
+/// The frame that brings `c` to a replica that has everything before it.
+pub fn Frame.of_commit(epoch: str, c: Commit) -> Frame {
+    .Transactions {
+        epoch: epoch.clone()
+        subscription: .Operational
+        schema_version: WIRE_VERSION
+        from_commit_sequence: c.sequence
+        to_commit_sequence: c.sequence
+        transactions: [c.clone()]
+    }
+}
+
+/// Where the log stands, for a replica of `by`'s that wants to follow it.
+pub fn live_state(by: shop.Member, id: shop.Id<Replica>) -> State needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let s = state(by)?
+    let _ = require_replica(id, by)?
+    s
+}
