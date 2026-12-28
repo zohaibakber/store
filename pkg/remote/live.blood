@@ -1,0 +1,94 @@
+namespace remote
+
+/// Live sync WebSocket path, matching `packages/contracts/src/sync/live.ts`.
+pub const LIVE_SOCKET_PATH: str = "/api/sync/live"
+
+/// Subprotocol negotiated with the sync server.
+pub const LIVE_SOCKET_PROTOCOL: str = "tabaaq.sync.v1"
+
+/// Prefix of the second offered subprotocol carrying the bearer access token.
+pub const LIVE_BEARER_PROTOCOL_PREFIX: str = "bearer."
+
+/// Text keepalive messages exchanged on the live socket.
+pub const LIVE_SOCKET_PING: str = "ping"
+pub const LIVE_SOCKET_PONG: str = "pong"
+
+/// Close codes used by the sync server.
+pub const LIVE_CLOSE_NORMAL: u16 = 1000
+pub const LIVE_CLOSE_TOKEN_EXPIRED: u16 = 4001
+pub const LIVE_CLOSE_REVOKED: u16 = 4003
+
+/// Client keepalive and framing limits matching `packages/sync/src/live-socket.ts`.
+pub const LIVE_OPEN_TIMEOUT_MS: u64 = 15_000
+pub const LIVE_KEEPALIVE_MS: u64 = 30_000
+pub const LIVE_PONG_TIMEOUT_MS: u64 = 10_000
+pub const LIVE_MAX_MESSAGE_BYTES: u64 = 4_194_304
+
+/// Why a live socket closed, mapped into what the sync engine needs to act on.
+@derive(Eq, Show)
+pub enum LiveClose {
+    Normal { code: u16, reason: str }
+    TokenExpired
+    Revoked
+    Stale
+    Abnormal
+}
+
+/// Builds the `ws://` or `wss://` live socket URL for `replica_id`.
+pub fn live_socket_url(base: BaseUrl, replica_id: str, max_bytes: Option<u64>) -> str {
+    let raw = base.as_str()
+    let without_api = if raw.ends_with("/api") {
+        let prefix: view str = raw[0..raw.len() - 4]
+        prefix.to_owned()
+    } else {
+        raw
+    }
+    let ws = if without_api.starts_with("https://") {
+        let rest: view str = without_api[8..]
+        "wss://$rest"
+    } else {
+        let rest: view str = without_api[7..]
+        "ws://$rest"
+    }
+    let url = "$ws$LIVE_SOCKET_PATH?replicaId=${encode_segment(replica_id)}"
+    if max_bytes is .Some(n) {
+        "$url&maxBytes=$n"
+    } else {
+        url
+    }
+}
+
+/// Formats the bearer subprotocol entry sent alongside [[LIVE_SOCKET_PROTOCOL]].
+pub fn live_bearer_protocol(access_token: str) -> str {
+    "$LIVE_BEARER_PROTOCOL_PREFIX$access_token"
+}
+
+/// Decodes one text message from the live socket into an [[authority.Frame]], returning `.None`
+/// for keepalive pongs or unreadable frames.
+pub fn decode_live_frame(text: str) -> Option<authority.Frame> {
+    if text == LIVE_SOCKET_PONG { return .None }
+    try {
+        .Some(std.json.decode<authority.Frame>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+/// Classifies an [[http.WsClosed]] event from `http.WsConn` into a [[LiveClose]].
+pub fn classify_live_close(closed: http.WsClosed) -> LiveClose {
+    match closed {
+        .Abnormal => .Abnormal,
+        .Clean(close) => match close {
+            .NoStatus => .Normal { code: 1005, reason: "" },
+            .Status { code, reason } => {
+                if code == LIVE_CLOSE_TOKEN_EXPIRED {
+                    .TokenExpired
+                } else if code == LIVE_CLOSE_REVOKED {
+                    .Revoked
+                } else {
+                    .Normal { code, reason: reason.clone() }
+                }
+            },
+        },
+    }
+}
