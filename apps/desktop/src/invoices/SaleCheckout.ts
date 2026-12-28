@@ -35,7 +35,7 @@ const CompleteSaleButton = <M>(
   },
 ) =>
   Button(h, { loading: options.completing, size: "lg" })
-    .class(options.class)
+    .class(options.class, "disabled:[&_[data-slot=kbd-group]]:hidden")
     .attr("aria-keyshortcuts", "Control+Enter")
     .disabled(options.disabled || options.completing)
     .on("click", options.onComplete)

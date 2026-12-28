@@ -80,7 +80,7 @@ export const KpiGrid = <M>(
   options: { readonly period: SalesPeriod; readonly summary: InsightsSummary },
 ) => {
   const { period, summary } = options;
-  const span = `previous ${period.days} days`;
+  const span = `prior ${period.days} days`;
   const series = period.series.map((day) => day.revenue);
   return CardGrid(h, {
     columns: "grid-cols-2 lg:grid-cols-4",
@@ -89,7 +89,7 @@ export const KpiGrid = <M>(
         label: "Revenue",
         value: formatPrice(period.revenue),
         change: period.revenueChange,
-        detail: `${formatPrice(period.previousRevenue)} in the ${span}`,
+        detail: `${formatPrice(period.previousRevenue)} in ${span}`,
         children: [Sparkline(h, series, `Daily revenue, last ${period.days} days`)],
       }),
       Kpi(h, {
@@ -100,7 +100,7 @@ export const KpiGrid = <M>(
             ? "Add purchase prices to see profit"
             : period.costCoverage < 0.995
               ? `Covers ${formatShare(period.costCoverage)} of sales with known costs`
-              : "Revenue minus purchase cost",
+              : "After purchase cost",
         children: [period.margin === null ? null : Note(h, `${formatShare(period.margin)} margin`)],
       }),
       Kpi(h, {

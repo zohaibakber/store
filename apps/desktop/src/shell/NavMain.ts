@@ -133,6 +133,7 @@ export const NavMain = Html.component({
       h.reads.drafts.drafts === null
         ? 0
         : parkedSaleCount(h.reads.drafts.drafts, route._tag === "NewInvoice");
+    const selling = route._tag === "NewInvoice";
     const collapsed = !h.reads.sidebar.open;
     const items = NAV_ITEMS.filter((item) => permits(staff, routePermission(item.route)));
     const parkedLabel = `${formatCount(parked, "sale")} in progress`;
@@ -145,6 +146,7 @@ export const NavMain = Html.component({
           .children(
             tooltipped(h, {
               button: SidebarMenuButton(h, {
+                isActive: selling,
                 element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
                   "aria-keyshortcuts",
                   newSaleShortcut.ariaKeyShortcuts,
@@ -181,7 +183,12 @@ export const NavMain = Html.component({
             .key(item.title)
 
             .children(
-              h.lazy(navLink, item, collapsed, isWithin(pathname, AppRoute.printPath(item.route))),
+              h.lazy(
+                navLink,
+                item,
+                collapsed,
+                !selling && isWithin(pathname, AppRoute.printPath(item.route)),
+              ),
               item.title === "Restock" && h.slots.restockBadge,
             ),
         ),
