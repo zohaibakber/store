@@ -1,0 +1,120 @@
+namespace platform
+
+priv const PRIVATE_DIR_MODE: u32 = 448
+
+@derive(Eq, Show)
+pub struct Dirs {
+    pub data: str
+    pub cache: str
+    pub logs: str
+}
+
+/// Resolves per-OS application directories and creates private folders (`0o700` on POSIX).
+pub service Places {
+    fn dirs(app: str) -> Dirs fails { Error }
+    fn ensure_private(dir: str) fails { Error }
+}
+
+priv fn validate_app_name(app: str) fails { Error } {
+    if app.len() == 0 || app.len() > 64 {
+        fail .InvalidInput { message: "app name length is out of range" }
+    }
+    if has_ctl_or_nul(app) || app.byte(0) == '-' || app.byte(0) == '.' {
+        fail .InvalidInput { message: "app name contains disallowed characters" }
+    }
+    for i in 0..app.len() {
+        let b = app.byte(i)
+        if b == '/' || b == '\\' {
+            fail .InvalidInput { message: "app name must not contain path separators" }
+        }
+    }
+}
+
+/// Resolves XDG directories on Linux (falling back to `$HOME/.local/{share,state}` and
+/// `$HOME/.cache`). macOS uses `~/Library/{Application Support,Caches,Logs}`; Windows uses
+/// `%LOCALAPPDATA%` / `%APPDATA%`.
+pub fn resolve_dirs(
+    app: str,
+    home: Option<str>,
+    xdg_data: Option<str>,
+    xdg_cache: Option<str>,
+    xdg_state: Option<str>,
+    local_app_data: Option<str>,
+    app_data: Option<str>,
+) -> Dirs fails { Error } {
+    validate_app_name(app)?
+    if local_app_data is .Some(local) {
+        if local.len() > 0 {
+            let base_data = match app_data {
+                .Some(roaming) if roaming.len() > 0 => roaming,
+                _ => local.clone(),
+            }
+            return Dirs {
+                data: std.path.join(base_data, app)
+                cache: std.path.join(std.path.join(local, app), "cache")
+                logs: std.path.join(std.path.join(local, app), "logs")
+            }
+        }
+    }
+    let home_dir = match home {
+        .Some(h) if h.len() > 0 => h,
+        _ => fail .Unavailable { message: "HOME is not set" },
+    }
+    let data_root = match xdg_data {
+        .Some(d) if d.len() > 0 => d,
+        _ => std.path.join(home_dir, ".local/share"),
+    }
+    let cache_root = match xdg_cache {
+        .Some(c) if c.len() > 0 => c,
+        _ => std.path.join(home_dir, ".cache"),
+    }
+    let state_root = match xdg_state {
+        .Some(s) if s.len() > 0 => s,
+        _ => std.path.join(home_dir, ".local/state"),
+    }
+    Dirs {
+        data: std.path.join(data_root, app)
+        cache: std.path.join(cache_root, app)
+        logs: std.path.join(std.path.join(state_root, app), "logs")
+    }
+}
+
+pub layer Places.Live: Places needs { std.sys.Env, std.sys.Fs } {
+    fn dirs(app: str) -> Dirs fails { Error } {
+        resolve_dirs(
+            app,
+            std.sys.Env.var_non_empty("HOME"),
+            std.sys.Env.var_non_empty("XDG_DATA_HOME"),
+            std.sys.Env.var_non_empty("XDG_CACHE_HOME"),
+            std.sys.Env.var_non_empty("XDG_STATE_HOME"),
+            std.sys.Env.var_non_empty("LOCALAPPDATA"),
+            std.sys.Env.var_non_empty("APPDATA"),
+        )?
+    }
+
+    fn ensure_private(dir: str) fails { Error } {
+        validate_file_path(dir)?
+        if std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false } {
+            return
+        }
+        try {
+            if (try { std.path.parent(dir)? }) is .Ok(parent) {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+            std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR_MODE)?
+        } catch {
+            std.sys.IoError { .. } => fail .Failed { message: "could not create private directory" },
+        }
+    }
+}
+
+pub layer Places.Memory(dirs: Dirs): Places {
+    fn dirs(app: str) -> Dirs fails { Error } {
+        validate_app_name(app)?
+        Dirs { data: dirs.data.clone(), cache: dirs.cache.clone(), logs: dirs.logs.clone() }
+    }
+
+    fn ensure_private(dir: str) fails { Error } {
+        validate_file_path(dir)?
+    }
+}

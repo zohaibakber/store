@@ -1,0 +1,187 @@
+namespace platform
+
+@derive(Eq, Show)
+pub struct OpenOptions {
+    pub title: Option<str> = .None
+    pub directory: Option<str> = .None
+    pub extension: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct SaveOptions {
+    pub title: Option<str> = .None
+    pub directory: Option<str> = .None
+    pub default_name: Option<str> = .None
+    pub extension: Option<str> = .None
+}
+
+/// Opens native file-selection dialogs, returning `.None` when the user cancels.
+pub service Dialogs {
+    fn open_file(options: OpenOptions) -> Option<str> fails { Error }
+    fn save_file(options: SaveOptions) -> Option<str> fails { Error }
+}
+
+priv fn validate_open_opts(opts: OpenOptions) fails { Error } {
+    if opts.title is .Some(t) {
+        if has_ctl_or_nul(t) { fail .InvalidInput { message: "dialog title contains control characters" } }
+    }
+    if opts.directory is .Some(d) { validate_file_path(d)? }
+    if opts.extension is .Some(e) { validate_extension(e)? }
+}
+
+priv fn validate_save_opts(opts: SaveOptions) fails { Error } {
+    if opts.title is .Some(t) {
+        if has_ctl_or_nul(t) { fail .InvalidInput { message: "dialog title contains control characters" } }
+    }
+    if opts.directory is .Some(d) { validate_file_path(d)? }
+    if opts.default_name is .Some(n) { validate_dialog_name(n)? }
+    if opts.extension is .Some(e) { validate_extension(e)? }
+}
+
+priv fn suggested_path(dir: Option<str>, name: Option<str>) -> Option<str> {
+    match (dir, name) {
+        (.Some(d), .Some(n)) => .Some(std.path.join(d, n)),
+        (.Some(d), .None) => .Some(d.clone()),
+        (.None, .Some(n)) => .Some(n.clone()),
+        (.None, .None) => .None,
+    }
+}
+
+priv fn zenity_open_args(opts: OpenOptions) -> Vec<str> {
+    let args: Vec<str> = ["--file-selection"]
+    if opts.title is .Some(t) { args.push("--title=$t") }
+    if opts.directory is .Some(d) { args.push("--filename=$d") }
+    if opts.extension is .Some(e) { args.push("--file-filter=*.$e") }
+    args
+}
+
+priv fn zenity_save_args(opts: SaveOptions) -> Vec<str> {
+    let args: Vec<str> = ["--file-selection", "--save", "--confirm-overwrite"]
+    if opts.title is .Some(t) { args.push("--title=$t") }
+    if suggested_path(opts.directory, opts.default_name) is .Some(p) { args.push("--filename=$p") }
+    if opts.extension is .Some(e) { args.push("--file-filter=*.$e") }
+    args
+}
+
+priv fn kdialog_open_args(opts: OpenOptions) -> Vec<str> {
+    let args: Vec<str> = ["--getopenfilename"]
+    args.push(match opts.directory {
+        .Some(d) => d.clone(),
+        .None => ".",
+    })
+    if opts.extension is .Some(e) { args.push("*.$e") }
+    if opts.title is .Some(t) {
+        args.push("--title")
+        args.push(t.clone())
+    }
+    args
+}
+
+priv fn kdialog_save_args(opts: SaveOptions) -> Vec<str> {
+    let args: Vec<str> = ["--getsavefilename"]
+    let start = match suggested_path(opts.directory, opts.default_name) {
+        .Some(p) => p,
+        .None => ".",
+    }
+    args.push(move start)
+    if opts.extension is .Some(e) { args.push("*.$e") }
+    if opts.title is .Some(t) {
+        args.push("--title")
+        args.push(t.clone())
+    }
+    args
+}
+
+priv fn run_dialog(move zenity_args: Vec<str>, move kdialog_args: Vec<str>) -> Option<str>
+    needs { std.sys.Process } fails { Error }
+{
+    let z = std.sys.command("zenity")
+    z.args = zenity_args
+    let z_res: Result<(i32, str, str), Error> = try {
+        .Ok(run_cmd_allow_exit(z)?)
+    } catch {
+        Error.Unavailable { message } => .Err(.Unavailable { message }),
+        Error.InvalidInput { message } => .Err(.InvalidInput { message }),
+        Error.Cancelled => .Err(.Cancelled),
+        Error.Failed { message } => .Err(.Failed { message }),
+        Error.StateMismatch => .Err(.StateMismatch),
+        Error.TimedOut => .Err(.TimedOut),
+        Error.AlreadyUsed => .Err(.AlreadyUsed),
+    }
+    match z_res {
+        .Ok((0, stdout, _)) => {
+            let chosen = stdout.trim()
+            if chosen.len() == 0 { .None } else { .Some(chosen) }
+        },
+        .Ok((1, _, _)) => .None,
+        .Ok(_) => fail .Failed { message: "zenity failed" },
+        .Err(Error.Unavailable { .. }) => {
+            let k = std.sys.command("kdialog")
+            k.args = kdialog_args
+            let k_res: Result<(i32, str, str), Error> = try {
+                .Ok(run_cmd_allow_exit(k)?)
+            } catch {
+                Error.Unavailable { message } => .Err(.Unavailable { message }),
+                Error.InvalidInput { message } => .Err(.InvalidInput { message }),
+                Error.Cancelled => .Err(.Cancelled),
+                Error.Failed { message } => .Err(.Failed { message }),
+                Error.StateMismatch => .Err(.StateMismatch),
+                Error.TimedOut => .Err(.TimedOut),
+                Error.AlreadyUsed => .Err(.AlreadyUsed),
+            }
+            match k_res {
+                .Ok((0, stdout, _)) => {
+                    let chosen = stdout.trim()
+                    if chosen.len() == 0 { .None } else { .Some(chosen) }
+                },
+                .Ok((1, _, _)) => .None,
+                .Ok(_) => fail .Failed { message: "kdialog failed" },
+                .Err(Error.Unavailable { .. }) => fail .Unavailable { message: "no file dialog tool found (install zenity or kdialog)" },
+                .Err(e) => fail e,
+            }
+        },
+        .Err(e) => fail e,
+    }
+}
+
+/// Linux implementation using `zenity`, falling back to `kdialog`. On macOS and Windows, wire
+/// `ui.desktop.open_files` / `ui.desktop.save_file` directly (Linux's `ui.desktop` stub returns
+/// `Unsupported`).
+pub layer Dialogs.Live: Dialogs needs { std.sys.Process } {
+    fn open_file(opts: OpenOptions) -> Option<str> fails { Error } {
+        validate_open_opts(opts)?
+        let z = zenity_open_args(opts)
+        let k = kdialog_open_args(opts)
+        run_dialog(move z, move k)?
+    }
+
+    fn save_file(opts: SaveOptions) -> Option<str> fails { Error } {
+        validate_save_opts(opts)?
+        let z = zenity_save_args(opts)
+        let k = kdialog_save_args(opts)
+        run_dialog(move z, move k)?
+    }
+}
+
+pub struct MemoryDialogs {
+    pub next_open: Option<str>
+    pub next_save: Option<str>
+}
+
+pub layer Dialogs.Memory(state: MemoryDialogs): Dialogs {
+    fn open_file(opts: OpenOptions) -> Option<str> fails { Error } {
+        validate_open_opts(opts)?
+        match state.next_open {
+            .Some(p) => .Some(p.clone()),
+            .None => .None,
+        }
+    }
+
+    fn save_file(opts: SaveOptions) -> Option<str> fails { Error } {
+        validate_save_opts(opts)?
+        match state.next_save {
+            .Some(p) => .Some(p.clone()),
+            .None => .None,
+        }
+    }
+}

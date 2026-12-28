@@ -1,0 +1,10 @@
+/// Operating-system services that Blood's `ui.desktop` does not yet cover on every platform:
+/// printing, Linux file dialogs, https-only browser opening, loopback OAuth callback, and private
+/// per-OS application directories.
+Package {
+    name: "platform"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random]
+    deps: []
+}

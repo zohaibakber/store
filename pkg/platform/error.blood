@@ -1,0 +1,50 @@
+namespace platform
+
+@derive(Eq, Show)
+pub enum Error {
+    Unavailable { message: str }
+    InvalidInput { message: str }
+    Cancelled
+    Failed { message: str }
+    StateMismatch
+    TimedOut
+    AlreadyUsed
+}
+
+priv fn run_cmd(cmd: std.sys.Command) -> std.sys.Output needs { std.sys.Process } fails { Error } {
+    let name = cmd.program.clone()
+    try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            match kind {
+                .NotFound => fail .Unavailable { message: "$name is not installed or not on PATH" },
+                _ => fail .Failed { message: "$name failed" },
+            }
+        },
+        std.sys.Nonzero { .. } => fail .Failed { message: "$name exited with a non-zero status" },
+    }
+}
+
+priv fn run_cmd_allow_exit(cmd: std.sys.Command) -> (i32, str, str) needs { std.sys.Process } fails { Error } {
+    let name = cmd.program.clone()
+    try {
+        let out = std.sys.Process.run(cmd)?
+        (0, out.stdout, out.stderr)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            match kind {
+                .NotFound => fail .Unavailable { message: "$name is not installed or not on PATH" },
+                _ => fail .Failed { message: "$name failed" },
+            }
+        },
+        std.sys.Nonzero { output } => {
+            let code: i32 = match output.status {
+                .Code(c) => c.to_i32(),
+                .Signal(_) => -1,
+                .Unknown => -1,
+            }
+            (code, output.stdout, output.stderr)
+        },
+    }
+}

@@ -1,0 +1,8 @@
+/// Pure-Blood receipt layout and PDF writer for A4 invoices and thermal rolls.
+Package {
+    name: "receipt"
+    version: "0.1.0"
+    caps: [.Clock]
+    test_caps: [.Fs]
+    deps: [Dep { name: "shop", caps: [.Clock] }]
+}

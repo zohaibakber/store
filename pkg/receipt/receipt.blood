@@ -1,0 +1,110 @@
+namespace receipt
+
+pub const DEFAULT_FOOTER: str = "Thank you for your purchase."
+pub const WALK_IN: str = "Walk-in customer"
+
+@derive(Copy, Eq, Show)
+pub enum Paper { A4, Thermal }
+
+@derive(Copy, Eq, Show)
+pub enum RollWidth { Mm58, Mm80 }
+
+pub fn RollWidth.mm(w: RollWidth) -> u64 {
+    match w {
+        .Mm58 => 58,
+        .Mm80 => 80,
+    }
+}
+
+/// Shop receipt presentation settings matching the desktop app's `ReceiptFormat`.
+@derive(Eq, Show)
+pub struct Settings {
+    pub store_name: str = ""
+    pub phone: str = ""
+    pub address: str = ""
+    pub registration: str = ""
+    pub footer: str = DEFAULT_FOOTER
+    pub paper: Paper = .A4
+    pub roll_width: RollWidth = .Mm80
+    pub show_batch: bool = true
+}
+
+pub fn Settings.default() -> Settings { Settings {} }
+
+pub fn store_name_for(settings: Settings, organization_name: Option<str>) -> Option<str> {
+    let trimmed = settings.store_name.trim()
+    if trimmed.len() > 0 { return .Some(trimmed) }
+    match organization_name {
+        .Some(name) => {
+            let t = name.trim()
+            if t.len() > 0 { .Some(t) } else { .None }
+        },
+        .None => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub struct Line {
+    pub name: str
+    pub batch: Option<str>
+    pub quantity: str
+    pub unit_price: str
+    pub amount: str
+}
+
+/// Formatted receipt ready for page layout.
+@derive(Eq, Show)
+pub struct Receipt {
+    pub number: str
+    pub issued_at_ms: u64
+    pub issued_at_text: str
+    pub customer: Option<str>
+    pub lines: Vec<Line>
+    pub subtotal: str
+    pub discount: Option<str>
+    pub total: str
+}
+
+/// Computes receipt lines, subtotal, discount, and formatted strings from a shop invoice.
+pub fn receipt_of(
+    invoice: shop.Invoice,
+    items: [shop.Invoice.Item],
+    issued_at_ms: u64,
+    tz_offset_minutes: i64,
+) -> Receipt {
+    let subtotal_paisa: u64 = 0
+    let lines: Vec<Line> = Vec.with_capacity(items.len())
+    for item in items {
+        let qty: u64 = item.quantity.n
+        let line_paisa = qty * item.sale_price.paisa
+        subtotal_paisa += line_paisa
+        lines.push(Line {
+            name: item.product_name.text.clone()
+            batch: match item.batch_number {
+                .Some(b) => .Some(b.clone()),
+                .None => .None,
+            }
+            quantity: format_count(qty, item.quantity_type)
+            unit_price: format_money(item.sale_price)
+            amount: format_money_u64(line_paisa)
+        })
+    }
+    let discount_opt: Option<str> = if subtotal_paisa > invoice.total.paisa {
+        .Some(format_money_u64(subtotal_paisa - invoice.total.paisa))
+    } else {
+        .None
+    }
+    Receipt {
+        number: format_invoice_number(invoice.invoice_number)
+        issued_at_ms
+        issued_at_text: format_datetime_with_offset(issued_at_ms, tz_offset_minutes)
+        customer: match invoice.customer_name {
+            .Some(c) => .Some(c.clone()),
+            .None => .None,
+        }
+        lines
+        subtotal: format_money_u64(subtotal_paisa)
+        discount: discount_opt
+        total: format_money(invoice.total)
+    }
+}

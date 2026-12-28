@@ -1,0 +1,505 @@
+namespace receipt
+
+pub const PT_PER_MM: f64 = 72.0 / 25.4
+pub const A4_WIDTH_PT: f64 = 210.0 * PT_PER_MM
+pub const A4_HEIGHT_PT: f64 = 297.0 * PT_PER_MM
+priv const ROLL_MIN_MM: f64 = 20.0
+priv const ROLL_MAX_MM: f64 = 5000.0
+priv const ROLL_SLACK_MM: f64 = 2.0
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+@derive(Copy, Eq, Show)
+pub enum Font { Regular, Bold }
+
+@derive(Copy, Eq, Show)
+pub enum Color { Black, Muted }
+
+/// One drawing instruction on a page in top-down PDF points.
+@derive(Show)
+pub enum Draw {
+    Text { x: f64, y: f64, size: f64, font: Font, color: Color, align: Align, text: str }
+    Rule { x1: f64, y: f64, x2: f64, dashed: bool, color: Color }
+}
+
+/// One laid-out page with top-down coordinates in points.
+@derive(Show)
+pub struct Page {
+    pub width_pt: f64
+    pub height_pt: f64
+    pub ops: Vec<Draw>
+}
+
+/// Pure page layout before encoding to PDF bytes.
+@derive(Show)
+pub struct Document {
+    pub pages: Vec<Page>
+}
+
+/// Approximate Helvetica glyph width factor (fraction of font size).
+pub fn char_width_em(cp: u32, font: Font) -> f64 {
+    let base = match cp {
+        ' ' | 0x00A0 => 0.278,
+        'i' | 'l' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' => 0.24,
+        'I' | 'j' | 't' | 'f' | 'r' | '-' | '(' | ')' | '[' | ']' => 0.31,
+        'm' | 'w' => 0.78,
+        'M' | 'W' => 0.86,
+        0x00D7 => 0.584,
+        0x2212 => 0.333,
+        0x2013 => 0.556,
+        0x2014 => 1.0,
+        c if c >= 'A' && c <= 'Z' => 0.65,
+        c if c >= '0' && c <= '9' => 0.556,
+        _ => if cp < 128 { 0.52 } else { 0.56 },
+    }
+    match font {
+        .Regular => base,
+        .Bold => base * 1.05,
+    }
+}
+
+/// Estimates the rendered width in points of `text` in Helvetica.
+pub fn text_width_pt(text: str, size: f64, font: Font) -> f64 {
+    let total: f64 = 0.0
+    for c in text.chars() {
+        total += char_width_em(c, font) * size
+    }
+    total
+}
+
+priv fn slice_owned(s: str, from: u64, to: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(to - from)
+    for i in from..to { b.push_byte(s.byte(i)) }
+    b.to_str() ?? ""
+}
+
+/// Breaks a single word that exceeds `max_width` on UTF-8 scalar boundaries.
+priv fn break_long_word(word: str, max_width: f64, size: f64, font: Font, mut out: Vec<str>) {
+    let width: f64 = 0.0
+    let start: u64 = 0
+    let pos: u64 = 0
+    while pos < word.len() {
+        let dec = std.text.decode_char(word, pos)
+        let ch_w = char_width_em(dec.c, font) * size
+        if pos > start && width + ch_w > max_width {
+            out.push(slice_owned(word, start, pos))
+            start = pos
+            width = 0.0
+        }
+        width += ch_w
+        pos += dec.len
+    }
+    if start < word.len() {
+        out.push(slice_owned(word, start, word.len()))
+    }
+}
+
+/// Wraps `text` (preserving explicit newlines) to fit within `max_width` points.
+pub fn wrap_text(text: str, max_width: f64, size: f64, font: Font) -> Vec<str> {
+    let out: Vec<str> = []
+    if max_width <= 0.0 {
+        out.push(text.clone())
+        return out
+    }
+    let paragraphs = text.lines()
+    for para in paragraphs {
+        let trimmed = para.trim()
+        if trimmed.len() == 0 {
+            continue
+        }
+        let words = trimmed.split(" ")
+        let line = ""
+        let line_w: f64 = 0.0
+        let space_w = char_width_em(' ', font) * size
+        for word in words {
+            if word.len() == 0 { continue }
+            let word_w = text_width_pt(word, size, font)
+            if line.len() == 0 {
+                if word_w <= max_width {
+                    line = word.clone()
+                    line_w = word_w
+                } else {
+                    let parts: Vec<str> = []
+                    break_long_word(word, max_width, size, font, mut parts)
+                    if parts.len() > 0 {
+                        for pi in 0..(parts.len() - 1) {
+                            out.push(parts[pi].clone())
+                        }
+                        line = parts[parts.len() - 1].clone()
+                        line_w = text_width_pt(line, size, font)
+                    }
+                }
+            } else if line_w + space_w + word_w <= max_width {
+                line.push(" ")
+                line.push(word)
+                line_w += space_w + word_w
+            } else {
+                out.push(line)
+                if word_w <= max_width {
+                    line = word.clone()
+                    line_w = word_w
+                } else {
+                    let parts: Vec<str> = []
+                    break_long_word(word, max_width, size, font, mut parts)
+                    line = ""
+                    line_w = 0.0
+                    if parts.len() > 0 {
+                        for pi in 0..(parts.len() - 1) {
+                            out.push(parts[pi].clone())
+                        }
+                        line = parts[parts.len() - 1].clone()
+                        line_w = text_width_pt(line, size, font)
+                    }
+                }
+            }
+        }
+        if line.len() > 0 { out.push(line) }
+    }
+    out
+}
+
+priv fn push_text(
+    mut ops: Vec<Draw>,
+    x: f64,
+    y: f64,
+    size: f64,
+    font: Font,
+    color: Color,
+    align: Align,
+    text: str,
+) {
+    ops.push(Draw.Text { x, y, size, font, color, align, text: text.clone() })
+}
+
+priv fn push_rule(mut ops: Vec<Draw>, x1: f64, y: f64, x2: f64, dashed: bool, color: Color) {
+    ops.push(Draw.Rule { x1, y, x2, dashed, color })
+}
+
+priv fn push_wrapped(
+    mut ops: Vec<Draw>,
+    text: str,
+    x: f64,
+    y: f64,
+    max_width: f64,
+    size: f64,
+    line_height: f64,
+    font: Font,
+    color: Color,
+    align: Align,
+) -> f64 {
+    let cur_y = y
+    let lines = wrap_text(text, max_width, size, font)
+    for line in lines {
+        push_text(mut ops, x, cur_y + size, size, font, color, align, line)
+        cur_y += line_height
+    }
+    cur_y
+}
+
+priv fn a4_table_header(
+    mut ops: Vec<Draw>,
+    y: f64,
+    x_num: f64,
+    x_prod: f64,
+    x_batch: f64,
+    x_qty: f64,
+    x_unit: f64,
+    x_amt: f64,
+    x_right: f64,
+    show_batch: bool,
+) -> f64 {
+    let size: f64 = 9.0
+    push_text(mut ops, x_num, y + size, size, .Bold, .Muted, .Left, "#")
+    push_text(mut ops, x_prod, y + size, size, .Bold, .Muted, .Left, "Product")
+    if show_batch {
+        push_text(mut ops, x_batch, y + size, size, .Bold, .Muted, .Left, "Batch")
+    }
+    push_text(mut ops, x_qty, y + size, size, .Bold, .Muted, .Right, "Qty")
+    push_text(mut ops, x_unit, y + size, size, .Bold, .Muted, .Right, "Unit price")
+    push_text(mut ops, x_amt, y + size, size, .Bold, .Muted, .Right, "Amount")
+    let rule_y = y + 15.0
+    push_rule(mut ops, x_num, rule_y, x_right, false, .Muted)
+    rule_y + 2.0
+}
+
+priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document {
+    let margin: f64 = 42.0
+    let x_left = margin
+    let x_right = A4_WIDTH_PT - margin
+    let content_w = x_right - x_left
+    let bottom_limit = A4_HEIGHT_PT - margin
+
+    let col_num_w: f64 = 24.0
+    let col_batch_w: f64 = if settings.show_batch { 74.0 } else { 0.0 }
+    let col_qty_w: f64 = 60.0
+    let col_unit_w: f64 = 82.0
+    let col_amt_w: f64 = 86.0
+    let gap: f64 = 8.0
+
+    let x_num = x_left
+    let x_prod = x_num + col_num_w
+    let x_amt = x_right
+    let x_unit = x_amt - col_amt_w - gap
+    let x_qty = x_unit - col_unit_w - gap
+    let x_batch = x_qty - col_qty_w - gap - col_batch_w
+    let prod_w = if settings.show_batch {
+        x_batch - gap - x_prod
+    } else {
+        x_qty - col_qty_w - gap - x_prod
+    }
+
+    let pages: Vec<Page> = []
+    let ops: Vec<Draw> = []
+    let y = margin
+
+    let header_right_w: f64 = 160.0
+    let header_left_w = content_w - header_right_w - 20.0
+    let left_y = y
+    if store_name_for(settings, org_name) is .Some(name) {
+        left_y = push_wrapped(mut ops, name, x_left, left_y, header_left_w, 13.5, 17.0, .Bold, .Black, .Left)
+    }
+    if settings.address.trim().len() > 0 {
+        left_y = push_wrapped(mut ops, settings.address, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+    }
+    if settings.phone.trim().len() > 0 {
+        left_y = push_wrapped(mut ops, settings.phone, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+    }
+    if settings.registration.trim().len() > 0 {
+        left_y = push_wrapped(mut ops, settings.registration, x_left, left_y, header_left_w, 9.5, 13.0, .Regular, .Muted, .Left)
+    }
+
+    let right_y = y
+    push_text(mut ops, x_right, right_y + 13.5, 13.5, .Bold, .Black, .Right, "Invoice #${receipt.number}")
+    right_y += 18.0
+    push_text(mut ops, x_right, right_y + 9.5, 9.5, .Regular, .Muted, .Right, receipt.issued_at_text)
+    right_y += 13.0
+
+    y = if left_y > right_y { left_y } else { right_y }
+    y += 18.0
+
+    let cust_label = "Customer "
+    let cust_label_w = text_width_pt(cust_label, 9.5, .Regular) + 2.5
+    push_text(mut ops, x_left, y + 9.5, 9.5, .Regular, .Muted, .Left, cust_label)
+    let customer = match receipt.customer {
+        .Some(c) => if c.trim().len() > 0 { c.trim() } else { WALK_IN },
+        .None => WALK_IN,
+    }
+    y = push_wrapped(mut ops, customer, x_left + cust_label_w, y, content_w - cust_label_w, 9.5, 13.0, .Bold, .Black, .Left)
+    y += 14.0
+
+    y = a4_table_header(mut ops, y, x_num, x_prod, x_batch, x_qty, x_unit, x_amt, x_right, settings.show_batch)
+
+    let row_size: f64 = 9.0
+    let row_lh: f64 = 12.5
+    let row_pad_top: f64 = 6.0
+    let row_pad_bot: f64 = 6.0
+    for idx in 0..receipt.lines.len() {
+        let line = receipt.lines[idx]
+        let name_lines = wrap_text(line.name, prod_w, row_size, .Regular)
+        let batch_lines: Vec<str> = if settings.show_batch {
+            match line.batch {
+                .Some(b) => wrap_text(b, col_batch_w, row_size, .Regular),
+                .None => [],
+            }
+        } else {
+            []
+        }
+        let max_lines = if name_lines.len() > batch_lines.len() { name_lines.len() } else { batch_lines.len() }
+        if max_lines == 0 { max_lines = 1 }
+        let row_h = row_pad_top + max_lines.to_f64() * row_lh + row_pad_bot
+
+        if y + row_h > bottom_limit {
+            pages.push(Page { width_pt: A4_WIDTH_PT, height_pt: A4_HEIGHT_PT, ops })
+            ops = []
+            y = margin
+            y = a4_table_header(mut ops, y, x_num, x_prod, x_batch, x_qty, x_unit, x_amt, x_right, settings.show_batch)
+        }
+
+        let text_y = y + row_pad_top
+        let num_text = ""
+        std.text.push_u64(mut num_text, idx + 1)
+        push_text(mut ops, x_num, text_y + row_size, row_size, .Regular, .Black, .Left, num_text)
+        for li in 0..name_lines.len() {
+            push_text(mut ops, x_prod, text_y + row_size + li.to_f64() * row_lh, row_size, .Regular, .Black, .Left, name_lines[li].clone())
+        }
+        if settings.show_batch {
+            for bi in 0..batch_lines.len() {
+                push_text(mut ops, x_batch, text_y + row_size + bi.to_f64() * row_lh, row_size, .Regular, .Black, .Left, batch_lines[bi].clone())
+            }
+        }
+        push_text(mut ops, x_qty, text_y + row_size, row_size, .Regular, .Black, .Right, line.quantity)
+        push_text(mut ops, x_unit, text_y + row_size, row_size, .Regular, .Black, .Right, line.unit_price)
+        push_text(mut ops, x_amt, text_y + row_size, row_size, .Regular, .Black, .Right, line.amount)
+
+        y += row_h
+        push_rule(mut ops, x_num, y, x_right, false, .Muted)
+    }
+
+    let totals_h: f64 = match receipt.discount {
+        .Some(_) => 54.0,
+        .None => 24.0,
+    }
+    let footer_lines: Vec<str> = if settings.footer.trim().len() > 0 {
+        wrap_text(settings.footer, content_w, 9.0, .Regular)
+    } else {
+        []
+    }
+    let footer_h: f64 = if footer_lines.len() > 0 { 16.0 + footer_lines.len().to_f64() * 12.5 } else { 0.0 }
+
+    if y + 18.0 + totals_h + footer_h > bottom_limit {
+        pages.push(Page { width_pt: A4_WIDTH_PT, height_pt: A4_HEIGHT_PT, ops })
+        ops = []
+        y = margin
+    }
+
+    y += 18.0
+    let totals_x = x_right - 200.0
+    if receipt.discount is .Some(disc) {
+        push_text(mut ops, totals_x, y + 9.5, 9.5, .Regular, .Black, .Left, "Subtotal")
+        push_text(mut ops, x_right, y + 9.5, 9.5, .Regular, .Black, .Right, receipt.subtotal)
+        y += 15.0
+        push_text(mut ops, totals_x, y + 9.5, 9.5, .Regular, .Black, .Left, "Discount")
+        push_text(mut ops, x_right, y + 9.5, 9.5, .Regular, .Black, .Right, "\u{2212}$disc")
+        y += 16.0
+    }
+    push_text(mut ops, totals_x, y + 11.5, 11.5, .Bold, .Black, .Left, "Total")
+    push_text(mut ops, x_right, y + 11.5, 11.5, .Bold, .Black, .Right, receipt.total)
+    y += 22.0
+
+    if footer_lines.len() > 0 {
+        y += 8.0
+        for fl in footer_lines {
+            push_text(mut ops, x_left, y + 9.0, 9.0, .Regular, .Muted, .Left, fl)
+            y += 12.5
+        }
+    }
+
+    pages.push(Page { width_pt: A4_WIDTH_PT, height_pt: A4_HEIGHT_PT, ops })
+    Document { pages }
+}
+
+priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<str>) -> Document {
+    let width_pt = settings.roll_width.mm().to_f64() * PT_PER_MM
+    let margin_x: f64 = 10.0
+    let margin_y: f64 = 12.0
+    let x_left = margin_x
+    let x_right = width_pt - margin_x
+    let x_center = width_pt / 2.0
+    let content_w = x_right - x_left
+
+    let ops: Vec<Draw> = []
+    let y = margin_y
+
+    if store_name_for(settings, org_name) is .Some(name) {
+        y = push_wrapped(mut ops, name, x_center, y, content_w, 11.0, 14.0, .Bold, .Black, .Center)
+    }
+    if settings.address.trim().len() > 0 {
+        y = push_wrapped(mut ops, settings.address, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+    }
+    if settings.phone.trim().len() > 0 {
+        y = push_wrapped(mut ops, settings.phone, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+    }
+    if settings.registration.trim().len() > 0 {
+        y = push_wrapped(mut ops, settings.registration, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+    }
+
+    y += 5.0
+    push_rule(mut ops, x_left, y, x_right, true, .Black)
+    y += 6.0
+
+    let inv_label = "Invoice #${receipt.number}"
+    let date_label = receipt.issued_at_text.clone()
+    let inv_w = text_width_pt(inv_label, 7.5, .Bold)
+    let date_w = text_width_pt(date_label, 7.5, .Regular)
+    if inv_w + 6.0 + date_w <= content_w {
+        push_text(mut ops, x_left, y + 7.5, 7.5, .Bold, .Black, .Left, inv_label)
+        push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, date_label)
+        y += 10.5
+    } else {
+        push_text(mut ops, x_left, y + 7.5, 7.5, .Bold, .Black, .Left, inv_label)
+        y += 10.0
+        push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, date_label)
+        y += 10.5
+    }
+
+    if receipt.customer is .Some(cust) {
+        if cust.trim().len() > 0 {
+            y = push_wrapped(mut ops, "Customer: ${cust.trim()}", x_left, y, content_w, 7.5, 10.0, .Regular, .Black, .Left)
+        }
+    }
+
+    y += 5.0
+    push_rule(mut ops, x_left, y, x_right, true, .Black)
+    y += 6.0
+
+    for idx in 0..receipt.lines.len() {
+        let line = receipt.lines[idx]
+        y = push_wrapped(mut ops, line.name, x_left, y, content_w, 7.5, 10.0, .Regular, .Black, .Left)
+        let left_detail = "${line.quantity} \u{00D7} ${line.unit_price}"
+        let amt = line.amount.clone()
+        let lw = text_width_pt(left_detail, 7.5, .Regular)
+        let rw = text_width_pt(amt, 7.5, .Regular)
+        if lw + 6.0 + rw <= content_w {
+            push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, left_detail)
+            push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, amt)
+            y += 10.0
+        } else {
+            push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, left_detail)
+            y += 10.0
+            push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, amt)
+            y += 10.0
+        }
+        if settings.show_batch {
+            if line.batch is .Some(b) {
+                if b.trim().len() > 0 {
+                    y = push_wrapped(mut ops, "Batch ${b.trim()}", x_left, y, content_w, 7.0, 9.5, .Regular, .Black, .Left)
+                }
+            }
+        }
+        if idx + 1 < receipt.lines.len() { y += 4.0 }
+    }
+
+    y += 5.0
+    push_rule(mut ops, x_left, y, x_right, true, .Black)
+    y += 6.0
+
+    if receipt.discount is .Some(disc) {
+        push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, "Subtotal")
+        push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, receipt.subtotal)
+        y += 10.5
+        push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, "Discount")
+        push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, "\u{2212}$disc")
+        y += 11.0
+    }
+
+    push_text(mut ops, x_left, y + 9.0, 9.0, .Bold, .Black, .Left, "Total")
+    push_text(mut ops, x_right, y + 9.0, 9.0, .Bold, .Black, .Right, receipt.total)
+    y += 13.0
+
+    if settings.footer.trim().len() > 0 {
+        y += 4.0
+        push_rule(mut ops, x_left, y, x_right, true, .Black)
+        y += 6.0
+        y = push_wrapped(mut ops, settings.footer, x_center, y, content_w, 7.5, 10.0, .Regular, .Black, .Center)
+    }
+
+    let raw_mm = (y + margin_y) / PT_PER_MM + ROLL_SLACK_MM
+    let clamped_mm = if raw_mm < ROLL_MIN_MM {
+        ROLL_MIN_MM
+    } else if raw_mm > ROLL_MAX_MM {
+        ROLL_MAX_MM
+    } else {
+        raw_mm
+    }
+    let page_height = clamped_mm * PT_PER_MM
+    Document { pages: [Page { width_pt, height_pt: page_height, ops }] }
+}
+
+/// Lays out a formatted receipt into pure page instructions for the requested paper.
+pub fn layout(receipt: Receipt, settings: Settings, org_name: Option<str>, paper: Paper) -> Document {
+    match paper {
+        .A4 => layout_a4(receipt, settings, org_name),
+        .Thermal => layout_thermal(receipt, settings, org_name),
+    }
+}
