@@ -50,7 +50,7 @@ export const SettingsLayout = <M, R>(
       h.nav
         .attr("aria-label", "Settings")
         .class(
-          "flex flex-wrap gap-1 lg:sticky lg:top-4 lg:w-44 lg:shrink-0 lg:flex-col lg:self-start",
+          "flex flex-wrap gap-1 lg:sticky lg:top-14 lg:w-44 lg:shrink-0 lg:flex-col lg:self-start",
         )
         .children(
           options.sections.map((item) =>

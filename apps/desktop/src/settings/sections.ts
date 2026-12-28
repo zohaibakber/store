@@ -35,7 +35,7 @@ export const settingsSectionTitle = (section: SettingsSection): string => {
   }
 };
 
-export const settingsBreadcrumb = (section: string | undefined): string => {
+export const settingsTitle = (section: string | undefined): string => {
   return Option.match(decodeSettingsSection(section), {
     onNone: () => "Settings",
     onSome: settingsSectionTitle,

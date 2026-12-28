@@ -10,7 +10,7 @@ import type { InputElement } from "effect/ui/kit";
 import { Icon } from "@/components/Icon";
 import { Brand, PageLoading } from "@/components/Loading";
 import { ShellClient } from "@/platform/ShellClient";
-import { TitleBar, TitleBarEnd, TitleBarStart } from "@/shell/TitleBar";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { pinDigits, Secret } from "@/staff/access";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -19,21 +19,19 @@ import { Toast, ToastProvider } from "@/ui/Toast";
 export const WRITTEN_DOWN = "I have written it down";
 
 export const StaffScreen = <M>(h: Html.H<M>) =>
-  h.div.class("my-auto flex w-full max-w-sm flex-col gap-6").forward((content) =>
-    h.div
-      .attr("data-slot", "staff-screen")
-      .class("flex h-svh min-h-0 flex-col overflow-hidden bg-background")
-      .children(
-        TitleBar(h).children(
-          TitleBarStart(h).children(Brand(h, "size-5 rounded-sm")),
-          h.span,
-          TitleBarEnd(h),
+  h.div
+    .class("my-auto flex w-full max-w-sm flex-col gap-6")
+    .forward((content) =>
+      h.div
+        .attr("data-slot", "staff-screen")
+        .class("relative flex h-svh min-h-0 flex-col overflow-hidden bg-background")
+        .children(
+          WindowDragArea(h),
+          h.main
+            .class("flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-12")
+            .children(content),
         ),
-        h.main
-          .class("flex min-h-0 flex-1 flex-col items-center overflow-y-auto p-4")
-          .children(content),
-      ),
-  );
+    );
 
 export const StaffScreenLoading = <M>(h: Html.H<M>) => StaffScreen(h).children(PageLoading(h));
 
@@ -44,6 +42,7 @@ export const StaffScreenHeader = <M>(
   h.div
     .class("flex flex-col items-center gap-2 text-center")
     .children(
+      Brand(h, "size-8 rounded-md"),
       h.h1.class("text-lg font-medium").children(options.title),
       options.description !== undefined &&
         h.p.class("text-sm text-muted-foreground").children(options.description),

@@ -110,7 +110,7 @@ export const DataTable = <M, Row, R = never>(
           )
       : h.div.children(column.head ?? column.title);
     return TableHead(h)
-      .class("sticky top-0 z-10 bg-card", ...columnClass(column, index))
+      .class("sticky top-12 z-2 bg-card", ...columnClass(column, index))
       .attr(
         "aria-sort",
         !sortable

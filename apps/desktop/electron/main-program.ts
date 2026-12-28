@@ -45,16 +45,16 @@ export interface MainProgramConfig extends DesktopHostConfig {
   readonly iconPath: string;
 }
 
-const TITLE_BAR_HEIGHT = 39;
+const TITLE_BAR_HEIGHT = 47;
 
-const LIGHT_CHROME = { background: "#ffffff", titleBar: "#fafafa", symbols: "#737373" };
-const DARK_CHROME = { background: "#161616", titleBar: "#111111", symbols: "#a3a3a3" };
+const LIGHT_CHROME = { background: "#ffffff", symbols: "#737373" };
+const DARK_CHROME = { background: "#161616", symbols: "#a3a3a3" };
 
 const chrome = () => (nativeTheme.shouldUseDarkColors ? DARK_CHROME : LIGHT_CHROME);
 
 const titleBarOverlay = (): Electron.TitleBarOverlay => {
-  const { titleBar, symbols } = chrome();
-  return { color: titleBar, symbolColor: symbols, height: TITLE_BAR_HEIGHT };
+  const { background, symbols } = chrome();
+  return { color: background, symbolColor: symbols, height: TITLE_BAR_HEIGHT };
 };
 
 // Small and square screens (800x600, 1024x768, 1280x1024) have no room to spare,
@@ -159,7 +159,7 @@ const openMainWindow = Effect.fn("Main.openWindow")(function* (
     backgroundColor: chrome().background,
     titleBarStyle: "hidden",
     titleBarOverlay: titleBarOverlay(),
-    trafficLightPosition: { x: 14, y: 13 },
+    trafficLightPosition: { x: 14, y: 17 },
     webPreferences: {
       preload: config.preloadPath,
       backgroundThrottling: true,

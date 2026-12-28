@@ -25,6 +25,7 @@ import { InvoiceDetail } from "@/queries/InvoiceDetail";
 import { InvoiceStaff } from "@/queries/InvoiceStaff";
 import { PrintReceiptAction } from "@/receipts/PrintReceiptAction";
 import { AppRoute } from "@/routes";
+import { BackButton } from "@/shell/BackButton";
 import { Card } from "@/ui/Card";
 import {
   Table,
@@ -135,6 +136,7 @@ const InvoiceDetailView = <M>(
   const units = invoice.items.reduce((sum, item) => sum + item.baseUnitQuantity, 0);
   return PageLayout(h, { width: "narrow" }).children(
     PageHeader(h).children(
+      BackButton(h, { key: "back", props: { parent: AppRoute.Invoices({ search: {} }) } }),
       PageHeading(h).children(
         "Invoice ",
         h.span.class("tabular-nums").children(`#${formatInvoiceNumber(invoice.invoiceNumber)}`),

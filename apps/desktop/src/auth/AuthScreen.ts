@@ -5,7 +5,7 @@ import type { InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { Brand } from "@/components/Loading";
-import { WindowTitleBar } from "@/shell/TitleBar";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 
@@ -18,7 +18,7 @@ export const AuthScreen = <M>(h: Html.H<M>, options: { readonly standalone: bool
       options.standalone
         ? h.main
             .class("relative flex min-h-svh flex-col items-center justify-center bg-background p-8")
-            .children(WindowTitleBar(h), content)
+            .children(WindowDragArea(h), content)
         : h.main
             .class("flex min-h-[70svh] flex-col items-center justify-center p-4")
             .children(content),

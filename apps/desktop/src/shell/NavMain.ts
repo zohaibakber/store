@@ -3,6 +3,7 @@ import {
   Invoice01Icon,
   PackageIcon,
   PlusSignCircleIcon,
+  Search01Icon,
   SettingsIcon,
   ShoppingBasket01Icon,
   TagIcon,
@@ -15,6 +16,10 @@ import * as Schema from "effect/Schema";
 import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import {
+  CommandMenuProvider,
+  CommandMenuProviderRequests,
+} from "@/command-menu/CommandMenuProvider";
 import { Icon, type IconData } from "@/components/Icon";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";
 import { formatCount } from "@/lib/format";
@@ -30,6 +35,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
+  SidebarTrigger,
 } from "@/ui/Sidebar";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
 import { SaleDraftsProvider } from "@/workspace/SaleDraftsProvider";
@@ -81,6 +87,7 @@ const isWithin = (pathname: string, url: string) =>
 
 const NavMainMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
+  ClickedSearch: {},
 });
 
 const NavMainEvents = UiSchema.TaggedEnum({
@@ -116,6 +123,7 @@ export const NavMain = Html.component({
   events: NavMainEvents,
   slots: ["restockBadge"],
   reads: {
+    menu: CommandMenuProvider,
     route: RouteProvider,
     drafts: SaleDraftsProvider,
     status: WorkspaceStatus,
@@ -124,7 +132,11 @@ export const NavMain = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($) => $.emit(NavMainEvents.ClickedNavigationLink()),
+  update: {
+    ClickedLink: ($) => $.emit(NavMainEvents.ClickedNavigationLink()),
+    ClickedSearch: ($) =>
+      $.send(CommandMenuProvider, CommandMenuProviderRequests.RequestedOpenCommandMenu()),
+  },
   view: (h) => {
     const route = h.reads.route;
     const pathname = AppRoute.printPath(route);
@@ -140,6 +152,31 @@ export const NavMain = Html.component({
     const newSaleTitle = parked > 0 ? `New Sale · ${parkedLabel}` : "New Sale";
     return SidebarGroup(h).children(
       SidebarMenu(h).children(
+        collapsed &&
+          SidebarMenuItem(h)
+            .key("expand")
+            .children(SidebarTrigger(h, { key: "trigger", props: { shownWhen: "collapsed" } })),
+        SidebarMenuItem(h)
+          .key("search")
+          .children(
+            tooltipped(h, {
+              button: SidebarMenuButton(h, {
+                element: h.button
+                  .attrs({
+                    "aria-haspopup": "dialog",
+                    "aria-keyshortcuts": "Control+K",
+                    "aria-label": "Search",
+                    type: "button",
+                  })
+                  .on("click", NavMainMessage.ClickedSearch()),
+              }),
+              children: [Icon(h, Search01Icon), h.span.children("Search")],
+              collapsed,
+              key: "search-tooltip",
+              label: "Search · Ctrl+K",
+            }),
+            SidebarMenuBadge(h).children(Kbd(h).children("Ctrl+K")),
+          ),
         SidebarMenuItem(h)
           .key("new-sale")
 

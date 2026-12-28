@@ -39,6 +39,7 @@ import { StockSheet } from "@/products/StockSheet";
 import { VisibilitySelect } from "@/products/VisibilitySelect";
 import { ProductDetail } from "@/queries/ProductDetail";
 import { AppRoute } from "@/routes";
+import { BackButton } from "@/shell/BackButton";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -429,8 +430,9 @@ export const ProductPage = Html.component({
 
     return PageLayout(h).children(
       PageHeader(h).children(
+        BackButton(h, { key: "back", props: { parent: AppRoute.Products({ search: {} }) } }),
         h.div
-          .class("flex min-w-0 flex-col gap-1")
+          .class("flex min-w-0 flex-col")
           .children(
             PageHeading(h).attr("title", product.name).children(product.name),
             h.p

@@ -126,8 +126,9 @@ const FORM_ID = "planning-form";
 
 export const PlanningButton = <M>(h: Html.H<M>, onClick: M) =>
   Button(h, { variant: "outline" })
+    .attrs({ "aria-label": "Planning", title: "Planning" })
     .on("click", onClick)
-    .children(Icon(h, Settings02Icon), "Planning");
+    .children(Icon(h, Settings02Icon), h.span.class("max-lg:hidden").children("Planning"));
 
 export const PlanningSheet = Html.component({
   name: "PlanningSheet",

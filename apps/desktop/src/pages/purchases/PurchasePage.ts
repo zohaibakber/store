@@ -16,7 +16,13 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
 import { Icon } from "@/components/Icon";
-import { PageAction, PageHeader, PageHeading, PageLayout } from "@/components/PageLayout";
+import {
+  PageAction,
+  PageDescription,
+  PageHeader,
+  PageHeading,
+  PageLayout,
+} from "@/components/PageLayout";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { ToneBadge } from "@/components/StatusBadge";
 import { invalidationTags } from "@/domain/ReplicaTags";
@@ -41,6 +47,7 @@ import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { BackButton } from "@/shell/BackButton";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -187,8 +194,9 @@ export const PurchasePage = Html.component({
         ].join(" · ");
         return PageLayout(h).children(
           PageHeader(h).children(
+            BackButton(h, { key: "back", props: { parent: AppRoute.Purchases({ search: {} }) } }),
             h.div
-              .class("flex min-w-0 flex-col gap-1")
+              .class("flex min-w-0 flex-col")
               .children(
                 h.div
                   .class("flex min-w-0 items-center gap-2")
@@ -199,17 +207,9 @@ export const PurchasePage = Html.component({
                     ),
                     ToneBadge(h, PROGRESS_META[orderProgress(order)]),
                   ),
-                h.p
-                  .class(
-                    "flex min-w-0 flex-wrap gap-x-1 text-sm text-muted-foreground tabular-nums",
-                  )
-                  .children(
-                    h.span
-                      .class("max-w-full truncate")
-                      .attr("title", supplierName)
-                      .children(supplierName),
-                    h.span.class("max-w-full truncate").children(`· ${details}`),
-                  ),
+                PageDescription(h)
+                  .attr("title", `${supplierName} · ${details}`)
+                  .children(`${supplierName} · ${details}`),
               ),
             open &&
               PageAction(h).children(

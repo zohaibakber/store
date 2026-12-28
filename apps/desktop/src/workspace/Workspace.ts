@@ -56,7 +56,7 @@ import { SessionProvider } from "@/session/SessionProvider";
 import { AppShell } from "@/shell/AppShell";
 import { FirstSyncGate } from "@/shell/FirstSync";
 import { PrefetchHref } from "@/shell/PrefetchRoute";
-import { WindowTitleBar } from "@/shell/TitleBar";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { Button } from "@/ui/Button";
 import { fromWorkspace } from "@/workspace/fromWorkspace";
 import { IdleLock } from "@/workspace/IdleLock";
@@ -266,7 +266,7 @@ export const WorkspaceNoDeps = Html.component({
       return h.main
         .class("relative flex min-h-svh flex-col items-center justify-center gap-3 p-4 text-sm")
         .children(
-          WindowTitleBar(h),
+          WindowDragArea(h),
           h.p.class("text-destructive").children(model.failure),
           Button(h, { size: "sm", variant: "outline" })
             .on("click", WorkspaceMessage.ClickedRetryOpenWorkspace())

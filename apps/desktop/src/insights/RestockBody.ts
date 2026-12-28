@@ -422,7 +422,7 @@ export const RestockBody = Html.component({
           onEmit: { Toggled: ({ checked }) => RestockBodyMessage.ToggledAllRows({ checked }) },
         }),
         cell: (row) =>
-          h.div.class("relative z-10").children(
+          h.div.class("relative z-1").children(
             Checkbox(h, {
               key: row.productId,
               element: h.button.attr("aria-label", `Select ${row.name}`),
@@ -576,7 +576,7 @@ export const RestockBody = Html.component({
         ),
     });
 
-    return h.div.class("flex w-full flex-col gap-3").children(
+    return h.div.class("flex w-full flex-col gap-4").children(
       PageHeader(h).children(
         PageHeading(h).class("shrink-0").children("Restock"),
         policyInfo,
@@ -584,7 +584,8 @@ export const RestockBody = Html.component({
         Button(h, { variant: "outline" })
           .disabled(model.exporting || summary.inventory.reorderCount === 0)
           .on("click", RestockBodyMessage.ClickedExport())
-          .children(Icon(h, Download01Icon), "Export"),
+          .attrs({ "aria-label": "Export", title: "Export" })
+          .children(Icon(h, Download01Icon), h.span.class("max-lg:hidden").children("Export")),
         PlanningButton(h, RestockBodyMessage.RequestedOpenPlanning()),
         model.selected.length > 0 &&
           Button(h, { size: "icon-sm", variant: "ghost" })

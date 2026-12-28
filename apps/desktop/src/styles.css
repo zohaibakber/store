@@ -201,6 +201,31 @@
   }
 }
 
+/* The page runs to the top of the window. These keep it clear of the window
+   buttons, which sit on the right on Windows and Linux and over the collapsed
+   sidebar on macOS. */
+@layer base {
+  :root {
+    --window-start: 0px;
+    --window-end: max(
+      0px,
+      100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) - --spacing(2)
+    );
+  }
+  [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] {
+    --window-start: max(0px, env(titlebar-area-x, 0px) - --spacing(16));
+  }
+  .window-drag :is(a, button, input, select, [role="separator"]),
+  :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]) {
+    -webkit-app-region: no-drag;
+  }
+}
+
+@utility window-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
 /* The one focus mark. */
 @utility focus-ring {
   outline: 2px solid transparent;

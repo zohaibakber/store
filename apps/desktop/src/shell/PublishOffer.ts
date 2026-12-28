@@ -86,7 +86,7 @@ export const PublishOfferNoDeps = Html.component({
     const { name } = h.props.organization;
     const { offer, phase } = h.reads.publish;
     const dismissed = model.dismissed.includes(h.props.organization.id);
-    const wrap = () => h.div.class("px-4 pt-2");
+    const wrap = () => h.div.class("ps-4 pt-2 pe-[calc(--spacing(4)+var(--window-end))]");
     if (phase._tag === "Moving") {
       return wrap().children(
         Alert(h, { variant: "info" })

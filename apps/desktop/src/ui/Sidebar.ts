@@ -95,23 +95,24 @@ const SidebarTriggerMessage = UiSchema.TaggedEnum({ ClickedSidebarTrigger: {} })
 
 export const SidebarTrigger = Html.component({
   name: "SidebarTrigger",
+  props: Schema.Struct({ shownWhen: Schema.Literals(["expanded", "collapsed"]) }),
   model: Schema.Null,
   message: SidebarTriggerMessage,
   reads: { provider: SidebarProvider },
 }).make({
   init: () => null,
   update: ($) => $.send(SidebarProvider, SidebarProviderMessage.RequestedToggleSidebar()),
-  view: (h) =>
-    slot(
-      Button(h, { size: "icon-sm", variant: "ghost" }).on(
-        "click",
-        SidebarTriggerMessage.ClickedSidebarTrigger(),
-      ),
+  view: (h) => {
+    const { open } = h.reads.provider;
+    if (open !== (h.props.shownWhen === "expanded")) return h.div.class("hidden");
+    const label = open ? "Collapse sidebar" : "Expand sidebar";
+    return slot(
+      Button(h, { size: open ? "icon-sm" : "icon", variant: "ghost" })
+        .attrs({ "aria-label": label, "aria-keyshortcuts": "Control+B", title: label })
+        .on("click", SidebarTriggerMessage.ClickedSidebarTrigger()),
       "sidebar-trigger",
-    ).children(
-      Icon(h, h.reads.provider.open ? SidebarLeftIcon : SidebarRight01Icon),
-      h.span.attr("class", "sr-only").children("Toggle Sidebar"),
-    ),
+    ).children(Icon(h, open ? SidebarLeftIcon : SidebarRight01Icon));
+  },
 });
 
 const SidebarRailMessage = UiSchema.TaggedEnum({ ClickedSidebarRail: {} });
@@ -138,10 +139,15 @@ export const SidebarRail = Html.component({
 });
 
 export const SidebarInset = <M>(h: Html.H<M>) =>
-  slot(h.main, "sidebar-inset", "relative flex w-full flex-1 flex-col bg-background");
+  slot(h.main, "sidebar-inset", "relative flex min-w-0 flex-1 flex-col bg-background");
 
+/** The top 48px of the sidebar. It starts after the window buttons on macOS. */
 export const SidebarHeader = <M>(h: Html.H<M>) =>
-  slot(h.div, "sidebar-header", "flex flex-col gap-2 p-2");
+  slot(
+    h.div,
+    "sidebar-header",
+    "window-drag flex h-12 shrink-0 items-center justify-between gap-2 overflow-hidden ps-[max(--spacing(3),env(titlebar-area-x,0px))] pe-2 group-data-[collapsible=icon]:ps-[max(--spacing(2),env(titlebar-area-x,0px))] group-data-[collapsible=icon]:pe-0",
+  );
 
 export const SidebarFooter = <M>(h: Html.H<M>) =>
   slot(h.div, "sidebar-footer", "flex flex-col gap-2 p-2");

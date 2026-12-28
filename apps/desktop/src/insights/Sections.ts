@@ -146,7 +146,7 @@ export const AttentionFeed = <M>(
                         ]),
                       ),
                       TableCell(h).children(
-                        h.div.class("relative z-10 flex justify-end").children(
+                        h.div.class("relative z-1 flex justify-end").children(
                           Button(h, {
                             element: h.a.attr(
                               "href",

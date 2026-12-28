@@ -25,6 +25,16 @@ classes outside the scales below, and Tailwind has no class for most of them.
   Inside a card, use a `Separator` or space.
 - Only things that float have a shadow, `shadow-overlay`.
 
+## The top of the window
+
+- There is no title bar. The sidebar and the page both run to the top edge.
+- `PageHeader` is the page's top row: 48px, always visible, and it moves the
+  window. It keeps clear of the window buttons on every system, so put the title
+  first and the actions last and don't position anything there by hand.
+- A page opened from a list starts with `BackButton`.
+- Search, navigation and sync problems live in the sidebar.
+- A screen without a `PageHeader` or sidebar needs a `WindowDragArea`.
+
 ## Corners
 
 `rounded-sm` (4px) for small parts such as a badge or key, `rounded-md` (8px) for
@@ -36,7 +46,7 @@ controls and list items, `rounded-lg` (12px) for cards and overlays.
 | Height | Size    | Where                                                     |
 | ------ | ------- | --------------------------------------------------------- |
 | 32px   | default | Pages, forms, sheets and dialogs                          |
-| 28px   | `sm`    | Title bar, card title rows, table rows, toasts            |
+| 28px   | `sm`    | Card title rows, table rows, toasts                       |
 | 40px   | `lg`    | The one action a screen exists for, such as Complete sale |
 
 - Buttons on one row have one height.
