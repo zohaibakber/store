@@ -1,0 +1,128 @@
+namespace shop
+
+/// Adds a record from another copy of the shop, as `owner`'s. Its number of changes and its times
+/// stay as they were.
+pub fn Image.restore(i: Image, owner: Member) needs { sql.Db } fails { Refusal, sql.Error } {
+    match i.entity {
+        .Category => i.restore_as<Category>(owner)?,
+        .Product => i.restore_as<Product>(owner)?,
+        .Batch => i.restore_as<Batch>(owner)?,
+        .Invoice => i.restore_as<Invoice>(owner)?,
+        .InvoiceItem => i.restore_as<Invoice.Item>(owner)?,
+        .Supplier => i.restore_as<Supplier>(owner)?,
+        .PurchaseOrder => i.restore_as<PurchaseOrder>(owner)?,
+        .PurchaseOrderItem => i.restore_as<PurchaseOrder.Item>(owner)?,
+        .StockMovement => i.restore_movement(owner)?,
+    }
+}
+
+priv fn Image.restore_as<T: Record + std.Json + sql.Row + sql.Params>(i: Image, owner: Member) needs { sql.Db } fails { Refusal, sql.Error } {
+    let saved = std.json.decode<Saved<T>>(i.row) catch { std.json.Bad { .. } => fail i.invalid() }
+    if saved.id.text != i.entity_id || saved.stamp.row_version != i.row_version { fail i.invalid() }
+    if !saved.entity.in_range() { fail Refusal.out_of_range() }
+    saved.stamp.organization_id = owner.organization_id.clone()
+    saved.stamp.created_by_user_id = owner.user_id.clone()
+    saved.stamp.updated_by_user_id = owner.user_id.clone()
+    insert(i.entity, saved) catch {
+        sql.Error.UniqueViolation => fail if find(saved.id)? is .Some(_) { twice() } else { i.same_label() },
+        _ => ?,
+    }
+}
+
+priv fn Image.restore_movement(i: Image, owner: Member) needs { sql.Db } fails { Refusal, sql.Error } {
+    let m = std.json.decode<Movement>(i.row) catch { std.json.Bad { .. } => fail i.invalid() }
+    if m.id.text != i.entity_id || i.row_version != 1 || !m.is_plausible() { fail i.invalid() }
+    m.organization_id = owner.organization_id.clone()
+    m.actor_user_id = owner.user_id.clone()
+    insert(i.entity, m) catch {
+        sql.Error.UniqueViolation => fail twice(),
+        _ => ?,
+    }
+}
+
+/// Whether the amounts can be stored, and a delivery only brings stock in.
+pub fn Movement.is_plausible(m: Movement) -> bool {
+    let delivers = m.kind is .StockIn && m.invoice_id is .None && m.pack_delta >= 0 && m.unit_delta >= 0
+    let moves = m.pack_delta != 0 || m.unit_delta != 0
+    let fits = m.pack_delta.unsigned_abs() <= MAX_AMOUNT && m.unit_delta.unsigned_abs() <= MAX_AMOUNT
+    fits && (m.purchase_order_id is .None || (delivers && moves))
+}
+
+priv fn Image.invalid(i: Image) -> Refusal {
+    Refusal.invalid("The import holds an invalid ${i.entity.name()} row: ${i.entity_id}.")
+}
+
+priv fn twice() -> Refusal { Refusal.conflict("The import holds the same record twice.") }
+
+/// Another record already has the name or number that must be this one's alone.
+priv fn Image.same_label(i: Image) -> Refusal {
+    Refusal.conflict(match i.entity {
+        .Category => "The import holds two categories with the same name.",
+        .Supplier => "The import holds two suppliers with the same name.",
+        .Invoice => "The import holds two sales with the same number.",
+        .PurchaseOrder => "The import holds two purchase orders with the same number.",
+        _ => "The import holds the same record twice.",
+    })
+}
+
+/// Fails unless every record that a restored shop refers to was restored too.
+pub fn require_whole() needs { sql.Db } fails { Refusal, sql.Error } {
+    require_none(sql"""
+        SELECT p.category_id FROM products AS p LEFT JOIN categories AS c ON c.id = p.category_id
+        WHERE c.id IS NULL LIMIT 1
+        """) { id => "Category $id is not in the import." }?
+    require_none(sql"""
+        SELECT b.id FROM batches AS b LEFT JOIN products AS p ON p.id = b.product_id
+        WHERE p.id IS NULL AND (b.pack_quantity > 0 OR b.unit_quantity > 0) LIMIT 1
+        """) { id => "Batch $id holds stock for a product that is not in the import." }?
+    require_none(sql"""
+        SELECT i.invoice_id FROM invoice_items AS i LEFT JOIN invoices AS v ON v.id = i.invoice_id
+        WHERE v.id IS NULL LIMIT 1
+        """) { id => "Invoice $id is not in the import." }?
+    require_none(sql"""
+        SELECT m.invoice_id FROM stock_movements AS m LEFT JOIN invoices AS v ON v.id = m.invoice_id
+        WHERE m.invoice_id IS NOT NULL AND v.id IS NULL LIMIT 1
+        """) { id => "Invoice $id is not in the import." }?
+    require_none(sql"""
+        SELECT o.supplier_id FROM purchase_orders AS o LEFT JOIN suppliers AS s ON s.id = o.supplier_id
+        WHERE s.id IS NULL LIMIT 1
+        """) { id => "Supplier $id is not in the import." }?
+    require_none(sql"""
+        SELECT i.purchase_order_id FROM purchase_order_items AS i
+        LEFT JOIN purchase_orders AS o ON o.id = i.purchase_order_id WHERE o.id IS NULL LIMIT 1
+        """) { id => "Purchase order $id is not in the import." }?
+    require_none(sql"""
+        SELECT m.purchase_order_id FROM stock_movements AS m
+        LEFT JOIN purchase_orders AS o ON o.id = m.purchase_order_id
+        WHERE m.purchase_order_id IS NOT NULL AND o.id IS NULL LIMIT 1
+        """) { id => "Purchase order $id is not in the import." }?
+
+    // A delivered pack is at least one unit, so an order line has received at least this many.
+    let delivered = sql"""
+        SELECT purchase_order_id AS id, product_id, sum(pack_delta + unit_delta) AS units
+        FROM stock_movements WHERE purchase_order_id IS NOT NULL GROUP BY purchase_order_id, product_id
+        """
+    let received = sql"""
+        SELECT purchase_order_id AS id, product_id, sum(received_base_units) AS units
+        FROM purchase_order_items GROUP BY purchase_order_id, product_id
+        """
+    require_none(sql"""
+        SELECT d.id FROM ($delivered) AS d
+        LEFT JOIN ($received) AS r ON r.id = d.id AND r.product_id = d.product_id
+        WHERE coalesce(r.units, 0) < d.units LIMIT 1
+        """, unmatched)?
+    require_none(sql"""
+        SELECT r.id FROM ($received) AS r
+        LEFT JOIN ($delivered) AS d ON d.id = r.id AND d.product_id = r.product_id
+        WHERE r.units > 0 AND d.id IS NULL LIMIT 1
+        """, unmatched)?
+}
+
+priv fn unmatched(order: str) -> str {
+    "Purchase order $order holds received stock that does not match its deliveries."
+}
+
+/// Fails with `message` of the id that `q` finds, if any.
+priv fn require_none(q: sql.Query, message: str -> str) needs { sql.Db } fails { Refusal, sql.Error } {
+    if q.scalar_opt<str>()? is .Some(id) { fail Refusal { code: .EntityRelationInvalid, message: message(id) } }
+}

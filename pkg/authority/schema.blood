@@ -21,5 +21,22 @@ CREATE TABLE replicas(
     replica_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, device_label TEXT,
     last_client_sequence INTEGER NOT NULL, registered_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
     schema_version INTEGER NOT NULL, schema_version_at INTEGER NOT NULL);
+
+CREATE TABLE snapshots(
+    snapshot_id TEXT PRIMARY KEY, horizon INTEGER NOT NULL, published_at INTEGER NOT NULL,
+    entity_counts TEXT NOT NULL);
+CREATE TABLE snapshot_parts(
+    snapshot_id TEXT NOT NULL, part_number INTEGER NOT NULL, byte_length INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (snapshot_id, part_number));
+CREATE TABLE leases(
+    replica_id TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL, horizon INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL);
+
+CREATE TABLE import_parts(
+    import_id TEXT NOT NULL, part_number INTEGER NOT NULL, rows TEXT NOT NULL,
+    received_at INTEGER NOT NULL, PRIMARY KEY (import_id, part_number));
+CREATE TABLE import(
+    id INTEGER PRIMARY KEY CHECK (id = 1), import_id TEXT NOT NULL, digest TEXT NOT NULL,
+    result TEXT NOT NULL);
 """ }
 }

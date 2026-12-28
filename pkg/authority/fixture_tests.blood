@@ -63,3 +63,97 @@ priv fn code<T>(r: Result<T, shop.Refusal>) -> Option<shop.Refusal.Code> {
         .Err(e) => .Some(e.code),
     }
 }
+
+/// Commands that leave one record of every kind: a product bought from a supplier, and then sold.
+priv fn a_day_of_trade() -> Vec<shop.Command> {
+    let pack_of_ten = shop.Positive.new(10)
+    let one = shop.Positive.new(1)
+    let price = shop.Money { paisa: 250 }
+    let writes: Vec<shop.Write> = [
+        a_category("general"),
+        .Product(.Upsert {
+            id: shop.Id.new("tablets")
+            expected_row_version: .None
+            row: shop.Product {
+                name: shop.Name.new("Tablets")
+                category_id: shop.Id.new("general")
+                aisle: .None
+                composition: .None
+                strength: .None
+                units_per_pack: pack_of_ten
+                purchase_price: .None
+                retail_price: .None
+                unit_price: .Some(price)
+                visible: true
+            }
+        }),
+        a_supplier("acme"),
+        .PurchaseOrder(.Upsert {
+            id: shop.Id.new("po-1")
+            expected_row_version: .None
+            row: shop.PurchaseOrder {
+                order_number: one
+                supplier_id: shop.Id.new("acme")
+                status: .Draft
+                note: .None
+                sent_at: .None
+                expected_at: .None
+                total: price
+            }
+        }),
+        .PurchaseOrderItem(.Upsert {
+            id: shop.Id.new("line-1")
+            expected_row_version: .None
+            row: shop.PurchaseOrder.Line {
+                purchase_order_id: shop.Id.new("po-1")
+                product_id: shop.Id.new("tablets")
+                product_name: shop.Name.new("Tablets")
+                quantity: one
+                quantity_type: .Pack
+                base_unit_quantity: pack_of_ten
+                pack_cost: .None
+            }
+        }),
+        .Batch(.Upsert {
+            id: shop.Id.new("lot")
+            expected_row_version: .None
+            movement_id: shop.Id.new("mv-1")
+            note: .None
+            row: shop.Batch { product_id: shop.Id.new("tablets"), batch_number: .None, expires_at: .None, pack_quantity: 1, unit_quantity: 0 }
+            receipt: .Some(shop.Delivery { purchase_order_item_id: shop.Id.new("line-1") })
+        }),
+    ]
+    let sale = shop.Sale {
+        command_id: shop.Id.new("sale-1")
+        device_id: shop.Id.new("till")
+        occurred_at: one
+        invoice_id: shop.Id.new("invoice-1")
+        invoice_number: one
+        input: shop.Sale.Cart {
+            customer_name: .None
+            items: [shop.Sale.Line { product_id: shop.Id.new("tablets"), batch_id: .None, quantity: one, quantity_type: .Unit, sale_price: price }]
+        }
+        allocations: [shop.Sale.Take {
+            invoice_item_id: shop.Id.new("item-1")
+            sale_movement_id: shop.Id.new("mv-2")
+            open_pack_movement_id: .None
+            product_id: shop.Id.new("tablets")
+            batch_id: shop.Id.new("lot")
+            quantity: one
+            quantity_type: .Unit
+            sale_price: price
+            packs_opened: 1
+        }]
+    }
+    [categories("op-1", writes), .IssueInvoice { payload: sale }]
+}
+
+priv fn traded() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let _ = registered("till", 2)?
+    let n: u64 = 0
+    for c in a_day_of_trade() {
+        n += 1
+        let s = sent(cashier(), submission("till", n, n - 1, c))?
+        if s.answer.receipt.decision is .Rejected { fail shop.Refusal.invalid(s.answer.receipt.result) }
+    }
+}

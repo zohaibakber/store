@@ -1,0 +1,53 @@
+namespace authority
+
+/// The commits a shop always keeps, for replicas that have been away.
+priv const MIN_KEPT_COMMITS: u64 = 10_000
+
+/// The most commits one call deletes, so that it holds the database only briefly.
+priv const MAX_TRIMMED: u64 = 2_000
+
+priv const KEPT_SNAPSHOTS: u64 = 2
+
+priv const ABANDONED_IMPORT_MS: u64 = 24 * 60 * 60_000
+
+/// Builds a snapshot when the newest is old, and drops what no replica can still need. Returns whether
+/// there is more to drop, so the caller should call again soon.
+pub fn maintain() -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let at = now()
+    let _ = sql"DELETE FROM import_parts WHERE received_at <= ${at.saturating_sub(ABANDONED_IMPORT_MS)}".exec()?
+    let _ = sql"DELETE FROM leases WHERE expires_at <= $at".exec()?
+    let .Some(s) = sql"SELECT * FROM state".query_opt<State>()? else { return false }
+
+    let newest = newest_snapshot()?
+    let newest_horizon = match newest {
+        .Some(n) if n.is_fresh(s.horizon, at) => n.horizon.n,
+        _ => build_snapshot(s.horizon, at)?.horizon.n,
+    }
+    prune_snapshots()?
+
+    let leased = sql"SELECT min(horizon) FROM leases".scalar_opt<u64>()? ?? newest_horizon
+    let unneeded = std.num.min(std.num.min(newest_horizon, leased), s.horizon.n.saturating_sub(MIN_KEPT_COMMITS))
+    let floor = std.num.max(s.retention_floor.n, unneeded)
+    let _ = sql"UPDATE state SET retention_floor = $floor".exec()?
+    trim(floor)?
+}
+
+/// Deletes the older snapshots that no replica is downloading.
+priv fn prune_snapshots() needs { sql.Db } fails { sql.Error } {
+    let old = sql.column<str>(sql"""
+        SELECT snapshot_id FROM snapshots WHERE snapshot_id NOT IN (SELECT snapshot_id FROM leases)
+            AND snapshot_id NOT IN (SELECT snapshot_id FROM snapshots ORDER BY horizon DESC, snapshot_id LIMIT $KEPT_SNAPSHOTS)
+        """)?
+    for id in old {
+        let _ = sql"DELETE FROM snapshot_parts WHERE snapshot_id = $id".exec()?
+        let _ = sql"DELETE FROM snapshots WHERE snapshot_id = $id".exec()?
+    }
+}
+
+/// Deletes the oldest commits up to `floor`. Returns whether some are left.
+priv fn trim(floor: u64) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(first) = sql"SELECT min(sequence) FROM commits WHERE sequence <= $floor".scalar_opt<u64>()? else { return false }
+    let last = std.num.min(floor, first + MAX_TRIMMED - 1)
+    let _ = sql"DELETE FROM commits WHERE sequence <= $last".exec()?
+    last < floor
+}

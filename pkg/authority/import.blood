@@ -1,0 +1,159 @@
+namespace authority
+
+pub const MAX_IMPORT_PARTS: u64 = 1_024
+
+/// What a device sends to move its own shop into an empty organization. The digest is the device's,
+/// over the records it sent.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Import {
+    pub organization_id: shop.Id<shop.Organization>
+    pub part_count: shop.Positive
+    pub digest: str
+    pub digest_version: u64
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Import.PartReceipt {
+    pub part_number: shop.Positive
+    pub byte_length: u64
+    pub sha256: str
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Import.Result {
+    pub import_id: shop.Id<Import>
+    pub horizon: Sequence
+    pub entity_counts: Vec<Snapshot.Count>
+    pub digest: str
+    pub digest_version: u64
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all: "snake_case")
+pub enum Import.Status {
+    Committed { result: Import.Result }
+    /// This organization cannot take the import.
+    Other { message: str }
+    None
+}
+
+@derive(sql.Row)
+priv struct Done { priv import_id: shop.Id<Import>, priv digest: str, priv result: str }
+
+@derive(Copy, sql.Row)
+priv struct Arrived { priv parts: u64, priv last: u64 }
+
+/// Keeps one part, given as the JSON of a [[authority.Snapshot.Part]], until the import is committed.
+/// Parts of any other import are dropped.
+pub fn stage_import_part(by: shop.Member, id: shop.Id<Import>, number: shop.Positive, payload: str) -> Import.PartReceipt needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    if number.n > MAX_IMPORT_PARTS { fail shop.Refusal.invalid("An import holds between 1 and $MAX_IMPORT_PARTS parts.") }
+    if payload.len() > MAX_PART_BYTES { fail shop.Refusal.invalid("An import part holds at most $MAX_PART_BYTES bytes.") }
+    let part = std.json.decode<Snapshot.Part>(payload) catch {
+        std.json.Bad { .. } => fail shop.Refusal.invalid("The import part is not valid JSON of the expected shape."),
+    }
+    if part.snapshot_id.text != id.text || part.part_number != number {
+        fail shop.Refusal.invalid("The import part does not name this import and part.")
+    }
+    if part.rows.is_empty() || part.rows.len() > MAX_PART_ROWS {
+        fail shop.Refusal.invalid("An import part holds between 1 and $MAX_PART_ROWS records.")
+    }
+    let received = Import.PartReceipt { part_number: number, byte_length: payload.len(), sha256: sha256_hex(payload) }
+    if finished(id)? is .Some(_) { return received }
+    require_empty(by)?
+    let _ = sql"DELETE FROM import_parts WHERE import_id <> $id".exec()?
+    let _ = sql"""
+        INSERT INTO import_parts VALUES($id, $number, ${std.json.encode(part.rows)}, ${now()})
+        ON CONFLICT(import_id, part_number) DO UPDATE SET rows = excluded.rows, received_at = excluded.received_at
+        """.exec()?
+    received
+}
+
+/// Restores every staged record as `by`'s, or refuses and restores none. The log then starts at 1,
+/// so every replica begins from a snapshot.
+pub fn commit_import(by: shop.Member, id: shop.Id<Import>, i: Import) -> Import.Result needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    if i.organization_id != by.organization_id {
+        fail refusal(.OrganizationMismatch, "The import does not belong to the active organization.")
+    }
+    let _ = opened(by)?
+    if finished(id)? is .Some(done) && done.digest == i.digest { return done }
+    require_empty(by)?
+
+    let entity_counts = restore_parts(by, id, i.part_count.n)?
+    if purchases(entity_counts) && before_purchasing(now(), .None)? is .Some(old) {
+        let device = old.device_label.clone() ?? "another device"
+        fail refusal(.ReplicaSchemaOutdated, "Update Tabaaq on $device before moving suppliers and purchase orders into this organization.")
+    }
+    shop.require_whole()?
+    if i.digest_version != DIGEST_VERSION {
+        fail refusal(.SchemaVersionUnsupported, "This server cannot verify digest version ${i.digest_version}.")
+    }
+    let d = digest()?
+    if d.digest != i.digest {
+        fail refusal(.InvalidPayloadHash, "The rows that arrived do not match this device's data. Nothing was moved.")
+    }
+
+    let result = Import.Result {
+        import_id: id.clone()
+        horizon: Sequence { n: 1 }
+        entity_counts
+        digest: d.digest
+        digest_version: DIGEST_VERSION
+    }
+    let _ = sql"UPDATE state SET horizon = 1, retention_floor = 1".exec()?
+    let _ = sql"INSERT INTO import VALUES(1, $id, ${i.digest}, ${std.json.encode(result)})".exec()?
+    for table in ["import_parts", "leases", "snapshot_parts", "snapshots"] {
+        let _ = sql"DELETE FROM ${sql.ident(table)}".exec()?
+    }
+    result
+}
+
+pub fn import_status(by: shop.Member, id: shop.Id<Import>) -> Import.Status needs { sql.Db } fails { sql.Error } {
+    if finished(id)? is .Some(result) { return .Committed { result } }
+    try { require_empty(by)?; .None } catch {
+        shop.Refusal { code: _, message } => .Other { message },
+        _ => ?,
+    }
+}
+
+/// The result of import `id`, once it is this shop's.
+priv fn finished(id: shop.Id<Import>) -> Option<Import.Result> needs { sql.Db } fails { sql.Error } {
+    let .Some(done) = sql"SELECT * FROM import WHERE import_id = $id".query_opt<Done>()? else { return .None }
+    .Some(std.json.decode<Import.Result>(done.result) catch { std.json.Bad { .. } => fail .Decode })
+}
+
+/// Only a shop that has decided nothing can take an import. Records come from decisions or an import,
+/// so its log says whether it holds any.
+priv fn require_empty(by: shop.Member) needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    if sql"SELECT horizon FROM state WHERE organization_id = ${by.organization_id}".scalar_opt<u64>()? is .Some(horizon) && horizon > 0 {
+        fail shop.Refusal.conflict("This organization already has inventory. A device's data can only be moved into an empty organization.")
+    }
+}
+
+priv fn restore_parts(by: shop.Member, id: shop.Id<Import>, count: u64) -> Vec<Snapshot.Count> needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let arrived = sql"""
+        SELECT count(*) AS parts, coalesce(max(part_number), 0) AS last FROM import_parts WHERE import_id = $id
+        """.query_one<Arrived>()?
+    if arrived.parts != count || arrived.last != count {
+        fail shop.Refusal.invalid("The import is incomplete: ${arrived.parts} of $count parts arrived.")
+    }
+    let counts = [Snapshot.Count { entity, row_count: 0 } for entity in shop.Entity.values()]
+    for number in 1..=count {
+        let text = sql"SELECT rows FROM import_parts WHERE import_id = $id AND part_number = $number".scalar<str>()?
+        let rows = std.json.decode<Vec<shop.Image>>(text) catch { std.json.Bad { .. } => fail .Decode }
+        for image in rows {
+            image.restore(by)?
+            for c in mut counts { if c.entity == image.entity { c.row_count += 1 } }
+        }
+    }
+    counts
+}
+
+priv fn purchases(counts: [Snapshot.Count]) -> bool {
+    for c in counts {
+        if c.row_count > 0 && c.entity is .Supplier | .PurchaseOrder | .PurchaseOrderItem { return true }
+    }
+    false
+}

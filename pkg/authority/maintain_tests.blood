@@ -1,0 +1,40 @@
+namespace authority
+
+test "commits leave the log once a snapshot covers them" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = registered("till", 2)?
+        // A long history, without deciding ten thousand commands.
+        let _ = sql"""
+            INSERT INTO commits SELECT value, 'op', 'rejected', '[]', 2 FROM json_each(${std.json.encode([i for i in 1u64..=13_000])})
+            """.exec()?
+        let _ = sql"UPDATE state SET horizon = 13000".exec()?
+
+        assert maintain()?
+        assert state(cashier())?.retention_floor == Sequence { n: 3_000 }
+        assert sql"SELECT min(sequence) FROM commits".scalar<u64>()? == 2_001
+        assert !maintain()?
+        assert sql"SELECT min(sequence) FROM commits".scalar<u64>()? == 3_001
+    }
+}
+
+test "a download holds its snapshot and the commits after it" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = registered("till", 2)?
+        let first = acquire_snapshot(cashier(), Acquire { epoch: "1", subscription: .Operational, replica_id: .Some(shop.Id.new("till")) })?
+        for horizon in [20_000u64, 40_000, 60_000] {
+            std.sys.Clock.Test.advance(std.time.seconds(4 * 60))
+            let _ = sql"UPDATE state SET horizon = $horizon".exec()?
+            let _ = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { build_snapshot(Sequence { n: horizon }, now())? } }?
+            let _ = maintain()?
+        }
+        assert state(cashier())?.retention_floor == Sequence { n: 0 }
+        assert snapshot_part(cashier(), first.snapshot_id, 1)?.payload.len() > 0
+
+        std.sys.Clock.Test.advance(std.time.seconds(16 * 60))
+        let _ = maintain()?
+        assert state(cashier())?.retention_floor == Sequence { n: 50_000 }
+        assert sql"SELECT count(*) FROM snapshots".scalar<u64>()? == 2
+    }
+}

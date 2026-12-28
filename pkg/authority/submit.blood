@@ -105,7 +105,7 @@ priv fn decide(by: shop.Member, s: Submission, at: u64) -> shop.Decision needs {
     if s.command.id() != s.operation_id {
         return rejected(.CommandIdentityMismatch, "The command id must match the envelope operation id.")
     }
-    if s.command.is_purchasing() && before_purchasing(at, s.replica_id)? is .Some(old) {
+    if s.command.is_purchasing() && before_purchasing(at, .Some(s.replica_id.clone()))? is .Some(old) {
         let device = old.device_label.clone() ?? "another device"
         return rejected(.ReplicaSchemaOutdated, "Update Tabaaq on $device before using suppliers and purchase orders.")
     }

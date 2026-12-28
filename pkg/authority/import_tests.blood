@@ -1,0 +1,85 @@
+namespace authority
+
+/// The parts and the digest of a shop that has traded, as its device would send them.
+priv fn exported() -> (str, str) needs { std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    provide { sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        traded()?
+        let m = acquire_snapshot(cashier(), Acquire { epoch: "1", subscription: .Operational, replica_id: .None })?
+        let part = snapshot_part(cashier(), m.snapshot_id, 1)?
+        (part.payload.replace(m.snapshot_id.text, "import-1"), digest()?.digest)
+    }
+}
+
+priv fn request(digest: str) -> Import {
+    Import { organization_id: shop.Id.new("org-1"), part_count: shop.Positive.new(1), digest: digest.clone(), digest_version: DIGEST_VERSION }
+}
+
+priv fn committed(i: Import) -> Result<Import.Result, shop.Refusal> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    try {
+        Result<Import.Result, shop.Refusal>.Ok(sql.tx_write() { tx =>
+            provide { sql.InTx(tx.id()) } { commit_import(cashier(), shop.Id.new("import-1"), i)? }
+        }?)
+    } catch {
+        shop.Refusal { code, message } => .Err(shop.Refusal { code, message }),
+        _ => ?,
+    }
+}
+
+test "a device's shop moves into an empty organization once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let (part, digest) = exported()?
+        let id = shop.Id.new<Import>("import-1")
+        let one = shop.Positive.new(1)
+        assert import_status(cashier(), id)? is .None
+        assert stage_import_part(cashier(), id, one, part)?.sha256 == sha256_hex(part)
+
+        assert code(committed(request("0"))?) == .Some(.InvalidPayloadHash)
+        assert sql"SELECT count(*) FROM categories".scalar<u64>()? == 0
+
+        let outcome = committed(request(digest))?
+        let done = outcome?
+        assert done.horizon == Sequence { n: 1 }
+        assert import_status(cashier(), id)? == .Committed { result: done.clone() }
+        assert committed(request(digest))? == .Ok(done.clone())
+        assert state(cashier())?.horizon == Sequence { n: 1 }
+
+        let other = shop.Id.new<Import>("import-2")
+        assert import_status(cashier(), other)? is .Other { .. }
+    }
+}
+
+test "an import that is not whole is refused" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let (part, digest) = exported()?
+        assert import_refusal(part, Import { part_count: shop.Positive.new(2), ..request(digest) })? == "The import is incomplete: 1 of 2 parts arrived."
+
+        let cases: Vec<(str, str)> = [
+            ("category", "Category general is not in the import."),
+            ("product", "Batch lot holds stock for a product that is not in the import."),
+            ("invoice", "Invoice invoice-1 is not in the import."),
+            ("supplier", "Supplier acme is not in the import."),
+            ("purchaseOrder", "Purchase order po-1 is not in the import."),
+            ("purchaseOrderItem", "Purchase order po-1 holds received stock that does not match its deliveries."),
+        ]
+        for (entity, message) in cases {
+            let p = std.json.decode<Snapshot.Part>(part)?
+            p.rows.retain { r => r.entity.name() != entity }
+            std.test.assert_eq(entity, import_refusal(std.json.encode(p), request(digest))?, message)
+        }
+
+        let doubled = std.json.decode<Snapshot.Part>(part)?
+        doubled.rows.push(doubled.rows[0].clone())
+        assert import_refusal(std.json.encode(doubled), request(digest))? == "The import holds the same record twice."
+    }
+}
+
+priv fn import_refusal(part: str, i: Import) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let _ = stage_import_part(cashier(), shop.Id.new("import-1"), shop.Positive.new(1), part)?
+    match committed(i)? {
+        .Ok(_) => "accepted",
+        .Err(e) => e.message,
+    }
+}

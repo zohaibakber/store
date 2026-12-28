@@ -41,3 +41,6 @@ priv fn saved_images<T: Record + std.Json + sql.Row>(after: str, limit: u64) -> 
 priv fn after_id(e: Entity, after: str, limit: u64) -> sql.Query {
     sql"SELECT * FROM ${sql.ident(e.table())} WHERE id > $after ORDER BY id LIMIT $limit"
 }
+
+/// Roughly the length of `i` as JSON.
+pub fn Image.byte_len(i: Image) -> u64 { i.row.len() + i.entity_id.len() + 80 }

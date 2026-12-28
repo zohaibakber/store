@@ -109,10 +109,10 @@ priv fn was_updated(old: Replica, all: [Replica]) -> bool {
     false
 }
 
-/// The latest active replica that cannot hold a purchase, other than `except`.
-priv fn before_purchasing(at: u64, except: shop.Id<Replica>) -> Option<Replica> needs { sql.Db } fails { sql.Error } {
+/// The latest active replica that cannot hold a purchase, leaving out the one that is `sending`.
+priv fn before_purchasing(at: u64, sending: Option<shop.Id<Replica>>) -> Option<Replica> needs { sql.Db } fails { sql.Error } {
     for r in active_replicas(at)? {
-        if r.schema_version < PURCHASING_VERSION && r.replica_id != except { return .Some(r.clone()) }
+        if r.schema_version < PURCHASING_VERSION && sending != .Some(r.replica_id.clone()) { return .Some(r.clone()) }
     }
     .None
 }

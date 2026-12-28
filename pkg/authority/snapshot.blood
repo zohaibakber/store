@@ -1,0 +1,177 @@
+namespace authority
+
+/// The newest kind of record a snapshot can hold, which a device checks before it reads one.
+priv const SNAPSHOT_VERSION: u64 = 2
+
+pub const MAX_PART_ROWS: u64 = 2_000
+pub const MAX_PART_BYTES: u64 = 786_432
+
+/// How far the log may run ahead of the newest snapshot, and how soon another may be built.
+priv const MAX_LAG: u64 = 100
+priv const MIN_AGE_MS: u64 = 15 * 60_000
+
+/// How long the commits after a snapshot are kept for a replica that is downloading it.
+priv const LEASE_MS: u64 = 15 * 60_000
+
+priv const SCAN_ROWS: u64 = 1_000
+
+/// Every record as it stood at `horizon`, split into parts that each fit one response.
+@derive(Eq, Show)
+pub struct Snapshot {
+    pub snapshot_id: shop.Id<Snapshot>
+    pub horizon: Sequence
+    pub published_at: u64
+    pub entity_counts: Vec<Snapshot.Count>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Snapshot.Count { pub entity: shop.Entity, pub row_count: u64 }
+
+/// One part. An import sends a shop the other way in the same shape, under the import's id.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Snapshot.Part {
+    pub snapshot_id: shop.Id<Snapshot>
+    pub part_number: shop.Positive
+    pub rows: Vec<shop.Image>
+}
+
+/// A part's own JSON, with the hash that the manifest promised.
+@derive(Eq, Show, sql.Row)
+pub struct Snapshot.Payload { pub payload: str, pub sha256: str }
+
+@derive(Eq, Show, std.Json, sql.Row)
+@std.Json(rename_all: "camelCase")
+pub struct Snapshot.PartRef {
+    pub part_number: u64
+    pub byte_length: u64
+    pub sha256: str
+}
+
+/// What a replica downloads and checks to start from a snapshot.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Manifest {
+    pub snapshot_id: shop.Id<Snapshot>
+    pub epoch: str
+    pub subscription: Subscription
+    pub schema_version: u64
+    pub horizon: Sequence
+    pub parts: Vec<Snapshot.PartRef>
+    pub entity_counts: Vec<Snapshot.Count>
+    pub digest_version: u64
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Acquire {
+    pub epoch: str
+    pub subscription: Subscription
+    pub replica_id: Option<shop.Id<Replica>>
+}
+
+/// A manifest of a snapshot fresh enough to start from, built now if there is none. The commits after
+/// it stay in the log while the replica downloads.
+pub fn acquire_snapshot(by: shop.Member, a: Acquire) -> Manifest needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let s = state(by)?
+    if s.epoch != a.epoch { fail refusal(.EpochMismatch, "The replica epoch does not match.") }
+    if a.replica_id is .Some(id) { let _ = require_replica(id, by)? }
+
+    let at = now()
+    let newest = newest_snapshot()?
+    let chosen = if newest is .Some(n) && n.is_fresh(s.horizon, at) { n.clone() } else { build_snapshot(s.horizon, at)? }
+    if a.replica_id is .Some(id) {
+        let expires_at = at + LEASE_MS
+        let _ = sql"""
+            INSERT INTO leases VALUES($id, ${chosen.snapshot_id}, ${chosen.horizon}, $expires_at)
+            ON CONFLICT(replica_id) DO UPDATE SET snapshot_id = excluded.snapshot_id,
+                horizon = excluded.horizon, expires_at = excluded.expires_at
+            """.exec()?
+    }
+    let parts = sql"""
+        SELECT part_number, byte_length, sha256 FROM snapshot_parts
+        WHERE snapshot_id = ${chosen.snapshot_id} ORDER BY part_number
+        """.query_as<Snapshot.PartRef>()?
+    Manifest {
+        snapshot_id: chosen.snapshot_id
+        epoch: s.epoch
+        subscription: .Operational
+        schema_version: SNAPSHOT_VERSION
+        horizon: chosen.horizon
+        parts
+        entity_counts: chosen.entity_counts
+        digest_version: DIGEST_VERSION
+    }
+}
+
+pub fn snapshot_part(by: shop.Member, id: shop.Id<Snapshot>, number: u64) -> Snapshot.Payload needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let _ = state(by)?
+    let part = sql"""
+        SELECT payload, sha256 FROM snapshot_parts WHERE snapshot_id = $id AND part_number = $number
+        """.query_opt<Snapshot.Payload>()?
+    part ?? fail refusal(.SnapshotUnavailable, "The snapshot part does not exist.")
+}
+
+pub fn Snapshot.is_fresh(s: Snapshot, horizon: Sequence, at: u64) -> bool {
+    horizon.n - s.horizon.n <= MAX_LAG || at < s.published_at + MIN_AGE_MS
+}
+
+@derive(sql.Row)
+priv struct StoredSnapshot {
+    priv snapshot_id: shop.Id<Snapshot>
+    priv horizon: Sequence
+    priv published_at: u64
+    priv entity_counts: str
+}
+
+priv fn newest_snapshot() -> Option<Snapshot> needs { sql.Db } fails { sql.Error } {
+    let newest = sql"SELECT * FROM snapshots ORDER BY horizon DESC, snapshot_id LIMIT 1".query_opt<StoredSnapshot>()?
+    let .Some(s) = newest else { return .None }
+    .Some(Snapshot {
+        snapshot_id: s.snapshot_id
+        horizon: s.horizon
+        published_at: s.published_at
+        entity_counts: std.json.decode<Vec<Snapshot.Count>>(s.entity_counts) catch { std.json.Bad { .. } => fail .Decode }
+    })
+}
+
+priv fn build_snapshot(horizon: Sequence, at: u64) -> Snapshot needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let id = shop.Id.new<Snapshot>(fresh_id()?)
+    let entity_counts: Vec<Snapshot.Count> = []
+    let number: u64 = 1
+    let rows: Vec<shop.Image> = []
+    let bytes: u64 = 0
+    for entity in shop.Entity.values() {
+        let row_count: u64 = 0
+        let after = ""
+        while true {
+            let images = entity.images(after, SCAN_ROWS)?
+            let read = images.len()
+            row_count += read
+            for image in move images {
+                let size = image.byte_len()
+                if rows.len() == MAX_PART_ROWS || (bytes + size > MAX_PART_BYTES && !rows.is_empty()) {
+                    save_part(id, number, std.mem.take(mut rows))?
+                    number += 1
+                    bytes = 0
+                }
+                bytes += size
+                after = image.entity_id.clone()
+                rows.push(image)
+            }
+            if read < SCAN_ROWS { break }
+        }
+        entity_counts.push(Snapshot.Count { entity, row_count })
+    }
+    save_part(id, number, rows)?
+    let _ = sql"INSERT INTO snapshots VALUES($id, $horizon, $at, ${std.json.encode(entity_counts)})".exec()?
+    Snapshot { snapshot_id: id, horizon, published_at: at, entity_counts }
+}
+
+priv fn save_part(id: shop.Id<Snapshot>, number: u64, move rows: Vec<shop.Image>) needs { sql.Db } fails { sql.Error } {
+    let payload = std.json.encode(Snapshot.Part { snapshot_id: id.clone(), part_number: shop.Positive.new(number), rows })
+    let _ = sql"""
+        INSERT INTO snapshot_parts VALUES($id, $number, ${payload.len()}, ${sha256_hex(payload)}, $payload)
+        """.exec()?
+}
