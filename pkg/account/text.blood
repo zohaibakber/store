@@ -1,0 +1,61 @@
+namespace account
+
+priv fn fits(s: str, low: u64, high: u64) -> bool {
+    let n = shop.utf16_len(s)
+    n >= low && n <= high
+}
+
+priv fn is_trimmed(s: str) -> bool { s.len() > 0 && s.byte(0) > ' ' && s.byte(s.len() - 1) > ' ' }
+
+/// Something, one `@`, and a domain with a dot inside it.
+priv fn is_email(s: str) -> bool {
+    let ats: u64 = 0
+    let domain: u64 = 0
+    let dot = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= ' ' { return false }
+        if c == '@' {
+            ats += 1
+            domain = i + 1
+        }
+        if c == '.' && ats == 1 && i > domain && i + 1 < s.len() { dot = true }
+    }
+    ats == 1 && domain > 1 && dot && fits(s, 3, 320)
+}
+
+priv fn is_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
+    }
+    true
+}
+
+/// Only characters a URL carries as they are.
+priv fn is_unreserved(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        let digit = c >= '0' && c <= '9'
+        if !letter && !digit && c != '-' && c != '.' && c != '_' && c != '~' { return false }
+    }
+    true
+}
+
+pub type Email = str where is_email(self)
+pub type NewPassword = str where fits(self, 10, 100) && is_trimmed(self)
+pub type GivenPassword = str where fits(self, 1, 256)
+pub type PersonName = str where fits(self, 1, 100)
+pub type OrganizationName = str where fits(self, 2, 60) && is_trimmed(self)
+pub type DeviceName = str where fits(self, 1, 100)
+pub type Code = str where self.len() == 6 && is_digits(self)
+pub type RefreshToken = str where fits(self, 1, 512)
+
+/// RFC 7636 names for a secret only the asking device knows, and its hash.
+pub type Verifier = str where self.len() >= 43 && self.len() <= 128 && is_unreserved(self)
+pub type Challenge = str where self.len() == 43 && is_unreserved(self)
+
+/// The computer that asks.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Client { pub device_name: DeviceName }

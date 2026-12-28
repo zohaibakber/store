@@ -4,9 +4,15 @@ namespace access
 @derive(Copy)
 pub struct Session {}
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
 @std.Json(rename_all: "lowercase")
 pub enum Role { Owner, Admin, Member }
+
+impl sql.FromVal for Role {
+    fn from_val(v: sql.Val) -> Role fails { sql.Error } {
+        Role.from_name(sql.FromVal.from_val<str>(v)?) ?? fail .Decode
+    }
+}
 
 /// What an access token says about its bearer. It holds until `expires_at`, in Unix milliseconds.
 @derive(Eq, Show)
@@ -42,4 +48,50 @@ priv struct Payload {
     iat: u64
     exp: u64
     jti: str
+}
+
+/// Who is signed in and where, in the shape the desktop app keeps.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Workspace {
+    pub status: Workspace.Status
+    pub user: Option<Workspace.User>
+    pub active_organization: Option<Workspace.Organization>
+    pub organizations: Vec<Workspace.Organization>
+    pub is_online: bool
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Workspace.Status { Authenticated, Unauthenticated }
+
+@derive(Eq, Show, std.Json)
+pub struct Workspace.User {
+    pub id: shop.Id<shop.User>
+    pub name: str
+    pub email: str
+    pub image: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Workspace.Organization {
+    pub id: shop.Id<shop.Organization>
+    pub name: str
+    pub role: Role
+}
+
+/// The workspace of someone who isn't signed in.
+pub fn Workspace.empty() -> Workspace {
+    Workspace { status: .Unauthenticated, user: .None, active_organization: .None, organizations: [], is_online: true }
+}
+
+pub fn Claims.workspace(c: Claims) -> Workspace {
+    let here = Workspace.Organization { id: c.organization_id.clone(), name: c.organization_name.clone(), role: c.role }
+    Workspace {
+        status: .Authenticated
+        user: .Some(Workspace.User { id: c.user_id.clone(), name: c.name.clone(), email: c.email.clone(), image: c.image.clone() })
+        active_organization: .Some(here.clone())
+        organizations: [here]
+        is_online: true
+    }
 }

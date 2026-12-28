@@ -1,0 +1,167 @@
+namespace account
+
+priv const REFRESH_MS: u64 = 30 * 24 * 60 * 60_000
+
+/// How long a spent refresh token still works, for a device that never got the answer to its refresh.
+priv const REPLAY_MS: u64 = 90_000
+
+/// How many refreshes a replayed token may lag behind.
+priv const REPLAY_HOPS: u64 = 4
+
+/// How long an ended session is kept, to recognize its token as a stolen one.
+priv const RETAIN_MS: u64 = 7 * 24 * 60 * 60_000
+
+/// One link in a sign-in's chain: each refresh ends a session and starts the next in its family.
+@derive(Eq, Show, sql.Row)
+priv struct Session {
+    id: shop.Id<access.Session>
+    family_id: str
+    user_id: shop.Id<shop.User>
+    organization_id: shop.Id<shop.Organization>
+    refresh_hash: str
+    device_name: str
+    expires_at: u64
+    revoked_at: Option<u64>
+    replaced_by: Option<shop.Id<access.Session>>
+}
+
+/// What a device holds while it is signed in.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SignedIn {
+    pub access_token: str
+    pub access_expires_at: u64
+    pub refresh_token: str
+    pub refresh_expires_at: u64
+    pub workspace: access.Workspace
+}
+
+priv fn sign_in(user: User, device_name: str) -> SignedIn
+    needs { sql.Db, access.Issuer, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno }
+{
+    start_session(user, latest_membership(user.id)?, random_id()?, device_name, .None)?
+        ?? fail sql.Error.Internal
+}
+
+/// Starts a session, in place of `after` when there is one. Answers `.None` when another request has
+/// already ended `after`.
+priv fn start_session(user: User, own: Membership, family_id: str, device_name: str, after: Option<Session>) -> Option<SignedIn>
+    needs { sql.Db, access.Issuer, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno }
+{
+    let at = now()
+    let secret = random_token(32)?
+    let session = Session {
+        id: shop.Id.new(random_id()?)
+        family_id: family_id.clone()
+        user_id: user.id.clone()
+        organization_id: own.organization_id.clone()
+        refresh_hash: refresh_hash(secret)
+        device_name: device_name.clone()
+        expires_at: at + REFRESH_MS
+        revoked_at: .None
+        replaced_by: .None
+    }
+    let started = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+        let current = match after {
+            .Some(old) => sql"""
+                UPDATE sessions SET revoked_at = $at, replaced_by = ${session.id}
+                WHERE id = ${old.id} AND revoked_at IS NULL AND expires_at > $at
+                """.exec()? == 1,
+            .None => true,
+        }
+        if current { insert_session(session)? }
+        current
+    } }?
+    if !started { return .None }
+
+    let claims = access.Claims {
+        user_id: user.id.clone()
+        session_id: session.id.clone()
+        organization_id: own.organization_id.clone()
+        organization_name: own.organization_name.clone()
+        role: own.role
+        email: user.email.clone()
+        name: user.name.clone()
+        image: user.image.clone()
+        expires_at: 0
+    }
+    let issued = access.Issuer.issue(claims)?
+    .Some(SignedIn {
+        access_token: issued.token
+        access_expires_at: issued.expires_at
+        refresh_token: "${session.id}.$secret"
+        refresh_expires_at: session.expires_at
+        workspace: claims.workspace()
+    })
+}
+
+priv fn insert_session(s: Session) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO sessions VALUES(${s.id}, ${s.family_id}, ${s.user_id}, ${s.organization_id}, ${s.refresh_hash},
+            ${s.device_name}, ${s.expires_at}, ${s.revoked_at}, ${s.replaced_by})
+        """.exec()?
+}
+
+priv fn session(id: shop.Id<access.Session>) -> Option<Session> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM sessions WHERE id = $id".query_opt<Session>()?
+}
+
+/// The session `token` was made for, or `.None` when its secret is wrong.
+priv fn session_of(token: str) -> Option<Session> needs { sql.Db } fails { sql.Error } {
+    let halves = std.text.split_once(token, ".") catch { std.NotFound {} => return .None }
+    if halves.before == "" || shop.utf16_len(halves.before) > 128 { return .None }
+    let s = session(shop.Id.new(halves.before))? ?? return .None
+    if std.crypto.ct_eq(refresh_hash(halves.after), s.refresh_hash) { .Some(s) } else { .None }
+}
+
+/// Trades a refresh token for the next one. A token that turns up again well after it was spent has
+/// been copied, so that ends the whole family.
+pub fn refresh(token: RefreshToken) -> SignedIn
+    needs { sql.Db, access.Issuer, std.sys.Clock, std.sys.Random } fails { Refusal, sql.Error, std.os.Errno }
+{
+    let at = now()
+    let live = session_of(token)? ?? fail Refusal { code: .InvalidRefreshToken }
+    if live.revoked_at is .Some(ended) && ended + REPLAY_MS <= at {
+        revoke_family(live.family_id)?
+        fail Refusal { code: .RefreshReuseDetected }
+    }
+    for _ in 0..REPLAY_HOPS {
+        if live.revoked_at is .None { break }
+        let next = live.replaced_by.clone() ?? fail Refusal { code: .InvalidRefreshToken }
+        live = session(next)? ?? fail Refusal { code: .InvalidRefreshToken }
+    }
+    if live.revoked_at is .Some(_) { fail Refusal { code: .InvalidRefreshToken } }
+    if live.expires_at <= at { fail Refusal { code: .RefreshExpired } }
+
+    let user = user_with_id(live.user_id)? ?? fail Refusal { code: .AccountNotFound }
+    let own = membership(user.id, live.organization_id)? ?? latest_membership(user.id)?
+    start_session(user, own, live.family_id, live.device_name, .Some(live.clone()))? ?? fail Refusal { code: .InvalidRefreshToken }
+}
+
+/// Ends the sign-in `token` belongs to. A token nobody knows is already signed out.
+pub fn sign_out(token: RefreshToken) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if session_of(token)? is .Some(s) { revoke_family(s.family_id)? }
+}
+
+priv fn revoke_family(family_id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = now()
+    let _ = sql"UPDATE sessions SET revoked_at = $at WHERE family_id = $family_id AND revoked_at IS NULL".exec()?
+}
+
+/// Whom an access token speaks for, while its session still stands.
+pub fn authorize(token: str) -> access.Claims needs { sql.Db, access.Issuer, std.sys.Clock } fails { Refusal, sql.Error } {
+    let claims = access.Issuer.key().verify(token) catch { access.Rejected {} => fail Refusal { code: .Unauthenticated } }
+    let s = session(claims.session_id)? ?? fail Refusal { code: .SessionRevoked }
+    if s.revoked_at is .Some(_) || s.expires_at <= now() { fail Refusal { code: .SessionRevoked } }
+    claims
+}
+
+/// Forgets sessions, codes and Google sign-ins that can no longer be used.
+pub fn prune() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = now()
+    let ended = at.saturating_sub(RETAIN_MS)
+    let _ = sql"DELETE FROM sessions WHERE expires_at <= $ended".exec()?
+    let _ = sql"DELETE FROM codes WHERE expires_at <= $at".exec()?
+    let _ = sql"DELETE FROM google_attempts WHERE expires_at <= $at".exec()?
+    let _ = sql"DELETE FROM grants WHERE expires_at <= $at".exec()?
+}

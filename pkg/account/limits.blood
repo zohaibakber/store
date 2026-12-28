@@ -1,0 +1,58 @@
+namespace account
+
+/// How often one key may try something in a minute.
+@derive(Copy, Eq, Show)
+pub enum Limit { Address, Identify, Guess }
+
+pub shareable service Limits {
+    fn admit(limit: Limit, key: str) fails { Refusal }
+}
+
+/// Counts in memory, so a restart forgives everyone.
+pub layer Limits.Live: Limits needs { std.sys.Clock } fails { ratelimit.Error } {
+    let counters: std.sync.Shared<std.sync.Mutex<Counters>> = start_counting()?
+
+    fn admit(limit: Limit, key: str) fails { Refusal } {
+        let at = std.sys.Clock.now()
+        let admitted = std.sync.Shared.with_mutex(counters, { mut c => c.allows(limit, key, at) })
+        if !admitted { fail Refusal { code: .RateLimited } }
+    }
+}
+
+priv struct Counters {
+    addresses: ratelimit.KeyedLimiter<str>
+    identifies: ratelimit.KeyedLimiter<str>
+    guesses: ratelimit.KeyedLimiter<str>
+}
+
+priv fn start_counting() -> std.sync.Shared<std.sync.Mutex<Counters>> fails { ratelimit.Error } {
+    let counters = Counters { addresses: per_minute(60)?, identifies: per_minute(10)?, guesses: per_minute(5)? }
+    std.sync.Shared.new_mutex(move counters)
+}
+
+/// Refuses a key it has no room to count.
+priv fn Counters.allows(mut c: Counters, limit: Limit, key: str, at: u64) -> bool {
+    match limit {
+        .Address => c.addresses.allow(key, at) ?? false,
+        .Identify => c.identifies.allow(key, at) ?? false,
+        .Guess => c.guesses.allow(key, at) ?? false,
+    }
+}
+
+priv const MAX_KEYS: u64 = 100_000
+
+priv fn per_minute(times: u64) -> ratelimit.KeyedLimiter<str> fails { ratelimit.Error } {
+    ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig {
+        rate: ratelimit.Rate.per_minute(times)
+        burst: times
+        max_keys: MAX_KEYS
+    })?
+}
+
+/// Whoever holds one IPv6 address holds its whole /64, so those count as one.
+priv fn address_bucket(address: str) -> str {
+    match http.parse_ip(address) {
+        .Some(.V6 { hi, .. }) => "$hi/64",
+        _ => address.clone(),
+    }
+}

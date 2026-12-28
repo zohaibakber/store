@@ -1,0 +1,133 @@
+namespace account
+
+@derive(Copy, std.Variants)
+priv enum Path {
+    Landing
+    Health
+    Keys
+    Identify
+    PasswordLogin
+    CodeLogin
+    Register
+    BeginGoogle
+    GoogleCallback
+    ExchangeGoogle
+    Refresh
+    SignOut
+    RenameOrganization
+}
+
+priv fn Path.pattern(p: Path) -> str {
+    match p {
+        .Landing => "/",
+        .Health => "/health",
+        .Keys => "/.well-known/jwks.json",
+        .Identify => "/v1/identify",
+        .PasswordLogin => "/v1/sign-in/password",
+        .CodeLogin => "/v1/sign-in/otp",
+        .Register => "/v1/sign-up/password",
+        .BeginGoogle => "/v1/oauth/google/start",
+        .GoogleCallback => "/v1/oauth/google/callback",
+        .ExchangeGoogle => "/v1/oauth/google/exchange",
+        .Refresh => "/v1/session/refresh",
+        .SignOut => "/v1/session/logout",
+        .RenameOrganization => "/v1/organization",
+    }
+}
+
+priv fn Path.method(p: Path) -> http.Method {
+    match p {
+        .Landing | .Health | .Keys | .GoogleCallback => .Get,
+        _ => .Post,
+    }
+}
+
+@derive(Copy, std.Json)
+priv struct Healthy { ok: bool = true }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Token { refresh_token: RefreshToken }
+
+/// The accounts service. `address_header` is where the proxy in front writes the caller's address.
+pub layer App(codes: Codes, address_header: str): http.App
+    needs { sql.Db, access.Issuer, Google, Limits, Pepper, std.sys.Clock, std.sys.Random, std.Log }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let paths = Path.values()
+        for id in 0..paths.len() { b.add(paths[id].method(), paths[id].pattern(), id.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let response = if http.unmatched_response(req) is .Some(_) {
+            refused(Refusal { code: .NotFound })
+        } else {
+            let path = Path.values()[req.route_id()]
+            try { serve(path, req, codes, address_header)? } catch {
+                Refusal { code } => {
+                    let r = Refusal { code }
+                    if path is .GoogleCallback { google_failed(http.status_of(r), r.message()) } else { refused(r) }
+                },
+            }
+        }
+        if req.method() is .Get { response } else { response.with_header("cache-control", "no-store") }
+    }
+}
+
+/// Answers a request, with `AuthUnavailable` for a failure that isn't the caller's.
+priv fn serve(path: Path, req: http.Request, codes: Codes, address_header: str) -> http.Response
+    needs { sql.Db, access.Issuer, Google, Limits, Pepper, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal }
+{
+    let broken = try {
+        if path is .Identify | .PasswordLogin | .CodeLogin | .Register | .BeginGoogle | .GoogleCallback | .ExchangeGoogle | .Refresh | .SignOut {
+            if req.header(address_header) is .Some(address) { Limits.admit(.Address, address_bucket(address))? }
+        }
+        return match path {
+            .Landing | .Health => http.Response.json(200, Healthy {}),
+            .Keys => http.Response.json(200, access.Issuer.key().jwks()),
+            .Identify => http.Response.json(200, identify(body(req)?, codes)?),
+            .PasswordLogin => http.Response.json(200, sign_in_with_password(body(req)?)?),
+            .CodeLogin => http.Response.json(200, sign_in_with_code(body(req)?, codes)?),
+            .Register => http.Response.json(200, register(body(req)?)?),
+            .BeginGoogle => http.Response.json(200, begin_google(body(req)?)?),
+            .GoogleCallback => google_callback(req)?,
+            .ExchangeGoogle => http.Response.json(200, exchange_google(body(req)?)?),
+            .Refresh => http.Response.json(200, refresh(body<Token>(req)?.refresh_token)?),
+            .SignOut => {
+                sign_out(body<Token>(req)?.refresh_token)?
+                http.Response.json(200, Healthy {})
+            },
+            .RenameOrganization => {
+                let token = req.bearer() ?? fail Refusal { code: .Unauthenticated }
+                http.Response.json(200, rename_organization(authorize(token)?, body(req)?)?)
+            },
+        }
+    } catch {
+        Refusal { code } => fail Refusal { code },
+        Unreachable {} => "Google did not answer",
+        std.os.Errno { code } => "random bytes: errno $code",
+        std.crypto.Pbkdf2Error.InvalidIterations | std.crypto.Pbkdf2Error.EmptyOutput
+            | std.crypto.Pbkdf2Error.OutputTooLong => "password hashing",
+        e => "database: $e",
+    }
+    std.Log.error("account request failed", [.Str("path", path.pattern()), .Str("cause", broken)])
+    fail Refusal { code: .AuthUnavailable }
+}
+
+priv fn body<T: std.Json>(req: http.Request) -> T fails { Refusal } {
+    std.json.decode_bytes<T>(req.body_bytes()) catch { _ => fail Refusal { code: .InvalidRequest } }
+}
+
+/// Google's answer arrives in the person's browser, so this one shows a page.
+priv fn google_callback(req: http.Request) -> http.Response
+    needs { sql.Db, Google, Pepper, std.sys.Clock, std.sys.Random } fails { Refusal, Unreachable, sql.Error, std.os.Errno }
+{
+    let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+    if http.Form.get_cloned(query, "error") == .Some("access_denied") {
+        return google_failed(400, "Google sign-in was cancelled.")
+    }
+    let code = http.Form.get_cloned(query, "code") ?? ""
+    let state = http.Form.get_cloned(query, "state") ?? ""
+    if code == "" || state == "" { return google_failed(400, "Google did not return an authorization code.") }
+    opened_app(complete_google(code, state)?)
+}

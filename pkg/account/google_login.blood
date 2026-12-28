@@ -1,0 +1,109 @@
+namespace account
+
+priv const DESKTOP_SCHEME: str = "com.tabaaq.desktop"
+priv const ATTEMPT_MS: u64 = 10 * 60_000
+priv const GRANT_MS: u64 = 5 * 60_000
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct BeginGoogle { pub redirect_uri: str, pub code_challenge: Challenge, pub client: Client }
+
+@derive(Eq, Show, std.Json)
+pub struct GoogleAuthorization { pub url: str }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ExchangeGoogle { pub code: str, pub code_verifier: Verifier, pub client: Client }
+
+@derive(sql.Row)
+priv struct Attempt { redirect_uri: str, code_challenge: str, code_verifier: str, nonce: str, device_name: str }
+
+@derive(sql.Row)
+priv struct Grant { user_id: shop.Id<shop.User>, code_challenge: str, device_name: str }
+
+/// First of three steps: the device asks where to send the person.
+pub fn begin_google(input: BeginGoogle) -> GoogleAuthorization
+    needs { sql.Db, Google, Pepper, std.sys.Clock, std.sys.Random } fails { Refusal, sql.Error, std.os.Errno }
+{
+    if !input.redirect_uri.starts_with("$DESKTOP_SCHEME:") || input.redirect_uri.len() > 2_048 { fail Refusal { code: .InvalidRedirect } }
+    let state = random_id()?
+    let key = Pepper.seal("google", state)
+    let code_verifier = random_token(32)?
+    let nonce = random_token(16)?
+    let challenge: str = input.code_challenge
+    let device_name: str = input.client.device_name
+    let expires_at = now() + ATTEMPT_MS
+    let _ = sql"""
+        INSERT INTO google_attempts VALUES($key, ${input.redirect_uri}, $challenge, $code_verifier, $nonce, $device_name, $expires_at)
+        """.exec()?
+    GoogleAuthorization { url: Google.authorization_url(state, challenge_of(code_verifier), nonce) }
+}
+
+/// Second: Google sends the person's browser back, and the answer is where the app picks it up.
+pub fn complete_google(code: str, state: str) -> str
+    needs { sql.Db, Google, Pepper, std.sys.Clock, std.sys.Random } fails { Refusal, Unreachable, sql.Error, std.os.Errno }
+{
+    let key = Pepper.seal("google", state)
+    let at = now()
+    let attempt = sql"""
+        DELETE FROM google_attempts WHERE key = $key AND expires_at > $at
+        RETURNING redirect_uri, code_challenge, code_verifier, nonce, device_name
+        """.query_opt<Attempt>()? ?? fail Refusal { code: .InvalidOauthState }
+    let profile = Google.profile(code, attempt.code_verifier, attempt.nonce)?
+    let user_id = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { user_for(profile)? } }?
+
+    let grant = random_id()?
+    let grant_key = Pepper.seal("grant", grant)
+    let expires_at = now() + GRANT_MS
+    let _ = sql"""
+        INSERT INTO grants VALUES($grant_key, $user_id, ${attempt.code_challenge}, ${attempt.device_name}, $expires_at)
+        """.exec()?
+    let back = ""
+    std.url.push_with_query(mut back, attempt.redirect_uri, "code", grant)
+    back
+}
+
+/// Third: the app trades that for a session, proving that it is the device that began.
+pub fn exchange_google(input: ExchangeGoogle) -> SignedIn
+    needs { sql.Db, Pepper, access.Issuer, std.sys.Clock, std.sys.Random } fails { Refusal, sql.Error, std.os.Errno }
+{
+    let key = Pepper.seal("grant", input.code)
+    let at = now()
+    let grant = sql"""
+        DELETE FROM grants WHERE key = $key AND expires_at > $at RETURNING user_id, code_challenge, device_name
+        """.query_opt<Grant>()? ?? fail Refusal { code: .InvalidAuthorizationCode }
+    if !std.crypto.ct_eq(challenge_of(input.code_verifier), grant.code_challenge) { fail Refusal { code: .InvalidCodeVerifier } }
+    let user = user_with_id(grant.user_id)? ?? fail Refusal { code: .AccountNotFound }
+    sign_in(user, grant.device_name)?
+}
+
+/// The user behind a Google account: the one it already belongs to, the one with its email if that is
+/// safe to assume, or a new one.
+priv fn user_for(p: Profile) -> shop.Id<shop.User> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Refusal, sql.Error, std.os.Errno } {
+    let linked = sql"SELECT user_id FROM google_accounts WHERE google_id = ${p.google_id}".query_opt<GoogleOwner>()?
+    if linked is .Some(owner) { return owner.user_id.clone() }
+
+    let id = if user_with_email(p.email)? is .Some(user) {
+        if user.password_hash is .Some(_) && user.email_verified_at is .Some(_) { fail Refusal { code: .PasswordAccountExists } }
+        if !p.owns_mailbox { fail Refusal { code: .GoogleMailboxUnproven } }
+        if user.password_hash is .Some(_) { reclaim(user.id, p.image)? }
+        user.id.clone()
+    } else {
+        create_user(p.email, p.name, p.image, .None, true)?.id
+    }
+    let _ = sql"INSERT INTO google_accounts VALUES(${p.google_id}, $id)".exec()?
+    id
+}
+
+@derive(sql.Row)
+priv struct GoogleOwner { user_id: shop.Id<shop.User> }
+
+/// Hands an account to the mailbox's proven owner. Whoever set its password never showed that the
+/// email was theirs, so the password and every session go.
+priv fn reclaim(id: shop.Id<shop.User>, image: Option<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = now()
+    let _ = sql"""
+        UPDATE users SET password_hash = NULL, email_verified_at = $at, image = coalesce(image, $image) WHERE id = $id
+        """.exec()?
+    let _ = sql"UPDATE sessions SET revoked_at = $at WHERE user_id = $id AND revoked_at IS NULL".exec()?
+}

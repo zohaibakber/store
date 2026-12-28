@@ -1,0 +1,67 @@
+namespace account
+
+priv fn password_login(password: str) -> PasswordLogin {
+    PasswordLogin { email: Email("Ali@Example.com"), password: GivenPassword(password.clone()), client: client("Till") }
+}
+
+test "an email leads to registering, a password or a code" {
+    provide { Fakes, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper") } {
+        let _ = sql.migrate([schema()])?
+        let asked = Identify { email: Email("Ali@Example.com") }
+        assert identify(asked, .Off)? == .Registration { email: "ali@example.com" }
+        let _ = signed_up("ali@example.com")?
+        assert identify(asked, .Off)? == .Password { email: "ali@example.com" }
+        assert sign_in_with_password(password_login(PASSWORD))?.workspace.is_online
+        assert (try { signed_up("ALI@example.com")?; false } catch { Refusal { code } => code is .AccountExists, _ => ? })
+    }
+}
+
+test "a sixth guess within a minute is turned away, right or wrong" {
+    provide { Fakes, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper") } {
+        let _ = sql.migrate([schema()])?
+        let _ = signed_up("ali@example.com")?
+        for _ in 0..5 {
+            assert (try { sign_in_with_password(password_login("not the password"))?; false } catch { Refusal { code } => code is .InvalidCredentials, _ => ? })
+        }
+        assert (try { sign_in_with_password(password_login(PASSWORD))?; false } catch { Refusal { code } => code is .RateLimited, _ => ? })
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let _ = sign_in_with_password(password_login(PASSWORD))?
+    }
+}
+
+test "a code works once, and five wrong guesses use it up" {
+    provide { Fakes, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper") } {
+        let _ = sql.migrate([schema()])?
+        let _ = signed_in_with_google("ali@gmail.com", VERIFIER)?
+        let asked = Identify { email: Email("ali@gmail.com") }
+
+        let .Otp { challenge_id: silent, development_code: none, .. } = identify(asked, .Off)? else { assert false; return }
+        assert none is .None
+        assert tally(sql"SELECT count(*) FROM codes")? == 0
+        let guess = CodeLogin { challenge_id: silent, code: Code("123456"), client: client("Till") }
+        assert (try { sign_in_with_code(guess, .Off)?; false } catch { Refusal { code } => code is .InvalidOtp, _ => ? })
+
+        for wrong_guesses in [4u64, 5] {
+            let .Otp { challenge_id, development_code: .Some(right), .. } = identify(asked, .ShownToDevice)? else { assert false; return }
+            let wrong = if right == "000000" { "000001" } else { "000000" }
+            for _ in 0..wrong_guesses { assert redeem_code(challenge_id, wrong)? is .None }
+            let email = redeem_code(challenge_id, right)?
+            assert email == if wrong_guesses < CODE_GUESSES { .Some("ali@gmail.com") } else { .None }
+            assert redeem_code(challenge_id, right)? is .None
+        }
+    }
+}
+
+test "passwords hashed by the TypeScript service still match, and old hashes are replaced" {
+    provide { std.sys.Random.Live } {
+        // PBKDF2-HMAC-SHA256 of PASSWORD over the bytes 0..16, from Python's hashlib.
+        let phc = "$$pbkdf2-sha256$$i=100000,l=32$$AAECAwQFBgcICQoLDA0ODw$$yNEi7NuUd81IprF1DFmFwLiwUVjQQNIFF8zbSYZd5DY"
+        let legacy = "pbkdf2-sha256$$100000$$AAECAwQFBgcICQoLDA0ODw$$yNEi7NuUd81IprF1DFmFwLiwUVjQQNIFF8zbSYZd5DY"
+        assert check_password(PASSWORD, phc) is .Match
+        assert check_password("wrong", phc) is .Mismatch
+        assert check_password(PASSWORD, legacy) is .Outdated
+        assert check_password(PASSWORD, "") is .Mismatch
+        assert check_password(PASSWORD, "$$pbkdf2-sha256$$i=99999999,l=32$$AAECAwQFBgcICQoLDA0ODw$$yNEi7NuUd81IprF1DFmFwLiwUVjQQNIFF8zbSYZd5DY") is .Mismatch
+        assert check_password(PASSWORD, hash_password(PASSWORD)?) is .Match
+    }
+}

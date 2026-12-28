@@ -1,0 +1,79 @@
+namespace account
+
+priv const PASSWORD: str = "correct horse battery"
+
+/// 43 characters, as RFC 7636 asks for.
+priv const VERIFIER: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv const PRIVATE_PEM: str = """
+    -----BEGIN PRIVATE KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgYLimWOWFO4BbtLSv
+    WMwrWA0FTK9J78z0zyxAa3BYg8+hRANCAATd8ChTDJECVBJgV3jt60sXoxDKW8Y+
+    K7+6F5NH6bk3bjps4nB1fnPz8cavncPhnw848s9Ri30NQZPwlpyMPi/W
+    -----END PRIVATE KEY-----
+    """
+
+/// A Google that vouches for the person whose email is the code it is given.
+priv layer Google.Trusting: Google {
+    fn authorization_url(state: str, _code_challenge: str, _nonce: str) -> str { state.clone() }
+
+    fn profile(code: str, _code_verifier: str, _nonce: str) -> Profile fails { Refusal, Unreachable } {
+        if code == "forged" { fail Refusal { code: .InvalidGoogleIdentity } }
+        Profile {
+            google_id: "google-$code"
+            email: code.clone()
+            owns_mailbox: code.ends_with("@gmail.com")
+            name: "Google Person"
+            image: .None
+        }
+    }
+}
+
+priv bundle Fakes = {
+    std.sys.Clock.Test,
+    std.sys.Random.Live,
+    sql.sqlite.Memory,
+    Limits.Live,
+    Google.Trusting,
+}
+
+priv fn client(name: str) -> Client { Client { device_name: DeviceName(name.clone()) } }
+
+priv fn signed_up(email: str) -> SignedIn
+    needs { sql.Db, Limits, access.Issuer, std.sys.Clock, std.sys.Random }
+    fails { Refusal, sql.Error, std.os.Errno, std.crypto.Pbkdf2Error }
+{
+    register(Registration {
+        email: Email(email.clone())
+        name: PersonName("Ali")
+        password: NewPassword(PASSWORD.clone())
+        client: client("Till")
+    })?
+}
+
+/// Goes through all three steps of a Google sign-in as `email`.
+priv fn signed_in_with_google(email: str, verifier: str) -> SignedIn
+    needs { sql.Db, Google, Pepper, access.Issuer, std.sys.Clock, std.sys.Random }
+    fails { Refusal, Unreachable, sql.Error, std.os.Errno }
+{
+    let state = begin_google(BeginGoogle {
+        redirect_uri: "com.tabaaq.desktop://auth/callback"
+        code_challenge: Challenge(challenge_of(VERIFIER))
+        client: client("Google till")
+    })?.url
+    let back = complete_google(email, state)?
+    let code = back.strip_prefix("com.tabaaq.desktop://auth/callback?code=") ?? "?"
+    exchange_google(ExchangeGoogle { code, code_verifier: Verifier(verifier.clone()), client: client("Google till") })?
+}
+
+priv fn refresh_with(token: str) -> SignedIn
+    needs { sql.Db, access.Issuer, std.sys.Clock, std.sys.Random } fails { Refusal, sql.Error, std.os.Errno }
+{
+    refresh(RefreshToken(token.clone()))?
+}
+
+priv fn tally(q: sql.Query) -> i64 needs { sql.Db } fails { sql.Error } { q.scalar<i64>()? }
+
+priv fn live_sessions() -> i64 needs { sql.Db } fails { sql.Error } {
+    tally(sql"SELECT count(*) FROM sessions WHERE revoked_at IS NULL")?
+}

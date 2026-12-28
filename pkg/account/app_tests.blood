@@ -1,0 +1,85 @@
+namespace account
+
+/// Posts JSON from one address, as the desktop app does through Cloudflare.
+priv fn posted(path: str, body: str) -> http.TestRes needs { http.App } {
+    http.call_req(http.TestReq.post(path)
+        .header("content-type", "application/json")
+        .header("cf-connecting-ip", "2001:db8::1")
+        .body_text(body))
+}
+
+priv const REGISTRATION: str = r#"{"_tag":"RegisterPassword","email":"Ali@Example.com","name":"Ali","password":"correct horse battery","client":{"_tag":"Native","deviceName":"Till"}}"#
+
+test "the desktop app's requests are answered in the shapes it reads" {
+    provide {
+        Fakes, std.Log.Null, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper"), App(.ShownToDevice, "cf-connecting-ip")
+    } {
+        let _ = sql.migrate([schema()])?
+        assert http.call_req(http.TestReq.get("/health")).body_text()? == r#"{"ok":true}"#
+        assert posted("/v1/identify", r#"{"email":"ali@example.com"}"#).body_text()? == r#"{"_tag":"Registration","email":"ali@example.com"}"#
+
+        let registered = posted("/v1/sign-up/password", REGISTRATION)
+        assert registered.status == 200
+        assert registered.header("cache-control") == .Some("no-store")
+        let session = registered.json<SignedIn>()?
+        let .Some(user) = session.workspace.user.clone() else { assert false; return }
+        let shop_id = session.workspace.organizations[0].id.clone()
+        let workspace = """
+            {"status":"authenticated","user":{"id":"${user.id}","name":"Ali","email":"ali@example.com","image":null},"activeOrganization":{"id":"$shop_id","name":"Ali's Shop","role":"owner"},"organizations":[{"id":"$shop_id","name":"Ali's Shop","role":"owner"}],"isOnline":true}
+            """
+        assert registered.body_text()?.ends_with("\"workspace\":${workspace.trim()}}")
+
+        let renamed = http.call_req(http.TestReq.post("/v1/organization")
+            .bearer(session.access_token)
+            .json(Rename { organization_id: shop_id, name: OrganizationName("Ali & Sons") }))
+        assert renamed.json<access.Workspace.Organization>()?.name == "Ali & Sons"
+
+        let refreshed = posted("/v1/session/refresh", std.json.encode(Token { refresh_token: RefreshToken(session.refresh_token) }))
+        assert refreshed.json<SignedIn>()?.workspace.organizations[0].name == "Ali & Sons"
+        assert posted("/v1/session/logout", r#"{"refreshToken":"unknown"}"#).body_text()? == r#"{"ok":true}"#
+    }
+}
+
+test "refusals name a code and a message" {
+    provide {
+        Fakes, std.Log.Null, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper"), App(.Off, "cf-connecting-ip")
+    } {
+        let _ = sql.migrate([schema()])?
+        let malformed = posted("/v1/identify", r#"{"email":"ali"}"#)
+        assert malformed.status == 400
+        assert malformed.body_text()? == r#"{"error":{"code":"INVALID_REQUEST","message":"The request is not valid. Check what you entered and try again."}}"#
+        assert posted("/v1/nowhere", "").body_text()? == r#"{"error":{"code":"NOT_FOUND","message":"No such authentication route."}}"#
+        assert http.call_req(http.TestReq.post("/v1/organization")).status == 401
+
+        for _ in 0..59 { let _ = posted("/v1/session/logout", r#"{"refreshToken":"unknown"}"#) }
+        let limited = posted("/v1/session/logout", r#"{"refreshToken":"unknown"}"#)
+        assert limited.status == 429
+        assert limited.header("retry-after") == .Some("60")
+    }
+}
+
+test "Google's answer opens the app, or says what went wrong without running anything" {
+    provide {
+        Fakes, std.Log.Null, access.Issuer.Pem(PRIVATE_PEM), Pepper.Key("pepper"), App(.Off, "cf-connecting-ip")
+    } {
+        let _ = sql.migrate([schema()])?
+        let started = posted("/v1/oauth/google/start", std.json.encode(BeginGoogle {
+            redirect_uri: "com.tabaaq.desktop://auth/callback?a=b"
+            code_challenge: Challenge(challenge_of(VERIFIER))
+            client: client("Till")
+        }))
+        let state = started.json<GoogleAuthorization>()?.url
+        let opened = http.call_req(http.TestReq.get("/v1/oauth/google/callback?code=ali@gmail.com&state=$state"))
+        assert opened.status == 200
+        assert opened.header("cache-control") == .Some("no-store")
+        assert opened.body_text()?.contains(r#"href="com.tabaaq.desktop://auth/callback?a=b&amp;code="#)
+        assert opened.body_text()?.contains(r#"location.replace("com.tabaaq.desktop:"#)
+
+        let again = http.call_req(http.TestReq.get("/v1/oauth/google/callback?code=ali@gmail.com&state=$state"))
+        assert again.status == 400
+        assert again.body_text()?.contains("The Google sign-in request has expired.")
+        assert !again.body_text()?.contains("location.replace(")
+        let cancelled = google_failed(400, "<script>alert(1)</script>")
+        assert cancelled.body is .Text(shown) && !shown.contains("<script>alert")
+    }
+}
