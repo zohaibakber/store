@@ -1,0 +1,96 @@
+namespace access
+
+priv const ISSUER: str = "tabaaq-auth"
+priv const AUDIENCE: str = "tabaaq-api"
+priv const LIFETIME_MS: u64 = 60 * 60_000
+
+/// The token is damaged, expired, or not one of ours.
+@derive(Copy, Eq, Show)
+pub struct Rejected {}
+
+/// Signs access tokens with the private half of `key`.
+pub service Issuer {
+    fn key() -> PublicKey
+    /// The token for `claims`, good for an hour whatever `claims.expires_at` says, and when that is up.
+    fn issue(claims: Claims) -> Issued fails { std.os.Errno }
+}
+
+@derive(Eq, Show)
+pub struct Issued { pub token: str, pub expires_at: u64 }
+
+/// Signs with a PKCS #8 `PRIVATE KEY` PEM.
+pub layer Issuer.Pem(pem: str): Issuer needs { std.sys.Clock, std.sys.Random } fails { BadKey } {
+    let scalar: tls.Secret32 = scalar_of(pem)?
+    defer tls.Secret32.wipe(move scalar)
+    let public_key: PublicKey = public_half(scalar)?
+
+    fn key() -> PublicKey { public_key.clone() }
+
+    fn issue(claims: Claims) -> Issued fails { std.os.Errno } {
+        let at = now()
+        let expires_at = at + LIFETIME_MS
+        let payload = Payload {
+            iss: ISSUER.clone()
+            aud: AUDIENCE.clone()
+            sub: claims.user_id.clone()
+            sid: claims.session_id.clone()
+            org: claims.organization_id.clone()
+            org_name: claims.organization_name.clone()
+            role: claims.role
+            email: claims.email.clone()
+            name: claims.name.clone()
+            picture: claims.image.clone()
+            iat: at / 1_000
+            exp: expires_at / 1_000
+            jti: std.Uuid.v4()?.text()
+        }
+        let header = Header { alg: "ES256", typ: "JWT", kid: public_key.id.clone() }
+        let message = "${segment(header)}.${segment(payload)}"
+        let signature = raw_signature(tls.ecdsa_p256_sign(scalar.expose(), std.crypto.sha256(message)))
+        Issued { token: "$message.${std.enc.base64_str(signature, .UrlNoPad)}", expires_at: payload.exp * 1_000 }
+    }
+}
+
+/// Who `token` speaks for.
+pub fn PublicKey.verify(key: PublicKey, token: str) -> Claims needs { std.sys.Clock } fails { Rejected } {
+    let rules = jwt.Validation {
+        issuer: .Some(ISSUER)
+        audience: .Some(AUDIENCE)
+        required_typ: .Some("JWT")
+        ..jwt.Validation.with_algorithms(.empty(), (now() / 1_000).to_i64())
+    }
+    let p = try {
+        let verified = jwt.verify_with(token, ["ES256"], rules, 2 * COORDINATE, { header, message, signature =>
+            header.kid == .Some(key.id.clone()) && accepts(key, message, signature)
+        })?
+        std.json.decode<Payload>(verified.payload_json)?
+    } catch { _ => fail Rejected {} }
+    Claims {
+        user_id: p.sub
+        session_id: p.sid
+        organization_id: p.org
+        organization_name: p.org_name
+        role: p.role
+        email: p.email
+        name: p.name
+        image: p.picture
+        expires_at: p.exp * 1_000
+    }
+}
+
+@derive(std.Json)
+priv struct Header { alg: str, typ: str, kid: str }
+
+priv fn segment<T: std.Json>(part: T) -> str { std.enc.base64_str(std.json.encode(part), .UrlNoPad) }
+
+priv fn scalar_of(pem: str) -> tls.Secret32 fails { BadKey } {
+    try { tls.ServerKey.into_p256_secret(tls.ServerKey.from_pem(pem)?)? } catch { _ => fail BadKey {} }
+}
+
+priv fn public_half(scalar: tls.Secret32) -> PublicKey fails { BadKey } {
+    let point: [u8; 65] = [0; 65]
+    tls.p256_public_into(scalar.expose(), mut point)
+    key_at(point)?
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }

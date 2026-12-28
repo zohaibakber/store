@@ -1,0 +1,98 @@
+namespace access
+
+/// A key pair and a token made for it with OpenSSL, so these tests read what others write.
+priv const PRIVATE_PEM: str = """
+    -----BEGIN PRIVATE KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgYLimWOWFO4BbtLSv
+    WMwrWA0FTK9J78z0zyxAa3BYg8+hRANCAATd8ChTDJECVBJgV3jt60sXoxDKW8Y+
+    K7+6F5NH6bk3bjps4nB1fnPz8cavncPhnw848s9Ri30NQZPwlpyMPi/W
+    -----END PRIVATE KEY-----
+    """
+priv const PUBLIC_PEM: str = """
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3fAoUwyRAlQSYFd47etLF6MQylvG
+    Piu/uheTR+m5N246bOJwdX5z8/HGr53D4Z8POPLPUYt9DUGT8JacjD4v1g==
+    -----END PUBLIC KEY-----
+    """
+
+/// Signed for user-1 of org-1, from 2026-01-01T00:00:00Z to an hour later.
+priv const TOKEN: str = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjFObGZaaGZxSmRsdFp1SFhxUkdVWDhfMUZLX0MzNzBuV2NsbldYSVdRaWsifQ.eyJpc3MiOiJ0YWJhYXEtYXV0aCIsImF1ZCI6InRhYmFhcS1hcGkiLCJzdWIiOiJ1c2VyLTEiLCJzaWQiOiJzZXNzaW9uLTEiLCJvcmciOiJvcmctMSIsIm9yZ19uYW1lIjoiQWxpJ3MgU2hvcCIsInJvbGUiOiJvd25lciIsImVtYWlsIjoiYWxpQGV4YW1wbGUuY29tIiwibmFtZSI6IkFsaSIsInBpY3R1cmUiOm51bGwsImlhdCI6MTc2NzIyNTYwMCwiZXhwIjoxNzY3MjI5MjAwLCJqdGkiOiJ0LTEifQ.ZLveEaP7wbIrhI74f9Sw7_gccAmZxUZVfuOjjP51TVMrfsR7PEfQDV3rWKAnCvbH5YDzDIThlcf_sFPSe1XozA"
+
+/// The same claims for a different audience.
+priv const FOREIGN_TOKEN: str = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjFObGZaaGZxSmRsdFp1SFhxUkdVWDhfMUZLX0MzNzBuV2NsbldYSVdRaWsifQ.eyJpc3MiOiJ0YWJhYXEtYXV0aCIsImF1ZCI6ImFub3RoZXItYXBpIiwic3ViIjoidXNlci0xIiwic2lkIjoic2Vzc2lvbi0xIiwib3JnIjoib3JnLTEiLCJvcmdfbmFtZSI6IkFsaSdzIFNob3AiLCJyb2xlIjoib3duZXIiLCJlbWFpbCI6ImFsaUBleGFtcGxlLmNvbSIsIm5hbWUiOiJBbGkiLCJwaWN0dXJlIjpudWxsLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6MTc2NzIyOTIwMCwianRpIjoidC0xIn0.VRkY0GDwP8Pg8FzrpLefqDjjvxRYthKp6gIQLi7kL1kC6dyuV95TEJQqQwYQEHkf0E6AOEmz65rs6Q6A2e52Eg"
+
+priv const ISSUED_AT_S: u64 = 1_767_225_600
+
+priv fn owner() -> Claims {
+    Claims {
+        user_id: shop.Id.new("user-1")
+        session_id: shop.Id.new("session-1")
+        organization_id: shop.Id.new("org-1")
+        organization_name: "Ali's Shop"
+        role: .Owner
+        email: "ali@example.com"
+        name: "Ali"
+        image: .None
+        expires_at: (ISSUED_AT_S + 3_600) * 1_000
+    }
+}
+
+priv fn verdict(token: str) -> Option<Claims> needs { std.sys.Clock } {
+    let claims: Option<Claims> = try { PublicKey.from_pem(PUBLIC_PEM)?.verify(token)? }
+    claims
+}
+
+test "a token made elsewhere tells who sent it, until it expires" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(ISSUED_AT_S.to_i64()))
+        assert verdict(TOKEN) == .Some(owner())
+
+        std.sys.Clock.Test.advance(std.time.seconds(3_599))
+        assert verdict(TOKEN) is .Some(_)
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert verdict(TOKEN) is .None
+    }
+}
+
+test "a token that was changed, or made for someone else, is refused" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(ISSUED_AT_S.to_i64()))
+        let parts = TOKEN.split(".")
+        let promoted = std.enc.base64_str(r#"{"sub":"user-2"}"#, .UrlNoPad)
+        assert verdict("${parts[0]}.$promoted.${parts[2]}") is .None
+        assert verdict("${parts[0]}.${parts[1]}.") is .None
+        assert verdict("${parts[0]}.${parts[1]}.${"A".repeat(86)}") is .None
+        assert verdict(FOREIGN_TOKEN) is .None
+        assert verdict("") is .None
+    }
+}
+
+test "an issued token carries its claims for an hour" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, Issuer.Pem(PRIVATE_PEM) } {
+        std.sys.Clock.Test.advance(std.time.seconds(ISSUED_AT_S.to_i64()))
+        assert Issuer.key() == PublicKey.from_pem(PUBLIC_PEM)?
+
+        let claims = Claims { expires_at: 0, image: .Some("https://example.com/ali.png"), ..owner() }
+        let issued = Issuer.issue(claims)?
+        assert issued.expires_at == (ISSUED_AT_S + 3_600) * 1_000
+        assert verdict(issued.token) == .Some(Claims { expires_at: issued.expires_at, ..claims })
+    }
+}
+
+test "the key set names the key by its thumbprint" {
+    let key = PublicKey.from_pem(PUBLIC_PEM)?
+    assert std.json.encode(key.jwks()) == r#"{"keys":[{"kty":"EC","crv":"P-256","x":"3fAoUwyRAlQSYFd47etLF6MQylvGPiu_uheTR-m5N24","y":"OmzicHV-c_Pxxq-dw-GfDzjyz1GLfQ1Bk_CWnIw-L9Y","alg":"ES256","use":"sig","kid":"1NlfZhfqJdltZuHXqRGUX8_1FK_C370nWclnWXIWQik"}]}"#
+    assert (try PublicKey.from_pem(PRIVATE_PEM)) is .Err(_)
+}
+
+test "a signature keeps its width when a half starts with zeros or a high bit" {
+    let raw: Vec<u8> = Vec.filled(64, 0)
+    raw[2] = 0x7f
+    raw[31] = 1
+    raw[32] = 0xff
+    raw[63] = 2
+    let der = der_signature(raw)
+    assert der[3] == 30
+    assert der[4 + 30 + 1] == 33
+    assert raw_signature(der) == raw
+}

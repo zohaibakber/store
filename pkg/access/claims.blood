@@ -1,0 +1,45 @@
+namespace access
+
+/// One sign-in on one device.
+@derive(Copy)
+pub struct Session {}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Role { Owner, Admin, Member }
+
+/// What an access token says about its bearer. It holds until `expires_at`, in Unix milliseconds.
+@derive(Eq, Show)
+pub struct Claims {
+    pub user_id: shop.Id<shop.User>
+    pub session_id: shop.Id<Session>
+    pub organization_id: shop.Id<shop.Organization>
+    pub organization_name: str
+    pub role: Role
+    pub email: str
+    pub name: str
+    pub image: Option<str>
+    pub expires_at: u64
+}
+
+pub fn Claims.member(c: Claims) -> shop.Member {
+    shop.Member { organization_id: c.organization_id.clone(), user_id: c.user_id.clone() }
+}
+
+/// The claims as a token spells them, with times in seconds.
+@derive(std.Json)
+priv struct Payload {
+    iss: str
+    aud: str
+    sub: shop.Id<shop.User>
+    sid: shop.Id<Session>
+    org: shop.Id<shop.Organization>
+    org_name: str
+    role: Role
+    email: str
+    name: str
+    picture: Option<str>
+    iat: u64
+    exp: u64
+    jti: str
+}
