@@ -44,10 +44,10 @@ priv fn run_net(command: NetCommand, files: Files, stub: bool, cancel: std.sync.
                 let input = account.PasswordLogin { email: account.Email(email.clone()), password: account.GivenPassword(password.clone()), client: client() }
                 signed_in(remote.Accounts.password(input)?, email, "", files)?
             }
-            .Code { challenge_id, code } => {
+            .Code { email, challenge_id, code } => {
                 if code.len() != 6 || digits(code, 6) != code { return failed("Enter the 6-digit code.") }
                 let input = account.CodeLogin { challenge_id: challenge_id.clone(), code: account.Code(code.clone()), client: client() }
-                signed_in(remote.Accounts.code(input)?, "", "", files)?
+                signed_in(remote.Accounts.code(input)?, email, "", files)?
             }
             .Register { email, name, password } => {
                 if !is_email(email) || !is_new_password(password) || !is_person_name(name) { return failed("Could not sign in.") }

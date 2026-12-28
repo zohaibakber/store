@@ -49,17 +49,32 @@ pub fn digits(text: str, max: u64) -> str {
 pub fn heading(mut v: ui.View<Msg>, t: kit.Theme, title: str, detail: str) {
     v.col("heading", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         kit.text(mut v, "title", title, kit.TEXT_LG, .Medium, t.fg)
-        if !detail.is_empty() { note(mut v, t, "detail", detail) }
+        if !detail.is_empty() {
+            if bidi.needs_reorder(detail) {
+                kit.text(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg)
+            } else {
+                let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.muted_fg), text_align: .Some(.Center) })
+                v.text_box("detail", detail, .Fill, .Hug, st)
+            }
+        }
     }
 }
 
 pub fn note(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
+    if bidi.needs_reorder(text) {
+        kit.text(mut v, key, text, kit.TEXT_SM, .Regular, t.muted_fg)
+        return
+    }
     let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.muted_fg) })
     v.text_box(key, text, .Fill, .Hug, st)
 }
 
 pub fn problem(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
     if text.is_empty() { return }
+    if bidi.needs_reorder(text) {
+        kit.text(mut v, key, text, kit.TEXT_SM, .Regular, t.destructive_fg)
+        return
+    }
     let st = v.style(ui.Style { font: kit.font(kit.TEXT_SM, .Regular), color: .Some(t.destructive_fg) })
     v.text_box(key, text, .Fill, .Hug, st)
 }

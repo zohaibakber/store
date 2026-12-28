@@ -27,7 +27,7 @@ priv enum StaffDo {
     SaveMinutes { current: str }
 }
 
-pub fn staff_settings_screen() -> Screen { Screen { draw: staff_draw, on: staff_on, done: staff_done, reads: staff_reads } }
+pub fn staff_settings_screen() -> Screen { Screen { draw: staff_draw, on: staff_on, done: staff_done, reads: staff_reads, dialog: staff_dialog, overlay: staff_overlay } }
 
 priv fn staff_reads(_route: Route) -> Vec<Read> { [.StaffEvents] }
 
@@ -82,7 +82,19 @@ priv fn staff_draw(m: Model, mut v: ui.View<Msg>) {
         }
         _ => {}
     }
-    dialogs(mut v, t, s)
+}
+
+priv fn staff_dialog(m: Model) -> str {
+    let s = local_of<StaffForm>(m.local)
+    match s.dialog {
+        "owner" | "add" | "edit" => "form"
+        "remove" | "renew" | "off" => "confirm"
+        _ => ""
+    }
+}
+
+priv fn staff_overlay(m: Model, mut v: ui.View<Msg>) {
+    dialogs(mut v, m.theme(), local_of<StaffForm>(m.local))
 }
 
 priv fn staff_max_idle() -> u64 { staff.MAX_AUTO_LOCK_MINUTES }
@@ -105,8 +117,8 @@ priv fn activity(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 }
 
 priv fn sentence(e: staff.Event) -> str {
-    let who = e.actor ?? "Someone"
-    let whom = e.subject ?? "a staff member"
+    let who = bidi.isolate(e.actor ?? "Someone")
+    let whom = bidi.isolate(e.subject ?? "a staff member")
     match e.kind {
         .OwnerSetUp => "$who turned on staff PINs and became the owner"
         .StaffAdded => "$who added $whom"
@@ -129,7 +141,7 @@ priv fn dialogs(mut v: ui.View<Msg>, t: kit.Theme, s: StaffForm) {
             let title = match s.dialog {
                 "owner" => "Turn on staff PINs"
                 "add" => "Add staff"
-                _ => "Edit ${s.name}"
+                _ => "Edit ${bidi.isolate(s.name)}"
             }
             kit.dialog(mut v, "form", title, t, close.clone()) { mut v =>
                 if s.dialog == "owner" {
@@ -159,7 +171,7 @@ priv fn dialogs(mut v: ui.View<Msg>, t: kit.Theme, s: StaffForm) {
         }
         "remove" | "renew" | "off" => {
             let title = match s.dialog {
-                "remove" => "Remove ${s.name}?"
+                "remove" => "Remove ${bidi.isolate(s.name)}?"
                 "renew" => "Make a new recovery code?"
                 _ => "Turn off staff PINs?"
             }

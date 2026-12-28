@@ -7,6 +7,10 @@ pub struct Screen {
     pub on: fn(mut Turn, str),
     pub done: fn(mut Turn, Outcome),
     pub reads: fn(Route) -> Vec<Read>,
+    /// The key of the dialog that is up, or "". The keyboard moves into it and back out.
+    pub dialog: fn(Model) -> str,
+    /// Draws that dialog over the whole window.
+    pub overlay: fn(Model, mut ui.View<Msg>),
 }
 
 /// One screen's turn: its own state (JSON, gone when the route changes), and what it asks for.
@@ -39,6 +43,10 @@ pub fn local_of<T: std.Json + std.Default>(text: str) -> T {
 }
 
 pub fn keep<T: std.Json>(mut t: Turn, state: T) { t.local = std.json.encode(state) }
+
+pub fn no_dialog(_m: Model) -> str { "" }
+
+pub fn no_overlay(_m: Model, mut _v: ui.View<Msg>) {}
 
 pub fn no_reads(_route: Route) -> Vec<Read> { [] }
 

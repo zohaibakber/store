@@ -82,7 +82,7 @@ pub fn Command.invalidates(command: Command) -> Vec<Tag> {
 pub enum NetCommand {
     Identify { email: str }
     Password { email: str, password: str }
-    Code { challenge_id: str, code: str }
+    Code { email: str, challenge_id: str, code: str }
     Register { email: str, name: str, password: str }
     Google
     SignOut

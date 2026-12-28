@@ -28,7 +28,7 @@ priv enum SignInDo {
     Skip
 }
 
-pub fn sign_in_screen() -> Screen { Screen { draw: sign_in_draw, on: sign_in_on, done: sign_in_done, reads: no_reads } }
+pub fn sign_in_screen() -> Screen { Screen { draw: sign_in_draw, on: sign_in_on, done: sign_in_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
 
 priv fn password_field(mut v: ui.View<Msg>, t: kit.Theme, s: SignIn) {
     if s.visible {
@@ -110,7 +110,7 @@ priv fn submit(mut t: Turn, mut s: SignIn) {
                 s.invalid = "Enter the 6-digit code."
                 return
             }
-            t.request(.Code { challenge_id: s.challenge_id.clone(), code })
+            t.request(.Code { email: s.email.clone(), challenge_id: s.challenge_id.clone(), code })
         }
         "registration" => {
             let name = s.name.trim().clone()

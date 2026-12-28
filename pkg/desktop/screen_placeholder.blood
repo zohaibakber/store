@@ -1,7 +1,7 @@
 namespace desktop
 
 /// What a route shows until its screen is written.
-pub fn placeholder_screen() -> Screen { Screen { draw: placeholder_draw, on: no_on, done: no_done, reads: no_reads } }
+pub fn placeholder_screen() -> Screen { Screen { draw: placeholder_draw, on: no_on, done: no_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
 
 priv fn placeholder_draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()

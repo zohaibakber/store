@@ -23,7 +23,7 @@ priv enum LockDo {
     Unlock { id: str }
 }
 
-pub fn lock_screen() -> Screen { Screen { draw: lock_draw, on: lock_on, done: lock_done, reads: no_reads } }
+pub fn lock_screen() -> Screen { Screen { draw: lock_draw, on: lock_on, done: lock_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
 
 priv fn members(m: Model) -> Vec<staff.Member> {
     match m.gate {
@@ -74,7 +74,7 @@ priv fn lock_draw(m: Model, mut v: ui.View<Msg>) {
             heading(mut v, t, "Who is using the app?", "Pick your name, then type your PIN.")
             v.col("members", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
                 for i in 0..all.len() {
-                    let label = "${all[i].name}  \u{00b7}  ${role_label(all[i].role)}"
+                    let label = "${bidi.isolate(all[i].name)}  \u{00b7}  ${role_label(all[i].role)}"
                     let id = "${all[i].id}"
                     kit.button(mut v, id, label, kit.ButtonSpec { size: .Lg, fill: true }, t, act(LockDo.Pick { id: id.clone() }))
                 }

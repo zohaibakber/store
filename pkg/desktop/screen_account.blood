@@ -3,7 +3,7 @@ namespace desktop
 @derive(std.Json)
 priv enum AccountDo { SignIn, LogOut }
 
-pub fn account_settings_screen() -> Screen { Screen { draw: account_draw, on: account_on, done: account_done, reads: no_reads } }
+pub fn account_settings_screen() -> Screen { Screen { draw: account_draw, on: account_on, done: account_done, reads: no_reads, dialog: no_dialog, overlay: no_overlay } }
 
 priv fn account_draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()

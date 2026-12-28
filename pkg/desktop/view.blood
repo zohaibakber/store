@@ -21,6 +21,9 @@ priv fn entries(m: Model) -> Vec<Entry> {
             shown.push(Entry { label: all[i].label.clone(), icon: all[i].icon, route: all[i].route.clone() })
         }
     }
+    if m.gate is .Some(.Unlocked { .. }) {
+        shown.push(Entry { label: "Lock", icon: .SquareLock02, route: .NotFound })
+    }
     shown
 }
 
@@ -57,6 +60,8 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             main_frame(m, mut v, t, body)
         }
         if !m.covered() {
+            let overlay = screen.overlay
+            if m.allowed() { overlay(m, mut v) }
             search_stub(m, mut v, t)
             recovery(m, mut v, t)
             kit.toasts(mut v, "toasts", m.toasts.view_of(), t, { id => .Dismiss(id) })
@@ -69,6 +74,24 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
+/// The dialog on show, so the keyboard can be moved into it as it opens.
+pub fn modal_of(m: Model) -> Option<kit.Modal> {
+    if m.covered() { return .None }
+    let dialog = m.screen().dialog
+    let key = if !m.recovery_code.is_empty() {
+        "recovery"
+    } else if m.search_open {
+        "search"
+    } else if m.allowed() {
+        dialog(m)
+    } else {
+        ""
+    }
+    if key.is_empty() { return .None }
+    let root = ui.key("app")
+    .Some(kit.Modal.dialog(root.child(key), root))
+}
+
 priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme, body: fn(Model, mut ui.View<Msg>)) {
     let list = entries(m)
     let items: Vec<kit.NavItem> = []
@@ -76,9 +99,9 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme, body: fn(Model, 
     let area = m.history.current.area()
     for i in 0..list.len() {
         items.push(kit.NavItem { label: list[i].label.clone(), icon: list[i].icon })
-        if i > 0 && list[i].route.area() == area { current = i }
+        if i > 0 && list[i].label != "Lock" && list[i].route.area() == area { current = i }
     }
-    kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => if i == 0 { .Search(true) } else { .Go(list[i].route.clone()) } }) { mut v =>
+    kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => if i == 0 { .Search(true) } else if list[i].label == "Lock" { .Lock } else { .Go(list[i].route.clone()) } }) { mut v =>
         let back: Option<Msg> = if m.history.past.is_empty() { .None } else { .Some(.Back) }
         kit.page_header(mut v, "header", m.history.current.title(), 900.0, back, t) { mut _v => {} }
         let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })

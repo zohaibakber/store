@@ -187,7 +187,7 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
                     if idle_at > 0 { sh.at("idle", idle_at, .IdleExpired) }
                 },
                 { _id, m, v => draw(m, mut v) },
-                { mut m, move msg, mut cmds => update(mut m, move msg, mut cmds) },
+                { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) },
             )
             if !opened {
                 if !runner.is_open(ui.app.MAIN) {
@@ -202,13 +202,19 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
             while (std.sys.Net.recv(wake, mut drain) catch { std.sys.IoError { .. } => 0 }) > 0 {
                 drain.clear()
             }
+            let answered = false
             loop {
                 match move answers.try_recv() {
                     .Ok(msg) => {
-                        let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => update(mut m, move msg, mut cmds) })
+                        answered = true
+                        let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
                     }
                     .Err(_) => break
                 }
+            }
+            if answered {
+                runner.invalidate(ui.app.MAIN)
+                runner.wake_now()
             }
             if model.touched {
                 model.touched = false
@@ -219,6 +225,12 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
         }
     }
     0
+}
+
+priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let was = modal_of(m)
+    update(mut m, move msg, mut cmds)
+    kit.follow_modal(mut cmds, was, modal_of(m))
 }
 
 priv fn idle_deadline(m: Model, current: u64, now_ns: u64) -> u64 {
