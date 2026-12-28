@@ -18,7 +18,7 @@ import { DetailNotFound } from "@/components/DetailNotFound";
 import { Icon } from "@/components/Icon";
 import {
   PageAction,
-  PageContent,
+  PageDescription,
   PageHeader,
   PageHeading,
   PageLayout,
@@ -47,6 +47,7 @@ import { Suppliers } from "@/queries/Suppliers";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
+import { BackButton } from "@/shell/BackButton";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -193,8 +194,9 @@ export const PurchasePage = Html.component({
         ].join(" · ");
         return PageLayout(h).children(
           PageHeader(h).children(
+            BackButton(h, { key: "back", props: { parent: AppRoute.Purchases({ search: {} }) } }),
             h.div
-              .class("flex min-w-0 flex-col gap-1")
+              .class("flex min-w-0 flex-col")
               .children(
                 h.div
                   .class("flex min-w-0 items-center gap-2")
@@ -205,21 +207,13 @@ export const PurchasePage = Html.component({
                     ),
                     ToneBadge(h, PROGRESS_META[orderProgress(order)]),
                   ),
-                h.p
-                  .class(
-                    "flex min-w-0 flex-wrap gap-x-1 text-sm text-muted-foreground tabular-nums",
-                  )
-                  .children(
-                    h.span
-                      .class("max-w-full truncate")
-                      .attr("title", supplierName)
-                      .children(supplierName),
-                    h.span.class("max-w-full truncate").children(`· ${details}`),
-                  ),
+                PageDescription(h)
+                  .attr("title", `${supplierName} · ${details}`)
+                  .children(`${supplierName} · ${details}`),
               ),
             open &&
               PageAction(h).children(
-                Button(h, { size: "sm", variant: "outline" })
+                Button(h, { variant: "outline" })
                   .disabled(!canClose)
                   .on("click", PurchasePageMessage.ClickedClose())
                   .children("Close"),
@@ -238,6 +232,12 @@ export const PurchasePage = Html.component({
                 }),
               ),
           ),
+          PurchasingGateNotice(h, gate),
+          order.note
+            ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
+            : null,
+          LinesCard(h, order),
+          DeliveriesCard(h, { deliveries, open, order }),
           AlertDialog(h, {
             key: "confirm",
             props: { open: model.confirming },
@@ -288,14 +288,6 @@ export const PurchasePage = Html.component({
               props: { order, supplier },
               onEmit: { RequestedClose: () => PurchasePageMessage.RequestedCloseReceive() },
             }),
-          PageContent(h).children(
-            PurchasingGateNotice(h, gate),
-            order.note
-              ? h.p.class("text-sm whitespace-pre-wrap text-muted-foreground").children(order.note)
-              : null,
-            LinesCard(h, order),
-            DeliveriesCard(h, { deliveries, open, order }),
-          ),
         );
       },
     }),

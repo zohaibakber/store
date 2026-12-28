@@ -6,6 +6,7 @@ import type { Html } from "effect/ui/html";
 import { changeTone, formatChange, formatShare } from "@/insights/presentation";
 import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
+import { CardGrid } from "@/ui/Card";
 
 const SPARK_WIDTH = 120;
 const SPARK_HEIGHT = 28;
@@ -41,9 +42,7 @@ const Delta = <M>(h: Html.H<M>, value: number | null) => {
   const label = formatChange(value);
   if (label === null) return null;
   const tone = changeTone(value);
-  return Badge(h, { variant: tone === "secondary" ? "secondary" : tone }).children(
-    h.span.class("tabular-nums").children(label),
-  );
+  return Badge(h, { variant: tone }).children(h.span.class("tabular-nums").children(label));
 };
 
 const Kpi = <M, const C extends View.Children<M, never>>(
@@ -58,7 +57,7 @@ const Kpi = <M, const C extends View.Children<M, never>>(
 ) =>
   h.div
     .key(options.label)
-    .class("flex min-w-0 flex-col gap-1 bg-card px-4 py-3")
+    .class("flex min-w-0 flex-col gap-1")
     .children(
       h.div
         .class("flex items-center justify-between gap-2")
@@ -67,7 +66,7 @@ const Kpi = <M, const C extends View.Children<M, never>>(
           options.change === undefined ? null : Delta(h, options.change),
         ),
       h.span
-        .class("text-lg font-medium wrap-anywhere tabular-nums lg:text-2xl")
+        .class("text-lg font-medium wrap-anywhere tabular-nums xl:text-2xl")
         .children(options.value),
       h.span.class("truncate text-xs text-muted-foreground").children(options.detail),
       options.children,
@@ -81,19 +80,16 @@ export const KpiGrid = <M>(
   options: { readonly period: SalesPeriod; readonly summary: InsightsSummary },
 ) => {
   const { period, summary } = options;
-  const span = `previous ${period.days} days`;
+  const span = `prior ${period.days} days`;
   const series = period.series.map((day) => day.revenue);
-  return h.section
-    .attr("aria-label", "Key figures")
-    .class(
-      "grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-4",
-    )
-    .children(
+  return CardGrid(h, {
+    columns: "grid-cols-2 lg:grid-cols-4",
+    children: [
       Kpi(h, {
         label: "Revenue",
         value: formatPrice(period.revenue),
         change: period.revenueChange,
-        detail: `${formatPrice(period.previousRevenue)} in the ${span}`,
+        detail: `${formatPrice(period.previousRevenue)} in ${span}`,
         children: [Sparkline(h, series, `Daily revenue, last ${period.days} days`)],
       }),
       Kpi(h, {
@@ -104,7 +100,7 @@ export const KpiGrid = <M>(
             ? "Add purchase prices to see profit"
             : period.costCoverage < 0.995
               ? `Covers ${formatShare(period.costCoverage)} of sales with known costs`
-              : "Revenue minus purchase cost",
+              : "After purchase cost",
         children: [period.margin === null ? null : Note(h, `${formatShare(period.margin)} margin`)],
       }),
       Kpi(h, {
@@ -132,5 +128,6 @@ export const KpiGrid = <M>(
             : null,
         ],
       }),
-    );
+    ],
+  }).attr("aria-label", "Key figures");
 };

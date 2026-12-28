@@ -1,46 +1,45 @@
-import type { Component, View } from "effect/ui";
+import type { ClassValue } from "clsx";
 import type { Html } from "effect/ui/html";
-import { Meter as KitMeter, type MeterProps } from "effect/ui/kit";
+import { Meter as KitMeter } from "effect/ui/kit";
 
+import type { Tone } from "@/insights/presentation";
 import { slot } from "@/ui/Slot";
 
-type KitMeterParts = Component.Headless.Parts<typeof KitMeter>;
+const TONE = {
+  chart: "bg-chart-1",
+  error: "bg-destructive",
+  info: "bg-info",
+  neutral: "bg-muted-foreground/64",
+  success: "bg-success",
+  warning: "bg-warning",
+} satisfies Record<Tone | "chart", string>;
 
-const styled = <M>(h: Html.H<M>, meter: KitMeterParts) => ({
-  label: slot(meter.label(h.span), "meter-label", "text-sm font-medium text-foreground"),
-  track: slot(meter.track(h.div), "meter-track", "block h-2 w-full overflow-hidden bg-input"),
-  indicator: slot(
-    meter.indicator(h.div),
-    "meter-indicator",
-    "bg-primary transition-all duration-500",
-  ),
-  value: slot(meter.value(h.span), "meter-value", "text-sm text-foreground tabular-nums"),
-});
-
-export type MeterParts<M> = ReturnType<typeof styled<M>>;
-
-export interface MeterOptions<M, C extends View.Children<M>> {
-  readonly key?: string | undefined;
-  readonly props: MeterProps;
-  readonly element?:
-    | Html.Element<M, never, Html.EventsOf<"div">, HTMLDivElement, "div">
-    | undefined;
-  readonly view?: ((meter: MeterParts<M>) => C) | undefined;
-}
-
-export const Meter = <M, const C extends View.Children<M> = never>(
+/** How much of a whole something is. For work that is under way, use `Progress`. */
+export const Meter = <M>(
   h: Html.H<M>,
-  options: MeterOptions<M, C>,
+  options: {
+    readonly key: string;
+    readonly class?: ClassValue;
+    readonly label: string;
+    readonly max: number;
+    readonly tone?: keyof typeof TONE;
+    readonly value: number;
+  },
 ) =>
   KitMeter(h, {
     key: options.key,
-    props: options.props,
-    view: (meter) => {
-      const parts = styled(h, meter);
-      return slot(
-        meter.root(options.element ?? h.div),
+    props: { max: options.max > 0 ? options.max : 1, min: 0, value: options.value },
+    view: (meter) =>
+      slot(
+        meter.root(h.div.attr("aria-label", options.label)),
         "meter",
-        "flex w-full flex-col gap-2",
-      ).children(options.view?.(parts) ?? parts.track.children(parts.indicator));
-    },
+        "min-w-0",
+        options.class,
+      ).children(
+        slot(
+          meter.track(h.div),
+          "meter-track",
+          "block h-1.5 w-full overflow-hidden rounded-full bg-input",
+        ).children(slot(meter.indicator(h.div), "meter-indicator", TONE[options.tone ?? "chart"])),
+      ),
   });

@@ -11,7 +11,7 @@ const styled = <M>(h: Html.H<M>, field: KitFieldParts) => ({
   label: slot(
     field.label(h.label),
     "field-label",
-    "inline-flex items-center gap-2 text-base/4.5 font-medium text-foreground sm:text-sm/4 data-disabled:opacity-64",
+    "inline-flex items-center gap-2 font-medium text-foreground data-disabled:opacity-64 text-sm",
   ),
   item: slot(h.div, "field-item", "flex"),
   get description() {

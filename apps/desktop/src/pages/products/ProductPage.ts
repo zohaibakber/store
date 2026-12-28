@@ -18,16 +18,9 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { PageLoading } from "@/components/Loading";
-import {
-  PageAction,
-  PageContent,
-  PageHeader,
-  PageHeading,
-  PageLayout,
-} from "@/components/PageLayout";
+import { PageAction, PageHeader, PageHeading, PageLayout } from "@/components/PageLayout";
 import { ShortcutButton } from "@/components/ShortcutButton";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { RecentProduct, recentProductOf } from "@/domain/RecentProduct";
@@ -46,6 +39,7 @@ import { StockSheet } from "@/products/StockSheet";
 import { VisibilitySelect } from "@/products/VisibilitySelect";
 import { ProductDetail } from "@/queries/ProductDetail";
 import { AppRoute } from "@/routes";
+import { BackButton } from "@/shell/BackButton";
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -55,6 +49,7 @@ import {
   AlertDialogTitle,
 } from "@/ui/AlertDialog";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/ui/Empty";
 import { Kbd } from "@/ui/Kbd";
 import { Menu, MenuItem, MenuPopup } from "@/ui/Menu";
@@ -219,7 +214,6 @@ export const ProductPage = Html.component({
         children: [
           Button(h, {
             element: h.a.attr("href", AppRoute.print(AppRoute.Products())),
-            size: "sm",
             variant: "outline",
           }).children("Back to products"),
         ],
@@ -282,39 +276,37 @@ export const ProductPage = Html.component({
       },
     ];
 
-    const detailsCard = FrameCard(h, {
+    const detailsCard = Card(h, {
       title: "Details",
       action: canManage
         ? [VisibilitySelect(h, { key: "visibility", props: { product } })]
         : undefined,
       children: [
-        h.div
-          .class("grid gap-x-12 gap-y-5 text-sm md:grid-cols-3 xl:grid-cols-[repeat(3,20rem)]")
-          .children(
-            groups.map((group) =>
-              h.section
-                .key(group.title)
-                .class("flex min-w-0 flex-col gap-2")
-                .children(
-                  h.h3.class("border-b pb-1.5 text-xs font-medium").children(group.title),
-                  h.dl
-                    .class("flex flex-col gap-1.5")
-                    .children(
-                      group.details.map((detail) =>
-                        h.div
-                          .key(detail.label)
-                          .class("flex min-w-0 items-baseline justify-between gap-4")
-                          .children(
-                            h.dt.class("shrink-0 text-muted-foreground").children(detail.label),
-                            h.dd
-                              .class("min-w-0 truncate text-end tabular-nums")
-                              .children(detail.value),
-                          ),
-                      ),
+        h.div.class("grid grid-cols-3 gap-x-8 text-sm").children(
+          groups.map((group) =>
+            h.section
+              .key(group.title)
+              .class("flex min-w-0 flex-col gap-2")
+              .children(
+                h.h3.class("border-b pb-2 text-xs font-medium").children(group.title),
+                h.dl
+                  .class("flex flex-col gap-2")
+                  .children(
+                    group.details.map((detail) =>
+                      h.div
+                        .key(detail.label)
+                        .class("flex min-w-0 items-baseline justify-between gap-4")
+                        .children(
+                          h.dt.class("shrink-0 text-muted-foreground").children(detail.label),
+                          h.dd
+                            .class("min-w-0 truncate text-end tabular-nums")
+                            .children(detail.value),
+                        ),
                     ),
-                ),
-            ),
+                  ),
+              ),
           ),
+        ),
       ],
     });
 
@@ -366,16 +358,16 @@ export const ProductPage = Html.component({
         );
     };
 
-    const batchesCard = FrameCard(h, {
+    const batchesCard = Card(h, {
       title: "Stock batches",
       description: `${stock} on hand · ${formatCount(product.batches.length, "batch", "batches")}`,
-      table: product.batches.length > 0,
+      flush: true,
       children:
         product.batches.length === 0
           ? [
               Empty(h).children(
                 EmptyHeader(h).children(
-                  EmptyMedia(h, { variant: "icon" }).children(Icon(h, PackageIcon)),
+                  EmptyMedia(h).children(Icon(h, PackageIcon)),
                   EmptyTitle(h).children("Nothing in stock yet"),
                   EmptyDescription(h).children(
                     canManage ? ["Press ", Kbd(h).children("A"), " to add stock. "] : [],
@@ -438,8 +430,9 @@ export const ProductPage = Html.component({
 
     return PageLayout(h).children(
       PageHeader(h).children(
+        BackButton(h, { key: "back", props: { parent: AppRoute.Products({ search: {} }) } }),
         h.div
-          .class("flex min-w-0 flex-col gap-1")
+          .class("flex min-w-0 flex-col")
           .children(
             PageHeading(h).attr("title", product.name).children(product.name),
             h.p
@@ -467,19 +460,17 @@ export const ProductPage = Html.component({
             actions,
           ),
       ),
-      PageContent(h).children(
-        detailsCard,
-        h.div.class("grid grid-cols-1 items-start gap-4 xl:grid-cols-2").children(
-          h.div.class("flex min-w-0 flex-col gap-4").children(
-            batchesCard,
-            canManage &&
-              ProductStockPlan(h, {
-                key: "plan",
-                props: { productId: product.id, context },
-              }),
-          ),
-          MovementsCard(h, { key: "movements", props: { productId: product.id } }),
+      detailsCard,
+      h.div.class("grid grid-cols-1 items-start gap-4 xl:grid-cols-2").children(
+        h.div.class("flex min-w-0 flex-col gap-4").children(
+          batchesCard,
+          canManage &&
+            ProductStockPlan(h, {
+              key: "plan",
+              props: { productId: product.id, context },
+            }),
         ),
+        MovementsCard(h, { key: "movements", props: { productId: product.id } }),
       ),
       AlertDialog(h, {
         key: "delete-product",

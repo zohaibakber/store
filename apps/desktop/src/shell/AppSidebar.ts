@@ -11,6 +11,7 @@ import { InsightsSummary } from "@/queries/InsightsSummary";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { NavMain } from "@/shell/NavMain";
 import { NavUser } from "@/shell/NavUser";
+import { SyncIssueItem } from "@/shell/SyncIssueItem";
 import { WorkspaceLogo } from "@/shell/WorkspaceLogo";
 import {
   Sidebar,
@@ -19,6 +20,7 @@ import {
   SidebarHeader,
   SidebarMenuBadge,
   SidebarRail,
+  SidebarTrigger,
   type SidebarState,
 } from "@/ui/Sidebar";
 import { StockPolicyProvider } from "@/workspace/StockPolicyProvider";
@@ -71,15 +73,10 @@ export const AppSidebar = <M>(
 ) =>
   Sidebar(h, {
     children: [
-      SidebarHeader(h)
-        .class("-mb-2")
-        .children(
-          h.div
-            .class(
-              "flex h-8 items-center px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0",
-            )
-            .children(WorkspaceLogo(h, { key: "workspace-logo" })),
-        ),
+      SidebarHeader(h).children(
+        WorkspaceLogo(h, { key: "workspace-logo" }),
+        SidebarTrigger(h, { key: "trigger", props: { shownWhen: "expanded" } }),
+      ),
       SidebarContent(h, {
         children: [
           NavMain(h, {
@@ -91,10 +88,11 @@ export const AppSidebar = <M>(
           }),
         ],
       }),
-      SidebarFooter(h).children(NavUser(h, { key: "nav-user" })),
+      SidebarFooter(h).children(
+        SyncIssueItem(h, { key: "sync-issue" }),
+        NavUser(h, { key: "nav-user" }),
+      ),
       SidebarRail(h, { key: "rail" }),
     ],
-    class: "top-10 h-auto",
-    collapsible: "icon",
     state: options.state,
   });

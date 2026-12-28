@@ -64,7 +64,6 @@ export const EditProductPage = Html.component({
         children: [
           Button(h, {
             element: h.a.attr("href", AppRoute.print(AppRoute.Products())),
-            size: "sm",
             variant: "outline",
           }).children("Back to products"),
         ],

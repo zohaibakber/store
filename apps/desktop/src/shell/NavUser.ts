@@ -74,7 +74,7 @@ const avatar = <M>(h: Html.H<M>, face: Face, size: "size-5" | "size-8") =>
           size,
           size === "size-5" && "-mx-0.5",
         )
-        .children(face._tag === "Initials" ? face.text : Icon(h, face.icon, { class: "size-4" }));
+        .children(face._tag === "Initials" ? face.text : Icon(h, face.icon));
 
 interface Identity {
   readonly name: string;
@@ -185,7 +185,9 @@ export const NavUserNoDeps = Html.component({
             h.div.children(
               menu
                 .trigger({
-                  element: SidebarMenuButton(h, {}).attr("aria-label", "Account menu"),
+                  element: SidebarMenuButton(h, {
+                    element: h.button.attrs({ "aria-label": "Account menu", type: "button" }),
+                  }),
                 })
                 .children(avatar(h, identity.face, "size-5"), h.span.children(identity.name)),
               MenuPopup(h, menu, {
@@ -197,7 +199,7 @@ export const NavUserNoDeps = Html.component({
                         .children(
                           avatar(h, identity.face, "size-8"),
                           h.span
-                            .class("grid min-w-0 flex-1 text-left leading-tight")
+                            .class("grid min-w-0 flex-1 text-left")
                             .children(
                               h.span.class("truncate text-sm font-medium").children(identity.name),
                               detail,

@@ -47,7 +47,7 @@ export const FilterCombobox = Html.component({
   },
   view: (h, model) => {
     const { label, options, value } = h.props;
-    return h.div.class("flex flex-col gap-1.5").children(
+    return h.div.class("flex flex-col gap-2").children(
       Label(h).children(label),
       Combobox(h, {
         key: "combobox",
@@ -71,7 +71,7 @@ export const FilterCombobox = Html.component({
         },
         view: (combobox) =>
           h.div(
-            ComboboxInput(h, combobox, { showClear: true, size: "sm" }),
+            ComboboxInput(h, combobox, { placeholder: "Any", showClear: true }),
             ComboboxPopup(h, combobox, {
               children: [
                 ComboboxEmpty(h, combobox).children("No matches"),

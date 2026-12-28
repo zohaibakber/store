@@ -31,7 +31,7 @@ export const Welcome = <M>(
 ) =>
   Empty(h).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(Icon(h, PackageIcon)),
+      EmptyMedia(h).children(Icon(h, PackageIcon)),
       EmptyTitle(h).children("Add your first product"),
       EmptyDescription(h).children(
         `Enter products one at a time. ${savedWhere(options.workspace)}`,
@@ -41,7 +41,6 @@ export const Welcome = <M>(
       h.div.class("flex flex-wrap items-center justify-center gap-2").children(
         Button(h, {
           element: h.a.attr("href", AppRoute.print(AppRoute.NewProduct())),
-          size: "sm",
         }).children(Icon(h, Add01Icon), "Add a product"),
       ),
       options.signedIn
@@ -52,7 +51,6 @@ export const Welcome = <M>(
               .children("Already keep your stock in Tabaaq on another device?"),
             Button(h, {
               element: h.a.attr("href", AppRoute.print(AppRoute.SignIn())),
-              size: "sm",
               variant: "ghost",
             }).children(Icon(h, Login01Icon), "Sign in"),
           ),

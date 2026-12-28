@@ -86,7 +86,7 @@ export const PublishOfferNoDeps = Html.component({
     const { name } = h.props.organization;
     const { offer, phase } = h.reads.publish;
     const dismissed = model.dismissed.includes(h.props.organization.id);
-    const wrap = () => h.div.class("px-4 pt-2");
+    const wrap = () => h.div.class("ps-4 pt-2 pe-[calc(--spacing(4)+var(--window-end))]");
     if (phase._tag === "Moving") {
       return wrap().children(
         Alert(h, { variant: "info" })
@@ -105,7 +105,7 @@ export const PublishOfferNoDeps = Html.component({
           AlertTitle(h).children(`The move to ${name} did not finish`),
           AlertDescription(h).children(phase.message),
           AlertAction(h).children(
-            Button(h, { size: "xs", variant: "outline" })
+            Button(h, { size: "sm", variant: "outline" })
               .on("click", PublishOfferMessage.ClickedMoveData())
               .children("Try again"),
           ),
@@ -128,10 +128,10 @@ export const PublishOfferNoDeps = Html.component({
             `The ${catalogContents(offer.counts)} saved on this device move into ${name} and sync from there. A copy stays on this device for 30 days.`,
           ),
           AlertAction(h).children(
-            Button(h, { size: "xs", variant: "ghost" })
+            Button(h, { size: "sm", variant: "ghost" })
               .on("click", PublishOfferMessage.ClickedDismissOffer())
               .children("Not now"),
-            Button(h, { size: "xs" })
+            Button(h, { size: "sm" })
               .on("click", PublishOfferMessage.ClickedMoveData())
               .children("Move data"),
           ),
@@ -152,10 +152,10 @@ export const PublishOfferNoDeps = Html.component({
           `Open ${destination} to finish that move, or cancel it to move the ${catalogContents(offer.counts)} here instead. If that move already finished, the data stays there too.`,
         ),
         AlertAction(h).children(
-          Button(h, { size: "xs", variant: "ghost" })
+          Button(h, { size: "sm", variant: "ghost" })
             .on("click", PublishOfferMessage.ClickedDismissOffer())
             .children("Not now"),
-          Button(h, { size: "xs", variant: "outline" })
+          Button(h, { size: "sm", variant: "outline" })
             .on("click", PublishOfferMessage.ClickedCancelElsewhere())
             .children("Cancel that move"),
         ),

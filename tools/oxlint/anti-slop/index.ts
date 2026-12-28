@@ -22,6 +22,7 @@ import { noErrorMessageFromCauseRule } from "./rules/no-error-message-from-cause
 import { noGlobalCryptoRule } from "./rules/no-global-crypto.ts";
 import { noHostPolicyCallInComponentRule } from "./rules/no-host-policy-call-in-component.ts";
 import { noInlineSchemaCompileRule } from "./rules/no-inline-schema-compile.ts";
+import { noOffScaleClassesRule } from "./rules/no-off-scale-classes.ts";
 import { noNodeFsInEffectRule } from "./rules/no-node-fs-in-effect.ts";
 import { noPlainErrorInEffectRule } from "./rules/no-plain-error-in-effect.ts";
 import { noPollingLoopInTestsRule } from "./rules/no-polling-loop-in-tests.ts";
@@ -63,6 +64,7 @@ const antiSlopPlugin = eslintCompatPlugin({
 		"no-host-policy-call-in-component": noHostPolicyCallInComponentRule,
 		"no-inline-schema-compile": noInlineSchemaCompileRule,
 		"no-node-fs-in-effect": noNodeFsInEffectRule,
+		"no-off-scale-classes": noOffScaleClassesRule,
 		"no-plain-error-in-effect": noPlainErrorInEffectRule,
 		"no-polling-loop-in-tests": noPollingLoopInTestsRule,
 		"no-real-time-wait-in-tests": noRealTimeWaitInTestsRule,

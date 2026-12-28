@@ -60,7 +60,7 @@ export const ParkedElsewhere = Html.component({
       view: (popover) =>
         h.div(
           popover
-            .trigger({ element: Button(h, { size: "sm", variant: "outline" }) })
+            .trigger({ element: Button(h, { variant: "outline" }) })
             .children(
               Icon(h, UserMultipleIcon),
               h.span.class("max-w-48 truncate").children(summary(parked)),
@@ -88,7 +88,7 @@ export const ParkedElsewhere = Html.component({
                                     .class("text-xs text-muted-foreground")
                                     .children(formatCount(draft.lines.length, "line")),
                                 ),
-                              Button(h, { size: "sm", variant: "outline" })
+                              Button(h, { variant: "outline" })
                                 .disabled(taking !== null)
                                 .on(
                                   "click",

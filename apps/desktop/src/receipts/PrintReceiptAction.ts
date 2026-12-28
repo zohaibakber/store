@@ -17,7 +17,7 @@ import { ReceiptPaper } from "@/lib/receipt-format";
 import { PrintReceipt, ReceiptOutput } from "@/receipts/PrintReceipt";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
-import { Group, GroupSeparator } from "@/ui/Group";
+import { Group } from "@/ui/Group";
 import { Menu, MenuGroup, MenuItem, MenuLinkItem, MenuPopup, MenuSeparator } from "@/ui/Menu";
 import { ReceiptFormatProvider } from "@/workspace/ReceiptFormatProvider";
 
@@ -92,7 +92,6 @@ export const PrintReceiptAction = Html.component({
           onClick: PrintReceiptActionMessage.ClickedPrint(),
           children: [Icon(h, PrinterIcon), "Print"],
         }),
-        GroupSeparator(h),
         Menu(h, {
           key: "print-menu",
           props: {
@@ -117,7 +116,7 @@ export const PrintReceiptAction = Html.component({
             h.div.children(
               menu
                 .trigger({
-                  element: Button(h, { size: "icon-sm", variant: "outline" })
+                  element: Button(h, { size: "icon", variant: "outline" })
                     .attr("aria-label", "More ways to print")
                     .disabled(printing),
                 })

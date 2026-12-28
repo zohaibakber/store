@@ -2,8 +2,7 @@ import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
-const label =
-  "inline-flex items-center gap-2 text-base/4.5 font-medium text-foreground sm:text-sm/4";
+const label = "inline-flex items-center gap-2 font-medium text-foreground text-sm";
 
 export function Label<M>(
   h: Html.H<M>,

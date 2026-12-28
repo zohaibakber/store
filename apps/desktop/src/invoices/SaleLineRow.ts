@@ -138,16 +138,12 @@ export const MissingSaleLineRow = <M>(
             .class("max-w-0")
             .children(
               h.div
-                .class("flex min-w-0 items-baseline gap-1.5")
+                .class("flex min-w-0 items-baseline gap-2")
                 .children(
-                  h.span
-                    .class("shrink-0 leading-tight font-medium")
-                    .children("Product no longer available"),
+                  h.span.class("shrink-0 font-medium").children("Product no longer available"),
                   h.span
                     .attr("role", "alert")
-                    .class(
-                      "min-w-0 flex-1 basis-0 truncate text-xs leading-tight text-destructive-foreground",
-                    )
+                    .class("min-w-0 flex-1 basis-0 truncate text-xs text-destructive-foreground")
                     .children("Remove this line to complete the sale."),
                 ),
             ),
@@ -155,7 +151,7 @@ export const MissingSaleLineRow = <M>(
         .class("ps-3")
         .children(
           h.div
-            .class("-my-1.5 flex justify-end")
+            .class("flex justify-end")
             .children(
               Button(h, { size: "icon-sm", variant: "ghost" })
                 .attr("aria-label", "Remove line")
@@ -235,7 +231,7 @@ export const SaleLineRow = Html.component({
           return h.span.class("text-xs text-muted-foreground").children(EMPTY);
         const expiry = monthOf(only.expiresAt);
         return h.span
-          .class("flex min-w-0 flex-col leading-tight tabular-nums")
+          .class("flex min-w-0 flex-col tabular-nums")
           .children(
             h.span.class("truncate text-sm").children(only.batchNumber ?? EMPTY),
             expiry !== null &&
@@ -282,37 +278,32 @@ export const SaleLineRow = Html.component({
         TableCell(h)
           .class("max-w-0")
           .children(
-            h.div
-              .class("flex min-w-0 items-baseline gap-1.5")
-              .children(
-                h.span
-                  .class("min-w-0 truncate leading-tight font-medium")
-                  .attr("title", product.name)
-                  .children(product.name),
-                product.strength !== null &&
-                  h.span
-                    .class("min-w-0 shrink-[4] truncate text-muted-foreground")
-                    .children(product.strength),
-                error === null
-                  ? h.span
-                      .class(
-                        "min-w-0 flex-1 basis-0 truncate text-xs leading-tight text-muted-foreground",
-                      )
-                      .children(
-                        h.span
-                          .class("max-xl:hidden")
-                          .children(product.category.name, hint !== null && " · "),
-                        hint,
-                      )
-                  : h.span
-                      .attr("role", "alert")
-                      .class("shrink-0 text-xs leading-tight text-destructive-foreground")
-                      .children(error),
-              ),
+            h.span
+              .class("block truncate font-medium")
+              .attr("title", product.name)
+              .children(product.name),
+            error === null
+              ? h.span
+                  .class("block truncate text-xs text-muted-foreground")
+                  .children(
+                    [
+                      product.strength,
+                      priceChanged &&
+                        `usually ${formatPrice(suggestedPrice(product, line.quantityUnit))}`,
+                      hint ?? (priceChanged ? null : product.category.name),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  )
+              : h.span
+                  .attr("role", "alert")
+                  .class("block truncate text-xs text-destructive-foreground")
+                  .attr("title", error)
+                  .children(error),
           ),
-        TableCell(h).children(h.div.class("-my-1.5").children(batchCell)),
+        TableCell(h).children(batchCell),
         TableCell(h).children(
-          h.div.class("-my-1.5 flex items-center gap-1").children(
+          h.div.class("flex items-center gap-1").children(
             h.div.class("w-16").children(
               NumberField(h, {
                 key: "quantity",
@@ -370,12 +361,8 @@ export const SaleLineRow = Html.component({
           ),
         ),
         TableCell(h).children(
-          h.div.class("-my-1.5 flex items-center justify-end gap-1.5").children(
-            priceChanged &&
-              h.span
-                .class("text-xs text-muted-foreground tabular-nums line-through")
-                .children(formatPrice(suggestedPrice(product, line.quantityUnit))),
-            h.div.class("w-16 xl:w-20").children(
+          h.div.class("flex items-center justify-end gap-2").children(
+            h.div.class("w-16").children(
               NumberField(h, {
                 key: "price",
                 size: "sm",
@@ -407,7 +394,7 @@ export const SaleLineRow = Html.component({
           .class("ps-3")
           .children(
             h.div
-              .class("-my-1.5 flex justify-end")
+              .class("flex justify-end")
               .children(
                 Button(h, { size: "icon-sm", variant: "ghost" })
                   .attr("aria-label", `Remove ${product.name}`)

@@ -63,7 +63,6 @@ export const RoutePrefetcher = Html.component({
         SettingsSection: (route) =>
           allow(route, (r) => [Router.page(SettingsSectionPage, { route: r })]),
         SignIn: () => [],
-        KitGallery: () => [],
         NotFound: () => [],
       }),
     ];

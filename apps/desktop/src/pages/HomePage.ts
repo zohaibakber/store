@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { insightsContextOf } from "@/domain/InsightsContext";
 import { titleOf } from "@/domain/RouteMeta";
@@ -77,7 +77,7 @@ export const HomePage = Html.component({
     }
 
     return PageLayout(h).children(
-      PageToolbar(h).children(
+      PageHeader(h).children(
         PageHeading(h).class("me-auto").children("Dashboard"),
         SegmentedRadio(h, {
           key: "range",

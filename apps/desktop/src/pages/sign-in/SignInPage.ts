@@ -102,7 +102,7 @@ export const SignInPageNoDeps = Html.component({
                     .on("click", SignInPageMessage.ClickedContinueWithoutAccount())
                     .children("Continue without an account"),
                   h.p
-                    .class("text-xs text-muted-foreground")
+                    .class("text-xs text-balance text-muted-foreground")
                     .children(
                       "Products, stock and sales stay on this device. Sign in later to sync them.",
                     ),

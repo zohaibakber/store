@@ -12,16 +12,11 @@ import { ShellClient } from "@/platform/ShellClient";
 import { AppRoute } from "@/routes";
 import { SessionProvider } from "@/session/SessionProvider";
 import { AppSidebar } from "@/shell/AppSidebar";
-import { NavHistory } from "@/shell/NavHistory";
 import { PublishOffer } from "@/shell/PublishOffer";
 import { CurrentAppRoute } from "@/shell/RouteProvider";
-import { SiteBreadcrumbs } from "@/shell/SiteBreadcrumbs";
-import { SyncAction } from "@/shell/SyncAction";
-import { TitleBar, TitleBarEnd, TitleBarSearch, TitleBarStart } from "@/shell/TitleBar";
-import { WorkspaceWidth } from "@/shell/WorkspaceWidth";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { StaffGate } from "@/staff/StaffGate";
-import { Separator } from "@/ui/Separator";
-import { SidebarInset, SidebarProvider, SidebarTrigger, SidebarWrapper } from "@/ui/Sidebar";
+import { SidebarInset, SidebarProvider, SidebarWrapper } from "@/ui/Sidebar";
 import { publishTarget } from "@/workspace/PublishProvider";
 import {
   RejectionAcknowledgements,
@@ -40,6 +35,8 @@ const AppShellMessage = UiSchema.TaggedEnum({
   RequestedStartSale: {},
   ResolvedStartSale: { onNewInvoice: Schema.Boolean },
   RequestedLockStaff: {},
+  RequestedBack: {},
+  RequestedForward: {},
 });
 
 class LoadSidebarOpen extends Command.Service<LoadSidebarOpen>()("shell/LoadSidebarOpen", {
@@ -50,7 +47,7 @@ class LoadSidebarOpen extends Command.Service<LoadSidebarOpen>()("shell/LoadSide
       schemaStore(Schema.Boolean),
       (store) => () =>
         store
-          .readOr(SIDEBAR_OPEN_KEY, false)
+          .readOr(SIDEBAR_OPEN_KEY, true)
           .pipe(Effect.map((open) => AppShellMessage.CompletedLoadSidebarOpen({ open }))),
     ),
   );
@@ -110,6 +107,8 @@ export const AppShellNoDeps = Html.component({
         ? $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedOpenSaleDraft())
         : $.run(Router.push(AppRoute, AppRoute.NewInvoice()).pipe(Command.asNoop)),
     RequestedLockStaff: ($) => $.run(LockStaff.make()),
+    RequestedBack: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    RequestedForward: ($) => $.run(Router.Forward.make().pipe(Command.asNoop)),
   },
   subscriptions: () => [
     HtmlSubscription.onMediaQuery("(width < 64rem)", (narrow) =>
@@ -122,6 +121,10 @@ export const AppShellNoDeps = Html.component({
       ],
       { capture: true },
     ),
+    HtmlSubscription.shortcuts([
+      { key: "ArrowLeft", message: AppShellMessage.RequestedBack(), alt: true },
+      { key: "ArrowRight", message: AppShellMessage.RequestedForward(), alt: true },
+    ]),
     Subscription.make(
       "new-sale",
       newSaleRequests.pipe(Stream.map(() => AppShellMessage.RequestedStartSale())),
@@ -139,19 +142,9 @@ export const AppShellNoDeps = Html.component({
           .attr("data-app-shell", "")
           .attr("data-sidebar-motion", model.animate ? "on" : "off")
           .class(
-            "h-svh min-h-0 flex-col overflow-hidden max-lg:[&_[data-slot=sidebar-gap]]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-lg data-[sidebar-motion=off]:[&_[data-slot=sidebar]_*]:transition-none",
+            "h-svh flex-col overflow-hidden max-lg:[&_[data-slot=sidebar-gap]]:w-(--sidebar-width-icon) max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:z-20 max-lg:[&_[data-state=expanded]_[data-slot=sidebar-container]]:shadow-overlay data-[sidebar-motion=off]:[&_[data-slot=sidebar]_*]:transition-none",
           )
           .children(
-            TitleBar(h).children(
-              TitleBarStart(h).children(
-                SidebarTrigger(h, { key: "trigger" }),
-                NavHistory(h, { key: "history" }),
-                Separator(h, { class: "h-4", orientation: "vertical" }),
-                SiteBreadcrumbs(h, { key: "breadcrumbs" }),
-              ),
-              TitleBarSearch(h, { key: "search" }),
-              TitleBarEnd(h).children(SyncAction(h, { key: "sync-action" })),
-            ),
             h.div.class("flex min-h-0 flex-1").children(
               AppSidebar(h, {
                 onNavigate: AppShellMessage.ClickedNavigationLink(),
@@ -160,16 +153,13 @@ export const AppShellNoDeps = Html.component({
               SidebarInset(h)
                 .class("min-h-0 overflow-hidden")
                 .children(
+                  WindowDragArea(h),
                   target !== null &&
                     PublishOffer(h, {
                       key: `publish-${target.id}`,
                       props: { organization: target },
                     }),
-                  WorkspaceWidth(h, {
-                    key: "width",
-                    props: { narrow: model.narrow },
-                    view: () => h.slots.content,
-                  }),
+                  h.slots.content,
                 ),
             ),
           ),

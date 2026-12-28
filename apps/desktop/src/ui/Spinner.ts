@@ -25,5 +25,5 @@ export const Spinner = <M>(h: Html.H<M>) =>
         }),
       ),
     "spinner",
-    "animate-spin",
+    "size-4 animate-spin",
   );

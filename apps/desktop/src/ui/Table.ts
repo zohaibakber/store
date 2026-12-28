@@ -2,60 +2,37 @@ import type { Html } from "effect/ui/html";
 
 import { slot } from "@/ui/Slot";
 
-export type TableVariant = "default" | "card";
+/* The first and last cells carry the 16px inset of the card around the table,
+   so a table always sits flush in its card and lines up with the card title. */
+const edges = "px-2 first:ps-4 last:pe-4 has-[[role=checkbox]]:w-px";
 
-export const Table = <M>(h: Html.H<M>, options: { readonly variant?: TableVariant } = {}) =>
-  slot(
-    h.table,
-    "table",
-    "w-full caption-bottom text-sm in-data-[variant=card]:border-separate in-data-[variant=card]:border-spacing-0",
-  ).forward((table) =>
-    h.div
-      .attrs({ "data-slot": "table-container", "data-variant": options.variant ?? "default" })
-      .class("relative w-full overflow-x-auto")
-      .children(table),
+export const Table = <M>(h: Html.H<M>) =>
+  slot(h.table, "table", "w-full border-separate border-spacing-0 text-sm").forward((table) =>
+    h.div.attr("data-slot", "table-container").class("w-full overflow-x-auto").children(table),
   );
 
-export const TableHeader = <M>(h: Html.H<M>) => slot(h.thead, "table-header", "[&_tr]:border-b");
+export const TableHeader = <M>(h: Html.H<M>) => slot(h.thead, "table-header");
 
 export const TableBody = <M>(h: Html.H<M>) =>
-  slot(
-    h.tbody,
-    "table-body",
-    "relative before:pointer-events-none before:absolute before:inset-px before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] not-in-data-[variant=card]:before:hidden in-data-[variant=card]:rounded-xl in-data-[variant=card]:shadow-xs/5 dark:before:shadow-[0_-1px_--theme(--color-white/8%)] [&_tr:last-child]:border-0",
-  );
+  slot(h.tbody, "table-body", "[&>tr:last-child>td]:border-b-0");
 
 export const TableFooter = <M>(h: Html.H<M>) =>
-  slot(
-    h.tfoot,
-    "table-footer",
-    "border-t bg-transparent font-medium not-in-data-[variant=card]:bg-[color-mix(in_srgb,var(--card),var(--color-black)_2%)] in-data-[variant=card]:border-none dark:not-in-data-[variant=card]:bg-[color-mix(in_srgb,var(--card),var(--color-white)_2%)] [&>tr]:last:border-b-0",
-  );
+  slot(h.tfoot, "table-footer", "font-medium [&_td]:border-t [&_td]:border-b-0");
 
 export const TableRow = <M>(h: Html.H<M>) =>
   slot(
     h.tr,
     "table-row",
-    "relative border-b data-clickable:cursor-pointer not-in-data-[variant=card]:hover:bg-[color-mix(in_srgb,var(--background),var(--color-black)_2%)] not-in-data-[variant=card]:data-[state=selected]:bg-[color-mix(in_srgb,var(--background),var(--color-black)_4%)] dark:not-in-data-[variant=card]:hover:bg-[color-mix(in_srgb,var(--background),var(--color-white)_2%)] dark:not-in-data-[variant=card]:data-[state=selected]:bg-[color-mix(in_srgb,var(--background),var(--color-white)_4%)]",
+    "relative data-clickable:cursor-pointer data-[state=selected]:bg-accent [tbody>&]:hover:bg-muted",
   );
 
 export const TableHead = <M>(h: Html.H<M>) =>
   slot(
     h.th,
     "table-head",
-    "h-10 px-2.5 text-left align-middle leading-none font-medium whitespace-nowrap text-muted-foreground has-[[role=checkbox]]:w-px first:has-[[role=checkbox]]:pe-0 last:has-[[role=checkbox]]:ps-0",
+    "h-8 border-b text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground",
+    edges,
   );
 
 export const TableCell = <M>(h: Html.H<M>) =>
-  slot(
-    h.td,
-    "table-cell",
-    "bg-clip-padding p-2.5 align-middle leading-none whitespace-nowrap in-data-[slot=table-footer]:py-3.5 in-data-[variant=card]:first:ps-[calc(--spacing(2.5)-1px)] in-data-[variant=card]:last:pe-[calc(--spacing(2.5)-1px)] has-[[role=checkbox]]:w-px first:has-[[role=checkbox]]:pe-0 last:has-[[role=checkbox]]:ps-0",
-  );
-
-export const TableCaption = <M>(h: Html.H<M>) =>
-  slot(
-    h.caption,
-    "table-caption",
-    "mt-4 text-sm text-muted-foreground in-data-[variant=card]:my-4",
-  );
+  slot(h.td, "table-cell", "h-10 border-b py-0 align-middle whitespace-nowrap", edges);

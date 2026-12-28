@@ -1,8 +1,7 @@
-import * as Predicate from "effect/Predicate";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { InputGroup, InputGroupAddon, InputGroupText } from "@/ui/InputGroup";
+import { InputGroup, InputGroupAddon } from "@/ui/InputGroup";
 import { NumberField, type NumberFieldOptions } from "@/ui/NumberField";
 
 export const NumberControl = <M, const A extends View.Children<M, never>>(
@@ -12,8 +11,6 @@ export const NumberControl = <M, const A extends View.Children<M, never>>(
   const { addon, ...field } = options;
   return InputGroup(h).children(
     NumberField(h, { ...field, view: (parts) => [parts.input] }),
-    InputGroupAddon(h, { align: "inline-end" }).children(
-      Predicate.isString(addon) ? InputGroupText(h).children(addon) : addon,
-    ),
+    InputGroupAddon(h, "end").children(addon),
   );
 };

@@ -4,8 +4,8 @@ import type { Html } from "effect/ui/html";
 import { slot } from "@/ui/Slot";
 import { Spinner } from "@/ui/Spinner";
 
-export const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border text-base font-medium whitespace-nowrap transition-shadow outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 data-loading:text-transparent data-loading:select-none sm:text-sm pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 data-loading:[&_img]:hidden [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 data-loading:[&_svg:not([data-slot=button-loading-indicator])]:hidden",
+const buttonVariants = cva(
+  "touch-target relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-sm font-medium whitespace-nowrap focus-ring transition-colors disabled:pointer-events-none disabled:not-data-loading:text-muted-foreground data-loading:text-transparent data-loading:select-none data-loading:[&_img]:hidden disabled:not-data-loading:[&_kbd]:opacity-0 disabled:not-data-loading:[&_svg]:opacity-64 data-loading:[&_svg:not([data-slot=button-loading-indicator])]:hidden",
   {
     defaultVariants: {
       size: "default",
@@ -13,33 +13,20 @@ export const buttonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
-        icon: "size-9 sm:size-8",
-        "icon-lg": "size-10 sm:size-9",
-        "icon-sm": "size-8 sm:size-7",
-        "icon-xl":
-          "size-11 sm:size-10 [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
-        "icon-xs":
-          "size-7 rounded-md before:rounded-[calc(var(--radius-md)-1px)] sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
-        sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
-        xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
-        xs: "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-sm before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        default: "h-8 px-3",
+        icon: "size-8",
+        "icon-sm": "size-7 in-data-[slot=input-group]:size-6",
+        lg: "h-10 px-4",
+        sm: "h-7 px-2",
       },
       variant: {
         default:
-          "border-primary bg-primary text-primary-foreground shadow-xs shadow-primary/24 not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] hover:bg-primary/90 data-pressed:bg-primary/90 *:data-[slot=button-loading-indicator]:text-primary-foreground [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-primary bg-primary text-primary-foreground hover:bg-primary/88 disabled:not-data-loading:border-border disabled:not-data-loading:bg-muted data-pressed:bg-primary/88",
         destructive:
-          "border-destructive bg-destructive text-white shadow-xs shadow-destructive/24 not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] hover:bg-destructive/90 data-pressed:bg-destructive/90 *:data-[slot=button-loading-indicator]:text-white [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none",
-        "destructive-outline":
-          "border-input bg-popover text-destructive-foreground shadow-xs/5 not-dark:bg-clip-padding not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] hover:border-destructive/32 hover:bg-destructive/4 data-pressed:border-destructive/32 data-pressed:bg-destructive/4 *:data-[slot=button-loading-indicator]:text-foreground dark:bg-input/32 dark:not-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [:disabled,:active,[data-pressed]]:shadow-none",
-        ghost:
-          "border-transparent text-foreground hover:bg-accent data-pressed:bg-accent *:data-[slot=button-loading-indicator]:text-foreground",
-        link: "border-transparent text-foreground underline-offset-4 hover:underline data-pressed:underline *:data-[slot=button-loading-indicator]:text-foreground",
+          "border-destructive bg-destructive text-white hover:bg-destructive/88 disabled:not-data-loading:border-border disabled:not-data-loading:bg-muted data-pressed:bg-destructive/88",
+        ghost: "border-transparent text-foreground hover:bg-accent data-pressed:bg-accent",
         outline:
-          "border-input bg-popover text-foreground shadow-xs/5 not-dark:bg-clip-padding not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] hover:bg-accent/50 data-pressed:bg-accent/50 *:data-[slot=button-loading-indicator]:text-foreground dark:bg-input/32 dark:not-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] dark:hover:bg-input/64 dark:data-pressed:bg-input/64 [:disabled,:active,[data-pressed]]:shadow-none",
-        secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90 data-pressed:bg-secondary/90 *:data-[slot=button-loading-indicator]:text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80",
+          "border-input bg-background text-foreground hover:bg-accent data-pressed:bg-accent",
       },
     },
   },
@@ -53,6 +40,7 @@ const withLoading = <M, R, E, N, Tag extends string>(
   h: Html.H<M>,
   button: Html.Element<M, R, E, N, Tag>,
   loading: boolean,
+  filled: boolean,
 ) =>
   loading
     ? button
@@ -60,7 +48,13 @@ const withLoading = <M, R, E, N, Tag extends string>(
         .disabled(true)
         .forward((node) =>
           node.children(
-            slot(Spinner(h), "button-loading-indicator", "pointer-events-none absolute"),
+            slot(
+              Spinner(h),
+              "button-loading-indicator",
+              !filled
+                ? "pointer-events-none absolute text-foreground"
+                : "pointer-events-none absolute text-primary-foreground",
+            ),
           ),
         )
     : button;
@@ -79,7 +73,8 @@ export function Button<M, R, E, N, Tag extends string>(
 ) {
   const { element, loading = false, ...variants } = options;
   const base = buttonVariants(variants);
+  const filled = variants.variant !== "outline" && variants.variant !== "ghost";
   return element === undefined
-    ? withLoading(h, slot(h.button.attr("type", "button"), "button", base), loading)
-    : withLoading(h, slot(element, "button", base), loading);
+    ? withLoading(h, slot(h.button.attr("type", "button"), "button", base), loading, filled)
+    : withLoading(h, slot(element, "button", base), loading, filled);
 }

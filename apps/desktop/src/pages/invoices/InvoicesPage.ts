@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html";
 import { nextSort, type DataTableColumn, type SortState } from "@/components/DataTable";
 import { Icon } from "@/components/Icon";
 import { ListView } from "@/components/ListView";
-import { PageHeading, PageLayout, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageLayout, PageHeader } from "@/components/PageLayout";
 import { titleOf } from "@/domain/RouteMeta";
 import { invoiceFiltersPayload, invoicePagePayload } from "@/inventory/invoice-list";
 import { invoiceList, type InvoiceListView } from "@/invoices/list";
@@ -74,12 +74,10 @@ const columnsOf = (h: Html.H<InvoicesPageMessage>, now: number) => {
     {
       key: "customer",
       title: "Customer",
+      text: true,
       cell: (invoice) =>
         h.span
-          .class(
-            "block max-w-120 truncate",
-            invoice.customerName === null && "text-muted-foreground",
-          )
+          .class("block truncate", invoice.customerName === null && "text-muted-foreground")
           .attr("title", invoice.customerName ?? undefined)
           .children(invoice.customerName ?? "Walk-in customer"),
     },
@@ -161,11 +159,12 @@ export const InvoicesPage = Html.component({
     const rows = AsyncResult.getOrElse(h.queries.invoices, (): ReadonlyArray<Invoice> => []);
     const total = AsyncResult.getOrElse(h.queries.count, () => 0);
     return PageLayout(h).children(
-      PageToolbar(h).children(
+      PageHeader(h).children(
         PageHeading(h).class("me-2 shrink-0").children("Invoices"),
-        h.div.class("me-auto w-72 max-w-full").children(
-          InputGroup(h).children(
-            InputGroupAddon(h, { align: "inline-start" }).children(Icon(h, Search01Icon)),
+        InputGroup(h)
+          .class("me-auto w-64 min-w-32")
+          .children(
+            InputGroupAddon(h, "start").children(Icon(h, Search01Icon)),
             InputGroupInput(h, {
               props: { value: view.q ?? "" },
               onUpdate: ({ value }) => InvoicesPageMessage.UpdatedInvoiceSearch({ text: value }),
@@ -174,7 +173,6 @@ export const InvoicesPage = Html.component({
                 .attr("aria-label", "Search invoices"),
             }),
           ),
-        ),
         NewSaleLink(h),
       ),
       ListView(h, {

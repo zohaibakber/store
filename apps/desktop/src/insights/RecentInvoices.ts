@@ -5,13 +5,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { RECENT_INVOICE_LIMIT } from "@/insights/presentation";
 import { EmptyState, End, ViewAll } from "@/insights/SectionParts";
 import { formatRelativeTime } from "@/lib/format";
 import { InvoiceHistory } from "@/queries/InvoiceHistory";
 import { AppRoute } from "@/routes";
 import { ClockProvider } from "@/shell/ClockProvider";
+import { Card } from "@/ui/Card";
 import { Skeleton } from "@/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
@@ -36,11 +36,10 @@ export const RecentInvoices = Html.component({
       ? h.queries.invoices.value.items.slice(0, RECENT_INVOICE_LIMIT)
       : [];
     const showTable = initial || invoices.length > 0;
-    return FrameCard(h, {
+    return Card(h, {
       title: "Recent invoices",
       action: [ViewAll(h, { href: AppRoute.print(AppRoute.Invoices()), label: "View all" })],
-      flush: !showTable,
-      table: showTable,
+      flush: true,
       children: [
         !showTable
           ? EmptyState(h, {
@@ -54,14 +53,10 @@ export const RecentInvoices = Html.component({
               .children(
                 TableHeader(h).children(
                   TableRow(h).children(
-                    TableHead(h).class("h-8").children("Invoice"),
-                    TableHead(h).class("h-8").children("Customer"),
-                    TableHead(h)
-                      .class("h-8")
-                      .children(End(h, ["When"])),
-                    TableHead(h)
-                      .class("h-8")
-                      .children(End(h, ["Total"])),
+                    TableHead(h).children("Invoice"),
+                    TableHead(h).children("Customer"),
+                    TableHead(h).children(End(h, ["When"])),
+                    TableHead(h).children(End(h, ["Total"])),
                   ),
                 ),
                 TableBody(h).children(
@@ -98,7 +93,7 @@ export const RecentInvoices = Html.component({
                               .children(
                                 h.div
                                   .class(
-                                    "w-0 min-w-full truncate leading-tight",
+                                    "w-0 min-w-full truncate",
                                     !invoice.customerName && "text-muted-foreground",
                                   )
                                   .children(invoice.customerName ?? "Walk-in customer"),

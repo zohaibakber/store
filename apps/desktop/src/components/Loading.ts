@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html";
 
-import { WindowTitleBar } from "@/shell/TitleBar";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { Spinner } from "@/ui/Spinner";
 
 export const Brand = <M>(h: Html.H<M>, className: string) =>
@@ -19,24 +19,15 @@ export const Loading = <M>(h: Html.H<M>, label = "Loading") =>
   h.main
     .class("relative flex min-h-svh items-center justify-center bg-background")
     .children(
-      WindowTitleBar(h),
+      WindowDragArea(h),
       h.div
         .attr("aria-label", label)
         .class("flex size-24 items-center justify-center")
-        .children(Brand(h, "size-16 rounded-xl object-contain")),
+        .children(Brand(h, "size-16 rounded-lg object-contain")),
     );
 
-const LoadingSpinner = <M>(
-  h: Html.H<M>,
-  options: { readonly class?: string; readonly label?: string } = {},
-) =>
+export const PageLoading = <M>(h: Html.H<M>) =>
   h.div
     .attr("aria-busy", "true")
-    .class("flex w-full items-center justify-center text-muted-foreground", options.class)
-    .children(
-      Spinner(h)
-        .attr("aria-label", options.label ?? "Loading")
-        .attr("class", "size-5"),
-    );
-
-export const PageLoading = <M>(h: Html.H<M>) => LoadingSpinner(h, { class: "h-full min-h-64 p-4" });
+    .class("flex h-full min-h-64 w-full items-center justify-center p-4 text-muted-foreground")
+    .children(Spinner(h).attr("aria-label", "Loading").attr("class", "size-5"));

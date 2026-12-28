@@ -10,7 +10,6 @@ import { Html } from "effect/ui/html";
 
 import { DetailLoadError } from "@/components/DetailLoadError";
 import { DetailNotFound } from "@/components/DetailNotFound";
-import { FrameCard } from "@/components/FrameCard";
 import { PageLoading } from "@/components/Loading";
 import {
   PageAction,
@@ -26,6 +25,8 @@ import { InvoiceDetail } from "@/queries/InvoiceDetail";
 import { InvoiceStaff } from "@/queries/InvoiceStaff";
 import { PrintReceiptAction } from "@/receipts/PrintReceiptAction";
 import { AppRoute } from "@/routes";
+import { BackButton } from "@/shell/BackButton";
+import { Card } from "@/ui/Card";
 import {
   Table,
   TableBody,
@@ -81,7 +82,7 @@ const ItemsTable = <M>(h: Html.H<M>, invoice: Invoice) => {
               .class("max-w-0")
               .children(
                 h.span
-                  .class("block truncate leading-tight font-medium")
+                  .class("block truncate font-medium")
                   .attr("title", item.productName)
                   .children(item.productName),
               ),
@@ -135,6 +136,7 @@ const InvoiceDetailView = <M>(
   const units = invoice.items.reduce((sum, item) => sum + item.baseUnitQuantity, 0);
   return PageLayout(h, { width: "narrow" }).children(
     PageHeader(h).children(
+      BackButton(h, { key: "back", props: { parent: AppRoute.Invoices({ search: {} }) } }),
       PageHeading(h).children(
         "Invoice ",
         h.span.class("tabular-nums").children(`#${formatInvoiceNumber(invoice.invoiceNumber)}`),
@@ -148,9 +150,9 @@ const InvoiceDetailView = <M>(
         NewSaleLink(h),
       ),
     ),
-    FrameCard(h, {
+    Card(h, {
       description: `${formatCount(invoice.items.length, "line")} · ${formatCount(units, "unit")}`,
-      table: true,
+      flush: true,
       title: "Items",
       children: [ItemsTable(h, invoice)],
     }),

@@ -5,7 +5,7 @@ import type { InputElement } from "effect/ui/kit";
 
 import { Icon } from "@/components/Icon";
 import { Brand } from "@/components/Loading";
-import { WindowTitleBar } from "@/shell/TitleBar";
+import { WindowDragArea } from "@/shell/WindowDragArea";
 import { Button } from "@/ui/Button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/InputGroup";
 
@@ -17,12 +17,10 @@ export const AuthScreen = <M>(h: Html.H<M>, options: { readonly standalone: bool
     .forward((content) =>
       options.standalone
         ? h.main
-            .class(
-              "relative flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10",
-            )
-            .children(WindowTitleBar(h), content)
+            .class("relative flex min-h-svh flex-col items-center justify-center bg-background p-8")
+            .children(WindowDragArea(h), content)
         : h.main
-            .class("flex min-h-[70svh] flex-col items-center justify-center gap-6 p-6")
+            .class("flex min-h-[70svh] flex-col items-center justify-center p-4")
             .children(content),
     );
 
@@ -33,13 +31,11 @@ export const AuthHeader = <M, R = never>(
   h.div
     .class("flex flex-col items-center gap-2 text-center")
     .children(
-      h.div
-        .class("flex size-8 items-center justify-center rounded-md")
-        .children(Brand(h, "size-8 rounded-md")),
+      Brand(h, "size-8 rounded-md"),
       h.span.class("sr-only").children("Tabaaq"),
       h.h1.class("text-lg font-medium").children(options.title),
       options.description !== undefined &&
-        h.p.class("text-xs text-muted-foreground").children(options.description),
+        h.p.class("text-sm text-muted-foreground").children(options.description),
     );
 
 export const UseAnotherEmail = <M>(
@@ -74,8 +70,8 @@ export const PasswordInput = <M>(
         type: options.visible ? "text" : "password",
       }),
     }),
-    InputGroupAddon(h, { align: "inline-end" }).children(
-      Button(h, { size: "icon-xs", variant: "ghost" })
+    InputGroupAddon(h, "end").children(
+      Button(h, { size: "icon-sm", variant: "ghost" })
         .attrs({
           "aria-label": options.visible ? "Hide password" : "Show password",
           "aria-pressed": options.visible ? "true" : "false",

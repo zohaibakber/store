@@ -10,6 +10,7 @@ import { catalogContents } from "@/lib/catalog-counts";
 import { ProductSummary } from "@/queries/ProductSummary";
 import { SupplierCount } from "@/queries/SupplierCount";
 import { SessionProvider } from "@/session/SessionProvider";
+import { SettingRow } from "@/settings/SettingRow";
 import { PublishProgressBar } from "@/shell/PublishProgress";
 import { Button } from "@/ui/Button";
 import {
@@ -79,36 +80,28 @@ export const PublishSettings = Html.component({
       !emptyHere &&
       ((offer._tag === "available" && !offer.resuming) || offer._tag === "elsewhere");
     const elsewhere = phase._tag === "Idle" && offer._tag === "elsewhere" && emptyHere;
-    return h.div.class("mb-3 flex items-center justify-between gap-4 border-b pb-3").children(
-      h.div
-        .class("flex min-w-0 flex-col gap-2")
-        .children(
-          h.div
-            .class("min-w-0")
-            .children(
-              h.p.class("text-sm").children(`Move this device’s data to ${name}`),
-              h.p
-                .class(
-                  "text-xs",
-                  phase._tag === "Failed" ? "text-destructive" : "text-muted-foreground",
-                )
-                .children(text),
-            ),
-          phase._tag === "Moving" && PublishProgressBar(h, phase.progress),
-        ),
-      elsewhere
-        ? Button(h, { size: "sm", variant: "outline" })
-            .class("shrink-0")
-            .on("click", PublishSettingsMessage.ClickedCancelElsewhere())
-            .children("Cancel that move")
-        : Button(h, { loading: phase._tag === "Moving", size: "sm", variant: "outline" })
-            .class("shrink-0")
-            .disabled(occupied || phase._tag === "Moving")
-            .on("click", PublishSettingsMessage.ClickedMoveData())
-            .children(
-              Icon(h, CloudUploadIcon),
-              phase._tag === "Failed" ? "Try again" : "Move data",
-            ),
+    const moving = phase._tag === "Moving";
+    return h.div.class("border-b").children(
+      SettingRow(h, {
+        title: `Move this device’s data to ${name}`,
+        description: text,
+        failed: phase._tag === "Failed",
+        control: [
+          elsewhere
+            ? Button(h, { variant: "outline" })
+                .on("click", PublishSettingsMessage.ClickedCancelElsewhere())
+                .children("Cancel that move")
+            : Button(h, { loading: moving, variant: "outline" })
+                .disabled(occupied || moving)
+                .on("click", PublishSettingsMessage.ClickedMoveData())
+                .children(
+                  Icon(h, CloudUploadIcon),
+                  phase._tag === "Failed" ? "Try again" : "Move data",
+                ),
+        ],
+      }),
+      phase._tag === "Moving" &&
+        h.div.class("px-4 pb-3").children(PublishProgressBar(h, phase.progress)),
     );
   },
 });

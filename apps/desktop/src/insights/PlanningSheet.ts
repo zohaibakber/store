@@ -1,4 +1,4 @@
-import { ArrowReloadHorizontalIcon, Settings02Icon } from "@hugeicons/core-free-icons";
+import { Settings02Icon } from "@hugeicons/core-free-icons";
 import { StockPolicy } from "@store/contracts";
 import { DEFAULT_STOCK_POLICY } from "@store/services/insights";
 import * as Num from "effect/Number";
@@ -7,10 +7,10 @@ import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { SegmentedRadio } from "@/components/SegmentedRadio";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import {
   Sheet,
   SheetDescription,
@@ -125,9 +125,10 @@ const PlanningSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
 const FORM_ID = "planning-form";
 
 export const PlanningButton = <M>(h: Html.H<M>, onClick: M) =>
-  Button(h, { size: "sm", variant: "outline" })
+  Button(h, { variant: "outline" })
+    .attrs({ "aria-label": "Planning", title: "Planning" })
     .on("click", onClick)
-    .children(Icon(h, Settings02Icon), "Planning");
+    .children(Icon(h, Settings02Icon), h.span.class("max-lg:hidden").children("Planning"));
 
 export const PlanningSheet = Html.component({
   name: "PlanningSheet",
@@ -216,9 +217,7 @@ export const PlanningSheet = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            class: "sm:max-w-xl",
-            showCloseButton: false,
-            variant: "inset",
+            class: "max-w-xl",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children("Planning"),
@@ -234,7 +233,7 @@ export const PlanningSheet = Html.component({
                 .children(
                   SheetPanel(h).children(
                     h.div.class("grid gap-4").children(
-                      FrameCard(h, {
+                      Card(h, {
                         flush: true,
                         title: "Reordering",
                         children: [
@@ -262,7 +261,7 @@ export const PlanningSheet = Html.component({
                           ),
                         ],
                       }),
-                      FrameCard(h, {
+                      Card(h, {
                         flush: true,
                         title: "Alerts",
                         children: [
@@ -278,17 +277,17 @@ export const PlanningSheet = Html.component({
                     ),
                   ),
                   SheetFooter(h).children(
-                    Button(h, { size: "sm", variant: "ghost" })
+                    Button(h, { variant: "ghost" })
+                      .attr("type", "button")
+                      .class("me-auto -ms-3")
+                      .on("click", PlanningMessage.ClickedResetPlanning())
+                      .children("Reset to defaults"),
+                    Button(h, { variant: "ghost" })
                       .on("click", PlanningMessage.RequestedClosePlanning())
                       .children("Cancel"),
-                    Button(h, { size: "sm" }).attr("type", "submit").children("Save"),
+                    Button(h).attr("type", "submit").children("Save"),
                   ),
                 ),
-              Button(h, { size: "icon", variant: "ghost" })
-                .attrs({ "aria-label": "Reset to defaults", title: "Reset to defaults" })
-                .class("absolute end-2 top-2")
-                .on("click", PlanningMessage.ClickedResetPlanning())
-                .children(Icon(h, ArrowReloadHorizontalIcon)),
             ],
           }),
         ),

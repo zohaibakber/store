@@ -5,7 +5,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
-import { FrameCard } from "@/components/FrameCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   describeDemand,
@@ -27,6 +26,7 @@ import { OpenOrderLines } from "@/queries/OpenOrderLines";
 import { ProductInsightsBatch } from "@/queries/ProductInsightsBatch";
 import { Suppliers } from "@/queries/Suppliers";
 import { AppRoute } from "@/routes";
+import { Card } from "@/ui/Card";
 
 const PLAN_LABELS = [
   "Demand",
@@ -99,14 +99,14 @@ export const ProductStockPlan = Html.component({
     );
     const note = insight === null ? "" : expiryNote(insight);
 
-    return FrameCard(h, {
+    return Card(h, {
       title: "Stock plan",
       description: insight === null ? undefined : describeDemand(insight.demand),
       action: insight === null ? undefined : [StatusBadge(h, insight.status)],
       flush: true,
       children: [
         h.div.class("flex flex-col gap-2 px-4 py-3").children(
-          h.dl.class("grid grid-cols-1 gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2").children(
+          h.dl.class("grid gap-x-8 gap-y-2 text-sm grid-cols-2").children(
             PLAN_LABELS.map((label) => {
               const value = values === null ? EMPTY : values[label];
               return h.div
@@ -127,7 +127,7 @@ export const ProductStockPlan = Html.component({
         ),
         onOrder !== undefined &&
           onOrder.lines.length > 0 &&
-          h.div.class("flex flex-col gap-1.5 border-t px-4 py-3 text-sm").children(
+          h.div.class("flex flex-col gap-2 border-t px-4 py-3 text-sm").children(
             h.div
               .class("flex h-6 items-center justify-between gap-4")
               .children(

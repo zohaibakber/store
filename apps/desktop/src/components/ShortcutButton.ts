@@ -24,7 +24,7 @@ export const ShortcutButton = <M, const C extends View.Children<M>>(
       h.span.class("contents").children(
         tooltip
           .trigger(
-            Button(h, { size: "sm", ...variants })
+            Button(h, { ...variants })
               .attr("aria-keyshortcuts", shortcut)
               .disabled(disabled)
               .on("click", onClick),

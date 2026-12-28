@@ -338,7 +338,7 @@ export const ProductFormNoDeps = Html.component({
     const errorOf = (field: Validation.Field<unknown>) =>
       field._tag === "Invalid" ? field.errors[0] : undefined;
     const col = (span: 3 | 2 | 6) =>
-      span === 6 ? "sm:col-span-6" : span === 3 ? "sm:col-span-3" : "sm:col-span-2";
+      span === 6 ? "col-span-6" : span === 3 ? "col-span-3" : "col-span-2";
 
     const suggest = (
       name: "name" | "composition" | "aisle",
@@ -429,7 +429,7 @@ export const ProductFormNoDeps = Html.component({
       },
       view: (select) =>
         h.div(
-          SelectTrigger(h, select, { size: "sm" }).attr("aria-label", "Strength unit"),
+          SelectTrigger(h, select, { size: "inline" }).attr("aria-label", "Strength unit"),
           SelectPopup(h, select, {
             children: STRENGTH_UNITS.map((unit) =>
               SelectItem(h, select, { children: [unit], value: unit }),
@@ -443,11 +443,11 @@ export const ProductFormNoDeps = Html.component({
       PageHeader(h).children(
         PageHeading(h).children(title),
         PageAction(h).children(
-          Button(h, { size: "sm", variant: "ghost" })
+          Button(h, { variant: "ghost" })
             .attr("type", "button")
             .on("click", ProductFormMessage.RequestedCancel())
             .children("Cancel", Kbd(h).children("Esc")),
-          Button(h, { size: "sm", loading: model.saving })
+          Button(h, { loading: model.saving })
             .attrs({ form: FORM_ID, type: "submit" })
             .disabled(model.saving)
             .children(
@@ -459,7 +459,7 @@ export const ProductFormNoDeps = Html.component({
       h.form
         .attrs({ id: FORM_ID, novalidate: "" })
         .on("submit", ProductFormMessage.SubmittedForm())
-        .class("grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-6")
+        .class("grid gap-x-4 gap-y-4 grid-cols-6")
         .children(
           suggest("name", {
             label: "Name",
@@ -564,7 +564,7 @@ export const ProductFormNoDeps = Html.component({
                     ],
                   }),
                 ),
-                Separator(h, { class: "sm:col-span-6" }),
+                Separator(h, { class: "col-span-6" }),
                 money("purchasePrice", {
                   label: "Purchase price",
                   description: "Cost of one pack",
@@ -588,7 +588,7 @@ export const ProductFormNoDeps = Html.component({
                 }),
               )
             : h.div.class("contents").children(
-                Separator(h, { class: "sm:col-span-6" }),
+                Separator(h, { class: "col-span-6" }),
                 money("purchasePrice", {
                   label: "Purchase price",
                   fractionDigits: 2,

@@ -14,10 +14,9 @@ export interface InputOptions<M> {
   readonly class?: ClassValue;
 }
 
-const input = (size: InputShellSize) => [
-  inputFieldClass(size),
-  "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none [&::-webkit-search-results-button]:appearance-none [&::-webkit-search-results-decoration]:appearance-none",
-  "[&[type=file]]:text-muted-foreground file:me-3 file:bg-transparent file:text-sm file:font-medium file:text-foreground",
+const input = [
+  inputFieldClass,
+  "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none",
 ];
 
 export const Input = <M>(h: Html.H<M>, options: InputOptions<M>) => {
@@ -25,12 +24,12 @@ export const Input = <M>(h: Html.H<M>, options: InputOptions<M>) => {
   return slot(
     KitInput(h, { element: options.element, onUpdate: options.onUpdate, props: options.props }),
     "input",
-    input(size),
+    input,
   ).forward((node) =>
     slot(
       h.span.attr("data-size", size),
       "input-control",
-      !unstyled && inputControlClass,
+      !unstyled && inputControlClass(size),
       options.class,
     ).children(node),
   );

@@ -178,8 +178,6 @@ export const SupplierSheetNoDeps = Html.component({
       view: (sheet) =>
         h.div(
           SheetPopup(h, sheet, {
-            showCloseButton: false,
-            variant: "inset",
             children: [
               SheetHeader(h).children(
                 SheetTitle(h, sheet).children(editing ? "Edit supplier" : "Add supplier"),

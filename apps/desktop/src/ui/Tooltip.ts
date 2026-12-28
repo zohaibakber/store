@@ -5,7 +5,7 @@ import type * as Component from "effect/ui/Component";
 import { Html } from "effect/ui/html";
 import { Tooltip as KitTooltip, TooltipProps } from "effect/ui/kit";
 
-import { popupReset } from "@/ui/OverlayStyle";
+import { popupReset, popupSurface } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
 export { TooltipProvider } from "effect/ui/kit";
@@ -60,7 +60,7 @@ export const TooltipPopup = <M, C extends View.Children<M>>(
           slot(
             h.div,
             "tooltip-popup",
-            "relative flex w-fit origin-(--transform-origin) rounded-md border bg-popover px-2 py-1 text-xs text-balance text-popover-foreground shadow-md/5 transition-[scale,opacity] not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-98 data-starting-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            `${popupSurface} w-fit px-2 py-1 text-xs text-balance transition-[scale,opacity] data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-98 data-starting-style:opacity-0`,
           ),
         )
         .children(options.children),

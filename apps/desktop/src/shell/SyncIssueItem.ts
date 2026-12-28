@@ -7,7 +7,7 @@ import { Icon } from "@/components/Icon";
 import { isRetryable, syncIssueOf } from "@/domain/SyncStatus";
 import { SyncActivity } from "@/queries/SyncActivity";
 import { AppUpdater, AppUpdaterRequests } from "@/shell/AppUpdater";
-import { Button } from "@/ui/Button";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/ui/Sidebar";
 import {
   RejectionAcknowledgements,
   RejectionAcknowledgementsRequests,
@@ -15,18 +15,18 @@ import {
 import { RetrySync } from "@/workspace/SyncCommands";
 import { WorkspaceStatus } from "@/workspace/WorkspaceStatus";
 
-const SyncActionMessage = UiSchema.TaggedEnum({ ClickedSyncAction: {} });
+const SyncIssueItemMessage = UiSchema.TaggedEnum({ ClickedSyncIssue: {} });
 
-export const SyncAction = Html.component({
-  name: "SyncAction",
+export const SyncIssueItem = Html.component({
+  name: "SyncIssueItem",
   model: Schema.Struct({}),
-  message: SyncActionMessage,
+  message: SyncIssueItemMessage,
   reads: { acknowledged: RejectionAcknowledgements, status: WorkspaceStatus },
   queries: { activity: { query: SyncActivity, args: () => ({}) } },
 }).make({
   init: () => ({}),
   update: {
-    ClickedSyncAction: ($) => {
+    ClickedSyncIssue: ($) => {
       const { status, key } = syncIssueOf($.reads.status, $.queries.activity);
       if (status._tag === "rejected") {
         return $.send(
@@ -52,16 +52,19 @@ export const SyncAction = Html.component({
         : retryable
           ? `${label} Click to try again.`
           : label;
-    return h.div.class("contents").children(
-      Button(h, { size: "icon-sm", variant: "ghost" })
-        .attr("aria-label", action)
-        .attr("title", action)
-        .on("click", SyncActionMessage.ClickedSyncAction())
-        .children(
-          Icon(h, retryable || status._tag === "rejected" ? issue.icon : RefreshCwIcon, {
-            class: issue.tone,
-          }),
-        ),
+    return SidebarMenu(h).children(
+      SidebarMenuItem(h).children(
+        SidebarMenuButton(h, {
+          element: h.button.attrs({ "aria-label": action, title: action, type: "button" }),
+        })
+          .on("click", SyncIssueItemMessage.ClickedSyncIssue())
+          .children(
+            Icon(h, retryable || status._tag === "rejected" ? issue.icon : RefreshCwIcon, {
+              class: issue.tone,
+            }),
+            h.span.children(label),
+          ),
+      ),
     );
   },
 });

@@ -15,11 +15,11 @@ import type { Tone } from "@/insights/presentation";
 import { formatCount } from "@/lib/format";
 
 export const PROGRESS_META = {
-  draft: { label: "Draft", tone: "secondary", hint: "Not sent to the supplier yet" },
+  draft: { label: "Draft", tone: "neutral", hint: "Not sent to the supplier yet" },
   sent: { label: "Sent", tone: "info", hint: "Waiting for the delivery" },
   partlyReceived: { label: "Partly received", tone: "warning", hint: "Some lines are still due" },
   received: { label: "Received", tone: "success", hint: "Every line has arrived" },
-  closed: { label: "Closed", tone: "secondary", hint: "Finished; no more deliveries" },
+  closed: { label: "Closed", tone: "neutral", hint: "Finished; no more deliveries" },
   cancelled: { label: "Cancelled", tone: "error", hint: "Cancelled before it was completed" },
 } satisfies Record<
   PurchaseOrderProgress,

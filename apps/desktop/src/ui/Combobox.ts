@@ -10,9 +10,9 @@ import {
   checkIcon,
   inputAction,
   listEmpty,
-  listIcons,
   listItem,
   popupReset,
+  popupSurface,
 } from "@/ui/OverlayStyle";
 import { slot } from "@/ui/Slot";
 
@@ -34,70 +34,34 @@ export const ComboboxInput = <M>(
   combobox: ComboboxParts,
   options: {
     readonly size?: InputShellSize;
-    readonly showTrigger?: boolean;
     readonly showClear?: boolean;
-    readonly startAddon?: View.Input<M>;
     readonly label?: string;
     readonly placeholder?: string;
     readonly element?: InputElement<M, never>;
   } = {},
 ) => {
-  const {
-    label,
-    placeholder,
-    showClear = false,
-    showTrigger = true,
-    size = "default",
-    startAddon,
-  } = options;
-  const actionEnd = size === "sm" ? "inset-e-0" : "inset-e-0.5";
-  return combobox
-    .inputGroup(
-      slot(
-        h.div,
-        "combobox-input-group",
-        "relative w-full text-foreground not-has-[>*.w-full]:w-fit has-disabled:opacity-64",
-      ),
-    )
-    .children(
-      startAddon !== undefined &&
-        h.div
-          .attr("aria-hidden", "true")
-          .attr("data-slot", "combobox-start-addon")
-          .class(
-            "pointer-events-none absolute inset-y-0 inset-s-px z-10 flex items-center ps-[calc(--spacing(3)-1px)] opacity-80 has-[+[data-size=sm]]:ps-[calc(--spacing(2.5)-1px)] [&_svg]:-mx-0.5 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
-          )
-          .children(startAddon),
-      combobox.input(
-        InputShell(h, (options.element ?? h.input).attrs({ "aria-label": label, placeholder }), {
-          class: [
-            startAddon !== undefined &&
-              "*:data-[slot=combobox-input]:ps-[calc(--spacing(8.5)-1px)] data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7.5)-1px)] sm:*:data-[slot=combobox-input]:ps-[calc(--spacing(8)-1px)] sm:data-[size=sm]:*:data-[slot=combobox-input]:ps-[calc(--spacing(7)-1px)]",
-            size === "sm"
-              ? "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pe-6.5"
-              : "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pe-7",
-          ],
-          name: "combobox-input",
-          size,
-        }),
-      ),
-      showTrigger &&
-        combobox
-          .trigger(
-            slot(
-              h.button,
-              "combobox-trigger",
-              inputAction,
-              actionEnd,
-              "has-[+[data-slot=combobox-clear]]:hidden",
-            ),
-          )
-          .children(combobox.icon(slot(h.span, "combobox-icon")).children(Icon(h, UnfoldMoreIcon))),
-      showClear &&
-        combobox
-          .clear({ element: slot(h.button, "combobox-clear", inputAction, actionEnd) })
-          ?.children(Icon(h, Cancel01Icon)),
-    );
+  const { label, placeholder, showClear = false, size = "default" } = options;
+  return combobox.inputGroup(slot(h.div, "combobox-input-group", "relative w-full")).children(
+    combobox.input(
+      InputShell(h, (options.element ?? h.input).attrs({ "aria-label": label, placeholder }), {
+        class: [
+          "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pe-8",
+          "*:text-ellipsis",
+        ],
+        name: "combobox-input",
+        size,
+      }),
+    ),
+    combobox
+      .trigger(
+        slot(h.button, "combobox-trigger", inputAction, "has-[+[data-slot=combobox-clear]]:hidden"),
+      )
+      .children(combobox.icon(slot(h.span, "combobox-icon")).children(Icon(h, UnfoldMoreIcon))),
+    showClear &&
+      combobox
+        .clear({ element: slot(h.button, "combobox-clear", inputAction) })
+        ?.children(Icon(h, Cancel01Icon)),
+  );
 };
 
 export const ComboboxPopup = <M, C extends View.Children<M>>(
@@ -109,16 +73,14 @@ export const ComboboxPopup = <M, C extends View.Children<M>>(
     .positioner(slot(h.div, "combobox-positioner", "z-50 select-none", popupReset))
     .children(
       h.span
-        .class(
-          "relative flex max-h-full max-w-(--available-width) min-w-(--anchor-width) origin-(--transform-origin) rounded-lg border bg-popover shadow-lg/5 transition-[scale,opacity] not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-        )
+        .class(`${popupSurface} max-h-full max-w-(--available-width) min-w-(--anchor-width)`)
         .children(
           combobox
             .popup(
               slot(
                 h.div,
                 "combobox-popup",
-                "flex max-h-[min(var(--available-height),23rem)] flex-1 flex-col text-foreground",
+                "flex max-h-[min(var(--available-height),23rem)] flex-1 flex-col",
               ),
             )
             .children(options.children),
@@ -141,14 +103,7 @@ export const ComboboxItem = <M, C extends View.Children<M>>(
 ) =>
   combobox
     .item({
-      element: slot(
-        h.div,
-        "combobox-item",
-        "grid grid-cols-[1fr_1rem] gap-2",
-        listItem,
-        "in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)]",
-        listIcons,
-      ),
+      element: slot(h.div, "combobox-item", "grid grid-cols-[1fr_1rem] gap-2", listItem),
       value: options.value,
     })
     .children(

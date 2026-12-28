@@ -3,6 +3,7 @@ import {
   Invoice01Icon,
   PackageIcon,
   PlusSignCircleIcon,
+  Search01Icon,
   SettingsIcon,
   ShoppingBasket01Icon,
   TagIcon,
@@ -15,6 +16,10 @@ import * as Schema from "effect/Schema";
 import { UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import {
+  CommandMenuProvider,
+  CommandMenuProviderRequests,
+} from "@/command-menu/CommandMenuProvider";
 import { Icon, type IconData } from "@/components/Icon";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";
 import { formatCount } from "@/lib/format";
@@ -25,12 +30,12 @@ import { routePermission } from "@/staff/access";
 import { Kbd } from "@/ui/Kbd";
 import {
   SidebarGroup,
-  SidebarGroupContent,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
+  SidebarTrigger,
 } from "@/ui/Sidebar";
 import { Tooltip, TooltipPopup } from "@/ui/Tooltip";
 import { SaleDraftsProvider } from "@/workspace/SaleDraftsProvider";
@@ -82,6 +87,7 @@ const isWithin = (pathname: string, url: string) =>
 
 const NavMainMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
+  ClickedSearch: {},
 });
 
 const NavMainEvents = UiSchema.TaggedEnum({
@@ -103,7 +109,6 @@ const navLink = (
     button: SidebarMenuButton(h, {
       element: navAnchor(h, item.route, collapsed),
       isActive,
-      variant: "plain",
     }),
     children: [Icon(h, item.icon), h.span.children(item.title)],
     collapsed,
@@ -118,6 +123,7 @@ export const NavMain = Html.component({
   events: NavMainEvents,
   slots: ["restockBadge"],
   reads: {
+    menu: CommandMenuProvider,
     route: RouteProvider,
     drafts: SaleDraftsProvider,
     status: WorkspaceStatus,
@@ -126,7 +132,11 @@ export const NavMain = Html.component({
   restore: false,
 }).make({
   init: () => null,
-  update: ($) => $.emit(NavMainEvents.ClickedNavigationLink()),
+  update: {
+    ClickedLink: ($) => $.emit(NavMainEvents.ClickedNavigationLink()),
+    ClickedSearch: ($) =>
+      $.send(CommandMenuProvider, CommandMenuProviderRequests.RequestedOpenCommandMenu()),
+  },
   view: (h) => {
     const route = h.reads.route;
     const pathname = AppRoute.printPath(route);
@@ -135,67 +145,89 @@ export const NavMain = Html.component({
       h.reads.drafts.drafts === null
         ? 0
         : parkedSaleCount(h.reads.drafts.drafts, route._tag === "NewInvoice");
+    const selling = route._tag === "NewInvoice";
     const collapsed = !h.reads.sidebar.open;
     const items = NAV_ITEMS.filter((item) => permits(staff, routePermission(item.route)));
     const parkedLabel = `${formatCount(parked, "sale")} in progress`;
     const newSaleTitle = parked > 0 ? `New Sale · ${parkedLabel}` : "New Sale";
     return SidebarGroup(h).children(
-      SidebarGroupContent(h).children(
-        SidebarMenu(h).children(
+      SidebarMenu(h).children(
+        collapsed &&
           SidebarMenuItem(h)
-            .key("new-sale")
-            .class("-mb-0.5")
-            .children(
-              tooltipped(h, {
-                button: SidebarMenuButton(h, {
-                  element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
-                    "aria-keyshortcuts",
-                    newSaleShortcut.ariaKeyShortcuts,
-                  ),
-                  variant: "plain",
-                }),
-                children: [Icon(h, PlusSignCircleIcon), h.span.children("New Sale")],
-                collapsed,
-                key: "new-sale-tooltip",
-                label: newSaleTitle,
+            .key("expand")
+            .children(SidebarTrigger(h, { key: "trigger", props: { shownWhen: "collapsed" } })),
+        SidebarMenuItem(h)
+          .key("search")
+          .children(
+            tooltipped(h, {
+              button: SidebarMenuButton(h, {
+                element: h.button
+                  .attrs({
+                    "aria-haspopup": "dialog",
+                    "aria-keyshortcuts": "Control+K",
+                    "aria-label": "Search",
+                    type: "button",
+                  })
+                  .on("click", NavMainMessage.ClickedSearch()),
               }),
-              parked > 0 &&
-                h.span
-                  .attr("aria-hidden", "true")
-                  .class(
-                    "pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-primary group-data-[collapsible=icon]:block",
-                  ),
-              SidebarMenuBadge(h).children(
-                h.span
-                  .class("flex items-center gap-1.5")
-                  .children(
-                    parked > 0 &&
-                      h.span
-                        .attr("aria-label", parkedLabel)
-                        .class("tabular-nums")
-                        .children(String(parked)),
-                    h.span
-                      .class(
-                        "opacity-0 transition-opacity group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100",
-                      )
-                      .children(Kbd(h).children(newSaleShortcut.label)),
-                  ),
-              ),
-            ),
-          items.map((item) =>
-            SidebarMenuItem(h)
-              .key(item.title)
-              .class("-mb-0.5")
-              .children(
-                h.lazy(
-                  navLink,
-                  item,
-                  collapsed,
-                  isWithin(pathname, AppRoute.printPath(item.route)),
-                ),
-                item.title === "Restock" && h.slots.restockBadge,
-              ),
+              children: [Icon(h, Search01Icon), h.span.children("Search")],
+              collapsed,
+              key: "search-tooltip",
+              label: "Search · Ctrl+K",
+            }),
+            SidebarMenuBadge(h).children(Kbd(h).children("Ctrl+K")),
           ),
+        SidebarMenuItem(h)
+          .key("new-sale")
+
+          .children(
+            tooltipped(h, {
+              button: SidebarMenuButton(h, {
+                isActive: selling,
+                element: navAnchor(h, AppRoute.NewInvoice(), collapsed).attr(
+                  "aria-keyshortcuts",
+                  newSaleShortcut.ariaKeyShortcuts,
+                ),
+              }),
+              children: [Icon(h, PlusSignCircleIcon), h.span.children("New Sale")],
+              collapsed,
+              key: "new-sale-tooltip",
+              label: newSaleTitle,
+            }),
+            parked > 0 &&
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-primary group-data-[collapsible=icon]:block",
+                ),
+            SidebarMenuBadge(h).children(
+              h.span
+                .class("flex items-center gap-2")
+                .children(
+                  parked > 0 &&
+                    h.span
+                      .attr("aria-label", parkedLabel)
+                      .class("tabular-nums")
+                      .children(String(parked)),
+                  h.span
+                    .class("hidden group-focus-within/menu-item:block group-hover/menu-item:block")
+                    .children(Kbd(h).children(newSaleShortcut.label)),
+                ),
+            ),
+          ),
+        items.map((item) =>
+          SidebarMenuItem(h)
+            .key(item.title)
+
+            .children(
+              h.lazy(
+                navLink,
+                item,
+                collapsed,
+                !selling && isWithin(pathname, AppRoute.printPath(item.route)),
+              ),
+              item.title === "Restock" && h.slots.restockBadge,
+            ),
         ),
       ),
     );

@@ -4,16 +4,14 @@ import type { Html } from "effect/ui/html";
 
 import { NumberControl } from "@/components/ControlGroup";
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
-import { EMPTY, formatCount } from "@/lib/format";
+import { EMPTY } from "@/lib/format";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Input } from "@/ui/Input";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
 import { Separator } from "@/ui/Separator";
 
 export interface SaleTotals {
-  readonly lineCount: number;
-  readonly unitCount: number;
   readonly subtotal: number;
   readonly discountTotal: number;
   readonly total: number;
@@ -29,10 +27,15 @@ const SummaryRow = <M>(h: Html.H<M>, label: string, value: string) =>
 
 const CompleteSaleButton = <M>(
   h: Html.H<M>,
-  options: { readonly disabled: boolean; readonly completing: boolean; readonly onComplete: M },
+  options: {
+    readonly class: string;
+    readonly disabled: boolean;
+    readonly completing: boolean;
+    readonly onComplete: M;
+  },
 ) =>
   Button(h, { loading: options.completing, size: "lg" })
-    .class("w-full")
+    .class(options.class, "disabled:[&_[data-slot=kbd-group]]:hidden")
     .attr("aria-keyshortcuts", "Control+Enter")
     .disabled(options.disabled || options.completing)
     .on("click", options.onComplete)
@@ -54,11 +57,11 @@ export const SaleSummary = <M>(
     readonly onComplete: M;
   },
 ) =>
-  FrameCard(h, {
+  Card(h, {
     title: "Summary",
     children: [
       h.div.class("flex flex-col gap-4").children(
-        h.div.class("grid gap-4 sm:grid-cols-2 xl:grid-cols-1").children(
+        h.div.class("grid gap-4 xl:grid-cols-1 grid-cols-2").children(
           FormField(h, {
             id: "customer-name",
             label: "Customer",
@@ -93,15 +96,8 @@ export const SaleSummary = <M>(
         ),
         Separator(h),
         h.dl
-          .class("flex flex-col gap-1.5 text-sm")
+          .class("flex flex-col gap-2 text-sm")
           .children(
-            SummaryRow(
-              h,
-              "Items",
-              options.lineCount === 0
-                ? EMPTY
-                : `${formatCount(options.lineCount, "line")} · ${formatCount(options.unitCount, "unit")}`,
-            ),
             SummaryRow(h, "Subtotal", formatPrice(options.subtotal)),
             SummaryRow(
               h,
@@ -118,6 +114,7 @@ export const SaleSummary = <M>(
               ),
           ),
         CompleteSaleButton(h, {
+          class: "w-full",
           completing: options.completing,
           disabled: !options.canSubmit,
           onComplete: options.onComplete,
@@ -147,6 +144,7 @@ export const SaleCheckoutBar = <M>(
           h.span.class("text-lg font-medium tabular-nums").children(formatPrice(options.total)),
         ),
       CompleteSaleButton(h, {
+        class: "w-72",
         completing: options.completing,
         disabled: !options.canSubmit,
         onComplete: options.onComplete,

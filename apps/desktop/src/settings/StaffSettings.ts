@@ -21,13 +21,13 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
 import { StaffEventsTag } from "@/domain/ReplicaTags";
 import { failureCopy, type InventoryFailure } from "@/inventory/errors";
 import { InventoryWorkspace } from "@/inventory/InventoryWorkspace";
 import { formatInvoiceTime } from "@/lib/format-date";
 import { StaffEvents } from "@/queries/StaffEvents";
+import { SettingRow, SettingRows } from "@/settings/SettingRow";
 import { ClockProvider } from "@/shell/ClockProvider";
 import {
   EMPTY_SECRET,
@@ -50,6 +50,7 @@ import {
 } from "@/ui/AlertDialog";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import {
   Dialog,
   DialogDescription,
@@ -362,7 +363,7 @@ const StaffFormNoDeps = Html.component({
                               Settled: () => undefined,
                             },
                             view: (select) =>
-                              h.div(
+                              h.div.class("w-full").children(
                                 control(SelectTrigger(h, select)),
                                 SelectPopup(h, select, {
                                   children: ASSIGNABLE_ROLES.map((option) =>
@@ -498,7 +499,7 @@ const StaffActivity = Html.component({
                 ),
               ),
     });
-    return FrameCard(h, { title: "Recent activity", children: [body] });
+    return Card(h, { title: "Recent activity", children: [body] });
   },
 });
 
@@ -773,7 +774,7 @@ export const StaffSettingsNoDeps = Html.component({
                 AlertDialogTitle(h, alert).children("Write down your recovery code"),
               ),
               h.div
-                .class("px-6 pb-6")
+                .class("px-4 pb-4")
                 .children(code !== null && RecoveryCode(h, { key: "code", props: { code } })),
               AlertDialogFooter(h).children(
                 Button(h)
@@ -789,22 +790,20 @@ export const StaffSettingsNoDeps = Html.component({
 
     if (staff._tag === "solo") {
       return h.div.class("contents").children(
-        FrameCard(h, {
+        Card(h, {
           title: "Staff",
+          flush: true,
           children: [
-            h.div
-              .class("flex items-center justify-between gap-4 text-sm")
-              .children(
-                h.p
-                  .class("min-w-0 text-muted-foreground")
-                  .children(
-                    "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.",
-                  ),
-                Button(h, { size: "sm" })
-                  .class("shrink-0")
+            SettingRow(h, {
+              title: "Staff PINs",
+              description:
+                "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.",
+              control: [
+                Button(h)
                   .on("click", StaffSettingsMessage.RequestedOwnerSetup())
                   .children("Turn on staff PINs"),
-              ),
+              ],
+            }),
           ],
         }),
         dialog,
@@ -821,7 +820,7 @@ export const StaffSettingsNoDeps = Html.component({
     const lockValid = validMinutes(next);
     const removing = memberOf(roster, model.removing);
     return h.div.class("contents").children(
-      FrameCard(h, {
+      Card(h, {
         title: "Staff",
         description: `${staff.staff.length} on this computer`,
         action: [
@@ -829,6 +828,7 @@ export const StaffSettingsNoDeps = Html.component({
             .on("click", StaffSettingsMessage.RequestedAddStaff())
             .children(Icon(h, UserAdd01Icon), "Add staff"),
         ],
+        flush: true,
         children: [
           h.ul
             .attr("data-testid", "staff-roster")
@@ -838,15 +838,13 @@ export const StaffSettingsNoDeps = Html.component({
                 h.li
                   .key(member.id)
                   .attr("data-testid", "staff-row")
-                  .class("flex items-center gap-3 py-2 first:pt-0 last:pb-0")
+                  .class("flex min-h-10 items-center gap-2 px-4")
                   .children(
                     h.span
                       .attr("title", member.name)
                       .class("min-w-0 flex-1 truncate font-medium")
                       .children(member.name),
-                    Badge(h, {
-                      variant: member.role === "owner" ? "secondary" : "outline",
-                    }).children(staffRoleLabel(member.role)),
+                    Badge(h).children(staffRoleLabel(member.role)),
                     Button(h, { size: "icon-sm", variant: "ghost" })
                       .attr("aria-label", `Edit ${member.name}`)
                       .on("click", StaffSettingsMessage.RequestedEditStaff({ id: member.id }))
@@ -861,84 +859,64 @@ export const StaffSettingsNoDeps = Html.component({
             ),
         ],
       }),
-      FrameCard(h, {
+      Card(h, {
         title: "Locking and recovery",
+        flush: true,
         children: [
-          h.dl.class("flex flex-col divide-y text-sm").children(
-            h.div.class("flex items-center justify-between gap-4 pb-3").children(
-              h.div
-                .class("min-w-0")
-                .children(
-                  h.dt.children(h.label.attr("for", "staff-auto-lock").children("Lock when idle")),
-                  h.dd
-                    .class("text-xs text-muted-foreground")
-                    .children(
-                      `Minutes without mouse or keyboard before the app asks for a PIN. From 1 to ${MAX_AUTO_LOCK_MINUTES}, normally ${DEFAULT_AUTO_LOCK_MINUTES}.`,
-                    ),
-                ),
-              h.form
-                .attr("novalidate", "")
-                .class("flex shrink-0 items-center gap-2")
-                .on("submit", StaffSettingsMessage.SubmittedAutoLock())
-                .children(
-                  Input(h, {
-                    size: "sm",
-                    class: "w-20",
-                    element: h.input.attrs({
-                      id: "staff-auto-lock",
-                      "aria-invalid": lockValid ? undefined : "true",
-                      inputmode: "numeric",
-                      max: String(MAX_AUTO_LOCK_MINUTES),
-                      min: "1",
-                      name: "minutes",
-                      type: "number",
+          SettingRows(h, [
+            SettingRow(h, {
+              title: "Lock when idle",
+              labelFor: "staff-auto-lock",
+              description: `Minutes without mouse or keyboard before the app asks for a PIN. From 1 to ${MAX_AUTO_LOCK_MINUTES}, normally ${DEFAULT_AUTO_LOCK_MINUTES}.`,
+              control: [
+                h.form
+                  .attr("novalidate", "")
+                  .class("flex items-center gap-2")
+                  .on("submit", StaffSettingsMessage.SubmittedAutoLock())
+                  .children(
+                    Input(h, {
+                      class: "w-20",
+                      element: h.input.attrs({
+                        id: "staff-auto-lock",
+                        "aria-invalid": lockValid ? undefined : "true",
+                        inputmode: "numeric",
+                        max: String(MAX_AUTO_LOCK_MINUTES),
+                        min: "1",
+                        name: "minutes",
+                        type: "number",
+                      }),
+                      props: { value: shownMinutes },
+                      onUpdate: ({ value }) => StaffSettingsMessage.UpdatedAutoLock({ value }),
                     }),
-                    props: { value: shownMinutes },
-                    onUpdate: ({ value }) => StaffSettingsMessage.UpdatedAutoLock({ value }),
-                  }),
-                  Button(h, { loading: model.busy === "lock", size: "sm", variant: "outline" })
-                    .attr("type", "submit")
-                    .disabled(!lockValid || next === staff.autoLockMinutes)
-                    .children("Save"),
-                ),
-            ),
-            h.div.class("flex items-center justify-between gap-4 py-3").children(
-              h.div
-                .class("min-w-0")
-                .children(
-                  h.dt.children("Recovery code"),
-                  h.dd
-                    .class("text-xs text-muted-foreground")
-                    .children(
-                      "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.",
-                    ),
-                ),
-              Button(h, { loading: model.busy === "renew", size: "sm", variant: "outline" })
-                .class("shrink-0")
-                .disabled(model.busy !== "idle")
-                .on("click", StaffSettingsMessage.ClickedRenew())
-                .children("New recovery code"),
-            ),
-            h.div.class("flex items-center justify-between gap-4 pt-3").children(
-              h.div
-                .class("min-w-0")
-                .children(
-                  h.dt.children("Work alone"),
-                  h.dd
-                    .class("text-xs text-muted-foreground")
-                    .children("Removes every staff member and stops the app locking."),
-                ),
-              Button(h, {
-                loading: model.busy === "turnOff",
-                size: "sm",
-                variant: "destructive-outline",
-              })
-                .class("shrink-0")
-                .disabled(model.busy !== "idle")
-                .on("click", StaffSettingsMessage.ClickedTurnOff())
-                .children("Turn off staff PINs"),
-            ),
-          ),
+                    Button(h, { loading: model.busy === "lock", variant: "outline" })
+                      .attr("type", "submit")
+                      .disabled(!lockValid || next === staff.autoLockMinutes)
+                      .children("Save"),
+                  ),
+              ],
+            }),
+            SettingRow(h, {
+              title: "Recovery code",
+              description:
+                "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.",
+              control: [
+                Button(h, { loading: model.busy === "renew", variant: "outline" })
+                  .disabled(model.busy !== "idle")
+                  .on("click", StaffSettingsMessage.ClickedRenew())
+                  .children("New recovery code"),
+              ],
+            }),
+            SettingRow(h, {
+              title: "Work alone",
+              description: "Removes every staff member and stops the app locking.",
+              control: [
+                Button(h, { loading: model.busy === "turnOff", variant: "outline" })
+                  .disabled(model.busy !== "idle")
+                  .on("click", StaffSettingsMessage.ClickedTurnOff())
+                  .children("Turn off staff PINs"),
+              ],
+            }),
+          ]),
         ],
       }),
       StaffActivity(h, { key: "activity" }),

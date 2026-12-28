@@ -46,7 +46,6 @@ const ROUTE_PERMISSIONS = {
   Purchase: "manageStock",
   Settings: "manageShop",
   SettingsSection: "manageShop",
-  KitGallery: "sell",
   NotFound: "sell",
 } satisfies Record<AppRoute["_tag"], StaffPermission>;
 

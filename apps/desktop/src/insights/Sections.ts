@@ -17,11 +17,9 @@ import { formatPrice } from "@store/services/format";
 import type { Html } from "effect/ui/html";
 
 import { Chart } from "@/components/Chart";
-import { FrameCard } from "@/components/FrameCard";
 import { Icon } from "@/components/Icon";
-import { StatusBadge, StatusDot } from "@/components/StatusBadge";
+import { StatusLabel, StatusDot } from "@/components/StatusBadge";
 import { revenueTrendDefinition, weekdayDefinition } from "@/insights/ChartDefinitions";
-import { InsightMeter } from "@/insights/InsightMeter";
 import {
   formatHour,
   peakWeekday,
@@ -37,6 +35,8 @@ import { EMPTY, formatCount, formatNumber } from "@/lib/format";
 import { formatDate } from "@/lib/format-date";
 import { AppRoute } from "@/routes";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Meter } from "@/ui/Meter";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 
 const ATTENTION_LIMIT = 6;
@@ -63,12 +63,12 @@ const head = <M>(
 ) =>
   TableHead(h)
     .key(label)
-    .class("h-8", options.class)
+    .class(options.class)
     .children(options.end === true ? End(h, [label]) : label);
 
 export const AttentionClear = <M>(h: Html.H<M>) =>
   h.div
-    .class("flex h-12 items-center gap-3 rounded-xl border bg-card px-4 text-sm")
+    .class("flex h-12 items-center gap-3 rounded-lg border bg-card px-4 text-sm")
     .children(
       Icon(h, CheckmarkCircle02Icon).class("size-4 shrink-0 text-success"),
       h.p
@@ -91,13 +91,12 @@ export const AttentionFeed = <M>(
   const { summary } = options;
   const shown = summary.attention.slice(0, ATTENTION_LIMIT);
   const notes = summary.alerts.filter((alert) => alert.productId === null);
-  return FrameCard(h, {
+  return Card(h, {
     title: "Needs attention",
     description:
       summary.attentionCount > 0 ? formatCount(summary.attentionCount, "product") : undefined,
     action: [ViewAll(h, { href: restockHref(), label: "Restock plan" })],
-    flush: shown.length === 0,
-    table: shown.length > 0,
+    flush: true,
     children: [
       shown.length === 0
         ? EmptyState(h, {
@@ -115,7 +114,7 @@ export const AttentionFeed = <M>(
                   head(h, "Cover", { end: true }),
                   head(h, "Suggested order", { end: true }),
                   head(h, "Lost sales / day", { end: true }),
-                  TableHead(h).class("h-8").children(h.span.class("sr-only").children("Actions")),
+                  TableHead(h).children(h.span.class("sr-only").children("Actions")),
                 ),
               ),
               TableBody(h).children(
@@ -127,12 +126,12 @@ export const AttentionFeed = <M>(
                         .class("w-full")
                         .children(
                           h.div
-                            .class("flex w-0 min-w-full items-center gap-1.5")
+                            .class("flex w-0 min-w-full items-center gap-2")
                             .children(
                               ProductLink(h, { name: insight.name, productId: insight.productId }),
                             ),
                         ),
-                      TableCell(h).children(StatusBadge(h, insight.status)),
+                      TableCell(h).children(StatusLabel(h, insight.status)),
                       TableCell(h).children(End(h, [Muted(h, formatStockCover(insight))])),
                       TableCell(h).children(
                         End(h, [
@@ -147,7 +146,7 @@ export const AttentionFeed = <M>(
                         ]),
                       ),
                       TableCell(h).children(
-                        h.div.class("relative z-10 -my-1 flex justify-end").children(
+                        h.div.class("relative z-1 flex justify-end").children(
                           Button(h, {
                             element: h.a.attr(
                               "href",
@@ -158,7 +157,7 @@ export const AttentionFeed = <M>(
                                 }),
                               ),
                             ),
-                            size: "icon-xs",
+                            size: "icon-sm",
                             variant: "ghost",
                           })
                             .attrs({
@@ -175,7 +174,7 @@ export const AttentionFeed = <M>(
       ...notes.map((note) =>
         h.p
           .key(note.id)
-          .class("border-t px-4 py-2.5 text-xs text-muted-foreground")
+          .class("border-t px-4 py-2 text-xs text-muted-foreground")
           .children(h.span.class("text-foreground").children(`${note.title}.`), ` ${note.detail}`),
       ),
     ],
@@ -184,7 +183,7 @@ export const AttentionFeed = <M>(
 
 export const StockHealth = <M>(h: Html.H<M>, summary: InsightsSummary) => {
   const tracked = HEALTH_ORDER.reduce((total, status) => total + summary.counts[status], 0);
-  return FrameCard(h, {
+  return Card(h, {
     description: formatCount(tracked, "product"),
     flush: true,
     title: "Stock health",
@@ -192,14 +191,14 @@ export const StockHealth = <M>(h: Html.H<M>, summary: InsightsSummary) => {
       h.div.class("flex flex-col gap-1 p-2").children(
         h.ul
           .attr("aria-label", "Products by stock status")
-          .class("flex flex-col md:grid md:grid-cols-2 md:gap-x-6 lg:flex")
+          .class("grid grid-cols-2 gap-x-6 lg:grid-cols-1")
           .children(
             HEALTH_ORDER.map((status) => {
               const meta = STATUS_META[status];
               const count = summary.counts[status];
               return h.li
                 .key(status)
-                .class("relative flex h-8 items-center gap-3 rounded-md px-2 hover:bg-accent/40")
+                .class("relative flex h-8 items-center gap-3 rounded-md px-2 hover:bg-accent")
                 .children(
                   h.a
                     .attr("href", restockHref(HEALTH_VIEW[status]))
@@ -207,15 +206,16 @@ export const StockHealth = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                       "flex w-28 shrink-0 items-center gap-2 truncate text-sm outline-none before:absolute before:inset-0 before:rounded-md focus-visible:before:ring-2 focus-visible:before:ring-ring",
                     )
                     .children(StatusDot(h, status), meta.label),
-                  InsightMeter(h, {
-                    class: "max-w-60 flex-1",
+                  Meter(h, {
+                    key: `health-${status}`,
+                    class: "flex-1",
                     label: `${meta.label}: ${formatCount(count, "product")}`,
                     max: tracked,
                     tone: meta.tone,
                     value: count,
                   }),
                   h.span
-                    .class("w-12 shrink-0 text-right text-sm tabular-nums")
+                    .class("min-w-8 shrink-0 text-right text-sm tabular-nums")
                     .children(formatNumber(count)),
                 );
             }),
@@ -248,7 +248,7 @@ const ChartLegend = <M>(h: Html.H<M>, items: ReadonlyArray<readonly [string, str
       items.map(([label, swatch]) =>
         h.span
           .key(label)
-          .class("flex items-center gap-1.5")
+          .class("flex items-center gap-2")
           .children(h.span.attr("aria-hidden", "true").class(swatch), label),
       ),
     );
@@ -258,12 +258,12 @@ export const RevenueTrend = <M>(
   options: { readonly class?: string; readonly period: SalesPeriod },
 ) => {
   const { period } = options;
-  return FrameCard(h, {
+  return Card(h, {
     title: "Revenue",
     flush: true,
     action: [
       ChartLegend(h, [
-        [`Last ${period.days} days`, "size-2 rounded-xs bg-chart-1"],
+        [`Last ${period.days} days`, "size-2 rounded-sm bg-chart-1"],
         ["Previous period", "h-0 w-3 border-t border-dashed border-muted-foreground"],
       ]),
     ],
@@ -303,11 +303,10 @@ const TrendIcon = <M>(h: Html.H<M>, trend: TopProduct["trend"]) => {
 export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
   const products = period.topProducts.slice(0, 7);
   const topShare = products[0]?.share ?? 1;
-  return FrameCard(h, {
+  return Card(h, {
     title: "Top sellers",
     description: `Last ${period.days} days`,
-    flush: products.length === 0,
-    table: products.length > 0,
+    flush: true,
     children: [
       products.length === 0
         ? EmptyState(h, {
@@ -335,7 +334,7 @@ export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
                         .class("w-full")
                         .children(
                           h.div
-                            .class("flex w-0 min-w-full items-center gap-1.5")
+                            .class("flex w-0 min-w-full items-center gap-2")
                             .children(
                               ProductLink(h, { name: product.name, productId: product.productId }),
                               TrendIcon(h, product.trend),
@@ -345,7 +344,8 @@ export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
                       TableCell(h).children(End(h, [formatPrice(product.revenue)])),
                       TableCell(h).children(
                         h.div.class("flex items-center justify-end gap-2").children(
-                          InsightMeter(h, {
+                          Meter(h, {
+                            key: `share-${product.productId}`,
                             class: "w-16",
                             label: `${product.name}: ${formatShare(product.share)} of product revenue`,
                             max: topShare,
@@ -371,7 +371,7 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
     .filter((entry) => entry.invoices > 0)
     .sort((left, right) => right.invoices - left.invoices)
     .slice(0, 3);
-  return FrameCard(h, {
+  return Card(h, {
     title: "Sales rhythm",
     flush: true,
     description:
@@ -410,7 +410,8 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                             h.span
                               .class("w-14 shrink-0 tabular-nums")
                               .children(formatHour(entry.hour)),
-                            InsightMeter(h, {
+                            Meter(h, {
+                              key: `hour-${entry.hour}`,
                               class: "flex-1",
                               label: `${formatHour(entry.hour)}: ${formatCount(entry.invoices, "sale")}`,
                               max: busiestHours[0]?.invoices ?? 1,
@@ -430,11 +431,10 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
 
 export const ExpiringSoon = <M>(h: Html.H<M>, summary: InsightsSummary) => {
   const batches = summary.expiring.slice(0, 6);
-  return FrameCard(h, {
+  return Card(h, {
     title: "Expiring soon",
     description: `Within ${formatCount(summary.policy.expiryWarningDays, "day")}`,
-    flush: batches.length === 0,
-    table: batches.length > 0,
+    flush: true,
     children: [
       batches.length === 0
         ? EmptyState(h, {
@@ -447,8 +447,8 @@ export const ExpiringSoon = <M>(h: Html.H<M>, summary: InsightsSummary) => {
             .children(
               TableHeader(h).children(
                 TableRow(h).children(
-                  head(h, "Product", { class: "min-w-40" }),
-                  head(h, "Batch"),
+                  head(h, "Product", { class: "min-w-32" }),
+                  head(h, "Batch", { class: "lg:max-xl:hidden" }),
                   head(h, "Units", { end: true }),
                   head(h, "At risk", { end: true }),
                   head(h, "Expires", { end: true }),
@@ -463,17 +463,19 @@ export const ExpiringSoon = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                         .class("w-full")
                         .children(
                           h.div
-                            .class("flex w-0 min-w-full items-center gap-1.5")
+                            .class("flex w-0 min-w-full items-center gap-2")
                             .children(
                               ProductLink(h, { name: batch.name, productId: batch.productId }),
                             ),
                         ),
-                      TableCell(h).children(
-                        h.span
-                          .attr("title", batch.batchNumber ?? undefined)
-                          .class("block max-w-40 truncate text-muted-foreground")
-                          .children(batch.batchNumber ?? EMPTY),
-                      ),
+                      TableCell(h)
+                        .class("lg:max-xl:hidden")
+                        .children(
+                          h.span
+                            .attr("title", batch.batchNumber ?? undefined)
+                            .class("block max-w-40 truncate text-muted-foreground")
+                            .children(batch.batchNumber ?? EMPTY),
+                        ),
                       TableCell(h).children(End(h, [formatNumber(batch.units)])),
                       TableCell(h).children(
                         End(h, [

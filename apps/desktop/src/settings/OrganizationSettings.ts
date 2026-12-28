@@ -7,11 +7,11 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { FormField } from "@/components/FormField";
-import { FrameCard } from "@/components/FrameCard";
 import { ShellClient } from "@/platform/ShellClient";
 import { SessionProvider } from "@/session/SessionProvider";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { Input } from "@/ui/Input";
 import { Toast, ToastProvider } from "@/ui/Toast";
 
@@ -125,13 +125,13 @@ const ProfileFormNoDeps = Html.component({
   },
   view: (h, model) => {
     const field = ProfileValidation.validate(model.form).fields.name;
-    return FrameCard(h, {
+    return Card(h, {
       title: "Organization",
-      action: [Badge(h, { variant: "secondary" }).children(h.props.role)],
+      action: [Badge(h).children(h.props.role)],
       children: [
         h.form
           .attr("novalidate", "")
-          .class("grid gap-4")
+          .class("flex flex-col gap-4")
           .on("submit", ProfileFormMessage.SubmittedProfile())
           .children(
             FormField(h, {
@@ -153,7 +153,7 @@ const ProfileFormNoDeps = Html.component({
             h.div
               .class("flex justify-end")
               .children(
-                Button(h, { loading: model.saving, size: "sm" })
+                Button(h, { loading: model.saving })
                   .attr("type", "submit")
                   .children("Save changes"),
               ),
@@ -179,9 +179,9 @@ export const OrganizationSettings = Html.component({
     const organization = snapshot.status === "authenticated" ? snapshot.activeOrganization : null;
     if (organization === null) return h.div.class("contents");
     if (organization.role !== "owner" && organization.role !== "admin") {
-      return FrameCard(h, {
+      return Card(h, {
         title: "Organization",
-        action: [Badge(h, { variant: "secondary" }).children(organization.role)],
+        action: [Badge(h).children(organization.role)],
         children: [
           h.p.class("truncate text-sm font-medium").children(organization.name),
           h.p

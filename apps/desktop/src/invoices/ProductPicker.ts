@@ -26,7 +26,6 @@ import {
   AutocompletePopup,
   AutocompleteStatus,
 } from "@/ui/Autocomplete";
-import { Badge } from "@/ui/Badge";
 import { Kbd } from "@/ui/Kbd";
 import { RecentProductsProvider } from "@/workspace/RecentProductsProvider";
 import { SaleDraftsProvider, SaleDraftsProviderMessage } from "@/workspace/SaleDraftsProvider";
@@ -35,7 +34,6 @@ const ProductPickerMessage = UiSchema.TaggedEnum({
   RequestedOpenProductSuggestions: {},
   RequestedCloseProductSuggestions: {},
   UpdatedProductQuery: { value: Schema.String, reason: AutocompleteChangeReason },
-  HighlightedProductSuggestion: { value: Schema.NullOr(Schema.String) },
   PressedSlashKey: {},
 });
 
@@ -79,7 +77,7 @@ const suggestionsOf = (
 
 const ProductName = <M>(h: Html.H<M>, recent: RecentProduct) =>
   h.span
-    .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+    .class("flex min-w-0 flex-1 items-baseline gap-2")
     .children(
       h.span.class("min-w-0 truncate").children(recent.name),
       recent.strength !== null &&
@@ -99,12 +97,11 @@ const ProductOption = <M>(h: Html.H<M>, suggestion: Suggestion) => {
       .class("ms-3 text-muted-foreground tabular-nums")
       .children(formatPrice(product.unitPrice)),
     h.span
-      .class("ms-3 flex w-24 justify-end")
-      .children(
-        Badge(h, { variant: stock === 0 ? "outline" : "secondary" }).children(
-          stock === 0 ? "Out of stock" : `${formatNumber(stock)} in stock`,
-        ),
-      ),
+      .class(
+        "ms-3 w-24 text-end tabular-nums",
+        stock === 0 ? "text-destructive-foreground" : "text-muted-foreground",
+      )
+      .children(stock === 0 ? "Out of stock" : `${formatNumber(stock)} in stock`),
   ];
 };
 
@@ -113,7 +110,6 @@ export const ProductPicker = Html.component({
   model: Schema.Struct({
     query: Schema.String,
     open: Schema.Boolean,
-    highlighted: Schema.NullOr(Schema.String),
   }),
   message: ProductPickerMessage,
   events: ProductPickerEvents,
@@ -130,24 +126,19 @@ export const ProductPicker = Html.component({
   reads: { recents: RecentProductsProvider, drafts: SaleDraftsProvider },
   restore: false,
 }).make({
-  init: () => ({ query: "", open: false, highlighted: null }),
+  init: () => ({ query: "", open: false }),
   update: {
     RequestedOpenProductSuggestions: ($) => $.evolve({ open: true }),
     RequestedCloseProductSuggestions: ($) => $.evolve({ open: false }),
-    HighlightedProductSuggestion: ($, { value }) => $.evolve({ highlighted: value }),
     PressedSlashKey: ($) =>
       $.send(SaleDraftsProvider, SaleDraftsProviderMessage.RequestedFocusSaleSearch()),
     UpdatedProductQuery: ($, { reason, value }) => {
       if (reason !== "item-press") return $.evolve({ query: value });
       const { quantity, term } = parseSaleQuery($.model.query);
       if (AsyncResult.isWaiting($.queries.found)) return $.model;
-      const named = suggestionsOf(term, AsyncResult.value($.queries.found), $.reads.recents).filter(
-        ({ recent }) => recent.name === value,
+      const picked = suggestionsOf(term, AsyncResult.value($.queries.found), $.reads.recents).find(
+        ({ recent }) => recent.id === value,
       );
-      const picked =
-        named.length === 1
-          ? named[0]
-          : named.find(({ recent }) => recent.id === $.model.highlighted);
       return picked === undefined
         ? $.model
         : $.evolve({ query: "", open: false }).emit(
@@ -165,7 +156,7 @@ export const ProductPicker = Html.component({
       suggestions.map((suggestion) => [suggestion.recent.id, suggestion]),
     );
     return h.div
-      .class("group/picker flex flex-col gap-1.5")
+      .class("group/picker flex flex-col gap-2")
       .onMount(
         FocusSearch({ request: h.reads.drafts.searchFocus }).pipe(Mount.map(() => Component.noop)),
       )
@@ -177,15 +168,16 @@ export const ProductPicker = Html.component({
             value: model.query,
             filter: "none",
             autoHighlight: "always",
-            items: suggestions.map(({ recent }) => ({ value: recent.id, label: recent.name })),
+            // A pick reports the label, and only when it differs from the text.
+            // The id always differs, so typing a full name still picks.
+            items: suggestions.map(({ recent }) => ({ value: recent.id, label: recent.id })),
           },
           onEmit: {
             RequestedOpen: () => ProductPickerMessage.RequestedOpenProductSuggestions(),
             RequestedClose: () => ProductPickerMessage.RequestedCloseProductSuggestions(),
             Updated: ({ reason, value }) =>
               ProductPickerMessage.UpdatedProductQuery({ reason, value }),
-            Highlighted: ({ value }) =>
-              ProductPickerMessage.HighlightedProductSuggestion({ value }),
+            Highlighted: () => undefined,
             Settled: () => undefined,
           },
           view: (autocomplete) =>

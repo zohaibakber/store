@@ -5,7 +5,7 @@ import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 import { slot } from "@/ui/Slot";
 
 const itemClass =
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-base font-medium whitespace-nowrap text-muted-foreground/72 outline-2 outline-transparent transition-colors select-none hover:bg-transparent hover:text-muted-foreground focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm data-disabled:pointer-events-none data-disabled:opacity-64 gap-1.5 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0 h-7.5 px-2 sm:h-6.5 data-checked:bg-background data-checked:text-foreground data-checked:shadow-sm/5 dark:data-checked:bg-input";
+  "touch-target focus-ring relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-sm px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors select-none hover:text-foreground disabled:pointer-events-none disabled:opacity-64 data-checked:bg-background data-checked:text-foreground dark:data-checked:bg-accent";
 
 export interface SegmentedOption<Value extends string, C> {
   readonly value: Value;
@@ -35,24 +35,20 @@ export const SegmentedRadio = <M, Value extends string, const C extends View.Chi
       value: options.value,
     },
     view: (group) =>
-      h.div
-        .class(
-          "relative z-0 flex w-fit items-center justify-center gap-0.5 rounded-lg bg-muted p-0.5",
-        )
-        .children(
-          group
-            .root(h.div.attr("aria-label", options.label))
-            .class("contents")
-            .children(
-              options.options.map((option) =>
-                slot(
-                  group.radio({ element: h.button, value: option.value }),
-                  "segmented-radio",
-                  itemClass,
-                )
-                  .key(option.value)
-                  .children(option.label),
-              ),
+      h.div.class("flex h-8 w-fit items-center rounded-md bg-muted p-0.5").children(
+        group
+          .root(h.div.attr("aria-label", options.label))
+          .class("contents")
+          .children(
+            options.options.map((option) =>
+              slot(
+                group.radio({ element: h.button, value: option.value }),
+                "segmented-radio",
+                itemClass,
+              )
+                .key(option.value)
+                .children(option.label),
             ),
-        ),
+          ),
+      ),
   });

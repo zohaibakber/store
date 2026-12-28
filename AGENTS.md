@@ -40,25 +40,19 @@ Write tests freely to reproduce or verify a change, then delete them. Only
 commit a test when it is absolutely required, such as guarding a sync-engine
 invariant that nothing else covers. Don't add a test file per fix.
 
-## Typography
+## Desktop design
 
-These rules apply to all UI work in `apps/desktop`. The tokens live in
-`apps/desktop/src/styles.css` (Tailwind v4 `@theme` block).
+Read `apps/desktop/DESIGN.md` before any UI work in `apps/desktop`. It holds the
+rules for space, containers, controls, tables, status, type and icons, and names
+the part to use for each. The tokens live in `apps/desktop/src/styles.css`.
 
-Conventions, not hard clamps: `@theme` sets the font family, but nothing blocks
-other weights or sizes. Follow the rules anyway.
-
-- **Font.** Inter (`"Inter Variable"`, loaded via `@fontsource-variable/inter`).
-  Geist Mono (`"Geist Mono Variable"`, loaded via
-  `@fontsource-variable/geist-mono`) is for code only.
-- **Weights.** Regular (400) and medium (500) only. Medium is the maximum.
-  Avoid `font-semibold` and `font-bold`. Nothing prevents them, so a few uses
-  have crept in; don't add more.
-- **Font sizes.** 12px and 14px are the base sizes (body text is 14px, small
-  text is 12px). The scale is 12 / 14 / 16 / 18 / 24. Use Tailwind utilities:
-  `text-xs` (12), `text-sm` (14, body default), `text-base` (16), `text-lg`
-  (18), `text-2xl` (24). Avoid `text-xl` and `text-3xl`+ and don't introduce
-  new sizes.
+- **Closed scales.** `@theme` defines only the sizes, weights, radii, shadows and
+  breakpoints the design uses, and `anti-slop/no-off-scale-classes` rejects the
+  rest. Don't add a step or work around one with an arbitrary value.
+- **Font.** Inter (`@fontsource-variable/inter`), regular (400) and medium (500)
+  only. Geist Mono (`@fontsource-variable/geist-mono`) is for code only.
+- **Font sizes.** 12 / 14 / 16 / 18 / 24: `text-xs`, `text-sm` (the body
+  default), `text-base`, `text-lg`, `text-2xl`.
 - **Icons.** Hugeicons data from `@hugeicons/core-free-icons`, drawn with the
   `Icon` view function in `apps/desktop/src/components/Icon.ts`.
 

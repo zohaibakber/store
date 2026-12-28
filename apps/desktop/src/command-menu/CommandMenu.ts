@@ -208,7 +208,7 @@ const EntryRow = <M>(h: Html.H<M>, entry: Entry) => {
         );
     case "action":
       return h.span
-        .class("flex min-w-0 flex-1 items-center gap-2.5")
+        .class("flex min-w-0 flex-1 items-center gap-2")
         .children(
           Icon(h, entry.icon).class("size-4 shrink-0 text-muted-foreground"),
           h.span.class("min-w-0 flex-1 truncate").children(entry.label),
@@ -218,9 +218,7 @@ const EntryRow = <M>(h: Html.H<M>, entry: Entry) => {
 };
 
 const Hint = <M, const K extends View.Children<M>>(h: Html.H<M>, keys: K, label: string) =>
-  h.span
-    .class("flex items-center gap-1.5 whitespace-nowrap")
-    .children(keys, h.span.children(label));
+  h.span.class("flex items-center gap-2 whitespace-nowrap").children(keys, h.span.children(label));
 
 const enterKey = <M>(h: Html.H<M>) => Kbd(h).children(Icon(h, CornerDownLeftIcon));
 
@@ -545,12 +543,12 @@ export const CommandMenu = Html.component({
                           ? h.div
                               .attr("aria-label", "Search scope")
                               .attr("role", "group")
-                              .class("flex shrink-0 items-center gap-1.5 px-3 pt-3")
+                              .class("flex shrink-0 items-center gap-2 px-3 pt-3")
                               .children(
                                 SCOPES.map((entry) =>
                                   Button(h, {
                                     size: "sm",
-                                    variant: entry.value === model.scope ? "secondary" : "ghost",
+                                    variant: entry.value === model.scope ? "outline" : "ghost",
                                   })
                                     .key(entry.value)
                                     .attr(
@@ -568,12 +566,12 @@ export const CommandMenu = Html.component({
                           : h.div
                               .class("flex h-9 shrink-0 items-center gap-2 px-4 pt-1 text-sm")
                               .children(
-                                Button(h, { size: "icon-xs", variant: "ghost" })
+                                Button(h, { size: "icon-sm", variant: "ghost" })
                                   .attr("aria-label", "Back to results")
                                   .attr("tabindex", "-1")
                                   .on("click", CommandMenuMessage.ClickedBackToResults())
                                   .children(Icon(h, ArrowLeft01Icon)),
-                                Badge(h, { variant: "outline" }).children(
+                                Badge(h).children(
                                   h.span
                                     .class("max-w-80 truncate")
                                     .children(productLabel(model.page)),
@@ -607,13 +605,13 @@ export const CommandMenu = Html.component({
                     ),
                     CommandFooter(h).children(
                       h.div
-                        .class("-my-1.5 flex w-full items-center justify-between gap-2")
+                        .class("flex w-full items-center justify-between gap-2")
                         .children(
                           FooterHints(h, highlighted, model.page !== null),
                           h.div
                             .class("flex items-center gap-4")
                             .children(
-                              model.page === null && Hint(h, [Kbd(h).children("Tab")], "Scope"),
+                              model.page === null && Hint(h, [Kbd(h).children("Tab")], "Filter"),
                               Hint(
                                 h,
                                 [Kbd(h).children("Esc")],

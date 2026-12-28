@@ -4,7 +4,7 @@ import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { Icon } from "@/components/Icon";
-import { PageHeading, PageToolbar } from "@/components/PageLayout";
+import { PageHeading, PageHeader } from "@/components/PageLayout";
 import { newSaleShortcut } from "@/host/new-sale-shortcut";
 import { MAX_SALE_DRAFTS } from "@/lib/sale-drafts";
 import { Button } from "@/ui/Button";
@@ -37,7 +37,7 @@ const DraftButton = <M>(
     .attr("data-sale-draft", tab.id)
     .attr("data-active", active ? "" : undefined)
     .children(
-      Button(h, { size: "sm", variant: active ? "default" : "secondary" })
+      Button(h, { variant: active ? "default" : "outline" })
         .attr("aria-describedby", hintId)
         .attr("aria-keyshortcuts", index < MAX_SALE_DRAFTS ? `Alt+${index + 1}` : undefined)
         .attr("aria-pressed", active ? "true" : "false")
@@ -47,18 +47,18 @@ const DraftButton = <M>(
         })
         .children(
           h.span.class("max-w-32 truncate").children(tab.label),
-          h.span.attr("aria-hidden", "true").class("w-3.5 shrink-0"),
+          h.span.attr("aria-hidden", "true").class("w-4 shrink-0"),
         ),
       h.button
         .attr("type", "button")
         .attr("aria-label", `Discard ${tab.label}`)
         .attr("tabindex", "-1")
         .class(
-          "absolute end-1.25 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-64 outline-none hover:opacity-100 focus-visible:opacity-100",
-          active ? "text-primary-foreground" : "text-secondary-foreground",
+          "focus-ring absolute end-1 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm opacity-64 hover:opacity-100 focus-visible:opacity-100",
+          active ? "text-primary-foreground" : "text-foreground",
         )
         .on("click", onDiscard)
-        .children(Icon(h, Cancel01Icon).attr("class", "size-3.5")),
+        .children(Icon(h, Cancel01Icon)),
     );
 };
 
@@ -74,7 +74,7 @@ const HoldSaleButton = <M>(
       h.span.class("contents").children(
         tooltip
           .trigger(
-            Button(h, { size: "sm", variant: "outline" })
+            Button(h, { variant: "outline" })
               .class("aria-disabled:opacity-64")
               .attr("aria-keyshortcuts", newSaleShortcut.ariaKeyShortcuts)
               .attr("aria-disabled", enabled ? undefined : "true")
@@ -116,7 +116,7 @@ export const SaleDraftTabs = <M, const P extends View.Children<M>>(
   const several = tabs.length > 1;
   const fresh = !several && !started;
   const hintId = "sale-draft-hint";
-  return PageToolbar(h)
+  return PageHeader(h)
     .class("justify-between")
     .children(
       fresh
@@ -124,7 +124,7 @@ export const SaleDraftTabs = <M, const P extends View.Children<M>>(
         : h.div
             .attr("role", "group")
             .attr("aria-label", "Open sales")
-            .class("flex min-w-0 scrollbar-none items-center gap-1.5 overflow-x-auto")
+            .class("flex min-w-0 scrollbar-none items-center gap-2 overflow-x-auto")
             .children(
               tabs.map((tab, index) =>
                 DraftButton(h, {
