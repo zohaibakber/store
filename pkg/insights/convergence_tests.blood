@@ -1,0 +1,55 @@
+namespace insights
+
+priv const TODAY: i64 = 20_800
+priv const NOW: u64 = 1_797_123_600_000
+
+/// Figures the TypeScript app computes for this product, to the last bit. A device that differs
+/// would plan and rank the same stock differently.
+test "one product's plan is bit for bit the TypeScript's" {
+    let id: shop.Id<shop.Product> = shop.Id.new("p")
+    let ledger = SalesLedger.empty()
+    for age in 1i64..=90 {
+        if age % 7 == 0 { continue }
+        let units = ((age * 37) % 11 + (if age <= 14 { 9 } else { 0 })).to_u64()
+        if units == 0 { continue }
+        ledger.add(SaleFact { product_id: id.clone(), day: TODAY - age, units, revenue: shop.Money { paisa: units * 1_250 } }, TODAY)
+    }
+    let analyzed = analyze_product(ProductInput {
+        product: ProductFact {
+            id: id.clone()
+            name: shop.Name.new("Panadol")
+            category_id: shop.Id.new("c")
+            category_name: .None
+            tracks_packs: true
+            units_per_pack: shop.Positive.new(12)
+            purchase_price: .Some(shop.Money { paisa: 10_000 })
+            retail_price: .Some(shop.Money { paisa: 15_000 })
+            unit_price: .None
+            visible: true
+            created_at: (TODAY - 400).to_u64() * 86_400_000
+        }
+        batches: [BatchFact {
+            product_id: id.clone()
+            batch_number: .Some("B1")
+            pack_quantity: 3
+            unit_quantity: 4
+            expires_at: .Some(NOW + 5 * 86_400_000)
+        }]
+        on_order_units: 24
+        ledger: .Some(move ledger)
+        abc: .A
+        policy: StockPolicy { service_level: 0.975, ..DEFAULT_STOCK_POLICY }
+        now: NOW
+        today: TODAY
+        utc_offset_minutes: 300
+    })
+    let insight = analyzed.insight
+    assert insight.demand.daily_rate.to_bits() == 0x4029_77cc_772e_62d8
+    assert insight.demand.daily_deviation.to_bits() == 0x4011_62c2_9923_77ce
+    assert insight.priority.to_bits() == 0x406e_a180_d42e_a372
+    assert inverse_normal(0.995).to_bits() == 0x4004_9b4c_653a_0a43
+    assert insight.status == .Critical && insight.safety_stock == 30 && insight.order_up_to == 416
+    let alerts = product_alerts(insight, DEFAULT_STOCK_POLICY)
+    assert alerts[0].detail == "That is before a 7-day delivery could arrive. Order 30 packs."
+    assert alerts[1].title == "Panadol is selling 2.8× faster"
+}

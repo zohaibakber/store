@@ -1,0 +1,344 @@
+namespace insights
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Status { Out, Critical, Low, Dead, Overstock, Healthy, Inactive }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum OrderUnit { Packs, Units }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct OrderSuggestion {
+    pub quantity: u64
+    pub unit: OrderUnit
+    pub base_units: u64
+    pub cost: Option<shop.Money>
+}
+
+/// Where one product stands and what to buy of it. Counts are base units.
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ProductInsight {
+    pub product_id: shop.Id<shop.Product>
+    pub name: shop.Name
+    pub category_name: Option<shop.Name>
+    pub units_per_pack: shop.Positive
+    pub tracks_packs: bool
+    pub abc: Abc
+    pub status: Status
+    pub demand: DemandForecast
+    pub on_hand_units: u64
+    pub available_units: u64
+    pub expired_units: u64
+    pub expiry_risk_units: u64
+    pub usable_units: u64
+    pub nearest_expiry: Option<u64>
+    pub days_of_cover: Option<f64>
+    /// A float because a product that barely sells runs out further off than any instant.
+    pub stockout_at: Option<f64>
+    pub safety_stock: u64
+    pub reorder_point: u64
+    pub order_up_to: u64
+    pub on_order_units: u64
+    pub order: Option<OrderSuggestion>
+    /// Paisa a base unit, which needn't be whole.
+    pub unit_cost: Option<f64>
+    pub unit_price: Option<f64>
+    pub stock_value_at_cost: Option<shop.Money>
+    pub stock_value_at_retail: Option<shop.Money>
+    pub units30d: u64
+    pub units90d: u64
+    pub revenue90d: shop.Money
+    pub days_since_last_sale: Option<i64>
+    pub lost_revenue_per_day: f64
+    pub priority: f64
+}
+
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ExpiringBatch {
+    pub product_id: shop.Id<shop.Product>
+    pub name: shop.Name
+    pub batch_number: Option<str>
+    pub expires_at: u64
+    pub units: u64
+    pub at_risk_units: u64
+    pub value_at_cost: Option<shop.Money>
+}
+
+pub struct Analyzed {
+    pub insight: ProductInsight
+    pub expiring: Vec<ExpiringBatch>
+}
+
+/// Everything [[insights.analyze_product]] reads about one product.
+pub struct ProductInput {
+    pub product: ProductFact
+    pub batches: Vec<BatchFact>
+    pub on_order_units: u64
+    pub ledger: Option<SalesLedger>
+    pub abc: Abc
+    pub policy: StockPolicy
+    pub now: u64
+    pub today: i64
+    pub utc_offset_minutes: i64
+}
+
+priv struct Position {
+    on_hand: u64
+    available: u64
+    expired: u64
+    at_risk: u64
+    nearest_expiry: Option<u64>
+    expiring: Vec<ExpiringBatch>
+}
+
+priv fn expiry_of(b: BatchFact) -> u64 { b.expires_at ?? std.u64.MAX }
+
+/// Stock as it would sell, first to expire first, at `daily_rate`.
+priv fn fefo_position(input: ProductInput, daily_rate: f64) -> Position {
+    let policy = input.policy
+    let now = input.now.to_f64()
+    let day = DAY_MILLIS.to_f64()
+    let warning_days = policy.expiry_warning_days
+    let restock_days = policy.lead_days + policy.cover_days
+    let horizon_days = if warning_days > restock_days { warning_days } else { restock_days }
+    let horizon = now + horizon_days.to_f64() * day
+    let warning = now + warning_days.to_f64() * day
+    let ordered = input.batches.clone()
+    ordered.sort_by { a, b => expiry_of(a).cmp(expiry_of(b)) }
+
+    let position = Position { on_hand: 0, available: 0, expired: 0, at_risk: 0, nearest_expiry: .None, expiring: [] }
+    let allocated = 0.0
+    for batch in ordered {
+        let units = batch.pack_quantity * input.product.units_per_pack.n + batch.unit_quantity
+        if units == 0 { continue }
+        position.on_hand += units
+        let expires: Option<u64> = batch.expires_at
+        if expires is .Some(at) && at.to_f64() <= now {
+            position.expired += units
+            continue
+        }
+        position.available += units
+        let .Some(at) = expires else { continue }
+        position.nearest_expiry = .Some(match position.nearest_expiry {
+            .Some(nearest) => if at < nearest { at } else { nearest },
+            .None => at,
+        })
+        let at_risk: u64 = 0
+        if at.to_f64() <= horizon {
+            let before_expiry = daily_rate * (at.to_f64() - now) / day - allocated
+            let sellable = std.f64.min(units.to_f64(), std.f64.max(0.0, before_expiry))
+            at_risk = (units.to_f64() - sellable).floor().to_u64()
+            allocated += sellable
+            position.at_risk += at_risk
+        } else {
+            allocated += units.to_f64()
+        }
+        if at.to_f64() <= warning {
+            position.expiring.push(ExpiringBatch {
+                product_id: input.product.id.clone()
+                name: input.product.name.clone()
+                batch_number: batch.batch_number.clone()
+                expires_at: at
+                units
+                at_risk_units: at_risk
+                value_at_cost: .None
+            })
+        }
+    }
+    position
+}
+
+priv fn order_for(product: ProductFact, shortfall: f64, on_order: u64, unit_cost: Option<f64>) -> Option<OrderSuggestion> {
+    let units = shortfall - on_order.to_f64()
+    if units <= 0.0 { return .None }
+    let pack: u64 = if product.tracks_packs { product.units_per_pack.n } else { 1 }
+    let quantity = (units / pack.to_f64()).ceil().to_u64()
+    let base_units = quantity * pack
+    let cost: Option<shop.Money> = match unit_cost {
+        .Some(each) => .Some(paisa(js_round(base_units.to_f64() * each))),
+        .None => .None,
+    }
+    .Some(OrderSuggestion { quantity, unit: if product.tracks_packs { .Packs } else { .Units }, base_units, cost })
+}
+
+priv fn per_unit(pack_price: shop.Money, units_per_pack: shop.Positive) -> f64 {
+    let units: u64 = units_per_pack.n
+    pack_price.paisa.to_f64() / units.to_f64()
+}
+
+priv fn unit_cost_of(product: ProductFact) -> Option<f64> {
+    match product.purchase_price {
+        .Some(price) => .Some(per_unit(price, product.units_per_pack)),
+        .None => .None,
+    }
+}
+
+priv fn unit_price_of(product: ProductFact, units90d: f64, revenue90d: f64) -> Option<f64> {
+    if product.unit_price is .Some(price) { return .Some(price.paisa.to_f64()) }
+    if product.retail_price is .Some(price) {
+        return .Some(per_unit(price, product.units_per_pack))
+    }
+    if units90d > 0.0 { .Some(revenue90d / units90d) } else { .None }
+}
+
+priv fn value_of(units: u64, each: Option<f64>) -> Option<shop.Money> {
+    match each {
+        .Some(price) => .Some(paisa(js_round(units.to_f64() * price))),
+        .None => .None,
+    }
+}
+
+priv fn status_weight(status: Status) -> f64 {
+    match status {
+        .Out => 100.0,
+        .Critical => 80.0,
+        .Low => 50.0,
+        .Dead => 20.0,
+        .Overstock => 10.0,
+        .Healthy | .Inactive => 0.0,
+    }
+}
+
+priv fn abc_weight(abc: Abc) -> f64 {
+    match abc {
+        .A => 3.0,
+        .B => 2.0,
+        .C => 1.0,
+    }
+}
+
+pub fn analyze_product(input: ProductInput) -> Analyzed {
+    let product = input.product
+    let policy = input.policy
+    let created_day = day_of(product.created_at, input.utc_offset_minutes)
+    let age_days = input.today - created_day
+    let observed: u64 = if age_days <= 0 {
+        0
+    } else if age_days >= DEMAND_HISTORY_DAYS.to_i64() {
+        DEMAND_HISTORY_DAYS
+    } else {
+        age_days.to_u64()
+    }
+    let series: [f64; 90] = [0.0; 90]
+    let units30d = 0.0
+    let units90d = 0.0
+    let revenue90d = 0.0
+    let last_sold_day: Option<i64> = .None
+    if input.ledger is .Some(ledger) {
+        series = ledger.series
+        units30d = ledger.units30d
+        units90d = ledger.units90d
+        revenue90d = ledger.revenue90d
+        last_sold_day = ledger.last_sold_day
+    }
+    let demand = forecast_demand(series[DEMAND_HISTORY_DAYS - observed..DEMAND_HISTORY_DAYS])
+    let rate = demand.daily_rate
+    let position = fefo_position(input, rate)
+    let usable: u64 = if position.available > position.at_risk { position.available - position.at_risk } else { 0 }
+    let usable_units = usable.to_f64()
+    let z = inverse_normal(service_level_for(policy, input.abc))
+    let lead_days: u64 = if policy.lead_days > 1 { policy.lead_days } else { 1 }
+    let lead = lead_days.to_f64()
+    let cycle = lead + policy.cover_days.to_f64()
+    let safety_stock = if rate > 0.0 { (z * demand.daily_deviation * lead.sqrt()).ceil() } else { 0.0 }
+    let covered_for_cycle = rate > 0.0 && usable_units / rate >= cycle
+    let floor = if covered_for_cycle { 0.0 } else { policy.minimum_units.to_f64() }
+    let reorder_point = std.f64.max(floor, (rate * lead).ceil() + safety_stock)
+    let buffer = if rate > 0.0 { z * demand.daily_deviation * cycle.sqrt() } else { 0.0 }
+    let order_up_to = std.f64.max(reorder_point, (rate * cycle + buffer).ceil())
+    let days_of_cover: Option<f64> = if rate > 0.0 { .Some(usable_units / rate) } else { .None }
+    let days_since_last_sale: Option<i64> = match last_sold_day {
+        .Some(day) => .Some(input.today - day),
+        .None => .None,
+    }
+    let dead_after = policy.dead_stock_days.to_i64()
+    let stale = match days_since_last_sale {
+        .Some(days) => days >= dead_after,
+        .None => true,
+    }
+    let dead = position.available > 0 && age_days >= dead_after && stale
+    let short_cover = match days_of_cover {
+        .Some(days) => days < policy.lead_days.to_f64(),
+        .None => false,
+    }
+    let long_cover = match days_of_cover {
+        .Some(days) => days > policy.overstock_days.to_f64(),
+        .None => false,
+    }
+    let status: Status = if position.available == 0 {
+        if rate > 0.0 || units90d > 0.0 { .Out } else { .Inactive }
+    } else if short_cover {
+        .Critical
+    } else if dead {
+        .Dead
+    } else if usable_units <= reorder_point {
+        .Low
+    } else if long_cover {
+        .Overstock
+    } else {
+        .Healthy
+    }
+    let unit_cost = unit_cost_of(product)
+    let unit_price = unit_price_of(product, units90d, revenue90d)
+    let needs_stock = status == .Out || status == .Critical || status == .Low
+    let order: Option<OrderSuggestion> = if needs_stock && rate > 0.0 {
+        order_for(product, order_up_to - usable_units, input.on_order_units, unit_cost)
+    } else {
+        .None
+    }
+    let lost_revenue_per_day = match unit_price {
+        .Some(price) => if status == .Out || status == .Critical { rate * price } else { 0.0 },
+        .None => 0.0,
+    }
+    let stock_value_at_cost = value_of(position.available, unit_cost)
+    let tied_up = match stock_value_at_cost {
+        .Some(value) => value.paisa.to_f64(),
+        .None => 0.0,
+    }
+    let slow = status == .Dead || status == .Overstock
+    let impact = lost_revenue_per_day * lead + (if slow { tied_up * 0.1 } else { 0.0 })
+    let stockout_at: Option<f64> = match days_of_cover {
+        .Some(days) => .Some(input.now.to_f64() + days.floor() * DAY_MILLIS.to_f64()),
+        .None => .None,
+    }
+    let insight = ProductInsight {
+        product_id: product.id.clone()
+        name: product.name.clone()
+        category_name: product.category_name.clone()
+        units_per_pack: product.units_per_pack
+        tracks_packs: product.tracks_packs
+        abc: input.abc
+        status
+        demand
+        on_hand_units: position.on_hand
+        available_units: position.available
+        expired_units: position.expired
+        expiry_risk_units: position.at_risk
+        usable_units: usable
+        nearest_expiry: position.nearest_expiry
+        days_of_cover
+        stockout_at
+        safety_stock: safety_stock.to_u64()
+        reorder_point: reorder_point.to_u64()
+        order_up_to: order_up_to.to_u64()
+        on_order_units: input.on_order_units
+        order
+        unit_cost
+        unit_price
+        stock_value_at_cost
+        stock_value_at_retail: value_of(position.available, unit_price)
+        units30d: units30d.to_u64()
+        units90d: units90d.to_u64()
+        revenue90d: paisa(revenue90d)
+        days_since_last_sale
+        lost_revenue_per_day
+        priority: status_weight(status) * abc_weight(input.abc) + log10(1.0 + impact)
+    }
+    let expiring = std.mem.take(mut position.expiring)
+    for batch in mut expiring { batch.value_at_cost = value_of(batch.at_risk_units, unit_cost) }
+    Analyzed { insight, expiring }
+}
