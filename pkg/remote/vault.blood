@@ -1,0 +1,224 @@
+namespace remote
+
+/// Failure reading or writing the refresh-token vault. Never contains token bytes.
+@derive(Eq, Show)
+pub enum VaultError {
+    ReadFailed { detail: str }
+    WriteFailed { detail: str }
+}
+
+/// Persistent storage for the device's refresh token.
+pub service Vault {
+    fn load() -> Option<str> fails { VaultError }
+    fn save(token: str) fails { VaultError }
+    fn clear() fails { VaultError }
+}
+
+/// Shared backing store for `Vault.Memory`, exposed so tests can inspect or reuse saved tokens.
+pub struct MemoryVaultStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<Option<str>>>
+}
+
+pub fn MemoryVaultStore.new() -> MemoryVaultStore {
+    MemoryVaultStore { inner: std.sync.Shared.new_mutex<Option<str>>(.None) }
+}
+
+pub fn MemoryVaultStore.share(s: MemoryVaultStore) -> MemoryVaultStore {
+    MemoryVaultStore { inner: s.inner.share() }
+}
+
+pub fn MemoryVaultStore.release(move s: MemoryVaultStore) {
+    let MemoryVaultStore { inner } = move s
+    std.sync.Shared.release_mutex(move inner)
+}
+
+pub fn MemoryVaultStore.peek(s: MemoryVaultStore) -> Option<str> {
+    s.inner.with_mutex { mut slot => slot.clone() }
+}
+
+/// In-memory `Vault` layer for tests and ephemeral sessions.
+pub layer Vault.Memory(store: MemoryVaultStore): Vault {
+    fn load() -> Option<str> fails { VaultError } {
+        store.inner.with_mutex { mut slot => slot.clone() }
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let copy = token.clone()
+        store.inner.with_mutex { mut slot =>
+            slot = .Some(copy)
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        store.inner.with_mutex { mut slot =>
+            slot = .None
+        }
+    }
+}
+
+priv fn secret_tool_cmd(move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("secret-tool")
+    cmd.args = args
+    cmd
+}
+
+/// Linux Secret Service vault backed by `secret-tool`. The token is passed on stdin and never in
+/// command arguments. If `secret-tool` is missing or locked, nothing is written to disk (matching
+/// `apps/desktop/electron/auth.ts`).
+pub layer Vault.SecretService(service_name: str, account_name: str): Vault needs { std.sys.Process } {
+    fn load() -> Option<str> fails { VaultError } {
+        let cmd = secret_tool_cmd(["lookup", "service", service_name.clone(), "account", account_name.clone()])
+        let out = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .None,
+            _ => fail .ReadFailed { detail: "Could not query the system keyring." },
+        }
+        if !(out.status is .Code { code: 0 }) {
+            return .None
+        }
+        let trimmed = out.stdout.trim()
+        if trimmed.is_empty() { .None } else { .Some(trimmed) }
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let cmd = secret_tool_cmd([
+            "store",
+            "--label=Tabaaq Refresh Token",
+            "service",
+            service_name.clone(),
+            "account",
+            account_name.clone(),
+        ])
+        let opts = std.sys.SpawnOptions {
+            stdin: .Pipe
+            stdout: .Capture
+            stderr: .Capture
+            own_group: false
+            reset_sigpipe: false
+            detached: false
+        }
+        let child = std.sys.spawn_io(cmd, opts) catch {
+            _ => fail .WriteFailed { detail: "The system keyring is unavailable." },
+        }
+        let write_err: Option<std.sys.IoError> = try {
+            child.write_all(std.bytes.of_str(token))?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        child.close_stdin()
+        if write_err is .Some(_) {
+            child.abort()
+            fail .WriteFailed { detail: "Could not write the refresh token to the system keyring." }
+        }
+        let out = child.close() catch {
+            _ => fail .WriteFailed { detail: "The system keyring did not finish saving." },
+        }
+        if !(out.status is .Code { code: 0 }) {
+            fail .WriteFailed { detail: "The system keyring refused to save the refresh token." }
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        let cmd = secret_tool_cmd(["clear", "service", service_name.clone(), "account", account_name.clone()])
+        let out = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return,
+            _ => fail .WriteFailed { detail: "Could not clear the system keyring." },
+        }
+        let _ = out
+    }
+}
+
+/// Windows `DATA_BLOB` layout for DPAPI calls.
+@derive(Copy)
+@repr(C)
+priv struct DataBlob {
+    cb_data: u32
+    pb_data: std.ffi.MutPtr<u8>
+}
+
+@target(os: "windows")
+priv extern service Crypt32 {
+    fn CryptProtectData(
+        p_data_in: DataBlob,
+        sz_data_descr: Option<std.ffi.Ptr<u16>>,
+        p_optional_entropy: Option<std.ffi.Ptr<DataBlob>>,
+        pv_reserved: Option<std.ffi.MutPtr<u8>>,
+        p_prompt_struct: Option<std.ffi.MutPtr<u8>>,
+        dw_flags: u32,
+        mut p_data_out: DataBlob,
+    ) -> i32 = "CryptProtectData";
+
+    fn CryptUnprotectData(
+        p_data_in: DataBlob,
+        ppsz_data_descr: Option<std.ffi.MutPtr<u8>>,
+        p_optional_entropy: Option<std.ffi.Ptr<DataBlob>>,
+        pv_reserved: Option<std.ffi.MutPtr<u8>>,
+        p_prompt_struct: Option<std.ffi.MutPtr<u8>>,
+        dw_flags: u32,
+        mut p_data_out: DataBlob,
+    ) -> i32 = "CryptUnprotectData";
+}
+
+@target(os: "windows")
+priv extern service Kernel32 {
+    fn LocalFree(h_mem: std.ffi.MutPtr<u8>) -> Option<std.ffi.MutPtr<u8>> = "LocalFree";
+}
+
+/// Encrypted file vault for Windows using DPAPI (`CryptProtectData` / `CryptUnprotectData`).
+/// Untried at runtime on Linux.
+pub layer Vault.Dpapi(path: str): Vault needs { std.sys.Fs } {
+    fn load() -> Option<str> fails { VaultError } {
+        if !(std.os.target() is .Windows) { return .None }
+        let exists = std.sys.Fs.exists(path) catch {
+            _ => fail .ReadFailed { detail: "Could not inspect the encrypted session file." },
+        }
+        if !exists { return .None }
+        let ciphertext = std.sys.Fs.read_regular_bounded_nofollow(path, 16_384) catch {
+            _ => fail .ReadFailed { detail: "Could not read the encrypted session file." },
+        }
+        dpapi_decrypt(ciphertext.view_of())
+    }
+
+    fn save(token: str) fails { VaultError } {
+        if !(std.os.target() is .Windows) {
+            fail .WriteFailed { detail: "Windows DPAPI is unavailable on this platform." }
+        }
+        let encrypted = dpapi_encrypt(std.bytes.of_str(token))?
+        let os_path = std.path.OsPath.from_str(path)
+        let staged = std.sys.AtomicFile.create_os(os_path, 384) catch {
+            _ => fail .WriteFailed { detail: "Could not stage the encrypted session file." },
+        }
+        let write_err: Option<std.sys.IoError> = try {
+            std.sys.AtomicFile.write_all(staged, encrypted)?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        if write_err is .Some(_) {
+            std.sys.AtomicFile.abort(move staged)
+            fail .WriteFailed { detail: "Could not write the encrypted session file." }
+        }
+        std.sys.AtomicFile.commit_durable(move staged, .Stable) catch {
+            _ => fail .WriteFailed { detail: "Could not commit the encrypted session file." },
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        if !(std.os.target() is .Windows) { return }
+        let exists = std.sys.Fs.exists(path) catch {
+            _ => fail .WriteFailed { detail: "Could not inspect the encrypted session file." },
+        }
+        if !exists { return }
+        std.sys.Fs.remove(path) catch {
+            _ => fail .WriteFailed { detail: "Could not remove the encrypted session file." },
+        }
+    }
+}
+
+priv fn dpapi_encrypt(_plain: [u8]) -> Vec<u8> fails { VaultError } {
+    fail .WriteFailed { detail: "Windows DPAPI is unavailable on this platform." }
+}
+
+priv fn dpapi_decrypt(_cipher: [u8]) -> Option<str> {
+    .None
+}

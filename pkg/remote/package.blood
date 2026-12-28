@@ -1,0 +1,18 @@
+/// How a device talks to the accounts and sync servers over HTTP, and keeps its access token fresh.
+Package {
+    name: "remote"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {
+        symbols: ["CryptProtectData", "CryptUnprotectData", "LocalFree"]
+        windows: Link { libs: ["crypt32", "kernel32"] }
+    }
+    deps: [
+        Dep { name: "access", caps: [.Clock, .Fs, .Random] }
+        Dep { name: "account", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "shop", caps: [.Clock] }
+    ]
+}
