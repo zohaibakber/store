@@ -84,13 +84,13 @@ pub fn Command.invalidates(command: Command) -> Vec<Tag> {
     }
 }
 
-/// Anything that talks to the accounts server or waits for the browser.
+/// Anything that talks to the accounts server.
 pub enum NetCommand {
     Identify { email: str }
     Password { email: str, password: str }
     Code { email: str, challenge_id: str, code: str }
     Register { email: str, name: str, password: str }
-    Google
+    Google { code: str, verifier: str }
     SignOut
 }
 
@@ -98,6 +98,7 @@ pub enum Outcome {
     Done
     RecoveryCode(str)
     Route(account.Route)
+    GoogleCode { code: str, verifier: str }
     SignedIn(Profile)
     Failed { message: str, retry_after_ms: u64 }
 }
@@ -106,4 +107,8 @@ pub enum Job {
     Read { ticket: u64, read: Read }
     Run { epoch: u64, command: Command }
     Net { epoch: u64, command: NetCommand }
+    /// Waits for Google in the browser.
+    Browser { epoch: u64 }
+    /// Ends the wait for the browser.
+    Abandon
 }

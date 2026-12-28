@@ -15,7 +15,7 @@ pub enum Step {
 }
 
 @derive(Copy, Eq)
-pub enum Busy { Idle, Email, Google }
+pub enum Busy { Idle, Sending, Browser }
 
 pub struct SignIn {
     pub step: Step,
@@ -32,6 +32,7 @@ pub enum SignInMsg {
     Visible
     Submit
     Google
+    CancelGoogle
     AnotherEmail
     Skip
 }
@@ -56,7 +57,7 @@ priv fn another_email(mut v: ui.View<Msg>, t: kit.Theme) {
 
 pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    let busy = s.busy != .Idle
+    let busy = s.busy == .Sending
     problem(mut v, t, "error", s.error)
     match s.step {
         .Password(p) => {
@@ -94,8 +95,13 @@ pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
             problem(mut v, t, "invalid", s.invalid)
             primary(mut v, t, "submit", "Continue", busy, to_sign_in(.Submit))
             note(mut v, t, "or", "Or")
-            let google = kit.ButtonSpec { fill: true, disabled: busy }
-            kit.button(mut v, "google", "Continue with Google", google, t, to_sign_in(.Google))
+            if s.busy == .Browser {
+                note(mut v, t, "waiting", "Waiting for your browser")
+                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { fill: true }, t, to_sign_in(.CancelGoogle))
+            } else {
+                let google = kit.ButtonSpec { fill: true, disabled: busy }
+                kit.button(mut v, "google", "Continue with Google", google, t, to_sign_in(.Google))
+            }
             kit.button(mut v, "skip", "Continue without an account", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sign_in(.Skip))
             note(mut v, t, "stays", "Products, stock and sales stay on this device. Sign in later to sync them.")
         }
@@ -143,13 +149,21 @@ priv fn ask(step: Step) -> Result<NetCommand, str> {
     }
 }
 
+priv fn leave_browser(mut s: SignIn, mut t: Turn) {
+    if s.busy == .Browser {
+        t.abandon()
+        s.busy = .Idle
+    }
+}
+
 priv fn submit(mut s: SignIn, mut t: Turn) {
-    if s.busy != .Idle { return }
+    if s.busy == .Sending { return }
+    leave_browser(mut s, mut t)
     s.invalid = ""
     match ask(s.step) {
         .Ok(command) => {
             t.request(command)
-            s.busy = .Email
+            s.busy = .Sending
             s.error = ""
         }
         .Err(invalid) => s.invalid = invalid
@@ -189,17 +203,25 @@ pub fn sign_in_update(mut s: SignIn, msg: SignInMsg, mut t: Turn) {
         .Submit => submit(mut s, mut t),
         .Google => {
             if s.busy == .Idle {
-                s.busy = .Google
+                s.busy = .Browser
                 s.error = ""
-                t.request(.Google)
+                t.browse()
             }
         }
+        .CancelGoogle => leave_browser(mut s, mut t),
         .AnotherEmail => s = SignIn.start(),
         .Skip => t.go(home()),
     }
 }
 
 pub fn sign_in_done(mut s: SignIn, outcome: Outcome, mut t: Turn) {
+    if outcome is .GoogleCode { code, verifier } {
+        if s.busy == .Browser {
+            t.request(.Google { code: code.clone(), verifier: verifier.clone() })
+            s.busy = .Sending
+        }
+        return
+    }
     s.busy = .Idle
     match outcome {
         .Route(route) => {

@@ -1,16 +1,19 @@
 namespace desktop
 
 priv const GOOGLE_WAIT_MS: u64 = 300_000
+/// One press of "Continue with Google".
+pub struct Attempt { pub epoch: u64, pub number: u64 }
+
 priv const UNREACHABLE: str = "Could not reach Tabaaq. Check your connection and try again."
 
-/// Signing in and out. `cancel` ends a wait for the browser when the window closes.
-pub fn net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool, cancel: std.sync.Atomic<bool>)
-    needs { remote.Accounts, remote.Session, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Fs }
+/// Signing in and out.
+pub fn net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files)
+    needs { remote.Accounts, remote.Session, std.sys.Clock, std.sys.Net, std.sys.Fs }
 {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
         if job is .Net { epoch, command } {
-            let outcome = run_net(command, files, stub, cancel)
+            let outcome = run_net(command, files)
             post(out, .Done { epoch, outcome, changed: [.Account] })
         }
     }
@@ -30,8 +33,8 @@ priv fn failure_copy(f: remote.Failure, fallback: str) -> str {
     }
 }
 
-priv fn run_net(command: NetCommand, files: Files, stub: bool, cancel: std.sync.Atomic<bool>) -> Outcome
-    needs { remote.Accounts, remote.Session, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Fs }
+priv fn run_net(command: NetCommand, files: Files) -> Outcome
+    needs { remote.Accounts, remote.Session, std.sys.Clock, std.sys.Net, std.sys.Fs }
 {
     try {
         match command {
@@ -59,7 +62,10 @@ priv fn run_net(command: NetCommand, files: Files, stub: bool, cancel: std.sync.
                 }
                 signed_in(remote.Accounts.register(input)?, email, name, files)?
             }
-            .Google => try { google(files, stub, cancel)? } catch {
+            .Google { code, verifier } => try {
+                let exchange = account.ExchangeGoogle { code: code.clone(), code_verifier: account.Verifier(verifier.clone()), client: client() }
+                signed_in(remote.Accounts.exchange_google(exchange)?, "", "", files)?
+            } catch {
                 _ => failed("Google sign-in could not be completed.")
             }
             .SignOut => {
@@ -95,8 +101,39 @@ priv fn fallback_profile(email: str, name: str) -> Profile {
     Profile { name: shown.clone(), email: email.clone() }
 }
 
-priv fn google(files: Files, stub: bool, cancel: std.sync.Atomic<bool>) -> Outcome
-    needs { remote.Accounts, remote.Session, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Fs }
+/// The two flags take turns, so ending one wait can never end the next.
+pub struct Waits {
+    pub first: std.sync.Atomic<bool>
+    pub second: std.sync.Atomic<bool>
+}
+
+pub fn Waits.cancel(w: Waits, attempt: u64) {
+    if attempt % 2 == 0 { w.first.store(true, .Release) } else { w.second.store(true, .Release) }
+}
+
+pub fn Waits.begin(w: Waits, attempt: u64) {
+    if attempt % 2 == 0 { w.first.store(false, .Release) } else { w.second.store(false, .Release) }
+}
+
+/// Waits for Google, apart from the network lane so that signing in another way never queues behind it.
+pub fn browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, stub: bool, waits: Waits)
+    needs { remote.Accounts, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        let Attempt { epoch, number } = job
+        let answer: Option<Outcome> = try {
+            .Some(if number % 2 == 0 { browse(stub, waits.first)? } else { browse(stub, waits.second)? })
+        } catch {
+            platform.Error.Cancelled => .None
+            _ => .Some(failed("Google sign-in could not be completed."))
+        }
+        if answer is .Some(outcome) { post(out, .Done { epoch, outcome: outcome.clone(), changed: [] }) }
+    }
+}
+
+priv fn browse(stub: bool, cancel: std.sync.Atomic<bool>) -> Outcome
+    needs { remote.Accounts, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net }
     fails { remote.Failure, platform.Error, std.os.Errno }
 {
     let verifier = std.enc.base64_str(std.sys.Random.bytes(32)?, .UrlNoPad)
@@ -109,18 +146,14 @@ priv fn google(files: Files, stub: bool, cancel: std.sync.Atomic<bool>) -> Outco
             fail e
         }
     }
-    let code = if stub {
-        listener.close()
-        "stub-code"
-    } else {
+    if !stub {
         try { platform.Browser.open(authorization.url)? } catch {
             e => {
                 listener.close()
                 fail e
             }
         }
-        listener.wait(GOOGLE_WAIT_MS, cancel)?.code.clone()
     }
-    let exchange = account.ExchangeGoogle { code, code_verifier: account.Verifier(verifier), client: client() }
-    signed_in(remote.Accounts.exchange_google(exchange)?, "", "", files)?
+    let code = listener.wait(GOOGLE_WAIT_MS, cancel)?.code.clone()
+    .GoogleCode { code, verifier }
 }

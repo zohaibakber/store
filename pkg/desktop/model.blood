@@ -139,6 +139,7 @@ pub fn Model.sync_reads(mut m: Model) {
 }
 
 priv fn Model.arrive(mut m: Model) {
+    if m.screen is .SignIn(s) && s.busy == .Browser { m.jobs.push(.Abandon) }
     m.epoch += 1
     m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
     m.search_open = false

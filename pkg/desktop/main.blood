@@ -119,25 +119,32 @@ priv fn with_lanes(config: Config) -> u8
     let reads = std.sync.Channel<Job>.new(0)
     let writes = std.sync.Channel<Job>.new(0)
     let nets = std.sync.Channel<Job>.new(0)
-    let cancel = std.sync.Atomic.new(false)
+    let browsers = std.sync.Channel<Attempt>.new(0)
+    let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
     let files = Files { data: config.data.clone() }
     let code: u8 = 0
     scope {
         let reader = fork { read_lane(reads, out, files) }
         let writer = fork { write_lane(writes, out, files) }
-        let network = fork { run_net_lane(nets, out, files, base, config.stub, cancel) }
-        code = window(config, files, rx, out.queue, reads, writes, nets)
-        cancel.store(true, .Release)
+        let network = fork { run_net_lane(nets, out, files, base, config.stub) }
+        let browser = fork { run_browser_lane(browsers, out, base, config.stub, waits) }
+        let lanes = Lanes { reads, writes, nets, browsers }
+        code = window(config, files, rx, out.queue, lanes, waits)
+        waits.cancel(0)
+        waits.cancel(1)
         reads.close()
         writes.close()
         nets.close()
+        browsers.close()
         writer.join_ok()
         reader.join_ok()
         network.join_ok()
+        browser.join_ok()
     }
     reads.release()
     writes.release()
     nets.release()
+    browsers.release()
     let Outbox { queue, wake } = move out
     queue.release()
     std.sys.Fs.close_quiet(move wake)
@@ -145,26 +152,45 @@ priv fn with_lanes(config: Config) -> u8
     code
 }
 
-priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, stub: bool, cancel: std.sync.Atomic<bool>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+priv struct Lanes {
+    reads: view std.sync.Channel<Job>
+    writes: view std.sync.Channel<Job>
+    nets: view std.sync.Channel<Job>
+    browsers: view std.sync.Channel<Attempt>
+}
+
+priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, stub: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     let session = remote.SessionState.new()
     defer session.release()
     if stub {
         let vault = remote.MemoryVaultStore.new()
         defer vault.release()
-        provide { StubAccounts, remote.Vault.Memory(vault), remote.Session.Live(session), platform.Browser.Live } {
-            net_lane(jobs, out, files, stub, cancel)
+        provide { StubAccounts, remote.Vault.Memory(vault), remote.Session.Live(session) } {
+            net_lane(jobs, out, files)
         }
     } else {
-        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session), platform.Browser.Live } {
-            net_lane(jobs, out, files, stub, cancel)
+        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } {
+            net_lane(jobs, out, files)
+        }
+    }
+}
+
+priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: remote.BaseUrl, stub: bool, waits: Waits)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    if stub {
+        provide { StubAccounts, platform.Browser.Live } { browser_lane(jobs, out, stub, waits) }
+    } else {
+        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), platform.Browser.Live } {
+            browser_lane(jobs, out, stub, waits)
         }
     }
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.Channel<Msg>, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, nets: std.sync.Channel<Job>) -> u8
+priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.Channel<Msg>, lanes: Lanes, waits: Waits) -> u8
     needs { staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark())
@@ -177,7 +203,8 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
         let opened = false
         let idle_at: u64 = 0
         let timing = std.sys.Env.var("STORE_TIMING") is .Some(_)
-        dispatch(mut model, reads, writes, nets)
+        let attempts: u64 = 0
+        dispatch(mut model, lanes, waits, mut attempts)
         loop {
             let more = runner.next(
                 mut model,
@@ -221,7 +248,7 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
                 staff.touch()
             }
             idle_at = idle_deadline(model, idle_at, runner.now_ns())
-            dispatch(mut model, reads, writes, nets)
+            dispatch(mut model, lanes, waits, mut attempts)
         }
     }
     0
@@ -245,7 +272,7 @@ priv fn idle_deadline(m: Model, current: u64, now_ns: u64) -> u64 {
 
 /// Sends what the model asked for to its lane. Locking happens here and at once, so no read already
 /// waiting can answer as if the app were still open.
-priv fn dispatch(mut m: Model, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, nets: std.sync.Channel<Job>)
+priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
     needs { staff.Gate }
 {
     let queued = std.mem.take(mut m.jobs)
@@ -254,15 +281,22 @@ priv fn dispatch(mut m: Model, reads: std.sync.Channel<Job>, writes: std.sync.Ch
         let job = queued.pop() catch { std.NotFound => break }
         match move job {
             .Read { ticket, read } => {
-                let _ = reads.try_send(.Read { ticket, read })
+                let _ = lanes.reads.try_send(.Read { ticket, read })
             }
             .Run { command: .Lock, .. } => staff.lock()
             .Run { epoch, command } => {
-                let _ = writes.try_send(.Run { epoch, command: move command })
+                let _ = lanes.writes.try_send(.Run { epoch, command: move command })
             }
             .Net { epoch, command } => {
-                let _ = nets.try_send(.Net { epoch, command: move command })
+                let _ = lanes.nets.try_send(.Net { epoch, command: move command })
             }
+            .Browser { epoch } => {
+                waits.cancel(attempts)
+                attempts += 1
+                waits.begin(attempts)
+                let _ = lanes.browsers.try_send(Attempt { epoch, number: attempts })
+            }
+            .Abandon => waits.cancel(attempts)
         }
     }
 }

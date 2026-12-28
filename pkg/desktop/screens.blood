@@ -37,6 +37,10 @@ pub fn Turn.request(mut t: Turn, move command: NetCommand) {
     t.jobs.push(.Net { epoch: t.epoch, command: move command })
 }
 
+pub fn Turn.browse(mut t: Turn) { t.jobs.push(.Browser { epoch: t.epoch }) }
+
+pub fn Turn.abandon(mut t: Turn) { t.jobs.push(.Abandon) }
+
 pub fn Turn.go(mut t: Turn, route: Route) { t.goto = .Some(route.clone()) }
 
 pub fn Turn.toast(mut t: Turn, title: str) { t.toasts.push(title.clone()) }
