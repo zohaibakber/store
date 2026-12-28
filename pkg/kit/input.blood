@@ -12,7 +12,7 @@ pub struct FieldLook {
 priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldLook, left: f32, right: f32) -> ui.StyleId {
     let h = look.size.height()
     v.style(ui.Style {
-        font: font_for(value, TEXT_SM, .Regular)
+        font: if bidi.needs_reorder(value) { arabic(TEXT_SM, .Regular) } else { font(TEXT_SM, .Regular) }
         color: .Some(if value.is_empty() { t.muted_fg } else { t.fg })
         bg: .Some(t.bg)
         border: .Some(if look.invalid { t.destructive } else { t.input })
@@ -24,13 +24,38 @@ priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldL
     })
 }
 
-/// A text field at `key/input`. `label` names it to a screen reader and is the hint while it is empty.
+/// A text field at `key/box/input`. `label` names it to a screen reader and is the hint while it is empty.
 pub fn input<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg) {
-    input_keyed(mut v, key, label, value, look, t, send) { mut _v => {} }
+    v.col(key, ui.Box { w: look.w, h: .Hug, gap: 2.0 }) { mut v =>
+        boxed(mut v, "box", label, value, FieldLook { w: .Fill, ..look }, t, send) { mut _v => {} }
+        reading(mut v, if value.is_empty() { label } else { value }, t)
+    }
+}
+
+/// `ui` draws a field's text in one direction, so while what is in it mixes the two, the line
+/// below shows it in reading order.
+priv fn reading<Msg>(mut v: ui.View<Msg>, value: str, t: Theme) {
+    if !drawn_wrong(value) { return }
+    v.row("reading", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        text(mut v, "label", "Reads as", TEXT_XS, .Regular, t.muted_fg)
+        text(mut v, "value", value, TEXT_SM, .Medium, t.fg)
+    }
+}
+
+priv fn drawn_wrong(value: str) -> bool {
+    if !bidi.needs_reorder(value) { return false }
+    match shaper() {
+        .Bidirectional => false
+        .LeftToRight => true
+        .ScriptGuessing => {
+            let p = bidi.paragraph(value)
+            p.runs.len() != 1 || p.runs[0].input(.ScriptGuessing) != p.runs[0].text
+        }
+    }
 }
 
 /// `keys` runs right after the field is declared, so what it binds fires while the field has focus.
-priv fn input_keyed<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
+priv fn boxed<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
     let h = look.size.height()
     let left: f32 = if look.icon is .Some(_) { 36.0 } else { 12.0 }
     v.stack(key, ui.Box { w: look.w, h: .Fixed { pt: h } }) { mut v =>
@@ -57,7 +82,7 @@ pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme, body: 
 
 /// A right-aligned field with minus and plus buttons. The app owns the text and does the arithmetic.
 pub fn number_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, move minus: Msg, move plus: Msg) {
-    v.row(key, ui.Box { w: look.w, gap: 4.0, align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: look.w, gap: 4.0, align: .Start }) { mut v =>
         icon_button(mut v, "minus", "Decrease $label", .MinusSign, look.size, .Outline, t, move minus)
         input(mut v, "value", label, value, FieldLook { w: .Fill, numeric: true, icon: .None, ..look }, t, send)
         icon_button(mut v, "plus", "Increase $label", .PlusSign, look.size, .Outline, t, move plus)

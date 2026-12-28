@@ -93,7 +93,7 @@ test "a combobox keeps focus while arrows pick a match" {
     let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
-    let field = ui.key("root").child("page").child("combo").child("field").child("input")
+    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
     w.input_with(mut s, .Focus { id: field }, form_screen, on)
     press(mut w, mut s, mut sh, .Down)
     assert s.combo.open
@@ -124,4 +124,47 @@ test "a dialog keeps the keyboard inside and closes on Escape" {
     assert s.behind == 0
     w.input_with(mut s, .Key { key: .Escape }, form_screen, on)
     assert !s.dialog
+}
+
+priv fn followed(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let page = ui.key("root").child("page")
+    let modal = kit_modal(page.child("open").child("action"))
+    let was: Option<Modal> = if s.dialog { .Some(modal) } else { .None }
+    let out = on(mut s, move msg, move cmds)
+    follow_modal(mut out, was, if s.dialog { .Some(modal) } else { .None })
+    move out
+}
+
+priv fn kit_modal(back: ui.Id) -> Modal { Modal.dialog(ui.key("root").child("dialog"), back) }
+
+test "a dialog takes the keyboard when it opens and gives it back when it closes" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+    let opener = ui.key("root").child("page").child("open").child("action")
+    w.input_with(mut s, .Focus { id: opener }, form_screen, followed)
+    for round in 0..2u64 {
+        w.input_with(mut s, .Key { key: .Enter }, form_screen, followed)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+        assert s.dialog
+        w.input_with(mut s, .Key { key: .Enter }, form_screen, followed)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+        assert !s.dialog && s.behind == 0
+    }
+}
+
+test "a press outside an open list closes it and picks nothing" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
+    w.input_with(mut s, .Focus { id: field }, form_screen, followed)
+    press(mut w, mut s, mut sh, .Down)
+    assert s.combo.open
+    w.input_with(mut s, .Down { x: 700.0, y: 500.0 }, form_screen, followed)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+    w.input_with(mut s, .Up { x: 700.0, y: 500.0 }, form_screen, followed)
+    assert !s.combo.open && s.picked is .None && s.behind == 0
 }

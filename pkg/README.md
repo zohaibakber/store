@@ -30,6 +30,8 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
 | [`receipt`](receipt)       | `services/src/receipts`, and printing them                                                                                  |
 | [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
+| [`bidi`](bidi)             | the browser's text direction rules, which Blood's `ui` lacks                                                                |
+| [`kit`](kit)               | `apps/desktop/src/ui`, its theme and the shared components                                                                  |
 
 ## What differs from the TypeScript
 

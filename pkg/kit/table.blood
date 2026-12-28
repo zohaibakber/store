@@ -149,10 +149,9 @@ priv fn cells<Msg>(mut v: ui.View<Msg>, cols: [Column], w: [f32], h: f32, size: 
                 room -= 16.0
             }
             // A figure that does not fit gets smaller before any digit is cut.
-            let px = if cols[c].numeric && v.measure_text(cell.text, font_for(cell.text, size, weight)) > room { TEXT_XS } else { size }
+            let px = if cols[c].numeric && measure(mut v, cell.text, size, weight) > room { TEXT_XS } else { size }
             let shown = fit(mut v, cell.text, px, weight, room)
-            let st = v.style(ui.Style { font: ui.Font { tabular_digits: cols[c].numeric, ..font_for(cell.text, px, weight) }, color: .Some(ink_color) })
-            v.text("text", shown, st)
+            ink(mut v, "text", cell.text, shown, px, weight, ink_color, cols[c].numeric)
         }
     }
 }

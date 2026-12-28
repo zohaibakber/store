@@ -14,8 +14,10 @@ As of 28 December 2026. `main` is untouched: merging there deploys production an
 - **`insights`**: demand forecasts, stock plans, alerts, and sales summaries.
 - **`staff`**: PINs, roles, lockout, the recovery code, and the idle lock.
 - **`remote`**: talking to the accounts and sync servers, keeping a session fresh, and the live socket.
-- **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls. Numbers written in Urdu digits print in the wrong order until `bidi` is in.
+- **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls.
 - **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
+- **`bidi`**: the order in which text that mixes Urdu, English and numbers is drawn.
+- **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
 
 ## The remote server
 
@@ -29,7 +31,7 @@ The server's half of `account` and `access` has no user.
 
 1. The device's database (`replica`) and the engine that joins it to the server (`sync`).
 2. Reads and commands for the screens (`inventory`), and storing what `insights` works out (`analytics`).
-3. The desktop app: its design kit (`kit`), text that mixes Urdu and numbers (`bidi`), then the screens.
+3. The desktop app: its frame, then the screens.
 4. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
 
 ## Deploy before the new app ships
@@ -37,9 +39,13 @@ The server's half of `account` and `access` has no user.
 - **Google sign-in.** Blood's `ui` can't receive a `com.tabaaq.desktop:` link, so the app listens on `http://127.0.0.1:<port>/callback` for the answer. The accounts Worker allows that address from the `google-loopback-redirect` branch on.
 - **Live updates.** Blood's WebSocket client can offer one subprotocol, and today's app offers two, the second carrying the token. The API Worker also takes the token from an `Authorization` header from the `live-authorization-header` branch on.
 
+## Typing Urdu with numbers
+
+Blood's `ui` draws a text field in one direction, so `پیناڈول 500` shows as `پیناڈول 005` while it is in a field. What is stored is right. Until `ui` is fixed, `kit` writes the text again below the field, in the right order, after "Reads as".
+
 ## Missing on Windows
 
-Nothing has been tried on Windows. Printing, file dialogs and keeping a sign-in are not written for it, and receipts need HarfBuzz and FreeType there.
+Nothing has been tried on Windows. Printing, file dialogs and keeping a sign-in are not written for it, and receipts need HarfBuzz and FreeType there. Blood's `ui` draws every string left to right on Windows, so Urdu words are expected to come out wrong on screen.
 
 ## Decisions to make
 

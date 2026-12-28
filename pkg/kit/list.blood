@@ -64,7 +64,7 @@ pub fn ListState.restart(mut s: ListState) {
 }
 
 /// The floating rows below a control, the highlighted one filled. Draws at most [[LIST_ROWS]].
-priv fn popup<Msg>(mut v: ui.View<Msg>, key: str, state: ListState, count: u64, current: Option<u64>, t: Theme, label: |u64| -> str, send: |ListMsg| -> Msg) {
+priv fn popup<Msg>(mut v: ui.View<Msg>, key: str, w: f32, state: ListState, count: u64, current: Option<u64>, t: Theme, label: |u64| -> str, send: |ListMsg| -> Msg) {
     let end = std.num.min(state.first + LIST_ROWS, count)
     let panel = v.style(ui.Style {
         overlay: true
@@ -84,23 +84,46 @@ priv fn popup<Msg>(mut v: ui.View<Msg>, key: str, state: ListState, count: u64, 
             v.row("none", ui.Box { style: pad }) { mut v => text(mut v, "text", "No results", TEXT_SM, .Regular, t.muted_fg) }
         }
         for i in state.first..end {
-            v.row_ix(i, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+            v.stack_ix(i, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
                 let id = v.scope_id().child("item")
                 let on = i == state.cursor
                 let name = label(i)
-                let st = v.style(ui.Style {
-                    font: font_for(name, TEXT_SM, if current is .Some(c) && c == i { .Medium } else { .Regular })
+                let weight: Weight = if current is .Some(c) && c == i { .Medium } else { .Regular }
+                let st = ui.Style {
+                    font: font(TEXT_SM, weight)
                     color: .Some(t.fg)
                     bg: .Some(if on { t.accent } else { ui.Color.clear() })
                     hover_bg: .Some(t.accent)
                     radius: RADIUS_SM
                     pad: ui.Insets.xy(8.0, 6.0)
                     focus_for: id
-                })
-                v.button_box("item", name, .Fill, .Fill, st, send(.Pick(i)))
+                }
+                let shown = if bidi.needs_reorder(name) { fit(mut v, name, TEXT_SM, weight, w - 26.0) } else { name.clone() }
+                control(mut v, "item", name, shown, .Fill, .Fill, st, TEXT_SM, weight, send(.Pick(i)))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                control_ink(mut v, name, shown, st, TEXT_SM, weight, false)
             }
         }
+    }
+    if count > LIST_ROWS { v.on_input({ move e => list_wheel(e, state, send) }) }
+}
+
+/// A clear layer behind a popup: a press anywhere outside the popup lands here and closes it.
+/// Declare it just before the popup, in the popup's stack.
+priv fn away<Msg>(mut v: ui.View<Msg>, move close: Msg) {
+    let clear = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), scale: 400.0 })
+    v.rect("away", ui.Box { w: .Fixed { pt: CONTROL }, h: .Fixed { pt: CONTROL }, style: clear })
+    v.on_click(move close)
+    v.decorative()
+}
+
+priv fn list_wheel<Msg>(e: ui.InputEvent, state: ListState, send: |ListMsg| -> Msg) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => {
+            let rows = std.num.max(std.f32.floor(std.f32.abs(dy) / CONTROL).to_u64(), 1)
+            .Send(send(.Scroll(if dy > 0.0 { state.first + rows } else { state.first.saturating_sub(rows) })))
+        }
+        _ => .Pass
     }
 }
 

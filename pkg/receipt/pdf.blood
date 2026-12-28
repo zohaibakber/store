@@ -87,7 +87,7 @@ priv fn write_page_stream(page: Page) -> std.bytes.Bytes needs { UrduShaperSys }
     let s = std.bytes.Bytes.with_capacity(page.ops.len() * 96 + 64)
     for op in page.ops {
         match op {
-            .Text { x, y, size, font, color, align, text } => {
+            .Text { x, y, size, font, color, align, text, rtl } => {
                 let total_w = text_width_pt(text, size, font)
                 let drawn_x = match align {
                     .Left => x,
@@ -112,11 +112,10 @@ priv fn write_page_stream(page: Page) -> std.bytes.Bytes needs { UrduShaperSys }
                     push_pdf_string(mut s, text)
                     s.push_str(" Tj ET\n")
                 } else {
-                    let runs = bidi_runs(text)
+                    let line = bidi.paragraph_in(text, rtl)
                     let pen_x = drawn_x
-                    for run in runs {
-                        if run.text.len() == 0 { continue }
-                        if run.is_arabic {
+                    for run in line.runs {
+                        if run.arabic {
                             let (glyphs, w) = shape_arabic(run.text, run.rtl, size, font)
                             s.push_str("BT ")
                             match font {
@@ -140,7 +139,8 @@ priv fn write_page_stream(page: Page) -> std.bytes.Bytes needs { UrduShaperSys }
                             s.push_str("ET\n")
                             pen_x += w
                         } else {
-                            let w = latin_width_pt(run.text, size, font)
+                            let shown = run.input(.LeftToRight)
+                            let w = latin_width_pt(shown, size, font)
                             s.push_str("BT ")
                             match font {
                                 .Regular => s.push_str("/F1 "),
@@ -153,7 +153,7 @@ priv fn write_page_stream(page: Page) -> std.bytes.Bytes needs { UrduShaperSys }
                             s.push_str(" ")
                             push_f2(mut s, pdf_y)
                             s.push_str(" Td ")
-                            push_pdf_string(mut s, run.text)
+                            push_pdf_string(mut s, shown)
                             s.push_str(" Tj ET\n")
                             pen_x += w
                         }
