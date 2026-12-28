@@ -5,24 +5,25 @@ pub const VERSION: str = "0.1.0"
 @derive(Copy)
 pub enum GeneralMsg { Theme(kit.Appearance) }
 
-priv fn choice(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, appearance: kit.Appearance, on: bool) {
-    let spec = kit.ButtonSpec { kind: if on { .Default } else { .Outline } }
-    kit.button(mut v, key, label, spec, t, .Screen(.General(.Theme(appearance))))
+priv fn choice(mut v: ui.View<Msg>, t: kit.Theme, label: str, preview: kit.Preview, appearance: kit.Appearance, on: bool) {
+    kit.theme_choice(mut v, label, label, preview, on, t, .Screen(.General(.Theme(appearance))))
 }
 
 pub fn general_draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    kit.card(mut v, "appearance", "Appearance", t) { mut v =>
-        kit.text(mut v, "theme", "Theme", kit.TEXT_SM, .Medium, t.fg)
-        note(mut v, t, "hint", "System follows this device\u{2019}s light or dark setting.")
-        v.row("choices", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
-            choice(mut v, t, "system", "System", .System, m.appearance is .System)
-            choice(mut v, t, "light", "Light", .Light, m.appearance is .Light)
-            choice(mut v, t, "dark", "Dark", .Dark, m.appearance is .Dark)
+    kit.section(mut v, "appearance", "Appearance", "", t, { mut _v => {} }) { mut v =>
+        kit.setting_row(mut v, "theme", "Theme", "System follows this device\u{2019}s light or dark setting.", t) { mut v =>
+            v.row("choices", ui.Box { w: .Hug, h: .Hug, gap: 16.0 }) { mut v =>
+                choice(mut v, t, "System", .Split, .System, m.appearance is .System)
+                choice(mut v, t, "Light", .Light, .Light, m.appearance is .Light)
+                choice(mut v, t, "Dark", .Dark, .Dark, m.appearance is .Dark)
+            }
         }
     }
-    kit.card(mut v, "about", "About Tabaaq", t) { mut v =>
-        kit.text(mut v, "version", "Version  v$VERSION", kit.TEXT_SM, .Regular, t.muted_fg)
+    kit.section(mut v, "about", "About Tabaaq", "", t, { mut _v => {} }) { mut v =>
+        kit.setting_row(mut v, "version", "Version", "", t) { mut v =>
+            kit.text(mut v, "number", "v$VERSION", kit.TEXT_SM, .Regular, t.muted_fg)
+        }
     }
 }
 

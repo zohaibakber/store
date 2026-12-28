@@ -49,9 +49,15 @@ pub struct Profile {
     pub email: str
 }
 
+/// One staff event with its time already worded for this machine's clock.
+pub struct ActivityLine {
+    pub event: staff.Event
+    pub when: str
+}
+
 pub enum Answer {
     Gate(staff.State)
-    StaffEvents(Vec<staff.Event>)
+    StaffEvents(Vec<ActivityLine>)
     Account(Option<Profile>)
     Failed(str)
 }

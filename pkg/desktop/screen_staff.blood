@@ -63,67 +63,95 @@ pub fn staff_draw(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     match m.gate {
         .Some(.Solo) => {
-            kit.card(mut v, "staff", "Staff", t) { mut v =>
-                kit.text(mut v, "pins", "Staff PINs", kit.TEXT_SM, .Medium, t.fg)
-                note(mut v, t, "alone", "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.")
-                kit.button(mut v, "turn-on", "Turn on staff PINs", kit.ButtonSpec { kind: .Default }, t, to_staff(.SetUpOwner))
+            kit.section(mut v, "staff", "Staff", "", t, { mut _v => {} }) { mut v =>
+                kit.setting_row(mut v, "pins", "Staff PINs", "You are working alone. Turn on staff PINs when someone else starts using this computer, or to lock the app when you step away.", t) { mut v =>
+                    kit.button(mut v, "turn-on", "Turn on staff PINs", kit.ButtonSpec { kind: .Default }, t, to_staff(.SetUpOwner))
+                }
             }
         }
         .Some(.Unlocked { staff, auto_lock_minutes, .. }) => {
-            kit.card(mut v, "staff", "Staff", t) { mut v =>
-                v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    kit.text(mut v, "count", "${staff.len()} on this computer", kit.TEXT_SM, .Regular, t.muted_fg)
-                    v.space()
-                    kit.button(mut v, "add", "Add staff", kit.ButtonSpec { kind: .Default, icon: .Some(.UserAdd01) }, t, to_staff(.Add))
-                }
-                for i in 0..staff.len() {
-                    let member = staff[i].clone()
-                    let id = "${member.id}"
-                    v.row(id, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        kit.text(mut v, "name", member.name, kit.TEXT_SM, .Medium, t.fg)
-                        kit.text(mut v, "role", role_label(member.role), kit.TEXT_XS, .Regular, t.muted_fg)
-                        v.space()
-                        kit.button(mut v, "edit", "Edit", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_staff(.Edit { id: id.clone(), name: member.name.clone(), role: member.role }))
-                        if !(member.role is .Owner) {
-                            kit.button(mut v, "remove", "Remove", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_staff(.Remove { id: id.clone(), name: member.name.clone() }))
-                        }
-                    }
-                }
-            }
-            let shown = match s.minutes {
-                .Some(typed) => typed.clone()
-                .None => "$auto_lock_minutes"
-            }
-            kit.card(mut v, "locking", "Locking and recovery", t) { mut v =>
-                field(mut v, t, "idle", "Lock when idle", shown, { move value => to_staff(.Minutes(value)) })
-                note(mut v, t, "idle-hint", "Minutes without mouse or keyboard before the app asks for a PIN. From 1 to ${staff_max_idle()}, normally ${staff_default_idle()}.")
-                kit.button(mut v, "save-idle", "Save", kit.ButtonSpec {}, t, to_staff(.SaveMinutes(shown.clone())))
-                note(mut v, t, "code-hint", "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.")
-                kit.button(mut v, "new-code", "New recovery code", kit.ButtonSpec {}, t, to_staff(.Renew))
-                note(mut v, t, "alone-hint", "Removes every staff member and stops the app locking.")
-                kit.button(mut v, "turn-off", "Turn off staff PINs", kit.ButtonSpec { kind: .Destructive }, t, to_staff(.TurnOff))
-            }
+            roster(mut v, t, staff)
+            locking(s, mut v, t, auto_lock_minutes)
             activity(m, mut v, t)
         }
         _ => {}
     }
 }
 
+priv fn roster(mut v: ui.View<Msg>, t: kit.Theme, members: [staff.Member]) {
+    kit.section(mut v, "staff", "Staff", "${members.len()} on this computer", t, { mut v =>
+        kit.button(mut v, "add", "Add staff", kit.ButtonSpec { kind: .Default, size: .Sm, icon: .Some(.UserAdd01) }, t, to_staff(.Add))
+    }) { mut v =>
+        for i in 0..members.len {
+            let member = members[i].clone()
+            let id = "${member.id}"
+            if i > 0 { v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.rule(mut v, "line", t) } }
+            v.row(id, ui.Box { h: .Fixed { pt: kit.ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) }) { mut v =>
+                kit.clipped(mut v, "name", member.name, 320.0, kit.TEXT_SM, .Medium, t.fg)
+                v.space()
+                kit.badge(mut v, "role", role_label(member.role), .Neutral, t)
+                let called = kit.isolate(member.name)
+                kit.icon_button(mut v, "edit", "Edit $called", .PencilEdit02, .Sm, .Ghost, t, to_staff(.Edit { id: id.clone(), name: member.name.clone(), role: member.role }))
+                if member.role is .Owner {
+                    v.row("keep", ui.Box { w: .Fixed { pt: kit.CONTROL_SM }, h: .Fixed { pt: kit.CONTROL_SM } }) { mut _v => {} }
+                } else {
+                    kit.icon_button(mut v, "remove", "Remove $called", .Delete02, .Sm, .Ghost, t, to_staff(.Remove { id: id.clone(), name: member.name.clone() }))
+                }
+            }
+        }
+    }
+}
+
+priv fn locking(s: StaffSettings, mut v: ui.View<Msg>, t: kit.Theme, minutes: u64) {
+    let shown = match s.minutes {
+        .Some(typed) => typed.clone()
+        .None => "$minutes"
+    }
+    let next = minutes_of(shown)
+    let ready = next is .Some(value) && value != minutes
+    kit.section(mut v, "locking", "Locking and recovery", "", t, { mut _v => {} }) { mut v =>
+        kit.setting_row(mut v, "idle", "Lock when idle", "Minutes without mouse or keyboard before the app asks for a PIN. From 1 to ${staff_max_idle()}, normally ${staff_default_idle()}.", t) { mut v =>
+            v.col("minutes", ui.Box { w: .Fixed { pt: 80.0 }, h: .Hug }) { mut v =>
+                kit.input(mut v, "value", "Minutes", shown, kit.FieldLook { numeric: true, invalid: next is .None }, t, { move value => to_staff(.Minutes(value)) })
+            }
+            kit.button(mut v, "save", "Save", kit.ButtonSpec { disabled: !ready }, t, to_staff(.SaveMinutes(shown.clone())))
+        }
+        kit.rule(mut v, "one", t)
+        kit.setting_row(mut v, "code", "Recovery code", "The only way back in if the owner PIN is forgotten. Making a new one stops the old one working.", t) { mut v =>
+            kit.button(mut v, "new", "New recovery code", kit.ButtonSpec {}, t, to_staff(.Renew))
+        }
+        kit.rule(mut v, "two", t)
+        kit.setting_row(mut v, "alone", "Work alone", "Removes every staff member and stops the app locking.", t) { mut v =>
+            kit.button(mut v, "off", "Turn off staff PINs", kit.ButtonSpec {}, t, to_staff(.TurnOff))
+        }
+    }
+}
+
+priv fn minutes_of(typed: str) -> Option<u64> {
+    let minutes = std.num.parse_u64(typed) catch { _ => 0 }
+    if minutes >= 1 && minutes <= staff.MAX_AUTO_LOCK_MINUTES { .Some(minutes) } else { .None }
+}
+
 priv fn staff_max_idle() -> u64 { staff.MAX_AUTO_LOCK_MINUTES }
 priv fn staff_default_idle() -> u64 { staff.DEFAULT_AUTO_LOCK_MINUTES }
 
 priv fn activity(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
-    kit.card(mut v, "activity", "Recent activity", t) { mut v =>
-        match m.answer(.StaffEvents) {
-            .Some(.StaffEvents(events)) => {
-                for i in 0..events.len() {
-                    v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
-                        kit.text(mut v, "what", sentence(events[i]), kit.TEXT_SM, .Regular, t.fg)
+    kit.section(mut v, "activity", "Recent activity", "", t, { mut _v => {} }) { mut v =>
+        v.col("body", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(kit.PAGE_PAD) }) { mut v =>
+            match m.answer(.StaffEvents) {
+                .Some(.StaffEvents(lines)) => {
+                    if lines.is_empty() { note(mut v, t, "none", "Nothing yet.") }
+                    for i in 0..lines.len() {
+                        v.row_ix(i, ui.Box { h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+                            kit.clipped(mut v, "what", sentence(lines[i].event), 480.0, kit.TEXT_SM, .Regular, t.fg)
+                            v.space()
+                            kit.text(mut v, "when", lines[i].when, kit.TEXT_XS, .Regular, t.muted_fg)
+                        }
                     }
                 }
+                .Some(.Failed(message)) => problem(mut v, t, "failed", message)
+                _ => kit.skeleton(mut v, "loading", .Fill, 20.0, t)
             }
-            .Some(.Failed(message)) => problem(mut v, t, "failed", message)
-            _ => kit.skeleton(mut v, "loading", .Fill, 20.0, t)
         }
     }
 }
@@ -184,11 +212,11 @@ priv fn person(mut v: ui.View<Msg>, t: kit.Theme, s: StaffSettings, title: str, 
     }
 }
 
-priv fn confirm(mut v: ui.View<Msg>, t: kit.Theme, s: StaffSettings, title: str, detail: str, go: str) {
+priv fn confirm(mut v: ui.View<Msg>, t: kit.Theme, s: StaffSettings, title: str, detail: str, go: str, kind: kit.Kind) {
     kit.dialog(mut v, Dialog.Confirm.key(), title, t, to_staff(.Close)) { mut v =>
         note(mut v, t, "detail", detail)
         problem(mut v, t, "error", s.error)
-        primary(mut v, t, "go", go, s.busy, to_staff(.Confirm))
+        kit.button(mut v, "go", go, kit.ButtonSpec { kind, fill: true, disabled: s.busy }, t, to_staff(.Confirm))
         kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_staff(.Close))
     }
 }
@@ -200,9 +228,9 @@ pub fn staff_overlay(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
         .Owner(form) => person(mut v, t, s, "Turn on staff PINs", form, "PIN", PIN_HINT.clone(), "Turn on", "You become the owner. The app will ask for a PIN when it starts and after it has been left idle.", false)
         .Add(form) => person(mut v, t, s, "Add staff", form, "PIN", PIN_HINT.clone(), "Add", "", true)
         .Edit(edit) => person(mut v, t, s, "Edit ${kit.isolate(edit.was)}", edit.form, "New PIN", "Leave empty to keep the current PIN. $PIN_HINT", "Save", "", !edit.owner)
-        .Remove(who) => confirm(mut v, t, s, "Remove ${kit.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove")
-        .Renew => confirm(mut v, t, s, "Make a new recovery code?", "The code you wrote down before stops working. The new code is shown once.", "Make a new code")
-        .TurnOff => confirm(mut v, t, s, "Turn off staff PINs?", "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale.", "Turn off")
+        .Remove(who) => confirm(mut v, t, s, "Remove ${kit.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove", .Destructive)
+        .Renew => confirm(mut v, t, s, "Make a new recovery code?", "The code you wrote down before stops working. The new code is shown once.", "Make a new code", .Default)
+        .TurnOff => confirm(mut v, t, s, "Turn off staff PINs?", "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale.", "Turn off", .Destructive)
     }
 }
 
@@ -309,12 +337,7 @@ pub fn staff_update(mut s: StaffSettings, msg: StaffMsg, mut t: Turn) {
             s.busy = true
         }
         .SaveMinutes(typed) => {
-            let minutes = std.num.parse_u64(typed) catch { _ => 0 }
-            if minutes >= 1 && minutes <= staff.MAX_AUTO_LOCK_MINUTES {
-                t.run(.SetAutoLock { minutes })
-            } else {
-                t.toast("Choose from 1 to ${staff_max_idle()} minutes.")
-            }
+            if minutes_of(typed) is .Some(minutes) { t.run(.SetAutoLock { minutes }) }
         }
     }
 }

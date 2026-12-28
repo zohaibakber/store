@@ -140,7 +140,8 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     }
     kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => pressed(list[i].press) }) { mut v =>
         let back: Option<Msg> = if m.history.past.is_empty() { .None } else { .Some(.Back) }
-        kit.page_header(mut v, "header", m.history.current.title(), 900.0, back, t) { mut _v => {} }
+        let title = if m.history.current is .SettingsSection { .. } { "Settings" } else { m.history.current.title() }
+        kit.page_header(mut v, "header", title, 900.0, back, t) { mut _v => {} }
         let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
             if !m.allowed() {
@@ -154,22 +155,31 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     }
 }
 
+priv fn section_icon(section: Section) -> kit.Icon {
+    match section {
+        .Account => .UserCircle,
+        .Organization => .Building03,
+        .Receipts => .Invoice03,
+        .Data => .Database01,
+        .General => .Settings01,
+        .Staff => .UserGroup,
+    }
+}
+
 priv fn settings_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let sections = settings_sections(m)
-    let chosen: u64 = sections.len()
-    if m.history.current is .SettingsSection { section } {
-        for i in 0..sections.len() {
-            if sections[i] == section { chosen = i }
-        }
+    let chosen: Option<Section> = match m.history.current {
+        .SettingsSection { section } => .Some(section)
+        _ => .None
     }
-    v.row("settings", ui.Box { h: .Hug, gap: 24.0, align: .Start }) { mut v =>
+    v.row("settings", ui.Box { h: .Hug, gap: 32.0, align: .Start }) { mut v =>
         v.col("sections", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug, gap: 4.0 }) { mut v =>
             for i in 0..sections.len() {
-                let spec = kit.ButtonSpec { kind: if i == chosen { .Default } else { .Ghost }, fill: true }
-                kit.button(mut v, sections[i].title(), sections[i].title(), spec, t, .Go(settings(sections[i])))
+                let item = kit.NavItem { label: sections[i].title(), icon: section_icon(sections[i]) }
+                kit.nav_link(mut v, sections[i].title(), item, chosen is .Some(on) && on == sections[i], t, .Go(settings(sections[i])))
             }
         }
-        v.col("section", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v => draw_screen(m.screen, m, mut v) }
+        v.col("section", ui.Box { w: .Fill, max_w: 768.0, h: .Hug, gap: 16.0 }) { mut v => draw_screen(m.screen, m, mut v) }
     }
 }
 

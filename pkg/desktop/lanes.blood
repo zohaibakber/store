@@ -29,7 +29,13 @@ priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, s
             e => .Failed("Could not read this device's data. $e")
         },
         .StaffEvents => try {
-            .StaffEvents(staff.staff_events()?)
+            let now = std.sys.Clock.wall()
+            let lines: Vec<ActivityLine> = []
+            for event in staff.staff_events()? {
+                let when = worded(event.at, now)
+                lines.push(ActivityLine { event: event.clone(), when })
+            }
+            .StaffEvents(lines)
         } catch {
             e => .Failed("Could not read recent activity. $e")
         },

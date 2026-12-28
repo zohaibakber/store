@@ -155,10 +155,11 @@ priv fn Model.toast(mut m: Model, title: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Model.apply_gate(mut m: Model, state: staff.State) {
+    let first = m.gate is .None
     let was_covered = m.covered()
     let locked = state is .Locked { .. }
     m.gate = .Some(state.clone())
-    if locked && !was_covered {
+    if locked && (first || !was_covered) {
         m.arrive()
         m.recovery_code = ""
         m.toasts.clear()

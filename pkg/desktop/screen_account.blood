@@ -7,18 +7,24 @@ priv fn account(msg: AccountMsg) -> Msg { .Screen(.Account(msg)) }
 
 pub fn account_draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    kit.card(mut v, "account", "Account", t) { mut v =>
+    kit.section(mut v, "account", "Account", "", t, { mut _v => {} }) { mut v =>
         match m.profile {
             .None => {
-                kit.text(mut v, "device", "This device", kit.TEXT_SM, .Medium, t.fg)
-                note(mut v, t, "local", "Products, stock and sales are saved on this device only. Sign in to sync them across devices.")
-                kit.button(mut v, "sign-in", "Sign in to sync", kit.ButtonSpec { kind: .Default, icon: .Some(.Login01) }, t, account(.SignIn))
+                kit.setting_row(mut v, "device", "This device", "Products, stock and sales are saved on this device only. Sign in to sync them across devices.", t) { mut v =>
+                    kit.button(mut v, "sign-in", "Sign in to sync", kit.ButtonSpec { kind: .Default, icon: .Some(.Login01) }, t, account(.SignIn))
+                }
             }
             .Some(profile) => {
-                kit.text(mut v, "name", profile.name, kit.TEXT_SM, .Medium, t.fg)
-                kit.text(mut v, "email", profile.email, kit.TEXT_XS, .Regular, t.muted_fg)
-                note(mut v, t, "stays", "Local data stays on this device until another account signs in.")
-                kit.button(mut v, "log-out", "Log out", kit.ButtonSpec { icon: .Some(.Logout) }, t, account(.LogOut))
+                let named = !profile.name.is_empty() && profile.name != profile.email
+                let shown = if named { profile.name.clone() } else { profile.email.clone() }
+                let under = if named { profile.email.clone() } else { "" }
+                kit.setting_row(mut v, "user", shown, under, t) { mut v =>
+                    kit.button(mut v, "log-out", "Log out", kit.ButtonSpec { icon: .Some(.Logout) }, t, account(.LogOut))
+                }
+                kit.rule(mut v, "line", t)
+                v.col("stays", ui.Box { h: .Hug, pad: ui.Insets.xy(kit.PAGE_PAD, 12.0) }) { mut v =>
+                    note(mut v, t, "note", "Local data stays on this device until another account signs in.")
+                }
             }
         }
     }

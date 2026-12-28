@@ -1,0 +1,82 @@
+namespace kit
+
+/// The width a description is wrapped to, for text `ui` cannot lay out by itself.
+priv const DETAIL_W: f32 = 320.0
+
+/// A hairline across the container.
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme) {
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+}
+
+/// A card whose content runs edge to edge: a 48-point title row with `actions` at its end, then rows.
+pub fn section<Msg>(mut v: ui.View<Msg>, key: str, title: str, detail: str, t: Theme, actions: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: RADIUS_LG, pad: ui.Insets.all(1.0) })
+    v.col(key, ui.Box { h: .Hug, style: st }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: HEADER_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(PAGE_PAD, 0.0) }) { mut v =>
+            text(mut v, "title", title, TEXT_BASE, .Medium, t.fg)
+            if !detail.is_empty() { text(mut v, "detail", detail, TEXT_XS, .Regular, t.muted_fg) }
+            v.space()
+            actions(mut v)
+        }
+        rule(mut v, "line", t)
+        body(mut v)
+    }
+}
+
+/// What the setting is on the left, the control that changes it on the right.
+pub fn setting_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, detail: str, t: Theme, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Hug, align: .Center, gap: 16.0, pad: ui.Insets.xy(PAGE_PAD, 12.0) }) { mut v =>
+        v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            text(mut v, "title", title, TEXT_SM, .Medium, t.fg)
+            if !detail.is_empty() { paragraph(mut v, "detail", detail, DETAIL_W, TEXT_XS, .Regular, t.muted_fg, .Start) }
+        }
+        v.row("control", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v => control(mut v) }
+    }
+}
+
+/// What a picture of a theme shows.
+@derive(Copy)
+pub enum Preview { Split, Light, Dark }
+
+/// A small picture of a theme with its name under it; the chosen one is ringed.
+pub fn theme_choice<Msg>(mut v: ui.View<Msg>, key: str, label: str, preview: Preview, chosen: bool, t: Theme, move msg: Msg) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.stack("frame", ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: 56.0 } }) { mut v =>
+            let id = v.scope_id().child("action")
+            let hit = v.style(ui.Style {
+                font: ui.Font.sized(0.0, 0)
+                bg: .Some(ui.Color.clear())
+                border: .Some(if chosen { t.primary } else { t.border })
+                border_w: if chosen { 2.0 } else { 1.0 }
+                radius: RADIUS_MD
+                focus_for: id
+            })
+            v.button_box("action", label, .Fill, .Fill, hit, move msg)
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            v.row("picture", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+                v.decorative()
+                if preview is .Split {
+                    half(mut v, "light", false)
+                    half(mut v, "dark", true)
+                } else {
+                    half(mut v, "whole", preview is .Dark)
+                }
+            }
+        }
+        text(mut v, "label", label, TEXT_XS, .Regular, if chosen { t.fg } else { t.muted_fg })
+    }
+}
+
+priv fn half<Msg>(mut v: ui.View<Msg>, key: str, dark: bool) {
+    let sample = if dark { Theme.dark() } else { Theme.light() }
+    let ground = v.style(ui.Style { bg: .Some(sample.sidebar), radius: RADIUS_SM, pad: ui.Insets { left: 6.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        let page = v.style(ui.Style { bg: .Some(sample.bg), radius: RADIUS_SM, pad: ui.Insets.all(6.0) })
+        v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: page }) { mut v =>
+            let bar = v.style(ui.Style { bg: .Some(sample.input), radius: 2.0 })
+            v.rect("one", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: bar })
+            v.rect("two", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: bar })
+        }
+    }
+}
