@@ -1,0 +1,21 @@
+namespace replica
+
+/// Why the replica cannot do what was asked. A refused command is a [[shop.Refusal]] instead, and a
+/// failing database an `sql.Error`.
+@derive(Eq, Show)
+pub enum Error {
+    /// [[replica.open]] has not run on this database.
+    NotOpen
+    NotRegistered
+    /// The registration or receipt is for another replica.
+    OtherReplica
+    /// The server's shop was restored or re-keyed. Unsent commands are kept.
+    EpochChanged
+    IncarnationChanged
+    /// Commands were already sent under numbers that the server has given to others.
+    SentBeforeRegistration
+    ReceiptMismatch
+    BadSnapshot { reason: str }
+    /// The snapshot is older than a copy that is sound, so there is nothing to install.
+    SnapshotBehind
+}

@@ -1,0 +1,87 @@
+namespace replica
+
+/// Thrown to take back what a command wrote once it has been seen.
+priv struct Probed { priv decision: shop.Decision }
+
+priv fn probe(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db } fails { sql.Error } {
+    try {
+        sql.savepoint() {
+            let decision = c.decide(by)?
+            fail Probed { decision }
+        }?
+    } catch {
+        Probed { decision } => decision.clone(),
+        _ => ?,
+    }
+}
+
+/// Applies a command on top of the server's records, keeping what each record it changes was before.
+/// A command that no longer applies writes nothing.
+priv fn apply(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db } fails { sql.Error } {
+    let seen = probe(c, by)?
+    if seen.outcome is .Rejected { .. } { return seen }
+    for change in seen.changes { keep_base(change.entity, change.entity_id)? }
+    c.decide(by)?
+}
+
+priv fn keep_base(entity: shop.Entity, id: str) needs { sql.Db } fails { sql.Error } {
+    let name = entity.name()
+    if sql"SELECT 1 FROM base WHERE entity = $name AND id = $id".scalar_opt<i64>()? is .Some(_) { return }
+    let version: u64 = 0
+    let row: Option<str> = .None
+    if entity.image(id)? is .Some(image) {
+        version = image.row_version
+        row = .Some(image.row.clone())
+    }
+    let _ = sql"INSERT INTO base VALUES($name, $id, $version, $row)".exec()?
+}
+
+@derive(sql.Row)
+priv struct Base { priv entity: str, priv id: str, priv row_version: u64, priv row: Option<str> }
+
+priv fn entity_named(name: str) -> shop.Entity fails { sql.Error } {
+    for e in shop.Entity.values() {
+        if e.name() == name { return e }
+    }
+    fail .Decode
+}
+
+/// Takes back every pending command's effects, leaving the server's records. All the rows go before
+/// any comes back, so that a name or number passing between two records never collides.
+priv fn undo(mut touched: Vec<Key>) needs { sql.Db } fails { sql.Error } {
+    let kept = sql"SELECT * FROM base".query_as<Base>()?
+    for b in kept {
+        let entity = entity_named(b.entity)?
+        entity.remove(b.id)?
+        touched.push(Key { entity, id: b.id.clone() })
+    }
+    for b in kept {
+        if b.row is .Some(row) {
+            let image = shop.Image { entity: entity_named(b.entity)?, entity_id: b.id.clone(), row_version: b.row_version, row: row.clone() }
+            image.insert() catch {
+                std.json.Bad { .. } => fail sql.Error.Decode,
+                _ => ?,
+            }
+        }
+    }
+    let _ = sql"DELETE FROM base".exec()?
+}
+
+/// Applies the commands that are still pending, in the order they were made.
+priv fn redo(by: shop.Member, mut touched: Vec<Key>) needs { sql.Db } fails { sql.Error } {
+    let pending = sql"""
+        SELECT command FROM outbox WHERE status IN ('pending', 'accepted') ORDER BY client_sequence
+        """.query_as<Queued>()?
+    for q in pending {
+        for change in apply(q.decode()?, by)?.changes {
+            touched.push(Key { entity: change.entity, id: change.entity_id.clone() })
+        }
+    }
+}
+
+@derive(sql.Row)
+priv struct Queued { priv command: str }
+
+priv fn Queued.decode(q: Queued) -> shop.Command fails { sql.Error } {
+    std.json.decode<shop.Command>(q.command) catch { std.json.Bad { .. } => fail .Decode }
+}

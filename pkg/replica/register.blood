@@ -1,0 +1,58 @@
+namespace replica
+
+/// What to send the server to add or renew this replica.
+pub fn registration() -> authority.Register needs { sql.Db } fails { Error, sql.Error } {
+    authority.Register {
+        replica_id: load_state()?.replica_id
+        device_label: .None
+        schema_version: shop.Positive.new(SCHEMA_VERSION)
+    }
+}
+
+@derive(sql.Row)
+priv struct Numbered {
+    priv operation_id: shop.Id<shop.Operation>
+    priv client_sequence: authority.Sequence
+    priv sent: bool
+}
+
+/// Takes the server's answer to a registration. The first one also numbers the commands made before
+/// it, after the ones the server has already had from this replica.
+pub fn registered(r: authority.Registration) -> Notice needs { sql.Db } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            if r.replica_id != s.replica_id { fail Error.OtherReplica }
+            if s.registered {
+                require_history(s, r.epoch, r.incarnation)?
+            } else {
+                let pending = sql"""
+                    SELECT operation_id, client_sequence, sent FROM outbox
+                    WHERE status = ${Status.Pending} ORDER BY client_sequence
+                    """.query_as<Numbered>()?
+                let next = r.next_client_sequence.n
+                for command in pending {
+                    let number = authority.Sequence { n: next }
+                    if command.sent && command.client_sequence != number { fail Error.SentBeforeRegistration }
+                    let _ = sql"UPDATE outbox SET client_sequence = $number WHERE operation_id = ${command.operation_id}".exec()?
+                    next += 1
+                }
+                let _ = sql"""
+                    UPDATE replica SET epoch = ${r.epoch}, incarnation = ${r.incarnation},
+                        next_client_sequence = $next, registered = 1
+                    """.exec()?
+            }
+            let _ = sql"""
+                UPDATE replica SET announced_schema = $SCHEMA_VERSION,
+                    lowest_active_schema = ${r.lowest_active_schema_version}
+                """.exec()?
+            notice([])?
+        }
+    }?
+}
+
+priv fn require_history(s: State, epoch: str, incarnation: str) fails { Error } {
+    if !s.registered { fail Error.NotRegistered }
+    if epoch != s.epoch { fail Error.EpochChanged }
+    if incarnation != s.incarnation { fail Error.IncarnationChanged }
+}

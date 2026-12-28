@@ -1,0 +1,48 @@
+namespace replica
+
+priv struct Seen { priv digest: authority.Digest }
+
+/// Whether the server's records, without the pending commands, still match its digest at the same
+/// sequence. If they do not, the replica needs a snapshot.
+pub fn check(digest: authority.Digest) -> bool needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let _ = load_state()?
+            let mine = server_digest()?
+            let sound = settle_digest(digest, mine)?
+            if !sound { set_coverage(.NeedsSnapshot)? }
+            sound
+        }
+    }?
+}
+
+/// The digest of the records without the pending commands, which are all back afterwards.
+priv fn server_digest() -> authority.Digest needs { sql.Db } fails { sql.Error } {
+    try {
+        sql.savepoint() {
+            let touched: Vec<Key> = []
+            undo(mut touched)?
+            let digest = authority.digest()?
+            fail Seen { digest }
+        }?
+    } catch {
+        Seen { digest } => digest.clone(),
+        _ => ?,
+    }
+}
+
+/// Compares the records as they stand, which must be the server's alone.
+priv fn verify(theirs: authority.Digest) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    settle_digest(theirs, authority.digest()?)?
+}
+
+/// Only the kinds this build knows are compared. A digest made another way says nothing.
+priv fn settle_digest(theirs: authority.Digest, mine: authority.Digest) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if theirs.version != mine.version { return true }
+    for e in shop.Entity.values() {
+        if theirs.entities.lookup(e.name()) != mine.entities.lookup(e.name()) { return false }
+    }
+    let at = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let _ = sql"UPDATE replica SET verified_at = $at".exec()?
+    true
+}

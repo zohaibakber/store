@@ -14,33 +14,71 @@ pub struct Image {
 
 /// Up to `limit` records of kind `e` whose ids sort after `after`, in id order.
 pub fn Entity.images(e: Entity, after: str, limit: u64) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
+    e.images_where(sql"id > $after", limit)?
+}
+
+priv fn Entity.images_where(e: Entity, condition: sql.Query, limit: u64) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
+    let query = sql"SELECT * FROM ${sql.ident(e.table())} WHERE $condition ORDER BY id LIMIT $limit"
     match e {
-        .Category => saved_images<Category>(after, limit)?,
-        .Product => saved_images<Product>(after, limit)?,
-        .Batch => saved_images<Batch>(after, limit)?,
-        .Invoice => saved_images<Invoice>(after, limit)?,
-        .InvoiceItem => saved_images<Invoice.Item>(after, limit)?,
-        .Supplier => saved_images<Supplier>(after, limit)?,
-        .PurchaseOrder => saved_images<PurchaseOrder>(after, limit)?,
-        .PurchaseOrderItem => saved_images<PurchaseOrder.Item>(after, limit)?,
+        .Category => saved_images<Category>(query)?,
+        .Product => saved_images<Product>(query)?,
+        .Batch => saved_images<Batch>(query)?,
+        .Invoice => saved_images<Invoice>(query)?,
+        .InvoiceItem => saved_images<Invoice.Item>(query)?,
+        .Supplier => saved_images<Supplier>(query)?,
+        .PurchaseOrder => saved_images<PurchaseOrder>(query)?,
+        .PurchaseOrderItem => saved_images<PurchaseOrder.Item>(query)?,
         .StockMovement => [
             Image { entity: e, entity_id: m.id.text.clone(), row_version: 1, row: std.json.encode(m) }
-            for m in after_id(e, after, limit).query_as<Movement>()?
+            for m in query.query_as<Movement>()?
         ],
     }
 }
 
-priv fn saved_images<T: Record + std.Json + sql.Row>(after: str, limit: u64) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
+priv fn saved_images<T: Record + std.Json + sql.Row>(query: sql.Query) -> Vec<Image> needs { sql.Db } fails { sql.Error } {
     let e = Record.entity<T>()
     [
         Image { entity: e, entity_id: s.id.text.clone(), row_version: s.stamp.row_version, row: std.json.encode(s) }
-        for s in after_id(e, after, limit).query_as<Saved<T>>()?
+        for s in query.query_as<Saved<T>>()?
     ]
-}
-
-priv fn after_id(e: Entity, after: str, limit: u64) -> sql.Query {
-    sql"SELECT * FROM ${sql.ident(e.table())} WHERE id > $after ORDER BY id LIMIT $limit"
 }
 
 /// Roughly the length of `i` as JSON.
 pub fn Image.byte_len(i: Image) -> u64 { i.row.len() + i.entity_id.len() + 80 }
+
+/// The record of kind `e` with this id.
+pub fn Entity.image(e: Entity, id: str) -> Option<Image> needs { sql.Db } fails { sql.Error } {
+    e.images_where(sql"id = $id", 1)?.get_cloned(0)
+}
+
+/// Removes the record of kind `e` with this id, if there is one.
+pub fn Entity.remove(e: Entity, id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM ${sql.ident(e.table())} WHERE id = $id".exec()?
+}
+
+/// Removes every record.
+pub fn clear() needs { sql.Db } fails { sql.Error } {
+    for e in Entity.values() {
+        let _ = sql"DELETE FROM ${sql.ident(e.table())}".exec()?
+    }
+}
+
+/// Adds a record exactly as another copy of the shop holds it. A replica uses this on what the server
+/// decided, so no rule is checked again.
+pub fn Image.insert(i: Image) needs { sql.Db } fails { std.json.Bad, sql.Error } {
+    match i.entity {
+        .Category => i.insert_as<Category>()?,
+        .Product => i.insert_as<Product>()?,
+        .Batch => i.insert_as<Batch>()?,
+        .Invoice => i.insert_as<Invoice>()?,
+        .InvoiceItem => i.insert_as<Invoice.Item>()?,
+        .Supplier => i.insert_as<Supplier>()?,
+        .PurchaseOrder => i.insert_as<PurchaseOrder>()?,
+        .PurchaseOrderItem => i.insert_as<PurchaseOrder.Item>()?,
+        .StockMovement => insert(i.entity, std.json.decode<Movement>(i.row)?)?,
+    }
+}
+
+priv fn Image.insert_as<T: Record + std.Json + sql.Row + sql.Params>(i: Image) needs { sql.Db } fails { std.json.Bad, sql.Error } {
+    insert(i.entity, std.json.decode<Saved<T>>(i.row)?)?
+}
