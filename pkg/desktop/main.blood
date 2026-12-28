@@ -2,7 +2,7 @@ namespace desktop
 
 priv const WIDTH: f32 = 1180.0
 priv const HEIGHT: f32 = 800.0
-priv const AUTH_URL: str = "https://auth.tabaaq.com"
+priv const AUTH_URL: str = "https://auth.tabaaq.app"
 
 priv struct Config {
     data: str,
