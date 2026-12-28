@@ -1,0 +1,7 @@
+/// Purchase order messages, cost totals, WhatsApp links, and en-PK display formatting.
+Package {
+    name: "purchasing"
+    version: "0.1.0"
+    caps: [.Clock]
+    deps: [Dep { name: "shop", caps: [.Clock] }]
+}

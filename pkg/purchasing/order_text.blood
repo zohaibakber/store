@@ -1,0 +1,84 @@
+namespace purchasing
+
+priv fn present(value: Option<str>) -> Option<view str> {
+    let .Some(s) = value else { return .None }
+    let trimmed: view str = s.trim_view()
+    if trimmed.len() == 0 { .None } else { .Some(trimmed) }
+}
+
+/// Returns `order.total` when the order has at least one line and every line has a `pack_cost`.
+pub fn order_cost_total(order: shop.PurchaseOrder, lines: [shop.PurchaseOrder.Line]) -> Option<shop.Money> {
+    if lines.len() == 0 { return .None }
+    for line in lines {
+        if line.pack_cost is .None { return .None }
+    }
+    .Some(order.total)
+}
+
+priv fn push_header(
+    mut sections: Vec<str>,
+    store_name: Option<str>,
+    order: shop.PurchaseOrder,
+    created_at: u64,
+    supplier: Option<shop.Supplier>,
+    format_date: u64 -> str,
+) {
+    let header: Vec<str> = ["Purchase order #${format_order_number(order.order_number)}"]
+    if present(store_name) is .Some(store) { header.push("From: $store") }
+    if supplier is .Some(sup) {
+        let name: str = sup.name.text
+        let trimmed: view str = name.trim_view()
+        if trimmed.len() > 0 { header.push("To: $trimmed") }
+    }
+    header.push("Date: ${format_date(created_at)}")
+    if order.expected_at is .Some(expected) {
+        let expected_ms: u64 = expected.n
+        header.push("Expected: ${format_date(expected_ms)}")
+    }
+    sections.push(std.text.join(header, "\n"))
+}
+
+priv fn push_lines(
+    mut sections: Vec<str>,
+    lines: [shop.PurchaseOrder.Line],
+    format_quantity: shop.PurchaseOrder.Line -> str,
+) {
+    if lines.len() == 0 { return }
+    let items: Vec<str> = Vec.with_capacity<str>(lines.len())
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let raw_name: str = line.product_name.text
+        let name: view str = raw_name.trim_view()
+        let qty = format_quantity(line)
+        let row: str = "${i + 1}. $name - $qty"
+        if line.pack_cost is .Some(cost) {
+            row.push(" @ ${format_price(.Some(cost))} per pack")
+        }
+        items.push(row)
+    }
+    sections.push(std.text.join(items, "\n"))
+}
+
+/// Renders the plain-text purchase order message shared with suppliers.
+pub fn order_text(
+    store_name: Option<str>,
+    order: shop.PurchaseOrder,
+    created_at: u64,
+    lines: [shop.PurchaseOrder.Line],
+    supplier: Option<shop.Supplier>,
+    format_date: u64 -> str,
+    format_quantity: shop.PurchaseOrder.Line -> str,
+) -> str {
+    let sections: Vec<str> = Vec.with_capacity<str>(4)
+    push_header(mut sections, store_name, order, created_at, supplier, format_date)
+    push_lines(mut sections, lines, format_quantity)
+    if order_cost_total(order, lines) is .Some(total) {
+        sections.push("Total: ${format_price(.Some(total))}")
+    }
+    if order.note is .Some(note) {
+        let raw_note: str = note.text
+        let trimmed: view str = raw_note.trim_view()
+        if trimmed.len() > 0 { sections.push("Note: $trimmed") }
+    }
+    std.text.join(sections, "\n\n")
+}
