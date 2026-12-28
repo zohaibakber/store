@@ -17,7 +17,7 @@ const INDICATOR = {
 export const InsightMeter = <M>(
   h: Html.H<M>,
   options: {
-    readonly key?: string;
+    readonly key: string;
     readonly class?: string;
     readonly label: string;
     readonly max: number;
@@ -28,6 +28,7 @@ export const InsightMeter = <M>(
   const bound = options.max > 0 ? options.max : 1;
   return h.div.class("min-w-0", INDICATOR[options.tone ?? "chart"], options.class).children(
     Meter(h, {
+      key: options.key,
       element: h.div.attr("aria-label", options.label),
       props: { max: bound, min: 0, value: options.value },
     }),

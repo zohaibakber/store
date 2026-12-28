@@ -208,6 +208,7 @@ export const StockHealth = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                     )
                     .children(StatusDot(h, status), meta.label),
                   InsightMeter(h, {
+                    key: `health-${status}`,
                     class: "max-w-60 flex-1",
                     label: `${meta.label}: ${formatCount(count, "product")}`,
                     max: tracked,
@@ -346,6 +347,7 @@ export const TopSellers = <M>(h: Html.H<M>, period: SalesPeriod) => {
                       TableCell(h).children(
                         h.div.class("flex items-center justify-end gap-2").children(
                           InsightMeter(h, {
+                            key: `share-${product.productId}`,
                             class: "w-16",
                             label: `${product.name}: ${formatShare(product.share)} of product revenue`,
                             max: topShare,
@@ -411,6 +413,7 @@ export const SalesRhythm = <M>(h: Html.H<M>, summary: InsightsSummary) => {
                               .class("w-14 shrink-0 tabular-nums")
                               .children(formatHour(entry.hour)),
                             InsightMeter(h, {
+                              key: `hour-${entry.hour}`,
                               class: "flex-1",
                               label: `${formatHour(entry.hour)}: ${formatCount(entry.invoices, "sale")}`,
                               max: busiestHours[0]?.invoices ?? 1,
