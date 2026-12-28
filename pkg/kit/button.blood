@@ -1,0 +1,116 @@
+namespace kit
+
+priv const DISABLED_OPACITY: f32 = 0.64
+
+@derive(Copy, Eq)
+pub enum Kind { Default, Outline, Ghost, Destructive }
+
+@derive(Copy, Eq)
+pub enum Size { Sm, Md, Lg }
+
+@derive(Copy)
+pub struct ButtonSpec {
+    kind: Kind = .Outline
+    size: Size = .Md
+    icon: Option<Icon> = .None
+    disabled: bool = false
+    fill: bool = false
+}
+
+pub fn Size.height(s: Size) -> f32 {
+    match s {
+        .Sm => CONTROL_SM
+        .Md => CONTROL
+        .Lg => CONTROL_LG
+    }
+}
+
+struct Paint {
+    bg: ui.Color
+    hover: ui.Color
+    fg: ui.Color
+    border: ui.Color
+    border_w: f32
+}
+
+priv fn paint(t: Theme, kind: Kind) -> Paint {
+    match kind {
+        .Default => Paint { bg: t.primary, hover: ui.Color.over_srgb(t.primary, t.bg, 0.10), fg: t.primary_fg, border: t.primary, border_w: 0.0 }
+        .Outline => Paint { bg: t.bg, hover: t.accent, fg: t.fg, border: t.input, border_w: 1.0 }
+        .Ghost => Paint { bg: ui.Color.clear(), hover: t.accent, fg: t.fg, border: ui.Color.clear(), border_w: 0.0 }
+        .Destructive => Paint { bg: t.destructive, hover: ui.Color.over_srgb(t.destructive, t.bg, 0.10), fg: ui.Color.from_rgb(0xffffff, 1.0), border: t.destructive, border_w: 0.0 }
+    }
+}
+
+/// A button, at `key/action`. A disabled one sends nothing.
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, t: Theme, move msg: Msg) {
+    let p = paint(t, spec.kind)
+    let h = spec.size.height()
+    let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let icon_w: f32 = if spec.icon is .Some(_) { 24.0 } else { 0.0 }
+    let side: f32 = if spec.size == .Sm { 10.0 } else { 12.0 }
+    v.stack(key, ui.Box { w, h: .Fixed { pt: h } }) { mut v =>
+        let id = v.scope_id().child("action")
+        let st = v.style(ui.Style {
+            font: ui.Font.aligned(TEXT_SM, font(TEXT_SM, .Medium).face, .Center)
+            bg: .Some(p.bg)
+            hover_bg: if spec.disabled { .None } else { .Some(p.hover) }
+            pressed_bg: if spec.disabled { .None } else { .Some(p.hover) }
+            color: .Some(p.fg)
+            border: .Some(p.border)
+            border_w: p.border_w
+            radius: RADIUS_MD
+            pad: ui.Insets { left: side + icon_w, top: (h - 20.0) / 2.0, right: side, bottom: (h - 20.0) / 2.0 }
+            opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 }
+            focus_for: id
+        })
+        if spec.disabled {
+            let _ = move msg
+            v.row("action", ui.Box { w, h: .Fill, style: st }) { mut v =>
+                v.describe(ui.DISABLED, "")
+                let words = v.style(ui.Style { font: font(TEXT_SM, .Medium), color: .Some(p.fg) })
+                v.text("label", label, words)
+            }
+        } else {
+            v.button_box("action", label, w, .Fill, st, move msg)
+        }
+        if spec.icon is .Some(which) {
+            let inset = v.style(ui.Style { pad: ui.Insets { left: side, top: (h - 16.0) / 2.0, right: 0.0, bottom: 0.0 }, opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })
+            v.col("mark", ui.Box { w: .Hug, h: .Fill, style: inset }) { mut v =>
+                v.decorative()
+                icon(mut v, "icon", which, 16.0, p.fg)
+            }
+        }
+    }
+}
+
+/// A square button that shows only an icon; `label` is what a screen reader says and the tooltip shows.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg) {
+    icon_button_keyed(mut v, key, label, which, size, kind, t, move msg) { mut _v => {} }
+}
+
+priv fn icon_button_keyed<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg, keys: |mut ui.View<Msg>| -> ()) {
+    let p = paint(t, kind)
+    let h = size.height()
+    v.stack(key, ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h } }) { mut v =>
+        let id = v.scope_id().child("action")
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0)
+            bg: .Some(p.bg)
+            hover_bg: .Some(p.hover)
+            pressed_bg: .Some(p.hover)
+            border: .Some(p.border)
+            border_w: p.border_w
+            radius: RADIUS_MD
+            pad: ui.Insets.zero()
+            focus_for: id
+        })
+        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        keys(mut v)
+        let inset = v.style(ui.Style { pad: ui.Insets.all((h - 16.0) / 2.0) })
+        v.col("mark", ui.Box { h: .Fill, style: inset }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", which, 16.0, p.fg)
+        }
+    }
+}

@@ -1,0 +1,127 @@
+namespace kit
+
+priv enum Msg { Table(TableMsg), Combo(ListMsg), Typed(str), Open, Close, Behind }
+
+priv struct State {
+    rows: u64 = 10_000
+    table: TableState = TableState {}
+    events: Vec<TableEvent> = []
+    query: str = ""
+    combo: ListState = ListState {}
+    picked: Option<u64> = .None
+    dialog: bool = false
+    behind: u64 = 0
+}
+
+priv fn columns() -> [Column; 3] {
+    [Column { title: "Name" }, Column { title: "Units", width: 100.0, numeric: true }, Column { title: "Price", width: 140.0, numeric: true }]
+}
+
+priv fn table_screen(s: State, mut v: ui.View<Msg>) {
+    let t = Theme.light()
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        table(mut v, "table", "Products", Blank { icon: .Package, title: "No products yet", detail: "" }, columns(), s.rows, s.table, 800.0, t, { _r => false }, { r, c => Cell { text: "${r}:${c}" } }, { m => .Table(m) })
+    }
+}
+
+priv fn form_screen(s: State, mut v: ui.View<Msg>) {
+    let t = Theme.light()
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            combobox(mut v, "combo", "Find", s.query, 20, s.combo, 320.0, t, { i => "Item ${i}" }, { move x => .Typed(x) }, { m => .Combo(m) })
+            button(mut v, "behind", "Behind", ButtonSpec {}, t, .Behind)
+            button(mut v, "open", "Open", ButtonSpec {}, t, .Open)
+        }
+        if s.dialog {
+            dialog(mut v, "dialog", "Archive?", t, .Close) { mut v =>
+                button(mut v, "ok", "Archive", ButtonSpec {}, t, .Close)
+            }
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Table(m) => {
+            if s.table.apply(m, s.rows) is .Some(e) { s.events.push(e) }
+        }
+        .Combo(m) => {
+            if s.combo.apply(m, 20) is .Some(i) { s.picked = .Some(i) }
+        }
+        .Typed(x) => {
+            s.query = x
+            s.combo.open = true
+            s.combo.restart()
+        }
+        .Open => s.dialog = true
+        .Close => s.dialog = false
+        .Behind => s.behind += 1
+    }
+    move cmds
+}
+
+test "a table of 10000 rows is driven by the keyboard" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(2048, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, table_screen)
+    let body = ui.key("root").child("table").child("body")
+    w.input_with(mut s, .Focus { id: body }, table_screen, on)
+    w.input_with(mut s, .Key { key: .Down }, table_screen, on)
+    assert s.table.cursor == 1
+    w.input_with(mut s, .Key { key: .End }, table_screen, on)
+    assert s.table.cursor == 9_999 && s.table.offset > 390_000.0
+    w.input_with(mut s, .Key { key: .PageUp }, table_screen, on)
+    assert s.table.cursor < 9_999 && s.table.cursor > 9_980
+    w.input_with(mut s, .Key { key: .Home }, table_screen, on)
+    assert s.table.cursor == 0 && s.table.offset == 0.0
+    w.input_with(mut s, .Key { key: .PageDown }, table_screen, on)
+    let page = s.table.cursor
+    assert page > 8 && page < 15
+    w.input_with(mut s, .Key { key: .Enter }, table_screen, on)
+    w.input_with(mut s, .Key { key: .Space }, table_screen, on)
+    assert s.events.len() == 2 && s.events[0] == .Open(page) && s.events[1] == .Toggle(page)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, key: ui.KeyIn) {
+    w.input_with(mut s, .Key { key }, form_screen, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+}
+
+test "a combobox keeps focus while arrows pick a match" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+    let field = ui.key("root").child("page").child("combo").child("field").child("input")
+    w.input_with(mut s, .Focus { id: field }, form_screen, on)
+    press(mut w, mut s, mut sh, .Down)
+    assert s.combo.open
+    for _ in 0..10u64 { press(mut w, mut s, mut sh, .Down) }
+    assert s.combo.cursor == 10 && s.combo.first == 3
+    press(mut w, mut s, mut sh, .Enter)
+    assert s.picked == .Some(10) && !s.combo.open
+    press(mut w, mut s, mut sh, .Down)
+    press(mut w, mut s, mut sh, .Escape)
+    assert !s.combo.open && s.picked == .Some(10)
+}
+
+test "a dialog keeps the keyboard inside and closes on Escape" {
+    for tabs in 1..8u64 {
+        let s = State { dialog: true }
+        let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+        for _ in 0..tabs { w.input_with(mut s, .Key { key: .Tab }, form_screen, on) }
+        w.input_with(mut s, .Key { key: .Enter }, form_screen, on)
+        assert s.behind == 0 && !s.combo.open && s.query.is_empty()
+    }
+    let s = State { dialog: true }
+    let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
+    w.input_with(mut s, .Activate { id: ui.key("root").child("page").child("behind").child("action") }, form_screen, on)
+    assert s.behind == 0
+    w.input_with(mut s, .Key { key: .Escape }, form_screen, on)
+    assert !s.dialog
+}

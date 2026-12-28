@@ -1,0 +1,116 @@
+namespace kit
+
+/// Where the highlight is in a popup list, and whether the list is showing.
+@derive(Copy, Eq)
+pub struct ListState {
+    pub open: bool = false
+    pub cursor: u64 = 0
+    pub first: u64 = 0
+}
+
+pub const LIST_ROWS: u64 = 8
+
+@derive(Copy, Eq)
+pub enum ListMsg {
+    Open
+    Close
+    Up
+    Down
+    Home
+    End
+    Scroll(u64)
+    Pick(u64)
+}
+
+/// Applies `msg` to a list of `count` items; the answer is the item the user chose.
+pub fn ListState.apply(mut s: ListState, msg: ListMsg, count: u64) -> Option<u64> {
+    let last = if count == 0 { 0 } else { count - 1 }
+    let picked: Option<u64> = .None
+    match msg {
+        .Open => { s.open = true }
+        .Close => { s.open = false }
+        .Up => {
+            if !s.open { s.open = true }
+            else if s.cursor > 0 { s.cursor -= 1 }
+        }
+        .Down => {
+            if !s.open { s.open = true }
+            else if s.cursor < last { s.cursor += 1 }
+        }
+        .Home => { s.cursor = 0 }
+        .End => { s.cursor = last }
+        .Scroll(to) => {
+            s.first = std.num.min(to, count.saturating_sub(LIST_ROWS))
+            return .None
+        }
+        .Pick(i) => {
+            if s.open && i < count {
+                s.cursor = i
+                s.open = false
+                picked = .Some(i)
+            }
+        }
+    }
+    if s.cursor > last { s.cursor = last }
+    if s.cursor < s.first { s.first = s.cursor }
+    if s.cursor >= s.first + LIST_ROWS { s.first = s.cursor + 1 - LIST_ROWS }
+    picked
+}
+
+/// Forgets where the highlight was, as when the items changed under a new search.
+pub fn ListState.restart(mut s: ListState) {
+    s.cursor = 0
+    s.first = 0
+}
+
+/// The floating rows below a control, the highlighted one filled. Draws at most [[LIST_ROWS]].
+priv fn popup<Msg>(mut v: ui.View<Msg>, key: str, state: ListState, count: u64, current: Option<u64>, t: Theme, label: |u64| -> str, send: |ListMsg| -> Msg) {
+    let end = std.num.min(state.first + LIST_ROWS, count)
+    let panel = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(t.popover)
+        border: .Some(t.border)
+        border_w: 1.0
+        radius: RADIUS_MD
+        pad: ui.Insets.all(4.0)
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.12
+    })
+    v.col(key, ui.Box { h: .Hug, style: panel }) { mut v =>
+        if count == 0 {
+            let pad = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0) })
+            v.row("none", ui.Box { style: pad }) { mut v => text(mut v, "text", "No results", TEXT_SM, .Regular, t.muted_fg) }
+        }
+        for i in state.first..end {
+            v.row_ix(i, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+                let id = v.scope_id().child("item")
+                let on = i == state.cursor
+                let name = label(i)
+                let st = v.style(ui.Style {
+                    font: font_for(name, TEXT_SM, if current is .Some(c) && c == i { .Medium } else { .Regular })
+                    color: .Some(t.fg)
+                    bg: .Some(if on { t.accent } else { ui.Color.clear() })
+                    hover_bg: .Some(t.accent)
+                    radius: RADIUS_SM
+                    pad: ui.Insets.xy(8.0, 6.0)
+                    focus_for: id
+                })
+                v.button_box("item", name, .Fill, .Fill, st, send(.Pick(i)))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}
+
+/// Keys every popup list answers, bound to the control that keeps focus while it is open.
+priv fn list_keys<Msg>(mut v: ui.View<Msg>, state: ListState, send: |ListMsg| -> Msg) {
+    v.on_key(.Up, ui.Mods {}, send(.Up))
+    v.on_key(.Down, ui.Mods {}, send(.Down))
+    if state.open {
+        v.on_key(.Escape, ui.Mods {}, send(.Close))
+        v.on_key(.Home, ui.Mods {}, send(.Home))
+        v.on_key(.End, ui.Mods {}, send(.End))
+    }
+}

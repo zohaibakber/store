@@ -1,0 +1,52 @@
+namespace kit
+
+priv const TRIGGER_PAD: f32 = 32.0
+
+/// A dropdown at `key/trigger`. Focus stays on the trigger: arrows move, Enter picks, Escape closes.
+pub fn select<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, chosen: Option<u64>, state: ListState, w: f32, t: Theme, item: |u64| -> str, send: |ListMsg| -> Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL } }) { mut v =>
+        let id = v.scope_id().child("trigger")
+        let value = if chosen is .Some(i) && i < count { item(i) } else { label.clone() }
+        let shown = fit(mut v, value, TEXT_SM, .Regular, w - TRIGGER_PAD - 12.0)
+        let st = v.style(ui.Style {
+            font: font_for(shown, TEXT_SM, .Regular)
+            color: .Some(if chosen is .Some(_) { t.fg } else { t.muted_fg })
+            bg: .Some(t.bg)
+            hover_bg: .Some(t.accent)
+            border: .Some(t.input)
+            border_w: 1.0
+            radius: RADIUS_MD
+            pad: ui.Insets { left: 12.0, top: 6.0, right: TRIGGER_PAD, bottom: 6.0 }
+            focus_for: id
+        })
+        v.button_box("trigger", shown, .Fill, .Fill, st, send(if state.open { .Pick(state.cursor) } else { .Open }))
+        v.describe(if state.open { ui.EXPANDED } else { 0 }, "")
+        list_keys(mut v, state, send)
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 0.0 } })
+        v.row("mark", ui.Box { h: .Fill, justify: .End, style: inset }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", .UnfoldMore, 16.0, t.muted_fg)
+        }
+        if state.open {
+            let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+            v.col("menu", ui.Box { style: below }) { mut v =>
+                popup(mut v, "list", state, count, chosen, t, item, send)
+            }
+        }
+    }
+}
+
+/// A button that opens a list of actions.
+pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, send: |ListMsg| -> Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: CONTROL }, h: .Fixed { pt: CONTROL } }) { mut v =>
+        icon_button_keyed(mut v, "trigger", label, which, .Md, .Ghost, t, send(if state.open { .Pick(state.cursor) } else { .Open })) { mut v =>
+            list_keys(mut v, state, send)
+        }
+        if state.open {
+            let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+            v.col("menu", ui.Box { w: .Fixed { pt: w }, style: below }) { mut v =>
+                popup(mut v, "list", state, count, .None, t, item, send)
+            }
+        }
+    }
+}

@@ -1,0 +1,61 @@
+namespace kit
+
+priv const FACE_REGULAR: u8 = 16
+priv const FACE_MEDIUM: u8 = 17
+priv const FACE_MONO: u8 = 18
+priv const FACE_ARABIC: u8 = 19
+priv const FACE_ARABIC_MEDIUM: u8 = 20
+
+@derive(Copy, Eq)
+pub enum Weight { Regular, Medium, Mono }
+
+pub fn font(size: f32, weight: Weight) -> ui.Font {
+    let face = match weight {
+        .Regular => FACE_REGULAR
+        .Medium => FACE_MEDIUM
+        .Mono => FACE_MONO
+    }
+    ui.Font.sized(size, face)
+}
+
+/// The face for `value`: `ui` has a single fallback font, so Urdu has to be asked for by name.
+pub fn font_for(value: str, size: f32, weight: Weight) -> ui.Font {
+    for c in value.chars() {
+        if (c >= 0x600 && c <= 0x6ff) || (c >= 0x750 && c <= 0x77f) || (c >= 0xfb50 && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff) {
+            return ui.Font.sized(size, if weight == .Medium { FACE_ARABIC_MEDIUM } else { FACE_ARABIC })
+        }
+    }
+    font(size, weight)
+}
+
+pub fn ink<Msg>(mut v: ui.View<Msg>, size: f32, weight: Weight, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, weight), color: .Some(color) })
+}
+
+pub fn text<Msg>(mut v: ui.View<Msg>, key: str, value: str, size: f32, weight: Weight, color: ui.Color) {
+    let st = v.style(ui.Style { font: font_for(value, size, weight), color: .Some(color) })
+    v.text(key, value, st)
+}
+
+/// `value`, cut with an ellipsis so it is at most `max_w` points wide.
+pub fn fit<Msg>(mut v: ui.View<Msg>, value: str, size: f32, weight: Weight, max_w: f32) -> str {
+    let f = font_for(value, size, weight)
+    if v.measure_text(value, f) <= max_w { return value.clone() }
+    let lo: u64 = 0
+    let hi: u64 = value.len()
+    while lo < hi {
+        let mid = value.floor_char_boundary((lo + hi + 1) / 2)
+        if mid <= lo { break }
+        let head: view str = value[0..mid]
+        if v.measure_text("$head…", f) <= max_w { lo = mid } else { hi = mid - 1 }
+    }
+    let cut = value.floor_char_boundary(lo)
+    let head: view str = value[0..cut]
+    "$head…"
+}
+
+/// Text that keeps to `w` points, cut with an ellipsis.
+pub fn clipped<Msg>(mut v: ui.View<Msg>, key: str, value: str, w: f32, size: f32, weight: Weight, color: ui.Color) {
+    let shown = fit(mut v, value, size, weight, w)
+    text(mut v, key, shown, size, weight, color)
+}
