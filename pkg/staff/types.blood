@@ -19,18 +19,8 @@ pub fn utf16_len(s: str) -> u64 {
     n
 }
 
-priv fn ascii_lower_str(s: str) -> str {
-    let b = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        let out = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
-        b.push_byte(out)
-    }
-    b.to_str() ?? ""
-}
-
 priv fn names_match(left: str, right: str) -> bool {
-    ascii_lower_str(left.trim()) == ascii_lower_str(right.trim())
+    std.text.eq_fold(left.trim(), right.trim())
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -181,33 +171,62 @@ impl sql.Param for EventKind {
 
 @derive(Eq, Ord, Hash, std.Json)
 @std.Json(transparent)
-pub struct StaffId {
+pub struct Id {
     pub text: str
 }
 
-pub fn StaffId.new(text: str) -> StaffId { StaffId { text: text.clone() } }
+pub fn Id.new(text: str) -> Id { Id { text: text.clone() } }
 
-impl Show for StaffId {
-    fn show(id: StaffId, mut s: str) { s.push(id.text) }
+impl Show for Id {
+    fn show(id: Id, mut s: str) { s.push(id.text) }
 }
 
-impl sql.FromVal for StaffId {
-    fn from_val(v: sql.Val) -> StaffId fails { sql.Error } {
-        StaffId { text: sql.FromVal.from_val<str>(v)? }
+impl sql.FromVal for Id {
+    fn from_val(v: sql.Val) -> Id fails { sql.Error } {
+        Id { text: sql.FromVal.from_val<str>(v)? }
     }
 }
 
-impl sql.ToVal for StaffId {
-    fn to_val(id: StaffId) -> sql.Val fails { sql.Error } { sql.text(id.text) }
+impl sql.ToVal for Id {
+    fn to_val(id: Id) -> sql.Val fails { sql.Error } { sql.text(id.text) }
 }
 
-impl sql.Param for StaffId {
-    fn write_sql(id: StaffId, mut b: sql.QueryBuilder) { b.push_to_val(id) }
+impl sql.Param for Id {
+    fn write_sql(id: Id, mut b: sql.QueryBuilder) { b.push_to_val(id) }
 }
 
+priv fn decode_scalar_at(s: str, at: u64) -> u32 {
+    let b0 = s.byte(at).to_u32()
+    if b0 < 0x80 { return b0 }
+    if b0 >= 0xC0 && b0 < 0xE0 && at + 1 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        return ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+    }
+    if b0 >= 0xE0 && b0 < 0xF0 && at + 2 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        let b2 = s.byte(at + 2).to_u32()
+        return ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+    }
+    if b0 >= 0xF0 && at + 3 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        let b2 = s.byte(at + 2).to_u32()
+        let b3 = s.byte(at + 3).to_u32()
+        return ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
+    }
+    b0
+}
+
+/// Matches JavaScript's `String.prototype.trim()` (Effect's `Schema.Trimmed`).
 priv fn is_trimmed_name(s: str) -> bool {
     let n = utf16_len(s)
-    n >= 1 && n <= MAX_NAME_LENGTH && s.byte(0) > ' ' && s.byte(s.len() - 1) > ' '
+    if n < 1 || n > MAX_NAME_LENGTH { return false }
+    if is_js_space(decode_scalar_at(s, 0)) { return false }
+    let last_start: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xC0 { last_start = i }
+    }
+    !is_js_space(decode_scalar_at(s, last_start))
 }
 
 priv fn is_pin_text(s: str) -> bool {
@@ -230,7 +249,9 @@ pub struct Name {
     priv text: ValidName
 }
 
-pub fn Name.new(text: str) -> Name { Name { text: ValidName(text.clone()) } }
+pub fn Name.parse(text: str) -> Option<Name> {
+    if is_trimmed_name(text) { .Some(Name { text: ValidName(text.clone()) }) } else { .None }
+}
 
 pub fn Name.text(name: Name) -> str { name.text.clone() }
 
@@ -243,7 +264,9 @@ pub struct Pin {
     priv digits: ValidPin
 }
 
-pub fn Pin.new(digits: str) -> Pin { Pin { digits: ValidPin(digits.clone()) } }
+pub fn Pin.parse(digits: str) -> Option<Pin> {
+    if is_pin_text(digits) { .Some(Pin { digits: ValidPin(digits.clone()) }) } else { .None }
+}
 
 pub fn Pin.digits(pin: Pin) -> str { pin.digits.clone() }
 
@@ -256,8 +279,12 @@ pub struct RecoveryCode {
     priv text: ValidRecoveryInput
 }
 
-pub fn RecoveryCode.new(text: str) -> RecoveryCode {
-    RecoveryCode { text: ValidRecoveryInput(text.clone()) }
+pub fn RecoveryCode.parse(text: str) -> Option<RecoveryCode> {
+    if utf16_len(text) <= MAX_RECOVERY_CODE_INPUT_LENGTH {
+        .Some(RecoveryCode { text: ValidRecoveryInput(text.clone()) })
+    } else {
+        .None
+    }
 }
 
 pub fn RecoveryCode.text(code: RecoveryCode) -> str { code.text.clone() }
@@ -271,8 +298,12 @@ pub struct AutoLockMinutes {
     priv minutes: ValidAutoLock
 }
 
-pub fn AutoLockMinutes.new(minutes: u64) -> AutoLockMinutes {
-    AutoLockMinutes { minutes: ValidAutoLock(minutes) }
+pub fn AutoLockMinutes.parse(minutes: u64) -> Option<AutoLockMinutes> {
+    if minutes >= 1 && minutes <= MAX_AUTO_LOCK_MINUTES {
+        .Some(AutoLockMinutes { minutes: ValidAutoLock(minutes) })
+    } else {
+        .None
+    }
 }
 
 pub fn AutoLockMinutes.value(a: AutoLockMinutes) -> u64 { a.minutes }
@@ -280,7 +311,7 @@ pub fn AutoLockMinutes.value(a: AutoLockMinutes) -> u64 { a.minutes }
 @derive(Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Member {
-    pub id: StaffId
+    pub id: Id
     pub name: str
     pub role: Role
 }
@@ -343,7 +374,7 @@ pub fn decide_add_staff(active: [Member], name: str) fails { Refusal } {
     }
 }
 
-pub fn decide_update_staff(active: [Member], id: StaffId, name: str, role: Role) -> Member
+pub fn decide_update_staff(active: [Member], id: Id, name: str, role: Role) -> Member
     fails { Refusal }
 {
     let found: Option<Member> = .None
@@ -369,7 +400,7 @@ pub fn decide_remove_staff(member: Option<Member>) -> Member fails { Refusal } {
     found.clone()
 }
 
-pub fn decide_hand_over_draft(roster_ids: [StaffId], from: StaffId, actor_id: StaffId)
+pub fn decide_hand_over_draft(roster_ids: [Id], from: Id, actor_id: Id)
     fails { Refusal }
 {
     if from == actor_id { fail Refusal.of(.UnknownStaff) }
@@ -384,8 +415,8 @@ priv fn compare_members(left: Member, right: Member) -> Ordering {
     let right_owner = right.role is .Owner
     if left_owner && !right_owner { return .Less }
     if !left_owner && right_owner { return .Greater }
-    let l = ascii_lower_str(left.name)
-    let r = ascii_lower_str(right.name)
+    let l = std.text.lower(left.name)
+    let r = std.text.lower(right.name)
     if l < r { .Less } else if l > r { .Greater } else { .Equal }
 }
 

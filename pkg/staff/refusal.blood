@@ -41,6 +41,7 @@ impl Show for Refusal {
     }
 }
 
+@derive(Copy)
 pub enum Error {
     Refused(Refusal)
     Storage(sql.Error)

@@ -2,7 +2,7 @@ namespace staff
 
 /// Per-device staff tables. Column names match the TypeScript replica schema so existing databases work unchanged.
 pub fn schema() -> sql.Migration {
-    sql.Migration { version: 1, name: "staff", up: """
+    sql.Migration { version: 4, name: "staff", up: """
 CREATE TABLE IF NOT EXISTS staff(
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,

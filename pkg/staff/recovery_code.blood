@@ -33,14 +33,14 @@ pub fn normalize_recovery_code(submitted: str) -> str {
         let d = std.text.decode_char(submitted, at)
         let c: u32 = d.c
         at += d.len
-        if c == 45 || is_space(c) { continue }
+        if c == 45 || is_js_space(c) { continue }
         let up = if c >= 97 && c <= 122 { c - 32 } else { c }
         push_scalar(mut b, up)
     }
     b.to_str() ?? ""
 }
 
-priv fn is_space(c: u32) -> bool {
+priv fn is_js_space(c: u32) -> bool {
     c == 32 || c == 9 || c == 10 || c == 13 || c == 0x0B || c == 0x0C
         || c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
         || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF

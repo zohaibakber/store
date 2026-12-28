@@ -1,31 +1,97 @@
 namespace staff
 
 priv const SETTINGS_ID: str = "singleton"
+priv const NS_PER_MINUTE: u64 = 60_000_000_000
 
 /// Who is currently unlocked in memory on this device. Never persisted to SQLite.
+/// Idle time uses the monotonic clock (`std.sys.Clock.now()`).
 @derive(Eq, Show)
 pub struct Session {
-    pub actor_id: StaffId
-    pub last_active_ms: u64
+    pub actor_id: Id
+    pub last_active_ns: u64
+    pub max_idle_ns: u64
 }
 
 pub shareable service Gate {
-    fn current() -> Option<Session>
+    fn acquire()
+    fn release()
     fn set(session: Option<Session>)
+    fn resolve(now_ns: u64) -> Option<Id>
+    fn touch_at(now_ns: u64)
+    fn set_max_idle_ns(max_idle_ns: u64)
     fn kdf_cost() -> u64
     fn enabled() -> bool
 }
 
+priv fn session_expired(s: Session, now_ns: u64) -> bool {
+    now_ns >= s.last_active_ns && (now_ns - s.last_active_ns) >= s.max_idle_ns
+}
+
 pub layer Gate.Live(kdf_cost: u64): Gate {
     let slot: std.sync.Shared<std.sync.Mutex<Option<Session>>> = std.sync.Shared.new_mutex(.None)
+    let turn: std.sync.Shared<std.sync.Semaphore> = std.sync.Shared.new(std.sync.Semaphore.new(1))
 
-    fn current() -> Option<Session> {
-        std.sync.Shared.with_mutex(slot, { mut s => s.clone() })
+    fn acquire() {
+        std.sync.Shared.with(turn, { sem => sem.acquire(1) })
+    }
+
+    fn release() {
+        std.sync.Shared.with(turn, { sem => sem.release(1) })
     }
 
     fn set(session: Option<Session>) {
         std.sync.Shared.with_mutex(slot, { mut s =>
             s = session.clone()
+        })
+    }
+
+    fn resolve(now_ns: u64) -> Option<Id> {
+        std.sync.Shared.with_mutex(slot, { mut s =>
+            match s {
+                .Some(active) => {
+                    if session_expired(active, now_ns) {
+                        s = .None
+                        .None
+                    } else {
+                        .Some(active.actor_id.clone())
+                    }
+                },
+                .None => .None,
+            }
+        })
+    }
+
+    fn touch_at(now_ns: u64) {
+        std.sync.Shared.with_mutex(slot, { mut s =>
+            match s {
+                .Some(active) => {
+                    if session_expired(active, now_ns) {
+                        s = .None
+                    } else {
+                        s = .Some(Session {
+                            actor_id: active.actor_id.clone()
+                            last_active_ns: now_ns
+                            max_idle_ns: active.max_idle_ns
+                        })
+                    }
+                },
+                .None => {},
+            }
+        })
+    }
+
+    fn set_max_idle_ns(max_idle_ns: u64) {
+        std.sync.Shared.with_mutex(slot, { mut s =>
+            match s {
+                .Some(active) => {
+                    s = .Some(Session {
+                        actor_id: active.actor_id.clone()
+                        last_active_ns: active.last_active_ns
+                        max_idle_ns
+                    })
+                },
+                .None => {},
+            }
         })
     }
 
@@ -35,15 +101,27 @@ pub layer Gate.Live(kdf_cost: u64): Gate {
 }
 
 pub layer Gate.Disabled: Gate {
-    fn current() -> Option<Session> { .None }
+    fn acquire() {}
+    fn release() {}
     fn set(_session: Option<Session>) {}
+    fn resolve(_now_ns: u64) -> Option<Id> { .None }
+    fn touch_at(_now_ns: u64) {}
+    fn set_max_idle_ns(_max_idle_ns: u64) {}
     fn kdf_cost() -> u64 { KDF_COST }
     fn enabled() -> bool { false }
 }
 
+priv fn one_at_a_time<R>(body: || -> R from { body } fails E) -> R
+    needs { Gate } fails E
+{
+    Gate.acquire()
+    defer Gate.release()
+    body()?
+}
+
 @derive(sql.Row)
 priv struct StaffRow {
-    id: StaffId
+    id: Id
     name: str
     role: Role
     pinVerifier: str
@@ -71,13 +149,32 @@ priv struct EventRow {
     fromStaffId: Option<str>
 }
 
+priv enum Attempt {
+    Pin { staff_id: Id }
+    Recovery { owner_id: Id }
+}
+
+priv fn Attempt.wrong_reason(a: Attempt) -> RefusalReason {
+    match a {
+        .Pin { .. } => .WrongPin,
+        .Recovery { .. } => .WrongRecoveryCode,
+    }
+}
+
+priv fn Attempt.subject_id(a: Attempt) -> Id {
+    match a {
+        .Pin { staff_id } => staff_id.clone(),
+        .Recovery { owner_id } => owner_id.clone(),
+    }
+}
+
 priv fn now_ms() -> u64 needs { std.sys.Clock } {
     (std.sys.Clock.wall().ns / 1_000_000).to_u64()
 }
 
-priv fn new_staff_id() -> StaffId needs { std.sys.Random } fails { Error } {
+priv fn new_staff_id() -> Id needs { std.sys.Random } fails { Error } {
     let id = std.Uuid.v4() catch { e => fail .Random(e) }
-    StaffId.new(id.text())
+    Id.new(id.text())
 }
 
 priv fn member_of(row: StaffRow) -> Member {
@@ -112,14 +209,14 @@ priv fn has_owner(roster: [Member]) -> bool {
     false
 }
 
-priv fn find_member(roster: [Member], id: StaffId) -> Option<Member> {
+priv fn find_member(roster: [Member], id: Id) -> Option<Member> {
     for i in 0..roster.len() {
         if roster[i].id == id { return .Some(roster[i].clone()) }
     }
     .None
 }
 
-priv fn find_active_row(rows: [StaffRow], id: StaffId) -> Option<StaffRow> {
+priv fn find_active_row(rows: [StaffRow], id: Id) -> Option<StaffRow> {
     for i in 0..rows.len() {
         if rows[i].active != 0 && rows[i].id == id { return .Some(rows[i].clone()) }
     }
@@ -140,41 +237,31 @@ priv fn has_active_staff(rows: [StaffRow]) -> bool {
     false
 }
 
-priv fn auto_lock_expired(session: Session, auto_lock_minutes: u64, now: u64) -> bool {
-    let limit_ms = auto_lock_minutes * 60_000
-    now >= session.last_active_ms && (now - session.last_active_ms) >= limit_ms
+priv fn auto_lock_of(settings: Option<SettingsRow>) -> u64 {
+    match settings {
+        .Some(s) => if s.autoLockMinutes > 0 { s.autoLockMinutes.to_u64() } else { DEFAULT_AUTO_LOCK_MINUTES },
+        .None => DEFAULT_AUTO_LOCK_MINUTES,
+    }
 }
 
-priv fn state_from(rows: [StaffRow], settings: Option<SettingsRow>, touch: bool) -> State
+priv fn state_from(rows: [StaffRow], settings: Option<SettingsRow>) -> State
     needs { Gate, std.sys.Clock }
 {
     if !Gate.enabled() { return .Disabled }
     let roster = active_members(rows)
     if !has_owner(roster) { return .Solo }
-    let auto_lock_minutes = match settings {
-        .Some(s) => if s.autoLockMinutes > 0 { s.autoLockMinutes.to_u64() } else { DEFAULT_AUTO_LOCK_MINUTES },
-        .None => DEFAULT_AUTO_LOCK_MINUTES,
-    }
-    let session = Gate.current()
-    let .Some(active_session) = session else { return .Locked { staff: roster } }
-    let now = now_ms()
-    if auto_lock_expired(active_session, auto_lock_minutes, now) {
+    let auto_lock_minutes = auto_lock_of(settings)
+    let .Some(actor_id) = Gate.resolve(std.sys.Clock.now()) else { return .Locked { staff: roster } }
+    let .Some(actor) = find_member(roster, actor_id) else {
         Gate.set(.None)
         return .Locked { staff: roster }
-    }
-    let .Some(actor) = find_member(roster, active_session.actor_id) else {
-        Gate.set(.None)
-        return .Locked { staff: roster }
-    }
-    if touch {
-        Gate.set(.Some(Session { actor_id: actor.id.clone(), last_active_ms: now }))
     }
     .Unlocked { actor, staff: roster, auto_lock_minutes }
 }
 
-priv fn read_state(touch: bool) -> State needs { sql.Db, Gate, std.sys.Clock } fails { Error } {
+priv fn read_state() -> State needs { sql.Db, Gate, std.sys.Clock } fails { Error } {
     if !Gate.enabled() { return .Disabled }
-    state_from(read_rows()?, read_settings()?, touch)
+    state_from(read_rows()?, read_settings()?)
 }
 
 priv fn ensure_enabled() needs { Gate } fails { Error } {
@@ -185,11 +272,11 @@ priv fn actor_allowed(permission: Permission) -> Member
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
     ensure_enabled()?
-    let state = read_state(true)?
+    let state = read_state()?
     require_actor(state, permission) catch { r => fail .Refused(r) }
 }
 
-priv fn record_event(kind: EventKind, actor_id: Option<StaffId>, subject_id: Option<str>, from_staff_id: Option<StaffId>)
+priv fn record_event(kind: EventKind, actor_id: Option<Id>, subject_id: Option<str>, from_staff_id: Option<Id>)
     needs { sql.Db, std.sys.Clock } fails { sql.Error }
 {
     let at = now_ms().to_i64()
@@ -198,13 +285,13 @@ priv fn record_event(kind: EventKind, actor_id: Option<StaffId>, subject_id: Opt
     let _ = sql"INSERT INTO staff_events(at, kind, actorId, subjectId, fromStaffId) VALUES($at, $kind, $actor, $subject_id, $from)".exec()?
 }
 
-priv fn set_pin_counters_sql(id: StaffId, counters: Counters) needs { sql.Db } fails { sql.Error } {
+priv fn set_pin_counters_sql(id: Id, counters: Counters) needs { sql.Db } fails { sql.Error } {
     let failed = counters.failed_attempts.to_i64()
     let until = counters.locked_until.to_i64()
     let _ = sql"UPDATE staff SET failedAttempts = $failed, lockedUntil = $until WHERE id = $id".exec()?
 }
 
-priv fn set_pin_counters(id: StaffId, counters: Counters) needs { sql.Db } fails { Error } {
+priv fn set_pin_counters(id: Id, counters: Counters) needs { sql.Db } fails { Error } {
     set_pin_counters_sql(id, counters) catch { e => fail .Storage(e) }
 }
 
@@ -215,48 +302,55 @@ priv fn set_recovery_counters_sql(counters: Counters) needs { sql.Db } fails { s
 }
 
 priv fn check_secret_attempt(
+    attempt: Attempt,
     counters: Counters,
     verifier: Verifier,
     secret: str,
-    wrong_reason: RefusalReason,
-    subject_id: StaffId,
-    is_recovery: bool,
 ) needs { sql.Db, std.sys.Clock } fails { Error } {
     let now = now_ms()
     let remaining = remaining_throttle_ms(counters, now)
     if remaining > 0 { fail .Refused(Refusal.throttled(remaining)) }
     if verify_secret(verifier, secret)? { return }
     let outcome = after_wrong_attempt(counters, now)
+    let subject_id = attempt.subject_id()
     sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        if is_recovery {
-            set_recovery_counters_sql(outcome.counters)?
-        } else {
-            set_pin_counters_sql(subject_id, outcome.counters)?
+        match attempt {
+            .Pin { staff_id } => set_pin_counters_sql(staff_id, outcome.counters)?,
+            .Recovery { .. } => set_recovery_counters_sql(outcome.counters)?,
         }
         if outcome.counters.failed_attempts == THROTTLE_AFTER_ATTEMPTS {
             record_event(.UnlockThrottled, .None, .Some(subject_id.text.clone()), .None)?
         }
     } } catch { e => fail .Storage(e) }
     if outcome.window_ms == 0 {
-        fail .Refused(Refusal.of(wrong_reason))
+        fail .Refused(Refusal.of(attempt.wrong_reason()))
     } else {
         fail .Refused(Refusal.throttled(outcome.window_ms))
     }
 }
 
-priv fn unlock_session(actor_id: StaffId) needs { Gate, std.sys.Clock } {
-    Gate.set(.Some(Session { actor_id: actor_id.clone(), last_active_ms: now_ms() }))
+priv fn unlock_session(actor_id: Id, auto_lock_minutes: u64) needs { Gate, std.sys.Clock } {
+    Gate.set(.Some(Session {
+        actor_id: actor_id.clone()
+        last_active_ns: std.sys.Clock.now()
+        max_idle_ns: auto_lock_minutes * NS_PER_MINUTE
+    }))
+}
+
+/// Restarts the idle-lock timer on user input without touching SQLite.
+pub fn touch() needs { Gate, std.sys.Clock } {
+    Gate.touch_at(std.sys.Clock.now())
 }
 
 pub fn staff_state() -> State needs { sql.Db, Gate, std.sys.Clock } fails { Error } {
-    read_state(false)?
+    read_state()?
 }
 
-pub fn authorize(permission: Permission) -> Option<StaffId>
+pub fn authorize(permission: Permission) -> Option<Id>
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
     if !Gate.enabled() { return .None }
-    let state = read_state(true)?
+    let state = read_state()?
     if state is .Solo { return .None }
     let actor = require_actor(state, permission) catch { r => fail .Refused(r) }
     .Some(actor.id)
@@ -265,203 +359,221 @@ pub fn authorize(permission: Permission) -> Option<StaffId>
 pub fn set_up_owner(name: Name, pin: Pin) -> str
     needs { sql.Db, Gate, std.sys.Clock, std.sys.Random } fails { Error }
 {
-    ensure_enabled()?
-    let rows = read_rows()?
-    decide_set_up_owner(has_active_staff(rows)) catch { r => fail .Refused(r) }
-    let id = new_staff_id()?
-    let cost = Gate.kdf_cost()
-    let pin_verifier = seal_secret(pin.digits(), cost)?.text()
-    let recovery = issue_recovery_code(cost)?
-    let recovery_verifier = recovery.verifier.text()
-    let now = now_ms().to_i64()
-    let owner_name = name.text()
-    let auto_lock = DEFAULT_AUTO_LOCK_MINUTES.to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"INSERT INTO staff(id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt) VALUES($id, $owner_name, 'owner', $pin_verifier, 0, 0, 1, $now, $now)".exec()?
-        let _ = sql"""
-            INSERT INTO staff_settings(id, autoLockMinutes, recoveryVerifier, recoveryFailedAttempts, recoveryLockedUntil)
-            VALUES($SETTINGS_ID, $auto_lock, $recovery_verifier, 0, 0)
-            ON CONFLICT(id) DO UPDATE SET
-                autoLockMinutes = excluded.autoLockMinutes,
-                recoveryVerifier = excluded.recoveryVerifier,
-                recoveryFailedAttempts = excluded.recoveryFailedAttempts,
-                recoveryLockedUntil = excluded.recoveryLockedUntil
-            """.exec()?
-        record_event(.OwnerSetUp, .Some(id.clone()), .Some(id.text.clone()), .None)?
-    } } catch { e => fail .Storage(e) }
-    unlock_session(id)
-    recovery.shown
+    one_at_a_time() {
+        ensure_enabled()?
+        let rows = read_rows()?
+        decide_set_up_owner(has_active_staff(rows)) catch { r => fail .Refused(r) }
+        let id = new_staff_id()?
+        let cost = Gate.kdf_cost()
+        let pin_verifier = seal_secret(pin.digits(), cost)?.text()
+        let recovery = issue_recovery_code(cost)?
+        let recovery_verifier = recovery.verifier.text()
+        let now = now_ms().to_i64()
+        let owner_name = name.text()
+        let auto_lock = DEFAULT_AUTO_LOCK_MINUTES.to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"INSERT INTO staff(id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt) VALUES($id, $owner_name, 'owner', $pin_verifier, 0, 0, 1, $now, $now)".exec()?
+            let _ = sql"""
+                INSERT INTO staff_settings(id, autoLockMinutes, recoveryVerifier, recoveryFailedAttempts, recoveryLockedUntil)
+                VALUES($SETTINGS_ID, $auto_lock, $recovery_verifier, 0, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                    autoLockMinutes = excluded.autoLockMinutes,
+                    recoveryVerifier = excluded.recoveryVerifier,
+                    recoveryFailedAttempts = excluded.recoveryFailedAttempts,
+                    recoveryLockedUntil = excluded.recoveryLockedUntil
+                """.exec()?
+            record_event(.OwnerSetUp, .Some(id.clone()), .Some(id.text.clone()), .None)?
+        } } catch { e => fail .Storage(e) }
+        unlock_session(id, DEFAULT_AUTO_LOCK_MINUTES)
+        recovery.shown
+    }?
 }
 
-pub fn unlock(staff_id: StaffId, pin: Pin) -> Member
+pub fn unlock(staff_id: Id, pin: Pin) -> Member
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    ensure_enabled()?
-    let rows = read_rows()?
-    let .Some(member) = find_active_row(rows, staff_id) else {
-        fail .Refused(Refusal.of(.UnknownStaff))
-    }
-    let counters = Counters {
-        failed_attempts: if member.failedAttempts > 0 { member.failedAttempts.to_u64() } else { 0 }
-        locked_until: if member.lockedUntil > 0 { member.lockedUntil.to_u64() } else { 0 }
-    }
-    check_secret_attempt(
-        counters,
-        Verifier.from_stored(member.pinVerifier),
-        pin.digits(),
-        .WrongPin,
-        member.id,
-        false,
-    )?
-    if member.failedAttempts > 0 {
-        set_pin_counters(member.id, no_failed_attempts())?
-    }
-    unlock_session(member.id.clone())
-    member_of(member)
+    one_at_a_time() {
+        ensure_enabled()?
+        let rows = read_rows()?
+        let .Some(member) = find_active_row(rows, staff_id) else {
+            fail .Refused(Refusal.of(.UnknownStaff))
+        }
+        let settings = read_settings()?
+        let counters = Counters {
+            failed_attempts: if member.failedAttempts > 0 { member.failedAttempts.to_u64() } else { 0 }
+            locked_until: if member.lockedUntil > 0 { member.lockedUntil.to_u64() } else { 0 }
+        }
+        check_secret_attempt(
+            .Pin { staff_id: member.id.clone() },
+            counters,
+            Verifier.from_stored(member.pinVerifier),
+            pin.digits(),
+        )?
+        if member.failedAttempts > 0 {
+            set_pin_counters(member.id, no_failed_attempts())?
+        }
+        unlock_session(member.id, auto_lock_of(settings))
+        member_of(member)
+    }?
 }
 
 pub fn lock() needs { Gate } {
+    Gate.acquire()
+    defer Gate.release()
     Gate.set(.None)
 }
 
 pub fn add_staff(name: Name, role: AssignableRole, pin: Pin) -> Member
     needs { sql.Db, Gate, std.sys.Clock, std.sys.Random } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let active = active_members(read_rows()?)
-    let staff_name = name.text()
-    decide_add_staff(active, staff_name) catch { r => fail .Refused(r) }
-    let id = new_staff_id()?
-    let staff_role = role.to_role()
-    let pin_verifier = seal_secret(pin.digits(), Gate.kdf_cost())?.text()
-    let now = now_ms().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"INSERT INTO staff(id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt) VALUES($id, $staff_name, $staff_role, $pin_verifier, 0, 0, 1, $now, $now)".exec()?
-        record_event(.StaffAdded, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
-    } } catch { e => fail .Storage(e) }
-    Member { id, name: staff_name, role: staff_role }
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let active = active_members(read_rows()?)
+        let staff_name = name.text()
+        decide_add_staff(active, staff_name) catch { r => fail .Refused(r) }
+        let id = new_staff_id()?
+        let staff_role = role.to_role()
+        let pin_verifier = seal_secret(pin.digits(), Gate.kdf_cost())?.text()
+        let now = now_ms().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"INSERT INTO staff(id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt) VALUES($id, $staff_name, $staff_role, $pin_verifier, 0, 0, 1, $now, $now)".exec()?
+            record_event(.StaffAdded, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
+        } } catch { e => fail .Storage(e) }
+        Member { id, name: staff_name, role: staff_role }
+    }?
 }
 
-pub fn update_staff(id: StaffId, name: Name, role: Role, pin: Option<Pin>) -> Member
+pub fn update_staff(id: Id, name: Name, role: Role, pin: Option<Pin>) -> Member
     needs { sql.Db, Gate, std.sys.Clock, std.sys.Random } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let active = active_members(read_rows()?)
-    let staff_name = name.text()
-    let member = decide_update_staff(active, id, staff_name, role) catch { r => fail .Refused(r) }
-    let renamed_or_moved = member.name != staff_name || member.role != role
-    let new_pin_verifier: Option<str> = match pin {
-        .Some(p) => .Some(seal_secret(p.digits(), Gate.kdf_cost())?.text()),
-        .None => .None,
-    }
-    if !renamed_or_moved && new_pin_verifier is .None {
-        return member
-    }
-    let now = now_ms().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        match new_pin_verifier {
-            .Some(verifier) => {
-                let _ = sql"UPDATE staff SET name = $staff_name, role = $role, pinVerifier = $verifier, failedAttempts = 0, lockedUntil = 0, updatedAt = $now WHERE id = $id".exec()?
-            },
-            .None => {
-                let _ = sql"UPDATE staff SET name = $staff_name, role = $role, updatedAt = $now WHERE id = $id".exec()?
-            },
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let active = active_members(read_rows()?)
+        let staff_name = name.text()
+        let member = decide_update_staff(active, id, staff_name, role) catch { r => fail .Refused(r) }
+        let renamed_or_moved = member.name != staff_name || member.role != role
+        let new_pin_verifier: Option<str> = match pin {
+            .Some(p) => .Some(seal_secret(p.digits(), Gate.kdf_cost())?.text()),
+            .None => .None,
         }
-        if renamed_or_moved {
-            record_event(.StaffUpdated, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
+        if !renamed_or_moved && new_pin_verifier is .None {
+            return member
         }
-        if new_pin_verifier is .Some(_) {
-            record_event(.PinChanged, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
-        }
-    } } catch { e => fail .Storage(e) }
-    Member { id: id.clone(), name: staff_name, role }
+        let now = now_ms().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            match new_pin_verifier {
+                .Some(verifier) => {
+                    let _ = sql"UPDATE staff SET name = $staff_name, role = $role, pinVerifier = $verifier, failedAttempts = 0, lockedUntil = 0, updatedAt = $now WHERE id = $id".exec()?
+                },
+                .None => {
+                    let _ = sql"UPDATE staff SET name = $staff_name, role = $role, updatedAt = $now WHERE id = $id".exec()?
+                },
+            }
+            if renamed_or_moved {
+                record_event(.StaffUpdated, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
+            }
+            if new_pin_verifier is .Some(_) {
+                record_event(.PinChanged, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
+            }
+        } } catch { e => fail .Storage(e) }
+        Member { id: id.clone(), name: staff_name, role }
+    }?
 }
 
-pub fn remove_staff(id: StaffId)
+pub fn remove_staff(id: Id)
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let active = active_members(read_rows()?)
-    let _ = decide_remove_staff(find_member(active, id)) catch { r => fail .Refused(r) }
-    let now = now_ms().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"UPDATE staff SET active = 0, updatedAt = $now WHERE id = $id".exec()?
-        record_event(.StaffRemoved, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
-    } } catch { e => fail .Storage(e) }
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let active = active_members(read_rows()?)
+        let _ = decide_remove_staff(find_member(active, id)) catch { r => fail .Refused(r) }
+        let now = now_ms().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE staff SET active = 0, updatedAt = $now WHERE id = $id".exec()?
+            record_event(.StaffRemoved, .Some(actor.id.clone()), .Some(id.text.clone()), .None)?
+        } } catch { e => fail .Storage(e) }
+    }?
 }
 
 pub fn turn_off_staff()
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let now = now_ms().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"UPDATE staff SET active = 0, updatedAt = $now WHERE active != 0".exec()?
-        let _ = sql"DELETE FROM staff_settings".exec()?
-        record_event(.StaffTurnedOff, .Some(actor.id.clone()), .None, .None)?
-    } } catch { e => fail .Storage(e) }
-    Gate.set(.None)
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let now = now_ms().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE staff SET active = 0, updatedAt = $now WHERE active != 0".exec()?
+            let _ = sql"DELETE FROM staff_settings".exec()?
+            record_event(.StaffTurnedOff, .Some(actor.id.clone()), .None, .None)?
+        } } catch { e => fail .Storage(e) }
+        Gate.set(.None)
+    }?
 }
 
 pub fn recover_owner(recovery_code: RecoveryCode, pin: Pin) -> str
     needs { sql.Db, Gate, std.sys.Clock, std.sys.Random } fails { Error }
 {
-    ensure_enabled()?
-    let .Some(owner) = find_active_owner(read_rows()?) else {
-        fail .Refused(Refusal.of(.UnknownStaff))
-    }
-    let .Some(settings) = read_settings()? else {
-        fail .Storage(.Internal)
-    }
-    let counters = Counters {
-        failed_attempts: if settings.recoveryFailedAttempts > 0 { settings.recoveryFailedAttempts.to_u64() } else { 0 }
-        locked_until: if settings.recoveryLockedUntil > 0 { settings.recoveryLockedUntil.to_u64() } else { 0 }
-    }
-    let normalized = normalize_recovery_code(recovery_code.text())
-    check_secret_attempt(
-        counters,
-        Verifier.from_stored(settings.recoveryVerifier),
-        normalized,
-        .WrongRecoveryCode,
-        owner.id,
-        true,
-    )?
-    let cost = Gate.kdf_cost()
-    let pin_verifier = seal_secret(pin.digits(), cost)?.text()
-    let recovery = issue_recovery_code(cost)?
-    let recovery_verifier = recovery.verifier.text()
-    let now = now_ms().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"UPDATE staff SET pinVerifier = $pin_verifier, failedAttempts = 0, lockedUntil = 0, updatedAt = $now WHERE id = ${owner.id}".exec()?
-        let _ = sql"UPDATE staff_settings SET recoveryVerifier = $recovery_verifier, recoveryFailedAttempts = 0, recoveryLockedUntil = 0 WHERE id = $SETTINGS_ID".exec()?
-        record_event(.OwnerRecovered, .Some(owner.id.clone()), .Some(owner.id.text.clone()), .None)?
-    } } catch { e => fail .Storage(e) }
-    unlock_session(owner.id)
-    recovery.shown
+    one_at_a_time() {
+        ensure_enabled()?
+        let .Some(owner) = find_active_owner(read_rows()?) else {
+            fail .Refused(Refusal.of(.UnknownStaff))
+        }
+        let .Some(settings) = read_settings()? else {
+            fail .Storage(.Internal)
+        }
+        let counters = Counters {
+            failed_attempts: if settings.recoveryFailedAttempts > 0 { settings.recoveryFailedAttempts.to_u64() } else { 0 }
+            locked_until: if settings.recoveryLockedUntil > 0 { settings.recoveryLockedUntil.to_u64() } else { 0 }
+        }
+        let normalized = normalize_recovery_code(recovery_code.text())
+        check_secret_attempt(
+            .Recovery { owner_id: owner.id.clone() },
+            counters,
+            Verifier.from_stored(settings.recoveryVerifier),
+            normalized,
+        )?
+        let cost = Gate.kdf_cost()
+        let pin_verifier = seal_secret(pin.digits(), cost)?.text()
+        let recovery = issue_recovery_code(cost)?
+        let recovery_verifier = recovery.verifier.text()
+        let now = now_ms().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE staff SET pinVerifier = $pin_verifier, failedAttempts = 0, lockedUntil = 0, updatedAt = $now WHERE id = ${owner.id}".exec()?
+            let _ = sql"UPDATE staff_settings SET recoveryVerifier = $recovery_verifier, recoveryFailedAttempts = 0, recoveryLockedUntil = 0 WHERE id = $SETTINGS_ID".exec()?
+            record_event(.OwnerRecovered, .Some(owner.id.clone()), .Some(owner.id.text.clone()), .None)?
+        } } catch { e => fail .Storage(e) }
+        unlock_session(owner.id, auto_lock_of(.Some(settings)))
+        recovery.shown
+    }?
 }
 
 pub fn renew_recovery_code() -> str
     needs { sql.Db, Gate, std.sys.Clock, std.sys.Random } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let recovery = issue_recovery_code(Gate.kdf_cost())?
-    let recovery_verifier = recovery.verifier.text()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"UPDATE staff_settings SET recoveryVerifier = $recovery_verifier, recoveryFailedAttempts = 0, recoveryLockedUntil = 0 WHERE id = $SETTINGS_ID".exec()?
-        record_event(.RecoveryCodeRenewed, .Some(actor.id.clone()), .Some(actor.id.text.clone()), .None)?
-    } } catch { e => fail .Storage(e) }
-    recovery.shown
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let recovery = issue_recovery_code(Gate.kdf_cost())?
+        let recovery_verifier = recovery.verifier.text()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE staff_settings SET recoveryVerifier = $recovery_verifier, recoveryFailedAttempts = 0, recoveryLockedUntil = 0 WHERE id = $SETTINGS_ID".exec()?
+            record_event(.RecoveryCodeRenewed, .Some(actor.id.clone()), .Some(actor.id.text.clone()), .None)?
+        } } catch { e => fail .Storage(e) }
+        recovery.shown
+    }?
 }
 
 pub fn set_auto_lock(minutes: AutoLockMinutes)
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    let actor = actor_allowed(.ManageShop)?
-    let value = minutes.value().to_i64()
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
-        let _ = sql"UPDATE staff_settings SET autoLockMinutes = $value WHERE id = $SETTINGS_ID".exec()?
-        record_event(.AutoLockChanged, .Some(actor.id.clone()), .None, .None)?
-    } } catch { e => fail .Storage(e) }
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageShop)?
+        let value = minutes.value().to_i64()
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE staff_settings SET autoLockMinutes = $value WHERE id = $SETTINGS_ID".exec()?
+            record_event(.AutoLockChanged, .Some(actor.id.clone()), .None, .None)?
+        } } catch { e => fail .Storage(e) }
+        Gate.set_max_idle_ns(minutes.value() * NS_PER_MINUTE)
+    }?
 }
 
 priv fn name_for(names: Map<str, str>, id: Option<str>) -> Option<str> {
@@ -472,44 +584,48 @@ priv fn name_for(names: Map<str, str>, id: Option<str>) -> Option<str> {
 pub fn staff_events() -> Vec<Event>
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    let _ = actor_allowed(.ManageShop)?
-    let rows = read_rows()?
-    let names: Map<str, str> = Map.new()
-    for i in 0..rows.len() {
-        names.insert(rows[i].id.text.clone(), rows[i].name.clone())
-    }
-    let limit = MAX_EVENTS.to_i64()
-    let events = sql"SELECT seq, at, kind, actorId, subjectId, fromStaffId FROM staff_events ORDER BY seq DESC LIMIT $limit"
-        .query_as<EventRow>() catch { e => fail .Storage(e) }
-    let out: Vec<Event> = []
-    for i in 0..events.len() {
-        let e = events[i]
-        let subject_id = if e.kind is .DraftHandedOver { e.fromStaffId.clone() } else { e.subjectId.clone() }
-        out.push(Event {
-            id: e.seq
-            at: if e.at > 0 { e.at.to_u64() } else { 0 }
-            kind: e.kind
-            actor: name_for(names, e.actorId)
-            subject: name_for(names, subject_id)
-        })
-    }
-    out
+    one_at_a_time() {
+        let _ = actor_allowed(.ManageShop)?
+        let rows = read_rows()?
+        let names: Map<str, str> = Map.new()
+        for i in 0..rows.len() {
+            names.insert(rows[i].id.text.clone(), rows[i].name.clone())
+        }
+        let limit = MAX_EVENTS.to_i64()
+        let events = sql"SELECT seq, at, kind, actorId, subjectId, fromStaffId FROM staff_events ORDER BY seq DESC LIMIT $limit"
+            .query_as<EventRow>() catch { e => fail .Storage(e) }
+        let out: Vec<Event> = []
+        for i in 0..events.len() {
+            let e = events[i]
+            let subject_id = if e.kind is .DraftHandedOver { e.fromStaffId.clone() } else { e.subjectId.clone() }
+            out.push(Event {
+                id: e.seq
+                at: if e.at > 0 { e.at.to_u64() } else { 0 }
+                kind: e.kind
+                actor: name_for(names, e.actorId)
+                subject: name_for(names, subject_id)
+            })
+        }
+        out
+    }?
 }
 
-pub fn hand_over_draft(draft_id: str, from: StaffId)
+pub fn hand_over_draft(draft_id: str, from: Id)
     needs { sql.Db, Gate, std.sys.Clock } fails { Error }
 {
-    let actor = actor_allowed(.ManageStock)?
-    let rows = read_rows()?
-    let ids: Vec<StaffId> = []
-    for i in 0..rows.len() {
-        ids.push(rows[i].id.clone())
-    }
-    decide_hand_over_draft(ids, from, actor.id) catch { r => fail .Refused(r) }
-    record_event(.DraftHandedOver, .Some(actor.id.clone()), .Some(draft_id.clone()), .Some(from.clone())) catch { e => fail .Storage(e) }
+    one_at_a_time() {
+        let actor = actor_allowed(.ManageStock)?
+        let rows = read_rows()?
+        let ids: Vec<Id> = []
+        for i in 0..rows.len() {
+            ids.push(rows[i].id.clone())
+        }
+        decide_hand_over_draft(ids, from, actor.id) catch { r => fail .Refused(r) }
+        record_event(.DraftHandedOver, .Some(actor.id.clone()), .Some(draft_id.clone()), .Some(from.clone())) catch { e => fail .Storage(e) }
+    }?
 }
 
-pub fn record_command_staff(operation_id: str, staff_id: StaffId)
+pub fn record_command_staff(operation_id: str, staff_id: Id)
     needs { sql.Db, std.sys.Clock } fails { Error }
 {
     let at = now_ms().to_i64()

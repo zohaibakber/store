@@ -6,6 +6,22 @@ priv bundle TestEnv = {
     sql.sqlite.Memory,
 }
 
+priv fn name_of(s: str) -> Name fails { Refusal } {
+    Name.parse(s) ?? fail Refusal.of(.UnknownStaff)
+}
+
+priv fn pin_of(s: str) -> Pin fails { Refusal } {
+    Pin.parse(s) ?? fail Refusal.of(.WrongPin)
+}
+
+priv fn code_of(s: str) -> RecoveryCode fails { Refusal } {
+    RecoveryCode.parse(s) ?? fail Refusal.of(.WrongRecoveryCode)
+}
+
+priv fn auto_lock_of_mins(m: u64) -> AutoLockMinutes fails { Refusal } {
+    AutoLockMinutes.parse(m) ?? fail Refusal.of(.UnknownStaff)
+}
+
 priv fn expect_refusal<T>(res: Result<T, Error>, reason: RefusalReason) {
     match res {
         .Err(.Refused(r)) => assert r.reason == reason,
@@ -26,44 +42,48 @@ priv fn expect_throttled<T>(res: Result<T, Error>, retry_ms: u64) {
 test "solo mode, roles, permissions, last owner, and disabled gate" {
     provide { TestEnv } {
         let _ = sql.migrate([schema()])?
+        assert schema().version == 4
         provide { Gate.Disabled } {
             assert staff_state()? is .Disabled
             assert authorize(.Sell)? is .None
-            expect_refusal(try set_up_owner(Name.new("Owner"), Pin.new("1234")), .Disabled)
+            expect_refusal(try set_up_owner(name_of("Owner")?, pin_of("1234")?), .Disabled)
         }
         provide { Gate.Live(16) } {
             assert staff_state()? is .Solo
             assert authorize(.Sell)? is .None
             assert authorize(.ManageShop)? is .None
-            expect_refusal(try add_staff(Name.new("A"), .Cashier, Pin.new("1111")), .Locked)
+            expect_refusal(try add_staff(name_of("A")?, .Cashier, pin_of("1111")?), .Locked)
 
-            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            let _ = set_up_owner(name_of("Owner")?, pin_of("1234")?)?
             assert staff_state()? is .Unlocked { .. }
-            expect_refusal(try set_up_owner(Name.new("Second"), Pin.new("5678")), .AlreadySetUp)
+            expect_refusal(try set_up_owner(name_of("Second")?, pin_of("5678")?), .AlreadySetUp)
 
-            let manager = add_staff(Name.new("Manager"), .Manager, Pin.new("2222"))?
-            let cashier = add_staff(Name.new("Cashier"), .Cashier, Pin.new("3333"))?
-            expect_refusal(try add_staff(Name.new("cashier"), .Manager, Pin.new("9999")), .NameTaken)
+            let manager = add_staff(name_of("Manager")?, .Manager, pin_of("2222")?)?
+            let cashier = add_staff(name_of("Cashier")?, .Cashier, pin_of("3333")?)?
+            expect_refusal(try add_staff(name_of("cashier")?, .Manager, pin_of("9999")?), .NameTaken)
+
+            let _ = add_staff(name_of("Élodie")?, .Cashier, pin_of("4444")?)?
+            expect_refusal(try add_staff(name_of("élodie")?, .Cashier, pin_of("5555")?), .NameTaken)
 
             let owner_id = match staff_state()? {
                 .Unlocked { actor, .. } => actor.id,
                 _ => fail Refusal.of(.Locked),
             }
             expect_refusal(try remove_staff(owner_id), .OwnerIsFixed)
-            expect_refusal(try update_staff(owner_id, Name.new("Owner"), .Manager, .None), .OwnerIsFixed)
-            expect_refusal(try update_staff(cashier.id, Name.new("Cashier"), .Owner, .None), .OwnerIsFixed)
+            expect_refusal(try update_staff(owner_id, name_of("Owner")?, .Manager, .None), .OwnerIsFixed)
+            expect_refusal(try update_staff(cashier.id, name_of("Cashier")?, .Owner, .None), .OwnerIsFixed)
 
             lock()
             assert staff_state()? is .Locked { .. }
             expect_refusal(try authorize(.Sell), .Locked)
 
-            let _ = unlock(cashier.id, Pin.new("3333"))?
+            let _ = unlock(cashier.id, pin_of("3333")?)?
             assert authorize(.Sell)? == .Some(cashier.id.clone())
             expect_refusal(try authorize(.ManageStock), .Forbidden)
             expect_refusal(try authorize(.ViewReports), .Forbidden)
             expect_refusal(try authorize(.ManageShop), .Forbidden)
 
-            let _ = unlock(manager.id, Pin.new("2222"))?
+            let _ = unlock(manager.id, pin_of("2222")?)?
             assert authorize(.Sell)? == .Some(manager.id.clone())
             assert authorize(.ManageStock)? == .Some(manager.id.clone())
             assert authorize(.ViewReports)? == .Some(manager.id.clone())
@@ -71,8 +91,44 @@ test "solo mode, roles, permissions, last owner, and disabled gate" {
 
             hand_over_draft("draft-1", cashier.id)?
 
-            let _ = unlock(owner_id, Pin.new("1234"))?
+            let _ = unlock(owner_id, pin_of("1234")?)?
             assert authorize(.ManageShop)? == .Some(owner_id.clone())
+        }
+    }
+}
+
+test "parallel wrong PINs are serialized so no guesses are lost and lockout triggers" {
+    provide { TestEnv, std.tasks.PoolTasks } {
+        let _ = sql.migrate([schema()])?
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        provide { Gate.Live(16) } {
+            let _ = set_up_owner(name_of("Owner")?, pin_of("1234")?)?
+            let cashier_id = add_staff(name_of("Cashier")?, .Cashier, pin_of("4321")?)?.id
+            lock()
+
+            let bad_pin = pin_of("0000")?
+            let throttled_count: u64 = 0
+            scope {
+                let t1 = fork { try unlock(cashier_id.clone(), bad_pin.clone()) }
+                let t2 = fork { try unlock(cashier_id.clone(), bad_pin.clone()) }
+                let t3 = fork { try unlock(cashier_id.clone(), bad_pin.clone()) }
+                let t4 = fork { try unlock(cashier_id.clone(), bad_pin.clone()) }
+                let t5 = fork { try unlock(cashier_id.clone(), bad_pin.clone()) }
+                let r1 = t1.join_ok()
+                let r2 = t2.join_ok()
+                let r3 = t3.join_ok()
+                let r4 = t4.join_ok()
+                let r5 = t5.join_ok()
+                if r1 is .Err(.Refused(Refusal { reason: .Throttled, .. })) { throttled_count += 1 }
+                if r2 is .Err(.Refused(Refusal { reason: .Throttled, .. })) { throttled_count += 1 }
+                if r3 is .Err(.Refused(Refusal { reason: .Throttled, .. })) { throttled_count += 1 }
+                if r4 is .Err(.Refused(Refusal { reason: .Throttled, .. })) { throttled_count += 1 }
+                if r5 is .Err(.Refused(Refusal { reason: .Throttled, .. })) { throttled_count += 1 }
+            }
+            assert throttled_count == 1
+            let failed = sql"SELECT failedAttempts FROM staff WHERE id = $cashier_id".scalar<i64>()?
+            assert failed == 5
+            expect_throttled(try unlock(cashier_id, pin_of("4321")?), 30_000)
         }
     }
 }
@@ -81,34 +137,33 @@ test "throttling persists across gate restart and events log throttled and remov
     provide { TestEnv } {
         let _ = sql.migrate([schema()])?
         std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
-        let owner_id: StaffId = StaffId.new("none")
-        let cashier_id: StaffId = StaffId.new("none")
+        let owner_id: Id = Id.new("none")
+        let cashier_id: Id = Id.new("none")
         provide { Gate.Live(16) } {
-            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            let _ = set_up_owner(name_of("Owner")?, pin_of("1234")?)?
             owner_id = match staff_state()? {
                 .Unlocked { actor, .. } => actor.id,
                 _ => fail Refusal.of(.Locked),
             }
-            cashier_id = add_staff(Name.new("Cashier"), .Cashier, Pin.new("4321"))?.id
+            cashier_id = add_staff(name_of("Cashier")?, .Cashier, pin_of("4321")?)?.id
             for _ in 0..4 {
-                expect_refusal(try unlock(cashier_id, Pin.new("0000")), .WrongPin)
+                expect_refusal(try unlock(cashier_id, pin_of("0000")?), .WrongPin)
             }
-            expect_throttled(try unlock(cashier_id, Pin.new("0000")), 30_000)
+            expect_throttled(try unlock(cashier_id, pin_of("0000")?), 30_000)
         }
-        // Fresh in-memory Gate simulates a process restart over the same database.
         provide { Gate.Live(16) } {
             assert staff_state()? is .Locked { .. }
-            expect_throttled(try unlock(cashier_id, Pin.new("4321")), 30_000)
+            expect_throttled(try unlock(cashier_id, pin_of("4321")?), 30_000)
             std.sys.Clock.Test.advance(std.time.seconds(29))
-            expect_refusal(try unlock(cashier_id, Pin.new("4321")), .Throttled)
+            expect_refusal(try unlock(cashier_id, pin_of("4321")?), .Throttled)
             std.sys.Clock.Test.advance(std.time.seconds(1))
-            expect_throttled(try unlock(cashier_id, Pin.new("0000")), 60_000)
+            expect_throttled(try unlock(cashier_id, pin_of("0000")?), 60_000)
             std.sys.Clock.Test.advance(std.time.seconds(60))
-            assert unlock(cashier_id, Pin.new("4321"))?.id == cashier_id
+            assert unlock(cashier_id, pin_of("4321")?)?.id == cashier_id
 
-            let _ = unlock(owner_id, Pin.new("1234"))?
+            let _ = unlock(owner_id, pin_of("1234")?)?
             remove_staff(cashier_id)?
-            expect_refusal(try unlock(cashier_id, Pin.new("4321")), .UnknownStaff)
+            expect_refusal(try unlock(cashier_id, pin_of("4321")?), .UnknownStaff)
             let events = staff_events()?
             assert events.len() == 4
             assert events[0].kind == .StaffRemoved && events[0].subject == .Some("Cashier")
@@ -123,7 +178,7 @@ test "recovery replaces owner pin, renews code once, and turning staff off retur
     provide { TestEnv } {
         let _ = sql.migrate([schema()])?
         provide { Gate.Live(16) } {
-            let code = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
+            let code = set_up_owner(name_of("Owner")?, pin_of("1234")?)?
             assert code.len() == 24
             let owner_id = match staff_state()? {
                 .Unlocked { actor, .. } => actor.id,
@@ -131,55 +186,78 @@ test "recovery replaces owner pin, renews code once, and turning staff off retur
             }
             lock()
             expect_refusal(
-                try recover_owner(RecoveryCode.new("AAAA-AAAA-AAAA-AAAA-AAAA"), Pin.new("8888")),
+                try recover_owner(code_of("AAAA-AAAA-AAAA-AAAA-AAAA")?, pin_of("8888")?),
                 .WrongRecoveryCode,
             )
             let lower_spaced = code.replace("-", " ")
-            let renewed = recover_owner(RecoveryCode.new(lower_spaced), Pin.new("8888"))?
+            let renewed = recover_owner(code_of(lower_spaced)?, pin_of("8888")?)?
             assert renewed != code
             assert staff_state()? is .Unlocked { .. }
             lock()
-            expect_refusal(try recover_owner(RecoveryCode.new(code), Pin.new("9999")), .WrongRecoveryCode)
-            expect_refusal(try unlock(owner_id, Pin.new("1234")), .WrongPin)
-            let _ = unlock(owner_id, Pin.new("8888"))?
+            expect_refusal(try recover_owner(code_of(code)?, pin_of("9999")?), .WrongRecoveryCode)
+            expect_refusal(try unlock(owner_id, pin_of("1234")?), .WrongPin)
+            let _ = unlock(owner_id, pin_of("8888")?)?
 
             let rotated = renew_recovery_code()?
             assert rotated != renewed
             lock()
-            expect_refusal(try recover_owner(RecoveryCode.new(renewed), Pin.new("7777")), .WrongRecoveryCode)
-            let _ = recover_owner(RecoveryCode.new(rotated), Pin.new("7777"))?
+            expect_refusal(try recover_owner(code_of(renewed)?, pin_of("7777")?), .WrongRecoveryCode)
+            let _ = recover_owner(code_of(rotated)?, pin_of("7777")?)?
 
             turn_off_staff()?
             assert staff_state()? is .Solo
-            expect_refusal(try unlock(owner_id, Pin.new("7777")), .UnknownStaff)
-            let _ = set_up_owner(Name.new("New Owner"), Pin.new("2468"))?
+            expect_refusal(try unlock(owner_id, pin_of("7777")?), .UnknownStaff)
+            let _ = set_up_owner(name_of("New Owner")?, pin_of("2468")?)?
             assert staff_state()? is .Unlocked { .. }
         }
     }
 }
 
-test "auto-lock expires from clock and secrets stay redacted in Show" {
+test "idle lock uses monotonic clock, touch renews it, authorize does not" {
     provide { TestEnv } {
         let _ = sql.migrate([schema()])?
-        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
         provide { Gate.Live(16) } {
-            let _ = set_up_owner(Name.new("Owner"), Pin.new("1234"))?
-            set_auto_lock(AutoLockMinutes.new(5))?
+            let _ = set_up_owner(name_of("Owner")?, pin_of("1234")?)?
+            set_auto_lock(auto_lock_of_mins(5)?)?
             std.sys.Clock.Test.advance(std.time.seconds(4 * 60))
             assert authorize(.ManageShop)? is .Some(_)
+            touch()
             std.sys.Clock.Test.advance(std.time.seconds(4 * 60))
             assert authorize(.ManageShop)? is .Some(_)
-            std.sys.Clock.Test.advance(std.time.seconds(5 * 60))
+            std.sys.Clock.Test.advance(std.time.seconds(60))
             assert staff_state()? is .Locked { .. }
             expect_refusal(try authorize(.Sell), .Locked)
+            // Calling touch after expiry must not unlock the session.
+            touch()
+            assert staff_state()? is .Locked { .. }
         }
-        let pin = Pin.new("9876")
-        let code = RecoveryCode.new("ABCD-EFGH-JKLM-NPQR-2345")
+        let pin = pin_of("9876")?
+        let code = code_of("ABCD-EFGH-JKLM-NPQR-2345")?
         let v = seal_secret("9876", 16)?
         assert std.text.show(pin) == "<redacted>"
         assert std.text.show(code) == "<redacted>"
         assert std.text.show(v) == "<redacted>"
     }
+}
+
+test "parse constructors reject bad input without trapping and match JS trim" {
+    assert Pin.parse("12") is .None
+    assert Pin.parse("1234567") is .None
+    assert Pin.parse("12ab") is .None
+    assert Pin.parse("1234") is .Some(_)
+
+    assert AutoLockMinutes.parse(0) is .None
+    assert AutoLockMinutes.parse(241) is .None
+    assert AutoLockMinutes.parse(15) is .Some(_)
+
+    assert Name.parse("") is .None
+    assert Name.parse(" Ali") is .None
+    assert Name.parse("Ali ") is .None
+    assert Name.parse("\u{00A0}Ali") is .None
+    assert Name.parse("Ali\u{FEFF}") is .None
+    assert Name.parse("Ali\u{2003}") is .None
+    assert Name.parse("Élodie") is .Some(_)
+    assert Name.parse("\u{0001}Ali") is .Some(_)
 }
 
 test "verifies fixed TypeScript scrypt verifier vector" {
