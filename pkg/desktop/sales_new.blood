@@ -5,6 +5,7 @@ priv const SEARCH_LIMIT: u64 = 20
 priv const CUSTOMER_LIMIT: u64 = 200
 
 /// The list open on a line, for its batch or its unit.
+@derive(Copy)
 pub struct LineMenu {
     pub key: u64
     pub unit: bool
@@ -219,10 +220,10 @@ priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: T
         t.focus(sale_search_id())
     }
     if s.recents is .None && m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) is .Some(.Kept(kept)) {
-        s.recents = .Some(sale_recents_of(kept.clone()))
+        s.recents = .Some(sale_recents_of(kept))
     }
     if s.format is .None && m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
-        s.format = .Some(sale_format_of(kept.clone()))
+        s.format = .Some(sale_format_of(kept))
     }
     if !s.add.is_empty() && m.answer(.Products { ids: [shop.Id.new(s.add)] }) is .Some(.Products(found)) {
         if found.is_empty() {
@@ -393,13 +394,13 @@ priv fn sale_edit(mut s: NewSale, msg: NewSaleMsg, m: Model, mut drafts: SaleDra
             let follows = if product is .Some(p) { typed == sale_suggested(p, pack) && !typed.is_empty() } else { false }
             drafts.books[at].open[d].lines[l].price = if follows { .None } else { .Some(typed) }
         }
-        .Menu { key, unit, msg } => {
+        .Menu { key, unit, msg: sent } => {
             let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
             let (product, _) = sale_product(m, drafts.books[at].open[d].lines[l].product)
             let .Some(product) = product else { return }
             let state = if s.menu is .Some(menu) && menu.key == key && menu.unit == unit { menu.list } else { kit.ListState {} }
             let choices = sale_batch_choices(product, drafts.books[at].open[d].lines[l])
-            let picked = state.apply(msg, if unit { 2 } else { choices.len() })
+            let picked = state.apply(sent, if unit { 2 } else { choices.len() })
             s.menu = if state.open { .Some(LineMenu { key, unit, list: state }) } else { .None }
             let .Some(i) = picked else { return }
             if unit {

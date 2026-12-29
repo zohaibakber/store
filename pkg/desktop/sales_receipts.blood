@@ -27,7 +27,7 @@ priv fn form_reads() -> Vec<Read> { [.Kept { key: RECEIPT_FORMAT.clone() }] }
 
 priv fn form_answered(mut s: ReceiptForm, m: Model) {
     if s.format is .None && m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
-        s.format = .Some(sale_format_of(kept.clone()))
+        s.format = .Some(sale_format_of(kept))
     }
 }
 
@@ -53,6 +53,7 @@ priv fn form_limit(field: ReceiptField) -> u64 {
 /// `value` with one of its lines replaced, without empty lines at the end, cut to the field's limit.
 priv fn form_with_line(value: str, line: u64, typed: str, limit: u64) -> str {
     let lines: Vec<str> = [part.clone() for part in value.split("\n")]
+    lines.reserve(line + 1)
     while lines.len() <= line { lines.push("") }
     lines[line] = typed.clone()
     while !lines.is_empty() && lines[lines.len() - 1].is_empty() { let _ = (try lines.pop()).ok() }

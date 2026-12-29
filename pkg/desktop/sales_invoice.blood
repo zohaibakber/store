@@ -18,6 +18,7 @@ pub struct InvoicePage {
     pub job: InvoiceJob = .Idle
 }
 
+@derive(Copy)
 pub enum InvoicePageMsg {
     /// Print on the paper the receipt settings name.
     Print
@@ -36,7 +37,7 @@ priv fn one_view(s: InvoicePage, m: Model) -> Option<InvoiceView> {
 
 priv fn one_format(m: Model) -> ReceiptFormat {
     if m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
-        sale_format_of(kept.clone())
+        sale_format_of(kept)
     } else {
         ReceiptFormat.standard()
     }
