@@ -1,18 +1,10 @@
-/// Accounts and the ways into them: passwords, Google, and the sessions a device keeps.
+/// Wire contracts and validated text types the device speaks to the accounts server.
 Package {
     name: "account"
     version: "0.1.0"
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    test_caps: [.Stdio]
+    caps: [.Clock]
     deps: [
-        Dep { name: "access", caps: [.Clock, .Fs, .Random] }
+        Dep { name: "access", caps: [.Clock] }
         Dep { name: "shop", caps: [.Clock] }
-        Dep { name: "html", source: .Blood, caps: [] }
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "jwt", source: .Blood, caps: [] }
-        Dep { name: "ratelimit", source: .Blood, caps: [] }
-        Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
-    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
 }

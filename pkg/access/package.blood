@@ -1,12 +1,7 @@
-/// Who a request comes from: the claims in an access token, and the keys that sign and check it.
+/// Who is signed in and where, in the shape the desktop app keeps.
 Package {
     name: "access"
     version: "0.1.0"
-    caps: [.Clock, .Fs, .Random]
-    deps: [
-        Dep { name: "shop", caps: [.Clock] }
-        Dep { name: "jwt", source: .Blood, caps: [] }
-        Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "tls", source: .Blood, caps: [.Fs] }
-    ]
+    caps: [.Clock]
+    deps: [Dep { name: "shop", caps: [.Clock] }]
 }
