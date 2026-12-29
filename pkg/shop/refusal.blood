@@ -28,6 +28,7 @@ pub enum Refusal.Code {
     SnapshotRequired
     SnapshotUnavailable
     SchemaVersionUnsupported
+    IncarnationMismatch
     SupplierHasOrders
     PurchaseOrderTransitionInvalid
     PurchaseOrderNotOpen
