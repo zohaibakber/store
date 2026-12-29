@@ -39,13 +39,15 @@ The server's half of `account` and `access` has no user.
 - **Google sign-in.** Blood's `ui` can't receive a `com.tabaaq.desktop:` link, so the app listens on `http://127.0.0.1:<port>/callback` for the answer. The accounts Worker allows that address from the `google-loopback-redirect` branch on.
 - **Live updates.** Blood's WebSocket client can offer one subprotocol, and today's app offers two, the second carrying the token. The API Worker also takes the token from an `Authorization` header from the `live-authorization-header` branch on.
 
-## Missing on Windows
+## Windows
 
-Printing, file dialogs and keeping a sign-in are not written for Windows.
+GitHub checks every push to `blood` on Windows: the type check, all tests, and the widget gallery opened and photographed (`.github/workflows/blood-windows.yml`). Sign-in storage (DPAPI), links, file dialogs, folders and dark mode are written. Printing is being rewritten to draw straight to the printer.
+
+A person at a Windows computer still has to try printing on a real roll printer, the file dialogs, and staying signed in after a restart. An `.exe` can only be linked on Windows, because that needs Microsoft's SDK.
 
 ## Decisions to make
 
-- **The desktop window.** Blood's `ui` is at its best on macOS. On Linux it needs Vulkan and Clang 19, and Windows is experimental. No printing or automatic updates turned up in it. Keeping Electron avoids that and leaves the window in TypeScript.
+- **The desktop window.** Blood's `ui` is at its best on macOS. On Linux it needs Vulkan and Clang 19. Windows is called experimental, but draws our widgets correctly. No printing or automatic updates turned up in it. Keeping Electron avoids that and leaves the window in TypeScript.
 - **Error reports.** There is no Sentry package. `otel` sends traces and logs instead.
 
 ## Worth knowing about Blood 0.0.25

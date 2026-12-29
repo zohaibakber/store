@@ -1,0 +1,327 @@
+namespace backup
+
+priv fn device_migrations() -> Vec<sql.Migration> {
+    [shop.schema(), replica.schema(), staff.schema()]
+}
+
+priv fn local_member() -> shop.Member {
+    shop.Member { organization_id: shop.Id.new("local-org"), user_id: shop.Id.new("local-user") }
+}
+
+priv fn other_member() -> shop.Member {
+    shop.Member { organization_id: shop.Id.new("remote-org"), user_id: shop.Id.new("remote-user") }
+}
+
+priv fn catalog_cmd(id: str, writes: Vec<shop.Write>) -> shop.Command {
+    .CatalogWrite { payload: shop.CatalogWrite {
+        command_id: shop.Id.new(id)
+        device_id: shop.Id.new("till-1")
+        occurred_at: shop.Positive.new(1_700_000_000_000)
+        writes: writes.clone()
+    } }
+}
+
+priv fn sale_cmd(op_id: str, invoice_id: str, invoice_number: u64, item_id: str, mov_id: str, qty: u64) -> shop.Command {
+    .IssueInvoice { payload: shop.Sale {
+        command_id: shop.Id.new(op_id)
+        device_id: shop.Id.new("till-1")
+        occurred_at: shop.Positive.new(1_700_000_001_000)
+        invoice_id: shop.Id.new(invoice_id)
+        invoice_number: shop.Positive.new(invoice_number)
+        input: shop.Sale.Cart {
+            customer_name: .Some("Walk-in")
+            items: [shop.Sale.Line {
+                product_id: shop.Id.new("p1")
+                batch_id: .Some(shop.Id.new("b1"))
+                quantity: shop.Positive.new(qty)
+                quantity_type: .Pack
+                sale_price: shop.Money { paisa: 1500 }
+            }]
+        }
+        allocations: [shop.Sale.Take {
+            invoice_item_id: shop.Id.new(item_id)
+            sale_movement_id: shop.Id.new(mov_id)
+            open_pack_movement_id: .None
+            product_id: shop.Id.new("p1")
+            batch_id: shop.Id.new("b1")
+            quantity: shop.Positive.new(qty)
+            quantity_type: .Pack
+            sale_price: shop.Money { paisa: 1500 }
+            packs_opened: 0
+        }]
+    } }
+}
+
+priv fn seed_shop(path: str, member: shop.Member) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Error, replica.Error, shop.Refusal, sql.Error, std.os.Errno } {
+    provide { sql.sqlite.Open(path, .{}) } {
+        let _ = sql.migrate(device_migrations().view_of())?
+        let _ = replica.open(member)?
+        let _ = replica.enqueue(member, catalog_cmd("op-seed-1", [
+            .Category(.Upsert { id: shop.Id.new("c1"), expected_row_version: .None, row: shop.Category { name: shop.Name.new("Painkillers"), tracks_packs: true } }),
+            .Supplier(.Upsert { id: shop.Id.new("s1"), expected_row_version: .None, row: shop.Supplier { name: shop.Name.new("Acme Pharma"), phone: .None, note: .None } }),
+            .Product(.Upsert { id: shop.Id.new("p1"), expected_row_version: .None, row: shop.Product {
+                name: shop.Name.new("Panadol 500mg")
+                category_id: shop.Id.new("c1")
+                aisle: .Some("A1")
+                composition: .None
+                strength: .Some("500mg")
+                units_per_pack: shop.Positive.new(10)
+                purchase_price: .Some(shop.Money { paisa: 1000 })
+                retail_price: .Some(shop.Money { paisa: 1500 })
+                unit_price: .Some(shop.Money { paisa: 150 })
+                visible: true
+            } }),
+            .Batch(.Upsert {
+                id: shop.Id.new("b1")
+                expected_row_version: .None
+                movement_id: shop.Id.new("m-open-1")
+                note: .None
+                row: shop.Batch { product_id: shop.Id.new("p1"), batch_number: .Some("B-01"), expires_at: .None, pack_quantity: 10, unit_quantity: 5 }
+                receipt: .None
+            }),
+        ]))?
+        let _ = replica.enqueue(member, sale_cmd("op-sale-1", "inv-1", 1, "ii-1", "m-sale-1", 2))?
+    }
+}
+
+priv fn assert_stock_matches_movements(path: str) needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } {
+        let pack = sql"SELECT pack_quantity FROM batches WHERE id = 'b1'".scalar<i64>()?
+        let unit = sql"SELECT unit_quantity FROM batches WHERE id = 'b1'".scalar<i64>()?
+        let mov_pack = sql"SELECT coalesce(sum(pack_delta), 0) FROM stock_movements WHERE batch_id = 'b1'".scalar<i64>()?
+        let mov_unit = sql"SELECT coalesce(sum(unit_delta), 0) FROM stock_movements WHERE batch_id = 'b1'".scalar<i64>()?
+        assert pack == mov_pack
+        assert unit == mov_unit
+    }
+}
+
+priv fn snapshot_tables(path: str) -> Vec<str> needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } {
+        let p = sql"SELECT count(*) FROM products".scalar<i64>()?
+        let b = sql"SELECT count(*) FROM batches".scalar<i64>()?
+        let inv = sql"SELECT count(*) FROM invoices".scalar<i64>()?
+        let ii = sql"SELECT count(*) FROM invoice_items".scalar<i64>()?
+        let mov = sql"SELECT count(*) FROM stock_movements".scalar<i64>()?
+        let ob = sql"SELECT count(*) FROM outbox".scalar<i64>()?
+        let pack = sql"SELECT pack_quantity FROM batches WHERE id = 'b1'".scalar<i64>()?
+        let unit = sql"SELECT unit_quantity FROM batches WHERE id = 'b1'".scalar<i64>()?
+        let tot = sql"SELECT total FROM invoices WHERE id = 'inv-1'".scalar<i64>()?
+        ["p=$p", "b=$b", "inv=$inv", "ii=$ii", "mov=$mov", "ob=$ob", "pack=$pack", "unit=$unit", "tot=$tot"]
+    }
+}
+
+priv fn write_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let v: Vec<u8> = []
+    for i in 0..data.len() {
+        v.push(data[i])
+    }
+    std.sys.Fs.write(path, v)?
+}
+
+test "backup round-trip restores every record, stock invariant, and bumps version" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let tmp = std.r#test.TempDir.new_in("/tmp", "backup-rt")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = std.path.join(tmp.path(), "shop.sqlite")
+        let bak = std.path.join(tmp.path(), backup_file_name(2026, 12, 29))
+
+        seed_shop(db, local_member())?
+        let before = snapshot_tables(db)?
+        assert_stock_matches_movements(db)?
+
+        // Back up while db is open with live sql.Db (and uncheckpointed WAL activity).
+        let saved = provide { sql.sqlite.Open(db, .{}) } {
+            let _ = replica.enqueue(local_member(), sale_cmd("op-sale-2", "inv-2", 2, "ii-2", "m-sale-2", 1))?
+            back_up(db, bak)?
+        }
+        assert saved.bytes > 0
+        assert saved.file_name == "tabaaq-backup-2026-12-29.sqlite"
+        let at_backup = snapshot_tables(db)?
+        assert before != at_backup
+
+        // Mutate the live shop after the backup.
+        provide { sql.sqlite.Open(db, .{}) } {
+            let _ = replica.enqueue(local_member(), catalog_cmd("op-after", [
+                .Product(.Upsert { id: shop.Id.new("p2"), expected_row_version: .None, row: shop.Product {
+                    name: shop.Name.new("Added After Backup")
+                    category_id: shop.Id.new("c1")
+                    aisle: .None
+                    composition: .None
+                    strength: .None
+                    units_per_pack: shop.Positive.new(1)
+                    purchase_price: .None
+                    retail_price: .None
+                    unit_price: .None
+                    visible: true
+                } }),
+            ]))?
+        }
+        let after_change = snapshot_tables(db)?
+        assert after_change != at_backup
+
+        // Stage, seal, swap, verify, commit, finish.
+        let staged = stage(db, bak, "local-org", "local-user", device_migrations().view_of())?
+        assert staged.backup.products == 1
+        assert staged.backup.sales == 2
+        assert staged.current.products == 2
+        assert staged.current.sales == 2
+
+        let live_summary = read_summary(db)?
+        prepare_swap(staged.intent, live_summary.version)?
+        swap_files(staged.intent)?
+        let restored_summary = read_summary(db)?
+        assert restored_summary.version > live_summary.version
+        mark_committed(staged.intent)?
+        finish_restore(staged.intent)?
+
+        let after_restore = snapshot_tables(db)?
+        assert after_restore == at_backup
+        assert_stock_matches_movements(db)?
+        assert !(std.sys.Fs.exists(journal_path(db))?)
+        assert !(std.sys.Fs.exists(staged.intent.backup_path)?)
+        assert !(std.sys.Fs.exists(staged.intent.staged_path)?)
+    }
+}
+
+test "refuses damaged, foreign, old-format, newer, and non-backup files" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let tmp = std.r#test.TempDir.new_in("/tmp", "backup-bad")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = std.path.join(tmp.path(), "shop.sqlite")
+        let good = std.path.join(tmp.path(), "good.sqlite")
+        seed_shop(db, local_member())?
+        let _ = back_up_offline(db, good)?
+
+        // 1. Empty file
+        let empty = std.path.join(tmp.path(), "empty.sqlite")
+        std.sys.write_text(empty, "")?
+        let r_empty: Result<Summary, Error> = try { inspect(empty, device_migrations().view_of())? }
+        assert r_empty == .Err(.NotBackup)
+
+        // 2. Non-SQLite text
+        let junk = std.path.join(tmp.path(), "junk.sqlite")
+        std.sys.write_text(junk, "hello world, definitely not a sqlite file")?
+        let r_junk: Result<Summary, Error> = try { inspect(junk, device_migrations().view_of())? }
+        assert r_junk == .Err(.NotBackup)
+
+        // 3. Truncated backup
+        let full_bytes = std.sys.Fs.read(good)?
+        let cut = std.path.join(tmp.path(), "cut.sqlite")
+        write_bytes(cut, full_bytes.view_of()[0..1024])?
+        let r_cut: Result<Summary, Error> = try { inspect(cut, device_migrations().view_of())? }
+        assert r_cut.is_err()
+
+        // 4. Flipped bytes inside the file
+        let flipped = std.path.join(tmp.path(), "flipped.sqlite")
+        let fbytes: Vec<u8> = []
+        for idx in 0..full_bytes.len() {
+            if idx >= 4100 && idx < 4116 {
+                fbytes.push(255u8)
+            } else {
+                fbytes.push(full_bytes[idx])
+            }
+        }
+        std.sys.Fs.write(flipped, fbytes)?
+        let r_flip: Result<Summary, Error> = try { inspect(flipped, device_migrations().view_of())? }
+        assert r_flip.is_err()
+
+        // 5. Another program's SQLite file (no ledger table)
+        let foreign_app = std.path.join(tmp.path(), "notes.sqlite")
+        provide { sql.sqlite.Open(foreign_app, .{}) } {
+            sql.exec_script("CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT)")?
+        }
+        let r_notes: Result<Summary, Error> = try { inspect(foreign_app, device_migrations().view_of())? }
+        assert r_notes == .Err(.NotBackup)
+
+        // 6. Old TypeScript backup format
+        let old_fmt = std.path.join(tmp.path(), "old.sqlite")
+        provide { sql.sqlite.Open(old_fmt, .{}) } {
+            sql.exec_script("CREATE TABLE __store_replica_migrations(migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+        }
+        let r_old: Result<Summary, Error> = try { inspect(old_fmt, device_migrations().view_of())? }
+        assert r_old == .Err(.OldFormat)
+
+        // 7. Newer schema version
+        let newer = std.path.join(tmp.path(), "newer.sqlite")
+        let _ = std.sys.Fs.copy_file_with(good, newer, std.sys.CopyOptions {})?
+        provide { sql.sqlite.Open(newer, .{}) } {
+            sql.exec_script("INSERT INTO schema_migrations(version, name, checksum) VALUES (99, 'future', 'abc')")?
+        }
+        let r_newer: Result<Summary, Error> = try { inspect(newer, device_migrations().view_of())? }
+        assert r_newer == .Err(.NewerVersion)
+
+        // 8. Another organization's backup
+        let other_db = std.path.join(tmp.path(), "other.sqlite")
+        let other_bak = std.path.join(tmp.path(), "other-bak.sqlite")
+        seed_shop(other_db, other_member())?
+        let _ = back_up_offline(other_db, other_bak)?
+        let r_org: Result<Staged, Error> = try { stage(db, other_bak, "local-org", "local-user", device_migrations().view_of())? }
+        assert r_org == .Err(.OrganizationBackup)
+
+        // Live database is untouched.
+        assert_stock_matches_movements(db)?
+    }
+}
+
+test "reconcile recovers cleanly when killed between restore steps" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let tmp = std.r#test.TempDir.new_in("/tmp", "backup-crash")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = std.path.join(tmp.path(), "shop.sqlite")
+        let bak = std.path.join(tmp.path(), "bak.sqlite")
+
+        seed_shop(db, local_member())?
+        let old_snap = snapshot_tables(db)?
+        let _ = back_up_offline(db, bak)?
+
+        // Case A: killed during Swapping after moving live db aside to backup_path.
+        let staged_a = stage(db, bak, "local-org", "local-user", device_migrations().view_of())?
+        let intent_a = staged_a.intent
+        std.sys.write_text(journal_path(db), std.json.encode(intent_a))?
+        std.sys.Fs.rename(db, intent_a.backup_path)?
+        let outcome_a = reconcile(db)?
+        assert outcome_a == .RolledBack
+        assert snapshot_tables(db)? == old_snap
+        assert !(std.sys.Fs.exists(journal_path(db))?)
+
+        // Case B: killed during Verifying after both renames finished.
+        let staged_b = stage(db, bak, "local-org", "local-user", device_migrations().view_of())?
+        prepare_swap(staged_b.intent, 1)?
+        swap_files(staged_b.intent)?
+        let outcome_b = reconcile(db)?
+        match outcome_b {
+            .NeedsVerify { intent } => {
+                assert intent.operation_id == staged_b.intent.operation_id
+                mark_committed(intent)?
+                finish_restore(intent)?
+            },
+            _ => assert false,
+        }
+        assert snapshot_tables(db)? == old_snap
+        assert !(std.sys.Fs.exists(journal_path(db))?)
+
+        // Case C: killed during Committed before cleanup.
+        let staged_c = stage(db, bak, "local-org", "local-user", device_migrations().view_of())?
+        prepare_swap(staged_c.intent, 1)?
+        swap_files(staged_c.intent)?
+        mark_committed(staged_c.intent)?
+        let outcome_c = reconcile(db)?
+        assert outcome_c == .Clean
+        assert !(std.sys.Fs.exists(journal_path(db))?)
+        assert !(std.sys.Fs.exists(staged_c.intent.backup_path)?)
+        assert !(std.sys.Fs.exists(staged_c.intent.staged_path)?)
+    }
+}
+
+test "authorization guards and copy wording match the desktop app" {
+    assert (try { require_backup(.None, .Owner)? }) == .Err(.NoWorkspace)
+    assert (try { require_backup(.Local, .Staff)? }) == .Err(.OwnerOnly)
+    assert (try { require_backup(.Organization, .Owner)? }).is_ok()
+    assert (try { require_restore(.Organization, .Owner)? }) == .Err(.RestoreLocalOnly)
+    assert (try { require_restore(.Local, .Staff)? }) == .Err(.OwnerOnly)
+    assert (try { require_restore(.Local, .Owner)? }).is_ok()
+    assert error_message(.OldFormat).contains("older version")
+    assert message(refusal_with(.Damaged, .Unchanged)) == "This backup file is damaged and cannot be restored. Your workspace is unchanged."
+    assert catalog_contents(Counts { products: 1, sales: 2, purchase_orders: 0 }) == "1 product and 2 sales"
+    assert catalog_contents(Counts { products: 3, sales: 1, purchase_orders: 1 }) == "3 products, 1 sale and 1 purchase order"
+}

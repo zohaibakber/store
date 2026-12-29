@@ -18,8 +18,7 @@ pub struct Submission {
 }
 
 /// What became of a command. The same command always gets the same receipt.
-@derive(Eq, Show, std.Json, sql.Row)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show, sql.Row)
 pub struct Receipt {
     pub operation_id: shop.Id<shop.Operation>
     pub replica_id: shop.Id<Replica>
@@ -28,17 +27,13 @@ pub struct Receipt {
     pub decision: Verdict
     pub commit_sequence: Sequence
     /// The JSON of a [[shop.Outcome]].
-    @std.Json(raw)
     pub result: str
 }
 
 /// A receipt, with the commits up to it when they fit.
-@derive(Eq, Show, std.Json)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show)
 pub struct Answer {
-    @std.Json(flatten)
     pub receipt: Receipt
-    @std.Json(omit_empty)
     pub page: Option<Page>
 }
 
