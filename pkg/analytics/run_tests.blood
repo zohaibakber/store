@@ -1,0 +1,40 @@
+namespace analytics
+
+priv const OFFSET: i64 = 300
+priv const TODAY: i64 = 20_800
+priv const MIDNIGHT: u64 = 1_797_102_000_000
+
+priv fn a_shop() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([shop.schema()])?
+    for (id, visible) in [("shown", true), ("hidden", false)] {
+        let _ = sql"""
+            INSERT INTO products VALUES($id, $id, 'c', NULL, NULL, NULL, 10, 1000, 1500, NULL, $visible,
+                0, 0, 'o', 'u', 'u', 'd', 'x', 1)
+            """.exec()?
+    }
+    for (number, id, at, product) in [(1u64, "yesterday", MIDNIGHT - 1, "shown"), (2, "today", MIDNIGHT, "shown"), (3, "unlisted", MIDNIGHT, "hidden")] {
+        let _ = sql"INSERT INTO invoices VALUES($id, $number, NULL, 700, $at, 0, 'o', 'u', 'u', 'd', $id, 1)".exec()?
+        let _ = sql"""
+            INSERT INTO invoice_items VALUES($id, $id, $product, 'b', 'x', NULL, 7, 'unit', 7, 100, 0, 0, 'o', 'u', 'u', 'd', 'x', 1)
+            """.exec()?
+    }
+    let _ = sql"INSERT INTO purchase_orders VALUES('po', 1, 's', 'sent', NULL, NULL, NULL, 0, 0, 0, 'o', 'u', 'u', 'd', 'x', 1)".exec()?
+    let _ = sql"""
+        INSERT INTO purchase_order_items VALUES('line', 'po', 'shown', 'x', 3, 'pack', 30, NULL, 4, 0, 0, 'o', 'u', 'u', 'd', 'x', 1)
+        """.exec()?
+}
+
+test "a run counts each sale on its local day, and only listed products as sold" {
+    provide { std.sys.Clock.Test } {
+        provide { sql.sqlite.Memory } {
+            a_shop()?
+            let context = Context { policy: insights.DEFAULT_STOCK_POLICY, utc_offset_minutes: OFFSET }
+            let run = compute(context, MIDNIGHT + 3_600_000)?
+            assert run.today() == TODAY && run.summary.product_count == 1
+            assert run.summary.sales.today.revenue.paisa == 1_400 && run.summary.sales.today.invoices == 2
+            assert run.summary.sales.periods.week.revenue.paisa == 2_100
+            let plan = run.rows[0].insight.clone()
+            assert plan.units30d == 14 && plan.revenue90d.paisa == 1_400 && plan.on_order_units == 26
+        }
+    }
+}

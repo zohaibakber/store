@@ -1,0 +1,112 @@
+namespace adopt
+
+pub const REPLICA_PREFIX: str = "tabaaq-replica-v2-"
+pub const REPLICA_SUFFIX: str = ".sqlite"
+
+/// Which operating system's Electron `userData` rule to apply.
+@derive(Copy, Eq, Show)
+pub enum HostOs {
+    Linux
+    MacOs
+    Windows
+}
+
+/// Candidate Electron `userData` folders for the old Tabaaq app.
+/// Packaged builds use `productName` ("Tabaaq"); unpackaged/dev builds use `package.json`'s `name` ("@store/desktop").
+pub fn old_app_dirs(
+    os: HostOs,
+    home: Option<str>,
+    xdg_config: Option<str>,
+    app_data: Option<str>,
+) -> Vec<str> {
+    let base: Option<str> = match os {
+        .Windows => match app_data {
+            .Some(d) if d.len() > 0 => .Some(d.clone()),
+            _ => .None,
+        },
+        .MacOs => match home {
+            .Some(h) if h.len() > 0 => .Some(std.path.join(h, "Library/Application Support")),
+            _ => .None,
+        },
+        .Linux => match xdg_config {
+            .Some(c) if c.len() > 0 => .Some(c.clone()),
+            _ => match home {
+                .Some(h) if h.len() > 0 => .Some(std.path.join(h, ".config")),
+                _ => .None,
+            },
+        },
+    }
+    let .Some(root) = base else { return [] }
+    [
+        std.path.join(root, "Tabaaq"),
+        std.path.join(root, "@store/desktop"),
+    ]
+}
+
+/// What was found inside an old Electron `userData` folder.
+@derive(Eq, Show)
+pub struct Discovered {
+    pub folder: str
+    pub device_id: Option<str>
+    pub theme_source: Option<str>
+    pub replicas: Vec<str>
+    pub has_encrypted_session: bool
+    pub has_renderer_storage: bool
+}
+
+priv fn read_trimmed_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let trimmed = text.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn is_valid_theme(s: str) -> bool {
+    s == "dark" || s == "light" || s == "system"
+}
+
+priv fn is_replica_filename(name: str) -> bool {
+    if !name.starts_with(REPLICA_PREFIX) || !name.ends_with(REPLICA_SUFFIX) { return false }
+    // Analytics databases live beside replicas as `<name>.analytics.sqlite`; skip them.
+    if name.ends_with(".analytics.sqlite") { return false }
+    name.len() > REPLICA_PREFIX.len() + REPLICA_SUFFIX.len()
+}
+
+/// Inspects an old Electron `userData` folder without modifying anything in it.
+pub fn discover(folder: str) -> Discovered needs { std.sys.Fs } fails { Error } {
+    let exists = std.sys.Fs.exists(folder) catch {
+        _ => fail .Storage { detail: "Could not inspect the old app folder." },
+    }
+    if !exists { fail .NotFound { path: folder.clone() } }
+
+    let device_id = read_trimmed_file(std.path.join(folder, "device-id"))
+    let theme_source: Option<str> = match read_trimmed_file(std.path.join(folder, "theme-source")) {
+        .Some(t) if is_valid_theme(t) => .Some(t),
+        _ => .None,
+    }
+
+    let replicas: Vec<str> = []
+    let replicas_dir = std.path.join(folder, "replicas")
+    if (try std.sys.Fs.list(replicas_dir)) is .Ok(entries) {
+        for entry in entries {
+            if entry.kind is .File && is_replica_filename(entry.name) {
+                replicas.push(std.path.join(replicas_dir, entry.name))
+            }
+        }
+    }
+    replicas.sort()
+
+    let has_encrypted_session = std.sys.Fs.exists(std.path.join(folder, "auth/session.bin")) catch { std.sys.IoError { .. } => false }
+    let has_renderer_storage = std.sys.Fs.exists(std.path.join(folder, "Local Storage/leveldb")) catch { std.sys.IoError { .. } => false }
+
+    Discovered {
+        folder: folder.clone()
+        device_id
+        theme_source
+        replicas
+        has_encrypted_session
+        has_renderer_storage
+    }
+}

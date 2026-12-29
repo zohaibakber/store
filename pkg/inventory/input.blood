@@ -1,0 +1,107 @@
+namespace inventory
+
+/// Where on a form something a person typed is wrong.
+@derive(Copy, Eq, Show)
+pub enum Field {
+    Name
+    Category
+    Aisle
+    Composition
+    Strength
+    UnitsPerPack
+    PurchasePrice
+    RetailPrice
+    UnitPrice
+    BatchNumber
+    Expiry
+    PackQuantity
+    UnitQuantity
+    Phone
+    Note
+}
+
+@derive(Eq, Show)
+pub struct FieldError { pub field: Field, pub message: str }
+
+priv fn wrong(field: Field, message: str) -> FieldError { FieldError { field, message: message.clone() } }
+
+/// The whole number typed, or `.None` for anything else.
+pub fn parse_count(text: str) -> Option<u64> {
+    let digits = text.trim()
+    if digits.is_empty() || digits.len() > 18 { return .None }
+    for i in 0..digits.len() {
+        if digits.byte(i) < '0' || digits.byte(i) > '9' { return .None }
+    }
+    (try std.num.parse_u64(digits)).ok()
+}
+
+priv fn is_decimal(text: str) -> bool {
+    let digits: u64 = 0
+    let points: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= '0' && b <= '9' { digits += 1 } else if b == '.' { points += 1 } else { return false }
+    }
+    digits > 0 && points <= 1
+}
+
+/// Rupees as typed, in paisa and rounded to the nearest. `.None` for anything but an amount from
+/// zero to the largest the shop holds.
+pub fn parse_rupees(text: str) -> Option<shop.Money> {
+    let typed = text.trim()
+    if !is_decimal(typed) { return .None }
+    let .Some(rupees) = (try std.num.parse_f64(typed)).ok() else { return .None }
+    let paisa = rupees * 100.0
+    if paisa > 2147483647.0 { return .None }
+    .Some(shop.Money { paisa: (paisa + 0.5).to_u64() })
+}
+
+/// What a price field holds for `amount`: `12`, `12.5`, `12.05`.
+pub fn rupees_text(amount: shop.Money) -> str {
+    let out: str = ""
+    out.push_u64(amount.paisa / 100)
+    let part = amount.paisa % 100
+    if part != 0 {
+        out.push(".")
+        out.push_u64(part / 10)
+        if part % 10 != 0 { out.push_u64(part % 10) }
+    }
+    out
+}
+
+/// A price field that may be left blank.
+priv fn price_field(text: str, field: Field) -> Result<Option<shop.Money>, FieldError> {
+    let typed = text.trim()
+    if typed.is_empty() { return .Ok(.None) }
+    if parse_rupees(typed) is .Some(amount) { return .Ok(.Some(amount)) }
+    if is_decimal(typed) { return .Err(wrong(field, "Enter a price of 21,474,836.47 or less.")) }
+    .Err(wrong(field, "Enter a valid price or leave this blank."))
+}
+
+priv fn parse_name(text: str) -> Option<shop.Name> {
+    (try std.json.decode<shop.Name>(std.json.encode(text.clone()))).ok()
+}
+
+priv fn parse_note(text: str) -> Option<shop.Note> {
+    (try std.json.decode<shop.Note>(std.json.encode(text.clone()))).ok()
+}
+
+priv fn parse_phone(text: str) -> Option<shop.Phone> {
+    (try std.json.decode<shop.Phone>(std.json.encode(text.clone()))).ok()
+}
+
+priv fn optional(text: str) -> Option<str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+}
+
+priv fn name_of(text: str, label: str) -> shop.Name fails { shop.Refusal } {
+    let name = text.trim()
+    if name.is_empty() { fail shop.Refusal.invalid("Enter a $label name.") }
+    parse_name(name) ?? fail shop.Refusal.invalid("Expected a value with a length of at most 200, got ${std.json.encode(name.clone())}")
+}
+
+priv fn name_key(name: shop.Name) -> str {
+    let text: str = name.text.clone()
+    std.text.lower(text.trim())
+}

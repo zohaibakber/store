@@ -1,0 +1,272 @@
+name: Blood Package
+
+on:
+  push:
+    branches: [blood]
+    paths:
+      - "tools/package/**"
+      - "pkg/update/**"
+      - ".github/workflows/blood-package.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (for example 0.4.0)
+        required: true
+        default: "0.4.0"
+      entry:
+        description: Blood entry to package
+        required: true
+        default: "desktop.main"
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.26"
+  BLOOD_LINUX_SHA256: "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"
+  BLOOD_WIN_SHA256: "99CE754484151E748BB0A02D67C5E2889C25BA56F1B1A805A28BC4D96D3F3CBB"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+  WGPU_VERSION: "v29.0.1.1"
+  WGPU_SHA256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+  BLOOD_CPU: "x86-64"
+  PKG_VERSION: ${{ github.event.inputs.version || '0.4.0' }}
+  PKG_ENTRY: ${{ github.event.inputs.entry || 'desktop.main' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Blood's ui needs Clang 19, which Ubuntu 22.04 only has from LLVM's own packages.
+      - name: Install Linux build dependencies
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig1-dev libfreetype6-dev libdbus-1-dev \
+            libvulkan1 mesa-vulkan-drivers xvfb imagemagick
+
+      - name: Install the graphics library
+        run: |
+          zip="$RUNNER_TEMP/wgpu.zip"
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/${WGPU_VERSION}/wgpu-linux-x86_64-release.zip" -o "$zip"
+          echo "${WGPU_SHA256}  ${zip}" | sha256sum -c -
+          unzip -q "$zip" -d "$RUNNER_TEMP/wgpu"
+          # Blood refuses headers that are neither in the package nor in a system folder.
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo install -m 0755 "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+          sudo ldconfig
+          cc="$RUNNER_TEMP/wgpu-cc"
+          printf '#!/bin/sh\nexec clang-19 -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib "$@"\n' > "$cc"
+          chmod +x "$cc"
+          echo "BLOOD_CC=$cc" >> "$GITHUB_ENV"
+
+      - name: Install pinned Blood
+        run: |
+          tarball="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o "$tarball"
+          echo "${BLOOD_LINUX_SHA256}  ${tarball}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build AppImage and manifest
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -o "$APPIMAGETOOL"
+          echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
+          chmod +x "$APPIMAGETOOL"
+          bash tools/package/linux.sh \
+            --version "$PKG_VERSION" \
+            --entry "$PKG_ENTRY" \
+            --out-dir dist-package/linux \
+            --blood blood
+
+      - name: Record highest GLIBC symbol
+        run: |
+          bin="dist-package/linux/AppDir/usr/bin/tabaaq"
+          glibc_max="$(objdump -T "$bin" | sed -nE 's/.*\*UND\*.*\(GLIBC_([0-9.]+)\).*/\1/p' | sort -uV | tail -n 1)"
+          echo "Highest imported GLIBC symbol: ${glibc_max}"
+          echo "Highest imported GLIBC symbol: \`${glibc_max}\` (built on \`ubuntu-22.04\`)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open it
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          STORE_STUB: "1"
+          STORE_TIMING: "1"
+        run: |
+          export STORE_DATA_DIR="$RUNNER_TEMP/data"
+          mkdir -m 700 "$STORE_DATA_DIR"
+          Xvfb :7 -screen 0 1280x860x24 & sleep 2
+          DISPLAY=:7 dist-package/linux/Tabaaq-Linux-*.AppImage 2> app.log & app=$!
+          sleep 15
+          DISPLAY=:7 import -window root dist-package/linux/app.png
+          cat app.log
+          kill -0 $app
+          grep -q 'first frame' app.log
+          kill $app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tabaaq-linux
+          path: |
+            dist-package/linux/*.AppImage
+            dist-package/linux/latest-linux.yml
+            dist-package/linux/app.png
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v7
+
+      - name: Install pinned Blood
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:BLOOD_WIN_SHA256) { throw "The Blood download has the wrong checksum" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" | Out-File $env:GITHUB_PATH -Append
+          "C:\Program Files\LLVM\bin" | Out-File $env:GITHUB_PATH -Append
+
+      - name: Ensure NSIS is installed
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          "C:\Program Files (x86)\NSIS" | Out-File $env:GITHUB_PATH -Append
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /VERSION
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build NSIS installer and manifest
+        run: |
+          & .\tools\package\windows.ps1 `
+            -Version "$env:PKG_VERSION" `
+            -Entry "$env:PKG_ENTRY" `
+            -OutDir "dist-package\windows"
+
+      - name: Verify silent install, Electron upgrade, stranger file, running app spawn, and uninstall
+        run: |
+          $setup = (Resolve-Path "dist-package\windows\Tabaaq-Windows-$env:PKG_VERSION-Setup.exe").Path
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\tabaaq"
+          $userData = Join-Path $env:APPDATA "Tabaaq"
+          $installReg = "HKCU:\Software\94f3774a-2414-5f16-9295-880bf3d40545"
+          $uninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\94f3774a-2414-5f16-9295-880bf3d40545"
+
+          # Seed a fake previous Electron install, a stranger's file, and user data.
+          New-Item -ItemType Directory -Path "$installDir\resources", "$installDir\locales", $userData -Force | Out-Null
+          "old-electron" | Set-Content "$installDir\resources\app.asar"
+          "old-dll" | Set-Content "$installDir\ffmpeg.dll"
+          "old-pak" | Set-Content "$installDir\chrome_100_percent.pak"
+          "stranger" | Set-Content "$installDir\keep-stranger.txt"
+          "keep-me" | Set-Content "$userData\shop.sqlite"
+          New-Item -Path $installReg -Force | Out-Null
+          Set-ItemProperty -Path $installReg -Name "InstallLocation" -Value $installDir
+          Set-ItemProperty -Path $installReg -Name "KeepShortcuts" -Value "true"
+
+          # Silent upgrade over Electron layout.
+          $p = Start-Process -FilePath $setup -ArgumentList "--updated", "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+
+          if (-not (Test-Path "$installDir\tabaaq.exe")) { throw "tabaaq.exe missing" }
+          if (-not (Test-Path "$installDir\fonts\Inter-Regular.ttf")) { throw "fonts missing" }
+          if (Test-Path "$installDir\resources\app.asar") { throw "old Electron app.asar was not removed" }
+          if (Test-Path "$installDir\ffmpeg.dll") { throw "old Electron ffmpeg.dll was not removed" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file was removed during upgrade" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "user data was touched" }
+          if (-not (Test-Path "$installDir\Uninstall tabaaq.exe")) { throw "uninstaller missing" }
+
+          $un = Get-ItemProperty -Path $uninstallReg
+          if ($un.DisplayVersion -ne "$env:PKG_VERSION") { throw "unexpected DisplayVersion: $($un.DisplayVersion)" }
+
+          # Test running tabaaq.exe spawning the installer (must not kill its own child installer).
+          $helperExe = "$installDir\tabaaq.exe"
+          Copy-Item $helperExe "$env:RUNNER_TEMP\real-tabaaq.exe" -Force
+          $spawnC = Join-Path $env:RUNNER_TEMP "spawn-updater.c"
+          @"
+          #include <windows.h>
+          int main(int argc, char **argv) {
+            if (argc < 2) return 2;
+            char cmd[1024];
+            wsprintfA(cmd, "\"%s\" --updated /S", argv[1]);
+            STARTUPINFOA si = { sizeof(si) };
+            PROCESS_INFORMATION pi = { 0 };
+            if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 3;
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            Sleep(60000);
+            return 0;
+          }
+          "@ | Set-Content -Path $spawnC -Encoding ASCII
+          clang -O2 $spawnC -o $helperExe -luser32
+          if ($LASTEXITCODE -ne 0) { throw "failed to build spawn-updater helper" }
+          $parent = Start-Process -FilePath $helperExe -ArgumentList "`"$setup`"" -PassThru
+          Start-Sleep 1
+          # Wait for the installer to finish replacing the running parent (up to 60s).
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline) {
+            if (-not (Get-Process -Name "Tabaaq-Windows-$env:PKG_VERSION-Setup" -ErrorAction SilentlyContinue) -and $parent.HasExited) { break }
+            Start-Sleep 1
+          }
+          if (-not $parent.HasExited) { Stop-Process $parent -Force; throw "parent tabaaq.exe was not stopped by updater" }
+          if ((Get-FileHash $helperExe -Algorithm SHA256).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\real-tabaaq.exe" -Algorithm SHA256).Hash) {
+            throw "installer did not replace the running tabaaq.exe (may have killed itself)"
+          }
+
+          # Uninstall must remove our files but keep stranger file and user data.
+          $uninst = "$installDir\Uninstall tabaaq.exe"
+          Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
+          if (Test-Path "$installDir\tabaaq.exe") { throw "uninstall left tabaaq.exe behind" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file was removed during uninstall" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "uninstall touched user data" }
+
+          # Fresh silent install should create shortcuts.
+          Start-Process -FilePath $setup -ArgumentList "/S" -Wait
+          $sm = Join-Path ([Environment]::GetFolderPath("Programs")) "Tabaaq.lnk"
+          $dk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Tabaaq.lnk"
+          if (-not (Test-Path $sm)) { throw "Start Menu shortcut missing" }
+          if (-not (Test-Path $dk)) { throw "Desktop shortcut missing" }
+
+          # Launch briefly and verify it stays alive.
+          $app = Start-Process -FilePath "$installDir\tabaaq.exe" -PassThru
+          Start-Sleep 4
+          if ($app.HasExited) { throw "tabaaq.exe exited early with $($app.ExitCode)" }
+          Stop-Process $app -Force
+
+          # Final clean uninstall (stranger file and user data still survive).
+          Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
+          if (Test-Path "$installDir\tabaaq.exe") { throw "tabaaq.exe remained after uninstall" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file removed on final uninstall" }
+          if (Test-Path $sm) { throw "Start Menu shortcut remained after uninstall" }
+          if (Test-Path $dk) { throw "Desktop shortcut remained after uninstall" }
+          if (Test-Path $uninstallReg) { throw "uninstall registry key remained" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "final uninstall touched user data" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tabaaq-windows
+          path: |
+            dist-package/windows/*.exe
+            dist-package/windows/latest.yml
+          retention-days: 7

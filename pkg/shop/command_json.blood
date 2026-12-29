@@ -1,0 +1,110 @@
+namespace shop
+
+@derive(std.Json)
+@std.Json(tag: "_tag", rename_all: "camelCase")
+priv enum Request {
+    IssueInvoice { payload: Sale }
+    CatalogWrite { payload: CatalogWrite }
+}
+
+/// The contracts require nullable members to be present. Blood's derived reader accepts a
+/// missing Option, which would insert a null into the command and change its hash.
+priv fn has_fields(row: std.json.Value, names: Vec<str>) -> bool {
+    for name in names {
+        if row.get_view(name) is .None { return false }
+    }
+    true
+}
+
+priv fn complete_write(edit: std.json.Value) -> bool {
+    if edit.get_view("expectedRowVersion") is .None { return false }
+    let .Some(row) = edit.get_view("row") else { return true }
+    let .Some(entity) = edit.get_view("entity") else { return false }
+    match entity.as_str() ?? "" {
+        "product" => has_fields(row, ["aisle", "composition", "strength", "purchasePrice", "retailPrice", "unitPrice"]),
+        "supplier" => has_fields(row, ["phone", "note"]),
+        "purchaseOrder" => has_fields(row, ["note", "sentAt", "expectedAt"]),
+        "purchaseOrderItem" => has_fields(row, ["packCost"]),
+        "batch" => {
+            if edit.get_view("receipt") is .Some(v) && v.is_null() { return false }
+            let .Some(id) = edit.get_view("movementId") else { return false }
+            is_label(id.as_str() ?? "") && has_fields(edit, ["note"]) && has_fields(row, ["batchNumber", "expiresAt"])
+        },
+        _ => true,
+    }
+}
+
+priv fn safe_numbers(v: std.json.Value) -> bool {
+    match v {
+        .Number { .. } => (v.as_u64() ?? std.u64.MAX) <= 9_007_199_254_740_991,
+        .Object { values, .. } => {
+            for i in 0..values.len() { if !safe_numbers(values[i]) { return false } }
+            true
+        },
+        .List { items } => {
+            for i in 0..items.len() { if !safe_numbers(items[i]) { return false } }
+            true
+        },
+        _ => true,
+    }
+}
+
+priv fn complete_request(r: Request, raw: std.json.Value) -> bool {
+    let .Some(p) = raw.get_view("payload") else { return false }
+    match r {
+        .CatalogWrite { payload } => {
+            if !is_label(payload.command_id.text) || !is_label(payload.device_id.text) { return false }
+            let .Some(.List { items }) = p.get_view("writes") else { return false }
+            if items.len() == 0 || items.len() > MAX_WRITES { return false }
+            for i in 0..items.len() { if !complete_write(items[i]) { return false } }
+        },
+        .IssueInvoice { payload } => {
+            if !is_label(payload.command_id.text) || !is_label(payload.device_id.text) { return false }
+            let .Some(cart) = p.get_view("input") else { return false }
+            if cart.get_view("customerName") is .None { return false }
+            let .Some(.List { items }) = cart.get_view("items") else { return false }
+            for i in 0..items.len() { if items[i].get_view("batchId") is .None { return false } }
+            let .Some(.List { items: takes }) = p.get_view("allocations") else { return false }
+            if takes.len() == 0 { return false }
+            for i in 0..takes.len() { if takes[i].get_view("openPackMovementId") is .None { return false } }
+        },
+    }
+    safe_numbers(p)
+}
+
+impl std.Json for Command {
+    fn to_json(c: Self, mut out: [u8], mut at: u64) {
+        match c {
+            .IssueInvoice { payload } => {
+                std.json.put(mut out, mut at, r#"{"_tag":"issueInvoice","payload":"#)
+                payload.to_json(mut out, mut at)
+            },
+            .CatalogWrite { payload } => {
+                std.json.put(mut out, mut at, r#"{"_tag":"catalogWrite","payload":"#)
+                payload.to_json(mut out, mut at)
+            },
+        }
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Command>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let r = std.Json.from_json_at<Request>(bytes, mut at, depth)?
+        let raw = std.json.Value.parse_bytes(bytes[start..at])?
+        if !complete_request(r, raw) {
+            fail std.json.Bad { at: start, expected: "a complete sync command", found: .Open }
+        }
+        match move r {
+            .IssueInvoice { payload } => .IssueInvoice { payload },
+            .CatalogWrite { payload } => .CatalogWrite { payload },
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Command", found: .Missing }
+    }
+}

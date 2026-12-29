@@ -1,0 +1,28 @@
+namespace sync
+
+/// Carries [[replica.publish]] to the server. A refusal means the server will not take these records;
+/// anything it did not clearly answer is unconfirmed, and publishing again finds out.
+pub layer Publishing(): replica.PublishTarget needs { remote.Session, remote.Sync } {
+    fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { replica.PublishError } {
+        try { remote.with_session({ token => try remote.Sync.stage_import_part(token, id, number, payload) })? } catch { e => fail publish_error(e) }
+    }
+
+    fn commit_import(id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { replica.PublishError } {
+        try { remote.with_session({ token => try remote.Sync.commit_import(token, id, input) })? } catch { e => fail publish_error(e) }
+    }
+
+    fn import_status(id: shop.Id<authority.Import>) -> authority.Import.Status fails { replica.PublishError } {
+        try { remote.with_session({ token => try remote.Sync.import_status(token, id) })? } catch { e => fail publish_error(e) }
+    }
+}
+
+priv fn publish_error(f: remote.Failure) -> replica.PublishError {
+    if unauthorized(f) { return .Unconfirmed { message: SIGN_IN } }
+    let silent = "The server did not confirm the move. Try again; nothing is lost."
+    match f {
+        .Refused { status, message, .. } if status != 408 && status != 429 && status < 500 => .Refused { message: message.clone() },
+        .Refused { message, .. } => .Unconfirmed { message: message.clone() },
+        .Unavailable { message, .. } => .Unconfirmed { message: message.clone() },
+        _ => .Unconfirmed { message: silent },
+    }
+}

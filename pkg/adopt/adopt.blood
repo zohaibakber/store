@@ -1,0 +1,136 @@
+namespace adopt
+
+/// One problem encountered while adopting a folder, reported in plain words without stopping the rest.
+@derive(Eq, Show)
+pub struct Issue {
+    pub path: str
+    pub message: str
+}
+
+/// One replica file that was adopted or found already adopted.
+@derive(Eq, Show)
+pub struct AdoptedReplica {
+    pub source_path: str
+    pub target_path: str
+    pub written: Written
+}
+
+/// Outcome of adopting an old Electron `userData` folder into a new Blood data directory.
+@derive(Eq, Show)
+pub struct Report {
+    pub device_id_copied: bool
+    pub theme_source_copied: bool
+    pub replicas: Vec<AdoptedReplica>
+    pub issues: Vec<Issue>
+    pub skipped_encrypted_session: bool
+    pub skipped_renderer_storage: bool
+}
+
+/// All migrations required on a target Blood replica database.
+pub fn target_migrations() -> Vec<sql.Migration> {
+    [shop.schema(), replica.schema(), staff.schema(), schema()]
+}
+
+/// Adopts a single old TypeScript `.sqlite` file into a new Blood SQLite database at `target_path`.
+/// Never touches the source file; writes the target in one transaction; safe to run again.
+pub fn adopt_file(source_path: str, target_path: str) -> Written needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let legacy = read_legacy(source_path)?
+    let out: Option<Written> = .None
+    let res = try {
+        provide { sql.sqlite.Open(target_path, .{}) } {
+            let _ = sql.migrate(target_migrations().view_of())?
+            out = .Some(write_legacy(source_path, legacy)?)
+        }
+    }
+    if res is .Err(.Decode) {
+        fail .InvalidData { detail: "A record could not be written into the new database." }
+    }
+    if res is .Err(_) {
+        fail .Storage { detail: "Could not write the adopted data into the new database." }
+    }
+    out ?? fail .Storage { detail: "Could not write the adopted data into the new database." }
+}
+
+/// Adopts an old TypeScript Tabaaq backup file (refused by `pkg/backup` as `OldFormat`) into a new
+/// Blood SQLite database at `target_path`. Never modifies the backup file; safe to run again.
+pub fn adopt_backup(backup_path: str, target_path: str) -> Written needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    adopt_file(backup_path, target_path)?
+}
+
+priv fn parent_dir(path: str) -> Option<str> {
+    let os = std.path.OsPath.from_str(path)
+    let .Some(bytes) = os.parent() else { return .None }
+    let s = std.bytes.to_str(bytes) catch { std.Malformed { .. } => return .None }
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+priv fn copy_plain_if_absent(dest_path: str, text: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let exists = std.sys.Fs.exists(dest_path) catch {
+        _ => fail .Storage { detail: "Could not check $dest_path." },
+    }
+    if exists { return false }
+    if parent_dir(dest_path) is .Some(parent) {
+        std.sys.Fs.make_dir_all(parent) catch {
+            _ => fail .Storage { detail: "Could not create folder for $dest_path." },
+        }
+    }
+    std.sys.write_text(dest_path, text) catch {
+        _ => fail .Storage { detail: "Could not write $dest_path." },
+    }
+    true
+}
+
+priv fn basename(path: str) -> str {
+    let os = std.path.OsPath.from_str(path)
+    if os.file_name() is .Some(bytes) {
+        if (try std.bytes.to_str(bytes)) is .Ok(name) { return name }
+    }
+    path.clone()
+}
+
+/// Adopts an entire old Electron `userData` folder into `new_dir`.
+/// A damaged, half-migrated, newer, or busy replica file is reported in `issues` and does not stop
+/// the rest of the adoption. Running again is harmless.
+pub fn adopt_folder(old_dir: str, new_dir: str) -> Report needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let found = discover(old_dir)?
+    let issues: Vec<Issue> = []
+
+    let device_id_copied = false
+    if found.device_id is .Some(id) {
+        match (try copy_plain_if_absent(std.path.join(new_dir, "device-id"), id)) {
+            .Ok(copied) => device_id_copied = copied,
+            .Err(e) => issues.push(Issue { path: std.path.join(old_dir, "device-id"), message: e.message() }),
+        }
+    }
+
+    let theme_source_copied = false
+    if found.theme_source is .Some(theme) {
+        match (try copy_plain_if_absent(std.path.join(new_dir, "theme-source"), theme)) {
+            .Ok(copied) => theme_source_copied = copied,
+            .Err(e) => issues.push(Issue { path: std.path.join(old_dir, "theme-source"), message: e.message() }),
+        }
+    }
+
+    let replicas: Vec<AdoptedReplica> = []
+    let target_replicas_dir = std.path.join(new_dir, "replicas")
+    for src in found.replicas {
+        let target = std.path.join(target_replicas_dir, basename(src))
+        match (try adopt_file(src, target)) {
+            .Ok(written) => replicas.push(AdoptedReplica {
+                source_path: src.clone()
+                target_path: target
+                written
+            }),
+            .Err(e) => issues.push(Issue { path: src.clone(), message: e.message() }),
+        }
+    }
+
+    Report {
+        device_id_copied
+        theme_source_copied
+        replicas
+        issues
+        skipped_encrypted_session: found.has_encrypted_session
+        skipped_renderer_storage: found.has_renderer_storage
+    }
+}

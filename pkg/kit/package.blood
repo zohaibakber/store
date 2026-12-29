@@ -2,13 +2,19 @@
 Package {
     name: "kit"
     version: "0.1.0"
-    entry: "kit.gallery.main"
     caps: [.Env, .Fs, .Process]
-    test_caps: [.Env, .Fs, .Process, .Stdio]
+    test_caps: [.Env, .Fs, .Process, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "bidi" }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["kit_win_*", "blood_ui_post_event"]
+        windows: Link {
+            c_sources: ["win_host.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["advapi32"]
+        }
+    }
 }

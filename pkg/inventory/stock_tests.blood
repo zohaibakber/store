@@ -1,0 +1,33 @@
+namespace inventory
+
+test "a delivery sold across repeated lines opens one pack, and a refused sale writes nothing" {
+    provide { std.sys.Host, sql.sqlite.Memory, staff.Gate.Disabled } {
+        let _ = sql.migrate([shop.schema(), replica.schema(), staff.schema()])?
+        let by = shop.Member { organization_id: shop.Id.new("org"), user_id: shop.Id.new("user") }
+        let _ = replica.open(by)?
+        let category = create_category(by, "Tablets", true)?
+        let product = create_product(by, ProductForm { name: "Panadol", category_id: .Some(category.id.clone()), units_per_pack: "10" })?
+        let supplier = save_supplier(by, .None, SupplierForm { name: "Supply" })?
+        let order = create_order(by, supplier.id, [OrderEntry { product_id: product.id.clone(), quantity: "1", measure: .Pack }])?
+        let lines = lines_of(order.id)?
+        let _ = receive_delivery(by, order.id, [DeliveryEntry { line: lines[0].id.clone(), packs: "1" }], true)?
+        let four = SaleEntry { product_id: product.id.clone(), quantity: "4", measure: .Unit, price: "0.25" }
+        let _ = issue_invoice(by, .None, "", "", [copy_of(four), copy_of(four)])?
+        let sold = replica.position()?.pending
+        let refusal: str = ""
+        try {
+            let _ = issue_invoice(by, .None, "", "", [copy_of(four)])?
+        } catch {
+            shop.Refusal { message } => refusal.push(message),
+            _ => ?,
+        }
+        assert refusal == "Not enough stock for Panadol: 2 available, 4 requested."
+        assert replica.position()?.pending == sold
+        let found = products_by_id([product.id.clone()])?
+        assert found[0].batches[0].entity.stock() == shop.Stock { packs: 0, units: 2 }
+    }
+}
+
+priv fn copy_of(line: SaleEntry) -> SaleEntry {
+    SaleEntry { product_id: line.product_id.clone(), quantity: line.quantity.clone(), measure: line.measure, price: line.price.clone() }
+}

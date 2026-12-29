@@ -1,0 +1,34 @@
+namespace desktop
+
+pub const VERSION: str = "0.1.0"
+
+@derive(Copy)
+pub enum GeneralMsg { Theme(kit.Appearance) }
+
+priv fn choice(mut v: ui.View<Msg>, t: kit.Theme, label: str, preview: kit.Preview, appearance: kit.Appearance, on: bool) {
+    kit.theme_choice(mut v, label, label, preview, on, t, .Screen(.General(.Theme(appearance))))
+}
+
+pub fn general_draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.section(mut v, "appearance", "Appearance", "", t, { mut _v => {} }) { mut v =>
+        kit.setting_row(mut v, "theme", "Theme", "System follows this device\u{2019}s light or dark setting.", t) { mut v =>
+            v.row("choices", ui.Box { w: .Hug, h: .Hug, gap: 16.0 }) { mut v =>
+                choice(mut v, t, "System", .Split, .System, m.appearance is .System)
+                choice(mut v, t, "Light", .Light, .Light, m.appearance is .Light)
+                choice(mut v, t, "Dark", .Dark, .Dark, m.appearance is .Dark)
+            }
+        }
+    }
+    kit.section(mut v, "about", "About Tabaaq", "", t, { mut _v => {} }) { mut v =>
+        kit.setting_row(mut v, "version", "Version", "", t) { mut v =>
+            kit.text(mut v, "number", "v$VERSION", kit.TEXT_SM, .Regular, t.muted_fg)
+        }
+    }
+}
+
+pub fn general_update(msg: GeneralMsg, mut t: Turn) {
+    match msg {
+        .Theme(appearance) => t.run(.SetAppearance { appearance })
+    }
+}

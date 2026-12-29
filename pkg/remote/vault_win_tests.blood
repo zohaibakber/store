@@ -1,0 +1,26 @@
+namespace remote
+
+@target(os: "windows")
+test "DPAPI vault round-trips and clears a refresh token in a temp folder" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, DpapiSys } {
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-dpapi-")?
+        let path = std.path.join(tmp.path(), "token.bin")
+        let token = "rt_windows_dpapi_roundtrip_token"
+        let ok: bool = try {
+            provide { Vault.Dpapi(path.clone()) } {
+                let empty = Vault.load()? == .None
+                Vault.save(token)?
+                let raw = std.sys.Fs.read(path)?
+                let encrypted = !raw.is_empty() && raw != std.bytes.of_str(token)
+                let loaded = Vault.load()? == .Some(token)
+                Vault.clear()?
+                let cleared = Vault.load()? == .None
+                empty && encrypted && loaded && cleared
+            }
+        } catch {
+            _ => false
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert ok
+    }
+}

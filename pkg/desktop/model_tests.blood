@@ -1,0 +1,72 @@
+namespace desktop
+
+priv fn unlocked() -> staff.State {
+    .Unlocked {
+        actor: staff.Member { id: staff.Id.new("owner"), name: "Ayesha", role: .Owner }
+        staff: []
+        auto_lock_minutes: 5
+    }
+}
+
+priv fn started(state: staff.State) -> Model {
+    let m = Model.new(home(), .Light, false, SaleDrafts { open: [] })
+    reply(mut m, .Gate, .Gate(state.clone()))
+    m
+}
+
+priv fn reply(mut m: Model, read: Read, move value: Answer) {
+    let at = m.slots.find_index({ slot => slot.read == read })
+    if at is .Some(i) { send(mut m, .Answered { ticket: m.slots[i].ticket, answer: move value }) }
+}
+
+priv fn send(mut m: Model, move msg: Msg) {
+    let cmds = ui.Cmds<Msg>.new()
+    update(mut m, move msg, mut cmds)
+}
+
+test "a locked app shows and answers nothing else" {
+    let m = started(unlocked())
+    send(mut m, .Go(settings(.Staff)))
+    send(mut m, .Screen(.Account(.LogOut)))
+    send(mut m, .Search(.Open))
+    send(mut m, .Lock)
+
+    assert m.covered()
+    assert m.search is .None
+    assert modal_of(m) is .None
+    let before = m.history.current.clone()
+    send(mut m, .Go(products()))
+    send(mut m, .Back)
+    send(mut m, .Search(.Open))
+    assert m.history.current == before
+    assert m.search is .None
+
+    assert !drawn(m, "shell")
+    assert drawn(m, "alone")
+    assert drawn(started(unlocked()), "shell")
+    let reset = started(.Locked { staff: [] })
+    assert reset.screen is .Lock(_)
+    send(mut reset, .Done { epoch: reset.epoch, outcome: .OwnerReset("the only copy"), changed: [] })
+    assert reset.recovery_code == "the only copy"
+}
+
+priv fn drawn(m: Model, key: str) -> bool {
+    let w = ui.Scene.open<Msg>(4096, 1180.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(m, mut sh, ui.OutlineText {}, { m, v => draw(m, mut v) })
+    w.rect_of(ui.key("app").child(key)) is .Some(_)
+}
+
+test "a late answer for a left screen is dropped" {
+    let m = started(unlocked())
+    send(mut m, .Go(settings(.Staff)))
+    let at = m.slots.find_index({ slot => slot.read is .StaffEvents })
+    assert at is .Some(_)
+    let ticket = if at is .Some(i) { m.slots[i].ticket } else { 0 }
+
+    send(mut m, .Go(home()))
+    send(mut m, .Answered { ticket, answer: .StaffEvents([]) })
+
+    assert m.answer(.StaffEvents) is .None
+    assert !m.slots.any({ slot => slot.read is .StaffEvents })
+}

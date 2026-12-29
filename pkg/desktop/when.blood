@@ -1,0 +1,29 @@
+namespace desktop
+
+priv const DAY_NS: i64 = 86_400_000_000_000
+
+priv fn local(ns: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns }
+    std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
+}
+
+priv fn day_of(at: std.time.DateTime) -> str { std.time.format_civil(at, "%Y-%m-%d") }
+
+priv fn unpadded(text: str) -> str {
+    if text.starts_with("0") { let rest: view str = text[1..text.len()]; "$rest" } else { text.clone() }
+}
+
+/// `formatInvoiceTime` in `apps/desktop/src/lib/format-date.ts`.
+pub fn worded(unix_ms: u64, now: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let at = local(unix_ms.to_i64() * 1_000_000)
+    let today = local(now.ns)
+    let hour = at.time.hour
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    let clock = "$twelve:${std.time.format_civil(at, "%M")} $half"
+    if day_of(at) == day_of(today) { return "Today, $clock" }
+    if day_of(at) == day_of(local(now.ns - DAY_NS)) { return "Yesterday, $clock" }
+    let date = "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b")}"
+    let year = std.time.format_civil(at, "%Y")
+    if year == std.time.format_civil(today, "%Y") { "$date, $clock" } else { "$date $year" }
+}

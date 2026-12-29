@@ -1,0 +1,30 @@
+namespace adopt
+
+/// Why an old device file could not be read or adopted.
+@derive(Eq, Show)
+pub enum Error {
+    NotFound { path: str }
+    NotReplica { detail: str }
+    Damaged { detail: str }
+    HalfMigrated { detail: str }
+    NewerVersion { detail: str }
+    UnknownVersion { detail: str }
+    Busy { detail: str }
+    InvalidData { detail: str }
+    Storage { detail: str }
+}
+
+/// Plain-language explanation suitable for showing to a shopkeeper.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NotFound { path } => "Could not find $path.",
+        .NotReplica { detail } => detail.clone(),
+        .Damaged { detail } => detail.clone(),
+        .HalfMigrated { detail } => detail.clone(),
+        .NewerVersion { detail } => detail.clone(),
+        .UnknownVersion { detail } => detail.clone(),
+        .Busy { detail } => detail.clone(),
+        .InvalidData { detail } => detail.clone(),
+        .Storage { detail } => detail.clone(),
+    }
+}

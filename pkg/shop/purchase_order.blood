@@ -183,8 +183,11 @@ priv fn write_order_line(e: Edit<PurchaseOrder.Line>, mut c: Commit) needs { sql
                 }
             }
             let product = require(row.product_id)?
-            if !row.quantity.in_range() { fail Refusal.out_of_range() }
-            if row.base_unit_quantity.n != row.quantity_type.base_units(row.quantity.n, product.entity.units_per_pack) {
+            let units: u64 = match row.quantity_type {
+                .Unit => row.quantity.n,
+                .Pack => row.quantity.n.checked_mul(product.entity.units_per_pack.n) ?? 0,
+            }
+            if row.base_unit_quantity.n != units {
                 fail Refusal {
                     code: .PurchaseOrderItemQuantityInvalid
                     message: "The order line quantity does not match the product's units per pack."

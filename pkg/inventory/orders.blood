@@ -1,0 +1,116 @@
+namespace inventory
+
+@derive(Copy, Eq)
+pub enum OrderTab { Open, Drafts, Closed }
+@derive(Copy, Eq)
+pub enum OrderSort { CreatedAt, OrderNumber }
+@derive(Eq)
+pub struct OrderFilter {
+    pub tab: OrderTab
+    pub supplier_ids: Option<Vec<shop.Id<shop.Supplier>>> = .None
+}
+
+@derive(std.Json)
+pub struct Order {
+    pub order: shop.Saved<shop.PurchaseOrder>
+    pub items: Vec<shop.Saved<shop.PurchaseOrder.Item>>
+}
+
+@derive(std.Json)
+pub struct OrderDetail { pub order: Option<Order>, pub deliveries: Vec<shop.Movement> }
+
+@derive(std.Json)
+pub struct OpenLines {
+    pub orders: Vec<shop.Saved<shop.PurchaseOrder>>
+    pub lines: Vec<shop.Saved<shop.PurchaseOrder.Item>>
+}
+
+@derive(sql.Row, std.Json)
+pub struct LearnedSupplier { pub product_id: shop.Id<shop.Product>, pub supplier_id: shop.Id<shop.Supplier> }
+
+priv fn order_filter(filter: OrderFilter) -> sql.Query {
+    let status = match filter.tab {
+        .Open => sql"status = 'sent'",
+        .Drafts => sql"status = 'draft'",
+        .Closed => sql"status IN ('closed', 'cancelled')",
+    }
+    let .Some(ids) = filter.supplier_ids else { return status }
+    if ids.is_empty() { return sql"0" }
+    sql"$status AND supplier_id IN ${sql.list(ids)}"
+}
+
+priv fn lines_of(id: shop.Id<shop.PurchaseOrder>) -> Vec<shop.Saved<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
+    let lines = sql"SELECT * FROM purchase_order_items WHERE purchase_order_id = $id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+    lines.sort_by { a, b => a.id.cmp(b.id) }
+    lines
+}
+
+priv fn with_lines(found: [shop.Saved<shop.PurchaseOrder>]) -> Vec<Order> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Order> = []
+    for row in found { out.push(Order { order: row.clone(), items: lines_of(row.id)? }) }
+    out
+}
+
+pub fn purchase_order_page(filter: OrderFilter, page: Page<OrderSort>) -> Vec<Order> needs { sql.Db } fails { sql.Error } {
+    let column = match page.column { .CreatedAt => sql"created_at", .OrderNumber => sql"order_number" }
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let found = sql"SELECT * FROM purchase_orders WHERE ${order_filter(filter)} ${window(page, column)}".query_as<shop.Saved<shop.PurchaseOrder>>()?
+            with_lines(found)?
+        }
+    }?
+}
+
+pub fn purchase_order_count(filter: OrderFilter) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM purchase_orders WHERE ${order_filter(filter)}".scalar<u64>()?
+}
+
+pub fn purchase_order_detail(id: shop.Id<shop.PurchaseOrder>) -> OrderDetail needs { sql.Db } fails { sql.Error } {
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let order: Option<Order> = match shop.find(id)? {
+                .Some(row) => {
+                    let found = with_lines([row.clone()])?
+                    (try found.pop()).ok()
+                },
+                .None => .None,
+            }
+            let deliveries = sql"SELECT * FROM stock_movements WHERE purchase_order_id = $id ORDER BY created_at DESC, id DESC".query_as<shop.Movement>()?
+            OrderDetail { order, deliveries }
+        }
+    }?
+}
+
+/// The draft and sent orders that hold any of these products, and their lines for them.
+pub fn open_order_lines(ids: [shop.Id<shop.Product>]) -> OpenLines needs { sql.Db } fails { sql.Error } {
+    if ids.is_empty() { return OpenLines { orders: [], lines: [] } }
+    let products = sql.list(ids)
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let lines = sql"""
+                SELECT * FROM purchase_order_items WHERE product_id IN $products
+                AND purchase_order_id IN (SELECT id FROM purchase_orders WHERE status IN ('draft', 'sent'))
+                ORDER BY id
+                """.query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+            let orders = sql"""
+                SELECT * FROM purchase_orders WHERE status IN ('draft', 'sent')
+                AND id IN (SELECT purchase_order_id FROM purchase_order_items WHERE product_id IN $products)
+                ORDER BY id
+                """.query_as<shop.Saved<shop.PurchaseOrder>>()?
+            OpenLines { orders, lines }
+        }
+    }?
+}
+
+/// The supplier each product was last ordered from.
+pub fn learned_suppliers(ids: [shop.Id<shop.Product>]) -> Vec<LearnedSupplier> needs { sql.Db } fails { sql.Error } {
+    if ids.is_empty() { return [] }
+    sql"""
+        SELECT latest.product_id AS product_id, o.supplier_id AS supplier_id
+        FROM (SELECT product_id, purchase_order_id,
+            row_number() OVER (PARTITION BY product_id ORDER BY created_at DESC, id DESC) AS recency
+            FROM purchase_order_items WHERE product_id IN ${sql.list(ids)}) AS latest
+        JOIN purchase_orders AS o ON o.id = latest.purchase_order_id
+        WHERE latest.recency = 1 ORDER BY latest.product_id
+        """.query_as<LearnedSupplier>()?
+}

@@ -1,0 +1,154 @@
+namespace desktop
+
+priv const GOOGLE_WAIT_MS: u64 = 300_000
+
+/// One press of "Continue with Google".
+@derive(Copy)
+pub struct Attempt { pub epoch: u64, pub number: u64 }
+
+priv const UNREACHABLE: str = "Could not reach Tabaaq. Check your connection and try again."
+
+/// Signing in and out.
+pub fn net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files)
+    needs { kit.WindowInbox, remote.Accounts, remote.Session, std.sys.Fs }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        if job is .Net { epoch, command } {
+            let outcome = run_net(command, files)
+            post(out, .Done { epoch, outcome, changed: [.Account] })
+        }
+    }
+}
+
+priv fn client() -> account.Client { account.Client { device_name: account.DeviceName("Tabaaq desktop") } }
+
+priv fn failed(message: str) -> Outcome { .Failed { message: message.clone(), retry_after_ms: 0 } }
+
+priv fn run_net(command: NetCommand, files: Files) -> Outcome
+    needs { remote.Accounts, remote.Session, std.sys.Fs }
+{
+    try {
+        match command {
+            .Identify { email } => {
+                if !is_email(email) { return failed("Enter a valid email address.") }
+                .Route(remote.Accounts.identify(account.Identify { email: account.Email(email.clone()) })?)
+            }
+            .Password { email, password } => {
+                if !is_email(email) || !is_given_password(password) { return failed("Could not sign in.") }
+                let input = account.PasswordLogin { email: account.Email(email.clone()), password: account.GivenPassword(password.clone()), client: client() }
+                signed_in(remote.Accounts.password(input)?, email, "", files)?
+            }
+            .Code { email, challenge_id, code } => {
+                if code.len() != 6 || digits(code, 6) != code { return failed("Enter the 6-digit code.") }
+                let input = account.CodeLogin { challenge_id: challenge_id.clone(), code: account.Code(code.clone()), client: client() }
+                signed_in(remote.Accounts.code(input)?, email, "", files)?
+            }
+            .Register { email, name, password } => {
+                if !is_email(email) || !is_new_password(password) || !is_person_name(name) { return failed("Could not sign in.") }
+                let input = account.Registration {
+                    email: account.Email(email.clone())
+                    name: account.PersonName(name.clone())
+                    password: account.NewPassword(password.clone())
+                    client: client()
+                }
+                signed_in(remote.Accounts.register(input)?, email, name, files)?
+            }
+            .Google { code, verifier } => {
+                let exchange = account.ExchangeGoogle { code: code.clone(), code_verifier: account.Verifier(verifier.clone()), client: client() }
+                signed_in(remote.Accounts.exchange_google(exchange)?, "", "", files)?
+            }
+            .SignOut => {
+                let _ = files.forget_profile()
+                remote.Session.sign_out()?
+                .Done
+            }
+        }
+    } catch {
+        remote.Failure.Unreachable { .. } | remote.Failure.TimedOut { .. } => failed(UNREACHABLE)
+        remote.Failure.SignedOut { message } | remote.Failure.Refused { message, .. } | remote.Failure.Unavailable { message, .. } => failed(if message.trim().is_empty() { "Could not sign in." } else { message })
+        remote.Failure.Malformed { .. } => failed("Could not sign in.")
+    }
+}
+
+priv fn signed_in(issued: remote.IssuedSession, email: str, name: str, files: Files) -> Outcome
+    needs { remote.Session, std.sys.Fs } fails { remote.Failure }
+{
+    let profile = match issued.workspace {
+        .Some(workspace) => match workspace.user {
+            .Some(user) => Profile { name: user.name.clone(), email: user.email.clone() }
+            .None => fallback_profile(email, name)
+        }
+        .None => fallback_profile(email, name)
+    }
+    remote.Session.adopt(issued)?
+    let _ = files.save_profile(profile)
+    .SignedIn(profile)
+}
+
+priv fn fallback_profile(email: str, name: str) -> Profile {
+    let shown = if name.is_empty() { if email.is_empty() { "Signed in" } else { email } } else { name }
+    Profile { name: shown.clone(), email: email.clone() }
+}
+
+/// The two flags take turns, so ending one wait can never end the next.
+pub struct Waits {
+    pub first: std.sync.Atomic<bool>
+    pub second: std.sync.Atomic<bool>
+}
+
+pub fn Waits.cancel(w: Waits, attempt: u64) {
+    if attempt % 2 == 0 { w.first.store(true, .Release) } else { w.second.store(true, .Release) }
+}
+
+pub fn Waits.begin(w: Waits, attempt: u64) {
+    if attempt % 2 == 0 { w.first.store(false, .Release) } else { w.second.store(false, .Release) }
+}
+
+/// Waits for Google, apart from the network lane so that signing in another way never queues behind it.
+pub fn browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, stub: bool, waits: Waits)
+    needs { kit.WindowInbox, remote.Accounts, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        let Attempt { epoch, number } = job
+        let answer: Option<Outcome> = try {
+            .Some(if number % 2 == 0 { browse(stub, waits.first)? } else { browse(stub, waits.second)? })
+        } catch {
+            platform.Error.Cancelled => .None
+            platform.Error.Unavailable { .. } | platform.Error.InvalidInput { .. } | platform.Error.Failed { .. } | platform.Error.TimedOut | platform.Error.AlreadyUsed => no_google()
+            remote.Failure.Unreachable { .. } | remote.Failure.TimedOut { .. } => .Some(failed(UNREACHABLE))
+            remote.Failure.SignedOut { .. } | remote.Failure.Refused { .. } | remote.Failure.Unavailable { .. } | remote.Failure.Malformed { .. } => no_google()
+            std.os.Errno { .. } => no_google()
+        }
+        if answer is .Some(outcome) { post(out, .Done { epoch, outcome: outcome.clone(), changed: [] }) }
+    }
+}
+
+priv fn no_google() -> Option<Outcome> { .Some(failed("Google sign-in could not be completed.")) }
+
+priv fn browse(stub: bool, cancel: std.sync.Atomic<bool>) -> Outcome
+    needs { remote.Accounts, platform.Browser, std.sys.Clock, std.sys.Random, std.sys.Net }
+    fails { remote.Failure, platform.Error, std.os.Errno }
+{
+    let verifier = std.enc.base64_str(std.sys.Random.bytes(32)?, .UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    let listener = platform.LiveCallback.start()?
+    let begin = account.BeginGoogle { redirect_uri: listener.redirect_uri(), code_challenge: account.Challenge(challenge), client: client() }
+    let authorization = try { remote.Accounts.begin_google(begin)? } catch {
+        e => {
+            listener.close()
+            fail e
+        }
+    }
+    if !stub {
+        try { platform.Browser.open(authorization.url)? } catch {
+            e => {
+                listener.close()
+                fail e
+            }
+        }
+    }
+    let code = listener.wait(GOOGLE_WAIT_MS, cancel)?.code.clone()
+    .GoogleCode { code, verifier }
+}

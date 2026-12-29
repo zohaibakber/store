@@ -99,3 +99,17 @@ test "purchases wait for devices that cannot hold them" {
         assert free.answer.receipt.decision == .Accepted
     }
 }
+
+test "a registration without a label omits the key" {
+    let request = Register { replica_id: shop.Id.new("till"), device_label: .None, schema_version: shop.Positive.new(2) }
+    assert std.json.encode(request) == r#"{"replicaId":"till","schemaVersion":2}"#
+}
+
+test "a receipt validates its outcome and accepts incarnation mismatch" {
+    let ok = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"rejected","commitSequence":"1","result":{"_tag":"rejected","code":"INCARNATION_MISMATCH","message":"stale"}}"#
+    assert std.json.decode<Receipt>(ok)?.result.contains("INCARNATION_MISMATCH")
+    let bad_code = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"rejected","commitSequence":"1","result":{"_tag":"rejected","code":"FUTURE_CODE","message":"x"}}"#
+    assert (try std.json.decode<Receipt>(bad_code)) is .Err(_)
+    let bad_result = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"accepted","commitSequence":"1","result":null}"#
+    assert (try std.json.decode<Receipt>(bad_result)) is .Err(_)
+}

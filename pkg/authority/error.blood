@@ -1,0 +1,8 @@
+namespace authority
+
+/// The HTTP error envelope. A gateway may supply a code outside the sync protocol.
+@derive(Eq, Show, std.Json)
+pub struct ErrorBody { pub error: ErrorBody.Detail }
+
+@derive(Eq, Show, std.Json)
+pub struct ErrorBody.Detail { pub code: str, pub message: str }

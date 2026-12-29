@@ -1,0 +1,34 @@
+namespace desktop
+
+/// The account server's rules for what a person may type, checked before a refined value is made.
+pub fn is_email(s: str) -> bool {
+    let n = shop.utf16_len(s)
+    let ats: u64 = 0
+    let domain: u64 = 0
+    let dot = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= ' ' { return false }
+        if c == '@' {
+            ats += 1
+            domain = i + 1
+        }
+        if c == '.' && ats == 1 && i > domain && i + 1 < s.len() { dot = true }
+    }
+    ats == 1 && domain > 1 && dot && n >= 3 && n <= 320
+}
+
+pub fn is_new_password(s: str) -> bool {
+    let n = shop.utf16_len(s)
+    n >= 10 && n <= 100 && s.byte(0) > ' ' && s.byte(s.len() - 1) > ' '
+}
+
+pub fn is_given_password(s: str) -> bool {
+    let n = shop.utf16_len(s)
+    n >= 1 && n <= 256
+}
+
+pub fn is_person_name(s: str) -> bool {
+    let n = shop.utf16_len(s)
+    n >= 1 && n <= 100
+}

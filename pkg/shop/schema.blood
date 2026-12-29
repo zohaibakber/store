@@ -40,6 +40,7 @@ CREATE TABLE stock_movements(
 CREATE INDEX stock_movements_by_product ON stock_movements(product_id);
 CREATE INDEX stock_movements_by_batch ON stock_movements(batch_id);
 CREATE INDEX stock_movements_by_invoice ON stock_movements(invoice_id);
+CREATE INDEX stock_movements_by_order ON stock_movements(purchase_order_id);
 
 CREATE TABLE suppliers(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT, note TEXT, $STAMP) WITHOUT ROWID;
 

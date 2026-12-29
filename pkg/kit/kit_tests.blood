@@ -93,7 +93,7 @@ test "a combobox keeps focus while arrows pick a match" {
     let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
-    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
+    let field = ui.key("root").child("page").child("combo").child("field").child("input")
     w.input_with(mut s, .Focus { id: field }, form_screen, on)
     press(mut w, mut s, mut sh, .Down)
     assert s.combo.open
@@ -159,7 +159,7 @@ test "a press outside an open list closes it and picks nothing" {
     let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
-    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
+    let field = ui.key("root").child("page").child("combo").child("field").child("input")
     w.input_with(mut s, .Focus { id: field }, form_screen, followed)
     press(mut w, mut s, mut sh, .Down)
     assert s.combo.open

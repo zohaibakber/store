@@ -67,13 +67,13 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
         if spec.disabled {
             let _ = move msg
             let off = v.style(st)
-            v.row("action", ui.Box { w, h: .Fill, style: off }) { mut v =>
+            v.row("action", ui.Box { w, h: .Fill, justify: .Center, style: off }) { mut v =>
                 v.describe(ui.DISABLED, "")
                 text(mut v, "label", label, TEXT_SM, .Medium, p.fg)
             }
         } else {
-            control(mut v, "action", label, label, w, .Fill, st, TEXT_SM, .Medium, move msg)
-            control_ink(mut v, label, label, st, TEXT_SM, .Medium, true)
+            let look = v.style(st)
+            v.button_box("action", label, w, .Fill, look, move msg)
         }
         if spec.icon is .Some(which) {
             let inset = v.style(ui.Style { pad: ui.Insets { left: side, top: (h - 16.0) / 2.0, right: 0.0, bottom: 0.0 }, opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })

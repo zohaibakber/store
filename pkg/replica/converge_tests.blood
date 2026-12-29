@@ -239,8 +239,8 @@ priv struct Tally {
 }
 
 test "replicas and the server end with the same records" (seed: u64) {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "replica")?
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let dir = std.r#test.TempDir.with_prefix("replica")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let server = dir.join("server.db")?
         let replicas: Vec<str> = [dir.join("r$i.db")? for i in 0..REPLICAS]

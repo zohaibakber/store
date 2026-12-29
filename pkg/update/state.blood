@@ -1,0 +1,153 @@
+namespace update
+
+pub const MAX_MANIFEST_BYTES: u64 = 65_536
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Idle
+    Downloading
+    Downloaded
+}
+
+@derive(Copy, Eq, Show)
+pub enum FailureKind {
+    Network
+    PendingRelease
+    Failed
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Checking
+    Available { version: str }
+    NotAvailable
+    Progress { percent: u8 }
+    Downloaded { version: str }
+    Error { message: str, retrying: bool, failure: FailureKind }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToastKind {
+    Info
+    Success
+    Error
+}
+
+@derive(Eq, Show)
+pub struct ToastNotice {
+    pub title: str
+    pub description: str
+    pub kind: ToastKind
+    pub timeout_ms: u64
+}
+
+pub const OFFLINE_DESCRIPTION: str = "Tabaaq will check for updates when you're back online."
+pub const PENDING_RELEASE_MESSAGE: str = "The latest release is still publishing its Linux update details. Tabaaq will retry automatically."
+
+pub fn next_phase(phase: Phase, event: Event) -> Phase {
+    match event {
+        .Available { .. } | .Progress { .. } => .Downloading,
+        .Downloaded { .. } => .Downloaded,
+        .Error { .. } => .Idle,
+        .Checking | .NotAvailable => phase,
+    }
+}
+
+pub fn forwards(phase: Phase, event: Event) -> bool {
+    match event {
+        .Available { .. } | .Error { .. } => phase == .Idle,
+        _ => true,
+    }
+}
+
+pub fn clamp_percent(downloaded: u64, total: Option<u64>) -> u8 {
+    let .Some(len) = total else { return 0 }
+    if len == 0 { return 0 }
+    if downloaded >= len { return 100 }
+    let pct: u64 = (downloaded * 100) / len
+    if pct > 100 { 100 } else { pct.to_u8() }
+}
+
+pub fn can_install(sale_in_flight: bool, phase: Phase) -> bool {
+    !sale_in_flight && phase == .Downloaded
+}
+
+pub fn classify_error(err: Error) -> FailureKind {
+    match err {
+        .Network { .. } | .Truncated => .Network,
+        .PendingRelease { .. } => .PendingRelease,
+        _ => .Failed,
+    }
+}
+
+pub fn user_message(err: Error) -> str {
+    match classify_error(err) {
+        .Network => "You're offline.",
+        .PendingRelease => PENDING_RELEASE_MESSAGE.clone(),
+        .Failed => err.message(),
+    }
+}
+
+pub fn error_event(err: Error) -> Event {
+    let failure = classify_error(err)
+    Event.Error {
+        message: user_message(err)
+        retrying: failure == .PendingRelease
+        failure
+    }
+}
+
+pub fn settles_check(event: Event) -> bool {
+    match event {
+        .Available { .. } | .Downloaded { .. } | .NotAvailable | .Error { .. } => true,
+        .Checking | .Progress { .. } => false,
+    }
+}
+
+pub fn offline_toast() -> ToastNotice {
+    ToastNotice {
+        title: "You're offline"
+        description: OFFLINE_DESCRIPTION.clone()
+        kind: .Info
+        timeout_ms: 5_000
+    }
+}
+
+pub fn update_ready_toast(version: str) -> ToastNotice {
+    ToastNotice {
+        title: "Update ready"
+        description: "Version $version installs when you restart Tabaaq."
+        kind: .Success
+        timeout_ms: 0
+    }
+}
+
+pub fn toast_for_check(event: Event, current_version: str) -> Option<ToastNotice> {
+    match event {
+        .Available { version } => .Some(ToastNotice {
+            title: "Update available"
+            description: "Version $version is downloading in the background. You can keep working."
+            kind: .Info
+            timeout_ms: 5_000
+        }),
+        .NotAvailable => .Some(ToastNotice {
+            title: "You're up to date"
+            description: "Version $current_version is the latest."
+            kind: .Success
+            timeout_ms: 5_000
+        }),
+        .Error { message, retrying, failure } => {
+            if failure == .Network {
+                .Some(offline_toast())
+            } else {
+                .Some(ToastNotice {
+                    title: if retrying { "Update check delayed" } else { "Update check failed" }
+                    description: message.clone()
+                    kind: if retrying { .Info } else { .Error }
+                    timeout_ms: 5_000
+                })
+            }
+        },
+        .Downloaded { .. } | .Checking | .Progress { .. } => .None,
+    }
+}

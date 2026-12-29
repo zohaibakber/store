@@ -1,8 +1,7 @@
 namespace shop
 
 /// A request that something in the shop change.
-@derive(Eq, Show, std.Json)
-@std.Json(tag: "_tag", rename_all: "camelCase")
+@derive(Eq, Show)
 pub enum Command {
     IssueInvoice { payload: Sale }
     CatalogWrite { payload: CatalogWrite }
