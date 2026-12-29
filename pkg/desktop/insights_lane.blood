@@ -45,8 +45,11 @@ pub fn Forecasts.heard(f: Forecasts, msg: Msg) {
         .Changed(tags) => tags
         _ => return
     }
-    if tags.contains(.Catalog) || tags.contains(.Stock) || tags.contains(.Sales) || tags.contains(.Purchases) {
-        let _ = f.signals.try_send(.Changed)
+    for t in tags {
+        if t is .Inventory(_) {
+            let _ = f.signals.try_send(.Changed)
+            break
+        }
     }
     if tags.contains(.Kept) { f.ask() }
 }

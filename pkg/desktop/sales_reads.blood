@@ -53,8 +53,8 @@ pub enum SalesCommand {
 pub fn sales_tags(read: SalesRead) -> Vec<Tag> {
     match read {
         .Spare { .. } | .Today => [],
-        .Issued { .. } | .Count { .. } | .Page { .. } => [.Sales],
-        .Invoice { .. } => [.Sales, .Staff],
+        .Issued { .. } | .Count { .. } | .Page { .. } => [.Inventory(.Sales)],
+        .Invoice { .. } => [.Inventory(.Sales), .Staff],
     }
 }
 

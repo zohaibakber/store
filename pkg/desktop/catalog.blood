@@ -39,9 +39,9 @@ pub enum CatalogAnswer {
 
 pub fn catalog_tags(read: CatalogRead) -> Vec<Tag> {
     match read {
-        .Counts | .FormFacets | .Facets | .Editing { .. } => [.Catalog]
-        .Products(_) | .Product { .. } => [.Catalog, .Stock]
-        .Movements { .. } => [.Stock, .Sales, .Purchases]
+        .Counts | .FormFacets | .Facets | .Editing { .. } => [.Inventory(.Catalog)]
+        .Products(_) | .Product { .. } => [.Inventory(.Catalog), .Inventory(.Stock)]
+        .Movements { .. } => [.Inventory(.Stock), .Inventory(.Sales), .Inventory(.Purchases)]
     }
 }
 
