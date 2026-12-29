@@ -16,6 +16,23 @@ priv fn apply(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db 
     decision
 }
 
+/// Stands for what applying a command changed, so that its own commit can be recognised.
+priv fn effect_of(changes: Vec<shop.Change>) -> str { authority.sha256_hex(std.json.encode(changes)) }
+
+/// Makes a change the server has committed part of what its record was before the pending commands.
+priv fn rebase(change: shop.Change) needs { sql.Db } fails { sql.Error } {
+    let version: u64 = 0
+    let row: Option<str> = .None
+    if change.action is .Upsert {
+        version = change.row_version
+        row = .Some(change.row.clone())
+    }
+    let _ = sql"""
+        UPDATE base SET row_version = $version, row = $row
+        WHERE entity = ${change.entity.name()} AND id = ${change.entity_id}
+        """.exec()?
+}
+
 priv fn keep_base(entity: shop.Entity, id: str) needs { sql.Db } fails { sql.Error } {
     let name = entity.name()
     if sql"SELECT 1 FROM base WHERE entity = $name AND id = $id".scalar_opt<i64>()? is .Some(_) { return }
@@ -62,17 +79,22 @@ priv fn undo(mut touched: Vec<Key>) needs { sql.Db } fails { sql.Error } {
 /// Applies the commands that are still pending, in the order they were made.
 priv fn redo(by: shop.Member, mut touched: Vec<Key>) needs { sql.Db } fails { sql.Error } {
     let pending = sql"""
-        SELECT command FROM outbox WHERE status IN ('pending', 'accepted') ORDER BY client_sequence
+        SELECT operation_id, command FROM outbox WHERE status IN ('pending', 'accepted')
+        ORDER BY client_sequence
         """.query_as<Queued>()?
     for q in pending {
-        for change in apply(q.decode()?, by)?.changes {
+        let changes = apply(q.decode()?, by)?.changes
+        let _ = sql"""
+            UPDATE outbox SET effect = ${effect_of(changes)} WHERE operation_id = ${q.operation_id}
+            """.exec()?
+        for change in changes {
             touched.push(Key { entity: change.entity, id: change.entity_id.clone() })
         }
     }
 }
 
 @derive(sql.Row)
-priv struct Queued { priv command: str }
+priv struct Queued { priv operation_id: str, priv command: str }
 
 priv fn Queued.decode(q: Queued) -> shop.Command fails { sql.Error } {
     std.json.decode<shop.Command>(q.command) catch { std.json.Bad { .. } => fail .Decode }

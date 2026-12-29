@@ -234,6 +234,8 @@ priv fn require_stock_accounted() needs { sql.Db, std.test.Asserts } fails { sql
 priv struct Tally {
     priv enqueued: u64
     priv uploaded: u64
+    /// Commits a replica took in as its own, without applying its queue again.
+    priv echoed: u64
 }
 
 test "replicas and the server end with the same records" (seed: u64) {
@@ -244,7 +246,7 @@ test "replicas and the server end with the same records" (seed: u64) {
         let replicas: Vec<str> = [dir.join("r$i.db")? for i in 0..REPLICAS]
         let r = std.rand.seeded(seed)
         let wire = Wire { answers: [], pages: [], commands: 0 }
-        let tally = Tally { enqueued: 0, uploaded: 0 }
+        let tally = Tally { enqueued: 0, uploaded: 0, echoed: 0 }
 
         provide { sql.sqlite.Open(server, .{}) } { let _ = sql.migrate([shop.schema(), authority.schema()])? }
         for i in 0..REPLICAS {
@@ -330,7 +332,7 @@ test "replicas and the server end with the same records" (seed: u64) {
                     } else if fate == 1 {
                         wire.answers.push(Posted { to: i, answer })
                     } else {
-                        provide { sql.sqlite.Open(path, .{}) } { let _ = settle(answer)? }
+                        provide { sql.sqlite.Open(path, .{}) } { tally.echoed += settle(answer)?.echoed }
                         wire.answers.push(Posted { to: i, answer })
                     }
                 }
@@ -338,7 +340,7 @@ test "replicas and the server end with the same records" (seed: u64) {
                 if !wire.answers.is_empty() {
                     let at = pick(mut r, wire.answers.len())
                     provide { sql.sqlite.Open(replicas[wire.answers[at].to], .{}) } {
-                        let _ = settle(wire.answers[at].answer)?
+                        tally.echoed += settle(wire.answers[at].answer)?.echoed
                     }
                 }
             } else if action < 16 {
@@ -346,14 +348,14 @@ test "replicas and the server end with the same records" (seed: u64) {
                 if !at.announce || at.cursor.n > 0 {
                     let page: authority.Page = provide { sql.sqlite.Open(server, .{}) } { served_pull(at.cursor, calm || pick(mut r, 2) == 0)? }
                     if calm || pick(mut r, 3) != 0 {
-                        provide { sql.sqlite.Open(path, .{}) } { deliver(page)? }
+                        provide { sql.sqlite.Open(path, .{}) } { tally.echoed += deliver(page)? }
                     }
                     wire.pages.push(Paged { to: i, page })
                 }
             } else if action == 16 {
                 if !wire.pages.is_empty() {
                     let at = pick(mut r, wire.pages.len())
-                    provide { sql.sqlite.Open(replicas[wire.pages[at].to], .{}) } { deliver(wire.pages[at].page)? }
+                    provide { sql.sqlite.Open(replicas[wire.pages[at].to], .{}) } { tally.echoed += deliver(wire.pages[at].page)? }
                 }
             } else if action == 17 {
                 let at: Position = provide { sql.sqlite.Open(path, .{}) } { position()? }
@@ -408,13 +410,13 @@ test "replicas and the server end with the same records" (seed: u64) {
                 require_stock_accounted()?
             }
         }
-        assert tally.enqueued > 0 && tally.uploaded > 0
+        assert tally.enqueued > 0 && tally.uploaded > 0 && tally.echoed > 0
     }
 }
 
-priv fn deliver(page: authority.Page) needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
-    if position()?.announce { return }
-    let _ = integrate(page)?
+priv fn deliver(page: authority.Page) -> u64 needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    if position()?.announce { return 0 }
+    integrate(page)?.echoed
 }
 
 /// Downloads and installs a snapshot. `interrupted` stops the download half way (0), or loses a
