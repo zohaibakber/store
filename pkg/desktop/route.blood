@@ -12,7 +12,7 @@ pub enum Route {
     NewProduct
     Product { product_id: str, add_stock: bool }
     EditProduct { product_id: str }
-    Invoices { q: str }
+    Invoices { q: str, by_number: bool, ascending: bool, page: u64 }
     NewInvoice { add: str }
     Invoice { invoice_id: str }
     Purchases { tab: str, new: bool, q: str }
@@ -27,7 +27,7 @@ pub enum Section { Account, Organization, Receipts, Data, General, Staff }
 pub fn home() -> Route { .Home { range: 30 } }
 pub fn products() -> Route { .Products { q: "", category: "", aisle: "", composition: "", strength: "" } }
 pub fn restock() -> Route { .Restock { view: "" } }
-pub fn invoices() -> Route { .Invoices { q: "" } }
+pub fn invoices() -> Route { .Invoices { q: "", by_number: false, ascending: false, page: 0 } }
 pub fn new_sale() -> Route { .NewInvoice { add: "" } }
 pub fn purchases() -> Route { .Purchases { tab: "open", new: false, q: "" } }
 pub fn settings(section: Section) -> Route { .SettingsSection { section } }

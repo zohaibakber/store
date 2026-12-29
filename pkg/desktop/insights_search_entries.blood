@@ -5,7 +5,6 @@ priv const ALL_PRODUCT_LIMIT: u64 = 8
 priv const ALL_INVOICE_LIMIT: u64 = 5
 priv const INVOICE_LIMIT: u64 = 30
 priv const INVOICE_WINDOW: u64 = 200
-priv const RECENT_LIMIT: u64 = 8
 
 @derive(Copy, Eq)
 priv enum SearchScope { All, Products, Invoices, Actions }
@@ -29,15 +28,6 @@ priv fn scope_hint(scope: SearchScope) -> str {
         .Invoices => "Search invoices by number or customer…",
         .Actions => "Search actions…",
     }
-}
-
-/// A product this device opened from the search, newest first.
-@derive(Eq, std.Json)
-pub struct RecentProduct {
-    pub id: str
-    pub name: str
-    pub strength: Option<str>
-    pub category: str
 }
 
 @derive(Copy, Eq)
@@ -160,18 +150,6 @@ pub struct SearchInvoice {
     pub customer: str
     pub date: str
     pub total: str
-}
-
-priv fn recent_of(product: inventory.Product) -> RecentProduct {
-    RecentProduct {
-        id: product.product.id.text.clone()
-        name: name_of(product.product.entity.name)
-        strength: match product.product.entity.strength {
-            .Some(strength) => .Some(strength.clone())
-            .None => .None
-        }
-        category: name_of(product.category.entity.name)
-    }
 }
 
 priv fn product_entry(product: inventory.Product) -> SearchEntry {

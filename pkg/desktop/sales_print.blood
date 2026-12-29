@@ -1,0 +1,25 @@
+namespace desktop
+
+/// The printer job for an invoice on the paper asked for.
+priv fn sale_document(view: InvoiceView, format: ReceiptFormat, thermal: bool) -> receipt.Document {
+    let paper = receipt.receipt_of(view.invoice, view.items.view_of(), view.created_at, view.offset_minutes)
+    receipt.layout(paper, sale_settings(format), .None, if thermal { .Thermal } else { .A4 })
+}
+
+priv fn sale_print(view: InvoiceView, format: ReceiptFormat, thermal: bool, mut t: Turn) {
+    let document = sale_document(view, format, thermal)
+    let paper: platform.PaperSize = if thermal {
+        let height = if document.pages.is_empty() { 20.0 } else { document.pages[0].height_pt / receipt.PT_PER_MM }
+        .Roll { width_mm: if format.narrow_roll { 58 } else { 80 }, height_mm: std.f64.ceil(height).to_u64() }
+    } else {
+        .A4
+    }
+    t.ask(.Print { job: platform.PrintJob { document: move document, paper } })
+}
+
+priv fn sale_pdf_name(view: InvoiceView) -> str { "invoice-${shop.format_order_number(view.invoice.invoice_number)}.pdf" }
+
+priv fn sale_save_pdf(view: InvoiceView, format: ReceiptFormat, mut t: Turn) {
+    let bytes = receipt.to_pdf(sale_document(view, format, false))
+    t.ask(.SaveFile { title: "Save as PDF", name: sale_pdf_name(view), extension: "pdf", bytes: move bytes })
+}

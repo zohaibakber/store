@@ -1,0 +1,37 @@
+namespace desktop
+
+pub const RECENT_PRODUCTS: str = "recent-products"
+priv const RECENT_LIMIT: u64 = 8
+
+/// A product searched for or sold lately, kept so it can be picked again without searching.
+@derive(Eq, std.Json)
+pub struct RecentProduct {
+    pub id: str
+    pub name: str
+    pub strength: Option<str>
+    pub category: str
+}
+
+pub fn recent_of(product: inventory.Product) -> RecentProduct {
+    RecentProduct {
+        id: product.product.id.text.clone()
+        name: product.product.entity.name.text.clone()
+        strength: product.product.entity.strength.clone()
+        category: product.category.entity.name.text.clone()
+    }
+}
+
+pub fn recents_in(kept: Option<str>) -> Vec<RecentProduct> {
+    let .Some(text) = kept else { return [] }
+    std.json.decode<Vec<RecentProduct>>(text) catch { std.json.Bad { .. } => [] }
+}
+
+/// Puts a product first and keeps the list.
+pub fn remember(recents: Vec<RecentProduct>, entry: RecentProduct, mut t: Turn) -> Vec<RecentProduct> {
+    let next: Vec<RecentProduct> = [entry.clone()]
+    for recent in recents {
+        if recent.id != entry.id && next.len() < RECENT_LIMIT { next.push(recent.clone()) }
+    }
+    t.run(.Keep { key: RECENT_PRODUCTS.clone(), value: std.json.encode(next) })
+    next
+}
