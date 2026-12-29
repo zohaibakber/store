@@ -44,9 +44,7 @@ else
 fi
 chmod 0755 "$BIN_OUT"
 
-for font in Inter-Regular.ttf Inter-Medium.ttf GeistMono-Regular.ttf; do
-  cp "$ROOT/pkg/kit/fonts/$font" "$APPDIR/usr/bin/fonts/$font"
-done
+cp "$ROOT"/pkg/kit/fonts/*.ttf "$APPDIR/usr/bin/fonts/"
 
 if [[ ! -f "$WGPU_SO" ]]; then
   echo "missing libwgpu_native.so at $WGPU_SO" >&2

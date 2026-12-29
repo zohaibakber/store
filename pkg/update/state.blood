@@ -1,13 +1,6 @@
 namespace update
 
-/// Matches `packages/contracts/src/updater.ts` and `apps/desktop/electron/updater.ts`.
-pub const CHECK_INTERVAL_MS: u64 = 900_000
-pub const RETRY_CHECK_DELAY_MS: u64 = 30_000
-pub const INITIAL_CHECK_DELAY_MS: u64 = 5_000
-pub const PROGRESS_INTERVAL_MS: u64 = 250
-pub const CHECK_RESULT_TIMEOUT_MS: u64 = 5_000
-pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 536_870_912
-pub const DEFAULT_MAX_MANIFEST_BYTES: u64 = 65_536
+pub const MAX_MANIFEST_BYTES: u64 = 65_536
 
 @derive(Copy, Eq, Show)
 pub enum Phase {
@@ -20,7 +13,7 @@ pub enum Phase {
 pub enum FailureKind {
     Network
     PendingRelease
-    Other
+    Failed
 }
 
 @derive(Eq, Show)
@@ -79,77 +72,28 @@ pub fn can_install(sale_in_flight: bool, phase: Phase) -> bool {
     !sale_in_flight && phase == .Downloaded
 }
 
-priv fn contains_ascii_ci(hay: str, needle: str) -> bool {
-    let hlen = hay.len()
-    let nlen = needle.len()
-    if nlen == 0 { return true }
-    if nlen > hlen { return false }
-    let limit = hlen - nlen
-    for i in 0..=limit {
-        let matched = true
-        for j in 0..nlen {
-            let a = ascii_lower(hay.byte(i + j))
-            let b = ascii_lower(needle.byte(j))
-            if a != b {
-                matched = false
-                break
-            }
-        }
-        if matched { return true }
+pub fn classify_error(err: Error) -> FailureKind {
+    match err {
+        .Network { .. } | .Truncated => .Network,
+        .PendingRelease { .. } => .PendingRelease,
+        _ => .Failed,
     }
-    false
 }
 
-priv fn ascii_lower(b: u8) -> u8 {
-    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
-}
-
-priv fn is_connectivity_failure(message: str) -> bool {
-    contains_ascii_ci(message, "net::ERR_INTERNET_DISCONNECTED")
-        || contains_ascii_ci(message, "net::ERR_NETWORK_CHANGED")
-        || contains_ascii_ci(message, "net::ERR_NAME_NOT_RESOLVED")
-        || contains_ascii_ci(message, "net::ERR_NAME_RESOLUTION_FAILED")
-        || contains_ascii_ci(message, "net::ERR_ADDRESS_UNREACHABLE")
-        || contains_ascii_ci(message, "net::ERR_CONNECTION_")
-        || contains_ascii_ci(message, "net::ERR_TIMED_OUT")
-        || contains_ascii_ci(message, "net::ERR_NETWORK_IO_SUSPENDED")
-        || contains_ascii_ci(message, "net::ERR_NETWORK_ACCESS_DENIED")
-        || contains_ascii_ci(message, "Failed to fetch")
-        || contains_ascii_ci(message, "Network request failed")
-        || contains_ascii_ci(message, "Load failed")
-        || contains_ascii_ci(message, "The Internet connection appears to be offline")
-        || contains_ascii_ci(message, "ENOTFOUND")
-        || contains_ascii_ci(message, "ENETUNREACH")
-        || contains_ascii_ci(message, "ENETDOWN")
-        || contains_ascii_ci(message, "ECONNREFUSED")
-        || contains_ascii_ci(message, "ECONNRESET")
-        || contains_ascii_ci(message, "EAI_AGAIN")
-        || contains_ascii_ci(message, "ETIMEDOUT")
-        || contains_ascii_ci(message, "EHOSTUNREACH")
-}
-
-pub fn classify_failure(message: str) -> FailureKind {
-    if is_connectivity_failure(message) { return .Network }
-    if message.contains("latest-linux.yml") && message.contains("404") { return .PendingRelease }
-    .Other
-}
-
-pub fn failure_message(message: str) -> str {
-    match classify_failure(message) {
-        .PendingRelease => PENDING_RELEASE_MESSAGE.clone(),
+pub fn user_message(err: Error) -> str {
+    match classify_error(err) {
         .Network => "You're offline.",
-        .Other => {
-            let lines = message.lines()
-            let first = match lines.get_view(0) {
-                .Some(l) => l.trim(),
-                .None => "",
-            }
-            if first.is_empty() || first.starts_with("net::") || first.starts_with("Error invoking remote method") {
-                "Unable to check for updates."
-            } else {
-                first
-            }
-        }
+        .PendingRelease => PENDING_RELEASE_MESSAGE.clone(),
+        .Failed => err.message(),
+    }
+}
+
+pub fn error_event(err: Error) -> Event {
+    let failure = classify_error(err)
+    Event.Error {
+        message: user_message(err)
+        retrying: failure == .PendingRelease
+        failure
     }
 }
 
@@ -165,7 +109,7 @@ pub fn offline_toast() -> ToastNotice {
         title: "You're offline"
         description: OFFLINE_DESCRIPTION.clone()
         kind: .Info
-        timeout_ms: CHECK_RESULT_TIMEOUT_MS
+        timeout_ms: 5_000
     }
 }
 
@@ -184,13 +128,13 @@ pub fn toast_for_check(event: Event, current_version: str) -> Option<ToastNotice
             title: "Update available"
             description: "Version $version is downloading in the background. You can keep working."
             kind: .Info
-            timeout_ms: CHECK_RESULT_TIMEOUT_MS
+            timeout_ms: 5_000
         }),
         .NotAvailable => .Some(ToastNotice {
             title: "You're up to date"
             description: "Version $current_version is the latest."
             kind: .Success
-            timeout_ms: CHECK_RESULT_TIMEOUT_MS
+            timeout_ms: 5_000
         }),
         .Error { message, retrying, failure } => {
             if failure == .Network {
@@ -200,7 +144,7 @@ pub fn toast_for_check(event: Event, current_version: str) -> Option<ToastNotice
                     title: if retrying { "Update check delayed" } else { "Update check failed" }
                     description: message.clone()
                     kind: if retrying { .Info } else { .Error }
-                    timeout_ms: CHECK_RESULT_TIMEOUT_MS
+                    timeout_ms: 5_000
                 })
             }
         },

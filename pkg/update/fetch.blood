@@ -9,7 +9,6 @@ pub struct Feed {
     pub base_url: str
     pub manifest_name: str
     pub asset_ext: str
-    pub allow_insecure_http: bool = false
 }
 
 /// Public GitHub Releases feed for this repository.
@@ -23,7 +22,6 @@ pub fn Feed.github(owner: str, repo: str, target: std.os.Os) -> Feed fails { Err
         base_url: "https://github.com/$owner/$repo/releases/latest/download"
         manifest_name
         asset_ext
-        allow_insecure_http: false
     }
 }
 
@@ -46,20 +44,14 @@ priv fn trim_trailing_slash(s: str) -> str {
     }
 }
 
-priv fn validate_url(url: str, allow_insecure_http: bool) fails { Error } {
-    if url.starts_with("https://") { return }
-    if allow_insecure_http && url.starts_with("http://") { return }
-    fail .InvalidUrl { message: "Update URL must use https://." }
-}
-
 priv fn map_http_error(err: http.ClientError, context: str) -> Error {
     match err {
         .Request { kind, .. } => match kind {
-            .Timeout { .. } => .Network { message: "ETIMEDOUT: update request timed out." },
-            .Connect { .. } => .Network { message: "ECONNREFUSED: could not reach update server." },
-            .Dns { .. } => .Network { message: "ENOTFOUND: could not resolve update server." },
-            .Tls { .. } => .Network { message: "Secure connection to update server failed." },
-            .Transport { .. } => .Network { message: "ECONNRESET: connection dropped during update." },
+            .Timeout { .. } => .Network { message: "The update request timed out." },
+            .Connect { .. } => .Network { message: "Could not reach the update server." },
+            .Dns { .. } => .Network { message: "Could not resolve the update server." },
+            .Tls { .. } => .Network { message: "Secure connection to the update server failed." },
+            .Transport { .. } => .Network { message: "The connection dropped during the update." },
             .BodyRead { .. } => .Truncated,
             .Cancelled => .Network { message: "The update request was cancelled." },
             .InvalidUrl { .. } => .InvalidUrl { message: "Invalid update URL." },
@@ -97,11 +89,9 @@ pub fn check_feed(feed: Feed, current: semver.Version) -> Option<Manifest>
     needs { http.Client }
     fails { Error }
 {
-    let url = feed.manifest_url()
-    validate_url(url, feed.allow_insecure_http)?
-    let req = http.ClientRequest.get(url)
+    let req = http.ClientRequest.get(feed.manifest_url())
         .with_timeout(manifest_timeout())
-        .with_max_response_bytes(DEFAULT_MAX_MANIFEST_BYTES)
+        .with_max_response_bytes(MAX_MANIFEST_BYTES)
     let resp = http.Client.execute(req) catch {
         err => fail map_http_error(err, feed.manifest_name),
     }
@@ -112,7 +102,7 @@ pub fn check_feed(feed: Feed, current: semver.Version) -> Option<Manifest>
         fail .Http { status: resp.status, message: "Unable to fetch ${feed.manifest_name}." }
     }
     let text = std.text.from_utf8_slice(resp.bytes()) catch {
-        _ => fail .InvalidManifest { message: "The update manifest is not valid UTF-8." },
+        std.Malformed { .. } => fail .InvalidManifest { message: "The update manifest is not valid UTF-8." },
     }
     let manifest = parse_manifest(text, feed.asset_ext)?
     if is_newer(current, manifest.version) {
@@ -141,10 +131,8 @@ pub fn download_verified(
     expected_sha512: [u8; 64],
     expected_size: Option<u64>,
     max_bytes: u64,
-    allow_insecure_http: bool,
     on_progress: |u8| -> (),
 ) needs { http.Client, std.sys.Fs } fails { Error } {
-    validate_url(url, allow_insecure_http)?
     let req = http.ClientRequest.get(url)
         .with_timeout(fetch_timeout())
         .with_max_response_bytes(max_bytes)
@@ -166,7 +154,7 @@ pub fn download_verified(
         fail .Http { status, message: "Download failed with HTTP $status." }
     }
     let temp = std.sys.AtomicFile.create(dest_path, APPIMAGE_FILE_MODE) catch {
-        _ => {
+        std.sys.IoError { .. } => {
             http.Client.close_body_quiet(move body)
             fail .Io { message: "Could not create temporary update file." }
         },
@@ -224,30 +212,30 @@ pub fn download_verified(
         fail .HashMismatch
     }
     std.sys.AtomicFile.commit(move temp) catch {
-        _ => fail .Io { message: "Could not commit verified update file." },
+        std.sys.IoError { .. } => fail .Io { message: "Could not commit verified update file." },
     }
 }
 
-/// Computes the SHA-512 digest of a local file.
-pub fn sha512_of_file(path: str) -> [u8; 64] needs { std.sys.Fs } fails { Error } {
-    let data = std.sys.Fs.read(path) catch {
-        _ => fail .Io { message: "Could not read file for SHA-512 check." },
+priv fn path_str(bytes: [u8]) -> str fails { Error } {
+    std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => fail .Io { message: "Path is not valid UTF-8." },
     }
-    std.crypto.sha512(data.view_of())
 }
 
 /// Computes where a downloaded AppImage should live beside the running one, matching
 /// `AppImageUpdater.doInstall`: preserves a custom unversioned filename, otherwise uses the
 /// downloaded release's basename.
-pub fn appimage_destination(current_appimage: str, downloaded_path: str) -> str fails { Error } {
+pub fn appimage_destination(current_appimage: str, asset_name: str) -> str fails { Error } {
     if !current_appimage.starts_with("/") || current_appimage.contains("\0") {
         fail .Io { message: "APPIMAGE is not a valid absolute path." }
     }
-    let dir = std.path.parent(current_appimage) catch {
-        _ => fail .Io { message: "APPIMAGE has no parent directory." },
-    }
-    let cur_name = basename(current_appimage)
-    let new_name = basename(downloaded_path)
+    let os_path = std.path.OsPath.from_str(current_appimage)
+    let dir_bytes = os_path.parent() ?? fail .Io { message: "APPIMAGE has no parent directory." }
+    let cur_bytes = os_path.file_name() ?? fail .Io { message: "APPIMAGE has no file name." }
+    let new_bytes = std.path.OsPath.from_str(asset_name).file_name() ?? fail .Io { message: "Update asset has no file name." }
+    let dir = path_str(dir_bytes)?
+    let cur_name = path_str(cur_bytes)?
+    let new_name = path_str(new_bytes)?
     if new_name == cur_name || version_from_filename(cur_name).is_none() {
         current_appimage.clone()
     } else {
@@ -255,48 +243,27 @@ pub fn appimage_destination(current_appimage: str, downloaded_path: str) -> str 
     }
 }
 
-priv fn basename(path: str) -> str {
-    let n = path.len()
-    let i = n
-    while i > 0 {
-        i -= 1
-        if path.byte(i) == '/' || path.byte(i) == '\\' {
-            return path[(i + 1)..n].clone()
-        }
-    }
-    path.clone()
-}
-
-/// Atomically installs a verified AppImage at its destination. Refuses when a sale is being
-/// written. Never deletes the running AppImage before the replacement is staged in place.
+/// Atomically replaces the AppImage by renaming a verified sibling file into `dest` once.
+/// Refuses when a sale is being written. Never reads the binary into memory or deletes the
+/// running AppImage before the rename succeeds.
 pub fn install_appimage(
-    downloaded_path: str,
+    staged_path: str,
     current_appimage: str,
+    dest: str,
     sale_in_flight: bool,
 ) -> str needs { std.sys.Fs } fails { Error } {
     if sale_in_flight { fail .BusySale }
-    let dest = appimage_destination(current_appimage, downloaded_path)?
-    let bytes = std.sys.Fs.read(downloaded_path) catch {
-        _ => fail .Io { message: "Could not read verified AppImage." },
-    }
-    let staged = std.sys.AtomicFile.create(dest, APPIMAGE_FILE_MODE) catch {
-        _ => fail .Io { message: "Could not stage AppImage replacement." },
-    }
-    staged.write_all(bytes.view_of()) catch {
-        _ => {
-            std.sys.AtomicFile.abort(move staged)
-            fail .Io { message: "Could not write staged AppImage." }
-        },
-    }
-    std.sys.AtomicFile.commit(move staged) catch {
-        _ => fail .Io { message: "Could not replace AppImage atomically." },
+    std.sys.Fs.rename(staged_path, dest) catch {
+        std.sys.IoError { .. } => fail .Io { message: "Could not replace AppImage atomically." },
     }
     if dest != current_appimage {
-        std.sys.Fs.remove(current_appimage) catch {
-            std.sys.IoError { .. } => (),
+        let removed = try { std.sys.Fs.remove(current_appimage)?; true } catch {
+            std.sys.IoError { kind: .NotFound, .. } => true,
+            std.sys.IoError { .. } => false,
         }
+        let _ = removed
     }
-    dest
+    dest.clone()
 }
 
 /// Starts a Windows NSIS installer detached with the given arguments. Refuses while a sale is
@@ -320,7 +287,7 @@ pub fn launch_installer(
         detached: true,
     }
     let child = std.sys.spawn_io(cmd, opts) catch {
-        _ => fail .LaunchFailed { message: "Could not start the update installer." },
+        std.sys.IoError { .. } => fail .LaunchFailed { message: "Could not start the update installer." },
     }
     match move std.sys.IoChild.detach(move child) {
         .Ok(_) => (),

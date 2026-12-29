@@ -30,6 +30,7 @@
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUT_FILE}"
+InstallDir "$LOCALAPPDATA\Programs\${APP_FILENAME}"
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -44,8 +45,10 @@ BrandingText "${PRODUCT_NAME} ${APP_VERSION}"
 Var isUpdated
 Var isForceRun
 Var keepShortcuts
+Var prevInstallDir
 
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
@@ -55,6 +58,21 @@ Var keepShortcuts
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+Function DirectoryLeave
+  StrLen $0 $INSTDIR
+  ${If} $0 > 0
+    StrCpy $1 $INSTDIR 1 -1
+    ${If} $1 == "\"
+      IntOp $0 $0 - 1
+      StrCpy $INSTDIR $INSTDIR $0
+    ${EndIf}
+  ${EndIf}
+  StrCpy $2 $INSTDIR "" -7
+  ${If} $2 != "\${APP_FILENAME}"
+    StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+  ${EndIf}
+FunctionEnd
 
 !macro ParseCommandLine
   StrCpy $isUpdated "0"
@@ -91,34 +109,60 @@ Var keepShortcuts
   ${Loop}
 !macroend
 
-!macro StopRunningApp
-  nsExec::ExecToStack 'taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" /T'
-  Pop $0
+!macro IsAppRunning outVar
+  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /NH | find /I "${APP_EXECUTABLE_FILENAME}" >nul'
+  Pop ${outVar}
   Pop $1
-  Sleep 500
+!macroend
+
+!macro StopRunningApp
+  StrCpy $R4 0
+  ${DoWhile} $R4 < 20
+    !insertmacro IsAppRunning $0
+    ${If} $0 != 0
+      ${Break}
+    ${EndIf}
+    Sleep 500
+    IntOp $R4 $R4 + 1
+  ${Loop}
+  !insertmacro IsAppRunning $0
+  ${If} $0 == 0
+    nsExec::ExecToStack 'taskkill /F /IM "${APP_EXECUTABLE_FILENAME}"'
+    Pop $0
+    Pop $1
+    Sleep 500
+  ${EndIf}
 !macroend
 
 !macro CleanOldElectronFiles
-  RMDir /r "$INSTDIR\resources"
-  RMDir /r "$INSTDIR\locales"
-  RMDir /r "$INSTDIR\fonts"
-  Delete "$INSTDIR\*.dll"
-  Delete "$INSTDIR\*.pak"
-  Delete "$INSTDIR\*.dat"
-  Delete "$INSTDIR\*.bin"
-  Delete "$INSTDIR\*.json"
-  Delete "$INSTDIR\LICENSE*"
-  Delete "$INSTDIR\LICENSES*"
-  Delete "$INSTDIR\chrome_*"
-  Delete "$INSTDIR\v8_context_snapshot*"
-  Delete "$INSTDIR\snapshot_blob*"
-  Delete "$INSTDIR\icudtl*"
-  Delete "$INSTDIR\d3dcompiler_*"
-  Delete "$INSTDIR\dxil*"
-  Delete "$INSTDIR\vk_*"
-  Delete "$INSTDIR\vulkan-1*"
-  Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-  Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+  StrLen $0 $INSTDIR
+  ${If} $0 > 3
+    ${If} $INSTDIR == $prevInstallDir
+    ${OrIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${OrIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+      ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+        RMDir /r "$INSTDIR\resources"
+        RMDir /r "$INSTDIR\locales"
+      ${EndIf}
+      Delete "$INSTDIR\chrome_100_percent.pak"
+      Delete "$INSTDIR\chrome_200_percent.pak"
+      Delete "$INSTDIR\resources.pak"
+      Delete "$INSTDIR\v8_context_snapshot.bin"
+      Delete "$INSTDIR\snapshot_blob.bin"
+      Delete "$INSTDIR\icudtl.dat"
+      Delete "$INSTDIR\ffmpeg.dll"
+      Delete "$INSTDIR\d3dcompiler_47.dll"
+      Delete "$INSTDIR\libEGL.dll"
+      Delete "$INSTDIR\libGLESv2.dll"
+      Delete "$INSTDIR\vk_swiftshader.dll"
+      Delete "$INSTDIR\vk_swiftshader_icd.json"
+      Delete "$INSTDIR\vulkan-1.dll"
+      Delete "$INSTDIR\LICENSE.electron.txt"
+      Delete "$INSTDIR\LICENSES.chromium.html"
+      Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 Function .onInit
@@ -132,9 +176,9 @@ Function .onInit
   SetShellVarContext current
   !insertmacro ParseCommandLine
 
-  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-  ${If} $0 != ""
-    StrCpy $INSTDIR $0
+  ReadRegStr $prevInstallDir HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+  ${If} $prevInstallDir != ""
+    StrCpy $INSTDIR $prevInstallDir
   ${Else}
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_FILENAME}"
   ${EndIf}
@@ -207,7 +251,18 @@ FunctionEnd
 Section "Uninstall"
   !insertmacro StopRunningApp
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR"
+
+  Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  Delete "$INSTDIR\tabaaq.ico"
+  Delete "$INSTDIR\vcruntime140.dll"
+  Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+  Delete "$INSTDIR\fonts\Inter-Regular.ttf"
+  Delete "$INSTDIR\fonts\Inter-Medium.ttf"
+  Delete "$INSTDIR\fonts\GeistMono-Regular.ttf"
+  Delete "$INSTDIR\fonts\Bullets.ttf"
+  RMDir "$INSTDIR\fonts"
+  RMDir "$INSTDIR"
+
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"

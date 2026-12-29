@@ -1,6 +1,12 @@
 name: Blood Package
 
 on:
+  push:
+    branches: [blood]
+    paths:
+      - "tools/package/**"
+      - "pkg/update/**"
+      - ".github/workflows/blood-package.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -17,29 +23,38 @@ permissions:
 
 env:
   BLOOD_VERSION: "0.0.25"
+  BLOOD_LINUX_SHA256: "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
   BLOOD_WIN_SHA256: "5A1B0C39C73243F5371D05E60F9F9880255F1D8E3B5069A86C4C77F4BF81B914"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
   BLOOD_CPU: "x86-64"
+  PKG_VERSION: ${{ github.event.inputs.version || '0.4.0' }}
+  PKG_ENTRY: ${{ github.event.inputs.entry || 'kit.gallery.main' }}
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install Blood
-        run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version "$BLOOD_VERSION"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            clang-18 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libharfbuzz-dev libfontconfig1-dev libfreetype6-dev libdbus-1-dev \
-            libvulkan1 fuse libfuse2 python3 squashfs-tools
+            libvulkan1 fuse libfuse2 python3 squashfs-tools binutils curl ca-certificates
+          echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+
+      - name: Install pinned Blood
+        run: |
+          tarball="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o "$tarball"
+          echo "${BLOOD_LINUX_SHA256}  ${tarball}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
       - name: Fetch Blood packages
         run: blood pkg fetch
@@ -48,13 +63,21 @@ jobs:
         env:
           APPIMAGETOOL: ${{ runner.temp }}/appimagetool
         run: |
-          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$APPIMAGETOOL"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -o "$APPIMAGETOOL"
+          echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
           chmod +x "$APPIMAGETOOL"
           bash tools/package/linux.sh \
-            --version "${{ inputs.version }}" \
-            --entry "${{ inputs.entry }}" \
+            --version "$PKG_VERSION" \
+            --entry "$PKG_ENTRY" \
             --out-dir dist-package/linux \
             --blood blood
+
+      - name: Record highest GLIBC symbol
+        run: |
+          bin="dist-package/linux/AppDir/usr/bin/tabaaq"
+          glibc_max="$(objdump -T "$bin" | sed -nE 's/.*\*UND\*.*\(GLIBC_([0-9.]+)\).*/\1/p' | sort -uV | tail -n 1)"
+          echo "Highest imported GLIBC symbol: ${glibc_max}"
+          echo "Highest imported GLIBC symbol: \`${glibc_max}\` (built on \`ubuntu-22.04\`)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -78,7 +101,7 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Blood
+      - name: Install pinned Blood
         run: |
           $zip = "$env:RUNNER_TEMP\blood.zip"
           $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
@@ -102,23 +125,24 @@ jobs:
       - name: Build NSIS installer and manifest
         run: |
           & .\tools\package\windows.ps1 `
-            -Version "${{ inputs.version }}" `
-            -Entry "${{ inputs.entry }}" `
+            -Version "$env:PKG_VERSION" `
+            -Entry "$env:PKG_ENTRY" `
             -OutDir "dist-package\windows"
 
-      - name: Verify silent install, Electron upgrade, run, and uninstall
+      - name: Verify silent install, Electron upgrade, stranger file, running app spawn, and uninstall
         run: |
-          $setup = Resolve-Path "dist-package\windows\Tabaaq-Windows-${{ inputs.version }}-Setup.exe"
+          $setup = (Resolve-Path "dist-package\windows\Tabaaq-Windows-$env:PKG_VERSION-Setup.exe").Path
           $installDir = Join-Path $env:LOCALAPPDATA "Programs\tabaaq"
           $userData = Join-Path $env:APPDATA "Tabaaq"
           $installReg = "HKCU:\Software\94f3774a-2414-5f16-9295-880bf3d40545"
           $uninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\94f3774a-2414-5f16-9295-880bf3d40545"
 
-          # Seed a fake previous Electron install and user data.
+          # Seed a fake previous Electron install, a stranger's file, and user data.
           New-Item -ItemType Directory -Path "$installDir\resources", "$installDir\locales", $userData -Force | Out-Null
           "old-electron" | Set-Content "$installDir\resources\app.asar"
           "old-dll" | Set-Content "$installDir\ffmpeg.dll"
           "old-pak" | Set-Content "$installDir\chrome_100_percent.pak"
+          "stranger" | Set-Content "$installDir\keep-stranger.txt"
           "keep-me" | Set-Content "$userData\shop.sqlite"
           New-Item -Path $installReg -Force | Out-Null
           Set-ItemProperty -Path $installReg -Name "InstallLocation" -Value $installDir
@@ -132,18 +156,55 @@ jobs:
           if (-not (Test-Path "$installDir\fonts\Inter-Regular.ttf")) { throw "fonts missing" }
           if (Test-Path "$installDir\resources\app.asar") { throw "old Electron app.asar was not removed" }
           if (Test-Path "$installDir\ffmpeg.dll") { throw "old Electron ffmpeg.dll was not removed" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file was removed during upgrade" }
           if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "user data was touched" }
           if (-not (Test-Path "$installDir\Uninstall tabaaq.exe")) { throw "uninstaller missing" }
 
           $un = Get-ItemProperty -Path $uninstallReg
-          if ($un.DisplayVersion -ne "${{ inputs.version }}") { throw "unexpected DisplayVersion: $($un.DisplayVersion)" }
+          if ($un.DisplayVersion -ne "$env:PKG_VERSION") { throw "unexpected DisplayVersion: $($un.DisplayVersion)" }
 
-          # Fresh silent install should create shortcuts.
+          # Test running tabaaq.exe spawning the installer (must not kill its own child installer).
+          $helperExe = "$installDir\tabaaq.exe"
+          Copy-Item $helperExe "$env:RUNNER_TEMP\real-tabaaq.exe" -Force
+          $spawnC = Join-Path $env:RUNNER_TEMP "spawn-updater.c"
+          @"
+          #include <windows.h>
+          int main(int argc, char **argv) {
+            if (argc < 2) return 2;
+            char cmd[1024];
+            wsprintfA(cmd, "\"%s\" --updated /S", argv[1]);
+            STARTUPINFOA si = { sizeof(si) };
+            PROCESS_INFORMATION pi = { 0 };
+            if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 3;
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            Sleep(60000);
+            return 0;
+          }
+          "@ | Set-Content -Path $spawnC -Encoding ASCII
+          clang -O2 $spawnC -o $helperExe -luser32
+          if ($LASTEXITCODE -ne 0) { throw "failed to build spawn-updater helper" }
+          $parent = Start-Process -FilePath $helperExe -ArgumentList "`"$setup`"" -PassThru
+          Start-Sleep 1
+          # Wait for the installer to finish replacing the running parent (up to 60s).
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline) {
+            if (-not (Get-Process -Name "Tabaaq-Windows-$env:PKG_VERSION-Setup" -ErrorAction SilentlyContinue) -and $parent.HasExited) { break }
+            Start-Sleep 1
+          }
+          if (-not $parent.HasExited) { Stop-Process $parent -Force; throw "parent tabaaq.exe was not stopped by updater" }
+          if ((Get-FileHash $helperExe -Algorithm SHA256).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\real-tabaaq.exe" -Algorithm SHA256).Hash) {
+            throw "installer did not replace the running tabaaq.exe (may have killed itself)"
+          }
+
+          # Uninstall must remove our files but keep stranger file and user data.
           $uninst = "$installDir\Uninstall tabaaq.exe"
           Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
           if (Test-Path "$installDir\tabaaq.exe") { throw "uninstall left tabaaq.exe behind" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file was removed during uninstall" }
           if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "uninstall touched user data" }
 
+          # Fresh silent install should create shortcuts.
           Start-Process -FilePath $setup -ArgumentList "/S" -Wait
           $sm = Join-Path ([Environment]::GetFolderPath("Programs")) "Tabaaq.lnk"
           $dk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Tabaaq.lnk"
@@ -156,9 +217,10 @@ jobs:
           if ($app.HasExited) { throw "tabaaq.exe exited early with $($app.ExitCode)" }
           Stop-Process $app -Force
 
-          # Final clean uninstall.
+          # Final clean uninstall (stranger file and user data still survive).
           Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
-          if (Test-Path $installDir) { throw "install dir remained after uninstall" }
+          if (Test-Path "$installDir\tabaaq.exe") { throw "tabaaq.exe remained after uninstall" }
+          if ((Get-Content "$installDir\keep-stranger.txt") -ne "stranger") { throw "stranger file removed on final uninstall" }
           if (Test-Path $sm) { throw "Start Menu shortcut remained after uninstall" }
           if (Test-Path $dk) { throw "Desktop shortcut remained after uninstall" }
           if (Test-Path $uninstallReg) { throw "uninstall registry key remained" }

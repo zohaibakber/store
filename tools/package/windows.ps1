@@ -22,9 +22,7 @@ if ($ExePath -ne "") {
   if ($LASTEXITCODE -ne 0) { throw "blood build failed with $LASTEXITCODE" }
 }
 
-foreach ($font in @("Inter-Regular.ttf", "Inter-Medium.ttf", "GeistMono-Regular.ttf")) {
-  Copy-Item (Join-Path $Root "pkg\kit\fonts\$font") (Join-Path $Stage "fonts\$font") -Force
-}
+Copy-Item (Join-Path $Root "pkg\kit\fonts\*.ttf") (Join-Path $Stage "fonts") -Force
 
 $vcRuntime = "$env:SystemRoot\System32\vcruntime140.dll"
 if (Test-Path $vcRuntime) {
@@ -63,42 +61,6 @@ foreach ($e in $PngEntries) {
 }
 $bw.Close()
 $fs.Close()
-
-$Parts = $Version.Split(".")
-$Major = if ($Parts.Length -gt 0) { $Parts[0] } else { "0" }
-$Minor = if ($Parts.Length -gt 1) { $Parts[1] } else { "0" }
-$Patch = if ($Parts.Length -gt 2) { ($Parts[2] -replace "[^0-9].*", "") } else { "0" }
-$RcPath = Join-Path $OutDir "tabaaq.rc"
-@"
-1 ICON "$($IcoPath.Replace('\', '\\'))"
-1 VERSIONINFO
-FILEVERSION $Major,$Minor,$Patch,0
-PRODUCTVERSION $Major,$Minor,$Patch,0
-FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
-FILEOS 0x40004L
-FILETYPE 0x1L
-FILESUBTYPE 0x0L
-BEGIN
-  BLOCK "StringFileInfo"
-  BEGIN
-    BLOCK "040904b0"
-    BEGIN
-      VALUE "CompanyName", "Zohaib Akber"
-      VALUE "FileDescription", "Tabaaq inventory desktop app"
-      VALUE "FileVersion", "$Version"
-      VALUE "InternalName", "tabaaq"
-      VALUE "OriginalFilename", "tabaaq.exe"
-      VALUE "ProductName", "Tabaaq"
-      VALUE "ProductVersion", "$Version"
-    END
-  END
-  BLOCK "VarFileInfo"
-  BEGIN
-    VALUE "Translation", 0x409, 1200
-  END
-END
-"@ | Set-Content -Path $RcPath -Encoding ASCII
 
 $SetupExe = Join-Path $OutDir "Tabaaq-Windows-$Version-Setup.exe"
 if (Test-Path $SetupExe) { Remove-Item $SetupExe -Force }

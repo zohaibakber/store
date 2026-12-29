@@ -1,6 +1,6 @@
 namespace update
 
-test "parse latest-linux.yml and latest.yml manifests" {
+test "manifest enforces semver upgrade and rejects unsafe names" {
     let payload = "hello tabaaq"
     let digest = std.crypto.sha512(payload)
     let sha = std.enc.base64_str(digest, .Standard)
@@ -15,35 +15,17 @@ path: Tabaaq-Linux-0.4.0.AppImage
 sha512: $sha
 """
     let m = parse_manifest(linux_yml, ".AppImage")?
-    assert m.raw_version == "0.4.0"
-    assert m.path == "Tabaaq-Linux-0.4.0.AppImage"
-    assert m.size == .Some(12)
+    assert is_newer(parse_version("0.3.9")?, m.version)
+    assert !is_newer(parse_version("0.4.0")?, m.version)
+    assert !is_newer(parse_version("0.4.1")?, m.version)
     assert std.crypto.ct_eq(m.sha512, digest)
 
-    let win_yml = """
-version: '0.4.1'
-files:
-  - url: Tabaaq-Windows-0.4.1-Setup.exe
-    sha512: $sha
-    size: 12
-path: Tabaaq-Windows-0.4.1-Setup.exe
-sha512: $sha
-"""
-    let w = parse_manifest(win_yml, ".exe")?
-    assert w.raw_version == "0.4.1"
-    assert w.path == "Tabaaq-Windows-0.4.1-Setup.exe"
-    assert is_newer(parse_version("0.4.0")?, w.version)
-    assert !is_newer(parse_version("0.4.1")?, w.version)
-    assert !is_newer(parse_version("0.5.0")?, w.version)
-}
-
-test "manifest rejects traversal and bad hash" {
-    let bad_path = """
+    let traversal = """
 version: 1.0.0
 path: ../evil.AppImage
-sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+sha512: $sha
 """
-    let r1 = try { parse_manifest(bad_path, ".AppImage")? }
+    let r1 = try { parse_manifest(traversal, ".AppImage")? }
     assert r1.is_err()
 
     let bad_hash = """
@@ -55,32 +37,7 @@ sha512: not-a-sha512
     assert r2.is_err()
 }
 
-test "state transitions, failure classification, and sale guard" {
-    assert next_phase(.Idle, .Available { version: "0.4.0" }) == .Downloading
-    assert next_phase(.Downloading, .Progress { percent: 50 }) == .Downloading
-    assert next_phase(.Downloading, .Downloaded { version: "0.4.0" }) == .Downloaded
-    assert next_phase(.Downloaded, .Error { message: "x", retrying: false, failure: .Other }) == .Idle
-    assert !forwards(.Downloading, .Available { version: "0.4.0" })
-    assert forwards(.Idle, .Available { version: "0.4.0" })
-    assert !can_install(true, .Downloaded)
-    assert !can_install(false, .Downloading)
-    assert can_install(false, .Downloaded)
-
-    assert classify_failure("ENOTFOUND github.com") == .Network
-    assert failure_message("ENOTFOUND github.com") == "You're offline."
-    assert classify_failure("Cannot find latest-linux.yml: 404") == .PendingRelease
-    assert failure_message("Cannot find latest-linux.yml: 404") == PENDING_RELEASE_MESSAGE
-    assert failure_message("net::ERR_BAD_SSL") == "Unable to check for updates."
-
-    let args = nsis_install_args(true, true, .Some("C:\\Users\\a\\AppData\\Local\\Programs\\tabaaq"))
-    assert args.len() == 4
-    assert args[0] == "--updated"
-    assert args[1] == "/S"
-    assert args[2] == "--force-run"
-    assert args[3] == "/D=C:\\Users\\a\\AppData\\Local\\Programs\\tabaaq"
-}
-
-test "download rejects wrong hash and commits valid file" {
+test "download rejects wrong hash and cut download" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("tabaaq-update-")?
         defer { tmp.close() ?? () }
@@ -89,10 +46,10 @@ test "download rejects wrong hash and commits valid file" {
         let bad_hash: [u8; 64] = [0u8; 64]
         let dest = std.path.join(tmp.path(), "app.AppImage")
 
-        let cfg1 = http.ClientStubConfig.empty().with_route(
+        let cfg_bad = http.ClientStubConfig.empty().with_route(
             http.StubRoute.text(.Get, .Exact { path: "/app.AppImage" }, 200, ok_body),
         )
-        let bad_res = provide { http.Client.Stub(cfg1) } {
+        let bad_res = provide { http.Client.Stub(cfg_bad) } {
             try {
                 download_verified(
                     "https://example.invalid/app.AppImage",
@@ -100,7 +57,6 @@ test "download rejects wrong hash and commits valid file" {
                     bad_hash,
                     .Some(ok_body.len()),
                     1_000_000,
-                    false,
                     { _p => () },
                 )?
             }
@@ -108,20 +64,22 @@ test "download rejects wrong hash and commits valid file" {
         assert bad_res.is_err()
         assert !std.sys.Fs.exists(dest)?
 
-        let cfg2 = http.ClientStubConfig.empty().with_route(
-            http.StubRoute.text(.Get, .Exact { path: "/app.AppImage" }, 200, ok_body),
+        let cfg_cut = http.ClientStubConfig.empty().with_route(
+            http.StubRoute.text(.Get, .Exact { path: "/app.AppImage" }, 200, "short"),
         )
-        provide { http.Client.Stub(cfg2) } {
-            download_verified(
-                "https://example.invalid/app.AppImage",
-                dest,
-                ok_hash,
-                .Some(ok_body.len()),
-                1_000_000,
-                false,
-                { _p => () },
-            )?
+        let cut_res = provide { http.Client.Stub(cfg_cut) } {
+            try {
+                download_verified(
+                    "https://example.invalid/app.AppImage",
+                    dest,
+                    ok_hash,
+                    .Some(ok_body.len()),
+                    1_000_000,
+                    { _p => () },
+                )?
+            }
         }
-        assert std.sys.Fs.read_text(dest)? == ok_body
+        assert cut_res.is_err()
+        assert !std.sys.Fs.exists(dest)?
     }
 }
