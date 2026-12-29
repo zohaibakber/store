@@ -89,9 +89,9 @@ pub fn settle(answer: authority.Answer) -> Integrated needs { sql.Db, std.sys.Cl
     let receipt = settle_receipt(answer.receipt)?
     if answer.page is .Some(page) {
         let integrated = integrate(page)?
-        return Integrated { notice: merged(receipt, integrated.notice), outcome: integrated.outcome }
+        return Integrated { notice: merged(receipt, integrated.notice), ..integrated }
     }
-    Integrated { notice: receipt, outcome: .Current }
+    Integrated { notice: receipt, outcome: .Current, echoed: 0 }
 }
 
 priv fn settle_receipt(r: authority.Receipt) -> Notice needs { sql.Db } fails { Error, sql.Error } {

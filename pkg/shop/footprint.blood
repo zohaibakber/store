@@ -1,0 +1,51 @@
+namespace shop
+
+/// A record a command may write.
+@derive(Eq, Show)
+pub struct Target { pub entity: Entity, pub id: str }
+
+/// Every record `c` can write if it is accepted, read from the command alone, so that what they were
+/// can be kept before it is decided.
+pub fn Command.footprint(c: Command) -> Vec<Target> {
+    let targets: Vec<Target> = []
+    match c {
+        .IssueInvoice { payload } => {
+            targets.push(Target { entity: .Invoice, id: payload.invoice_id.text.clone() })
+            for take in payload.allocations {
+                targets.push(Target { entity: .Batch, id: take.batch_id.text.clone() })
+                targets.push(Target { entity: .InvoiceItem, id: take.invoice_item_id.text.clone() })
+                targets.push(Target { entity: .StockMovement, id: take.sale_movement_id.text.clone() })
+                targets.push(Target { entity: .StockMovement, id: take.open_pack_movement().text.clone() })
+            }
+        },
+        .CatalogWrite { payload } => {
+            for w in payload.writes { w.add_targets(mut targets) }
+        },
+    }
+    targets
+}
+
+priv fn Write.add_targets(w: Write, mut targets: Vec<Target>) {
+    match w {
+        .Category(e) => targets.push(Target { entity: .Category, id: e.id() }),
+        .Product(e) => targets.push(Target { entity: .Product, id: e.id() }),
+        .Supplier(e) => targets.push(Target { entity: .Supplier, id: e.id() }),
+        .PurchaseOrder(e) => targets.push(Target { entity: .PurchaseOrder, id: e.id() }),
+        .PurchaseOrderItem(e) => targets.push(Target { entity: .PurchaseOrderItem, id: e.id() }),
+        .Batch(.Upsert { id, movement_id, receipt, .. }) => {
+            targets.push(Target { entity: .Batch, id: id.text.clone() })
+            targets.push(Target { entity: .StockMovement, id: movement_id.text.clone() })
+            if receipt is .Some(delivery) {
+                targets.push(Target { entity: .PurchaseOrderItem, id: delivery.purchase_order_item_id.text.clone() })
+            }
+        },
+        .Batch(.Delete { id, .. }) => targets.push(Target { entity: .Batch, id: id.text.clone() }),
+    }
+}
+
+priv fn Edit.id<T>(e: Edit<T>) -> str {
+    match e {
+        .Upsert { id, .. } => id.text.clone(),
+        .Delete { id, .. } => id.text.clone(),
+    }
+}
