@@ -239,7 +239,7 @@ priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Msg.is_input(msg: Msg) -> bool {
     match msg {
-        .Go(_) | .Back | .Forward | .Screen(_) | .Activity | .Search(_) | .WrittenDown => true
+        .Go(_) | .Back | .Forward | .Screen(_) | .Sidebar(_) | .Activity | .Search(_) | .WrittenDown => true
         _ => false
     }
 }
