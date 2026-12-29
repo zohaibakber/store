@@ -1,43 +1,25 @@
 namespace desktop
 
-pub struct ProductPage { pub id: str }
-pub enum ProductPageMsg { Nothing }
-pub struct ProductShown { pub id: str }
-pub struct MovementsShown { pub id: str }
 pub struct Suggestions { pub id: str }
-pub struct StockEntry { pub id: str }
 pub struct ProductEditor { pub id: str }
 pub enum ProductEditorMsg { Nothing }
 pub struct CategoriesPage { pub id: str }
 pub enum CategoriesMsg { Nothing }
 
-pub fn product_shown(id: shop.Id<shop.Product>) -> Option<ProductShown> needs { sql.Db } fails { sql.Error } { .None }
-pub fn movements_shown(id: shop.Id<shop.Product>, limit: u64) -> MovementsShown needs { sql.Db } fails { sql.Error } { MovementsShown { id: id.text.clone() } }
 pub fn suggestions() -> Suggestions needs { sql.Db } fails { sql.Error } { Suggestions { id: "" } }
-pub fn batch_form(entry: StockEntry) -> inventory.BatchForm needs { std.sys.Clock } { inventory.BatchForm {} }
-pub fn ProductPage.start(id: str, _add: bool) -> ProductPage { ProductPage { id: id.clone() } }
 pub fn ProductEditor.start(id: str) -> ProductEditor { ProductEditor { id: id.clone() } }
 pub fn CategoriesPage.start() -> CategoriesPage { CategoriesPage { id: "" } }
-pub fn product_page_draw(_s: ProductPage, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
 pub fn editor_draw(_s: ProductEditor, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
 pub fn categories_draw(_s: CategoriesPage, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
-pub fn product_page_update(mut _s: ProductPage, _msg: ProductPageMsg, _m: Model, mut _t: Turn) {}
 pub fn editor_update(mut _s: ProductEditor, _msg: ProductEditorMsg, _m: Model, mut _t: Turn) {}
 pub fn categories_update(mut _s: CategoriesPage, _msg: CategoriesMsg, _m: Model, mut _t: Turn) {}
-pub fn product_page_done(mut _s: ProductPage, _o: Outcome, _m: Model, mut _t: Turn) {}
 pub fn editor_done(mut _s: ProductEditor, _o: Outcome, _m: Model, mut _t: Turn) {}
 pub fn categories_done(mut _s: CategoriesPage, _o: Outcome, _m: Model, mut _t: Turn) {}
-pub fn product_page_reads(_s: ProductPage) -> Vec<Read> { [] }
 pub fn editor_reads(_s: ProductEditor) -> Vec<Read> { [] }
-pub fn product_page_title(_s: ProductPage, _m: Model) -> Option<str> { .None }
 pub fn editor_title(_s: ProductEditor) -> str { "New product" }
-pub fn product_page_actions(_s: ProductPage, _m: Model, mut _v: ui.View<Msg>) {}
 pub fn editor_actions(_s: ProductEditor, _m: Model, mut _v: ui.View<Msg>) {}
 pub fn categories_actions(_m: Model, mut _v: ui.View<Msg>) {}
-pub fn product_page_focus(_s: ProductPage, _m: Model) -> Option<ui.Id> { .None }
 pub fn editor_focus(_s: ProductEditor, _m: Model) -> Option<ui.Id> { .None }
 pub fn categories_focus(_s: CategoriesPage) -> Option<ui.Id> { .None }
-pub fn product_page_dialog(_s: ProductPage) -> Option<Dialog> { .None }
 pub fn categories_dialog(_s: CategoriesPage) -> Option<Dialog> { .None }
-pub fn product_page_overlay(_s: ProductPage, _m: Model, mut _v: ui.View<Msg>) {}
 pub fn categories_overlay(_s: CategoriesPage, _m: Model, mut _v: ui.View<Msg>) {}

@@ -13,7 +13,9 @@ pub fn catalog_day_of(unix_ms: u64) -> kit.Day needs { std.sys.Clock } {
 
 /// The picked day's midnight here, which is how an expiry is kept.
 pub fn catalog_midnight_ms(day: kit.Day) -> u64 needs { std.sys.Clock } {
-    let civil = std.time.date(day.year.to_i32(), day.month.to_u8(), day.day.to_u8()) catch { std.Malformed { .. } => return 0 }
+    let .Some(month) = std.time.Month.check(day.month.to_u8()) else { return 0 }
+    let .Some(of_month) = std.time.Day.check(day.day.to_u8()) else { return 0 }
+    let civil = std.time.date(day.year.to_i32(), month, of_month) catch { std.Malformed { .. } => return 0 }
     let utc_ns = std.time.days_from_civil(civil) * 86_400_000_000_000
     let seen = local(utc_ns)
     let seen_ns = std.time.days_from_civil(seen.date) * 86_400_000_000_000 + seen.time.hour.to_i64() * 3_600_000_000_000 + seen.time.minute.to_i64() * 60_000_000_000

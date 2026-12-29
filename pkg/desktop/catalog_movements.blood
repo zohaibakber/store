@@ -1,0 +1,77 @@
+namespace desktop
+
+priv fn to_movements(move msg: ProductPageMsg) -> Msg { .Screen(.Catalog(.Product(move msg))) }
+
+pub fn movements_card(s: ProductPage, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let read: Read = .Catalog(.Movements { id: s.id.clone(), limit: s.limit })
+    if !(m.answer(read) is .Some(.Catalog(.Movements(_)))) {
+        catalog_surface(mut v, "movements", .Fixed { pt: 162.0 }, t) { mut v =>
+            movements_head(mut v, t, "", false)
+            let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
+            v.col("loading", ui.Box { h: .Fill, gap: 16.0, style: pad }) { mut v =>
+                for i in 0u64..2 {
+                    v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "line", .Fill, 16.0, t) }
+                }
+            }
+        }
+        return
+    }
+    if m.answer(read) is .Some(.Catalog(.Movements(history))) {
+        let count = movements_on_show(s, history)
+        let label = if s.expanded {
+            "Show less"
+        } else if history.more {
+            "Show more"
+        } else {
+            "Show all ${history.lines.len()}"
+        }
+        let older = s.expanded && history.more
+        let body = if count == 0 { 112.0 } else { kit.TABLE_HEAD_H + 1.0 + std.num.min(count, 12).to_f32() * 40.0 }
+        let foot: f32 = if older { 49.0 } else { 0.0 }
+        catalog_surface(mut v, "movements", .Fixed { pt: 51.0 + body + foot }, t) { mut v =>
+            movements_head(mut v, t, label, history.lines.len() > count || s.expanded)
+            if count == 0 {
+                kit.empty(mut v, "none", .Package, "No movements yet", "Receipts and sales show up here.", t) { mut _v => {} }
+            } else {
+                let cols: [kit.Column; 4] = [
+                    kit.Column { title: "Date", width: 120.0 }
+                    kit.Column { title: "Type", width: 112.0 }
+                    kit.Column { title: "Quantity", width: 136.0, numeric: true }
+                    kit.Column { title: "Reference", numeric: true }
+                ]
+                v.col("rows", ui.Box { h: .Fill }) { mut v =>
+                    kit.table(mut v, "table", "Recent movements", kit.Blank { icon: .Package, title: "", detail: "" }, cols, count, s.movements, w - 2.0, t,
+                        { _row => false },
+                        { row, c =>
+                            let line: view MovementShown = history.lines[row]
+                            match c {
+                                0 => kit.Cell { text: line.date.clone() }
+                                1 => kit.Cell { text: line.kind.clone() }
+                                2 => kit.Cell { text: line.quantity.clone() }
+                                _ => kit.Cell { text: line.reference.clone() }
+                            }
+                        },
+                        { msg => to_movements(.Movements(msg)) })
+                }
+                if older {
+                    kit.rule(mut v, "foot-line", t)
+                    v.row("foot", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center }) { mut v =>
+                        kit.button(mut v, "older", "Load older movements", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_movements(.Older))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn movements_head(mut v: ui.View<Msg>, t: kit.Theme, label: str, toggles: bool) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) })
+    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, style: pad }) { mut v =>
+        kit.text(mut v, "title", "Recent movements", kit.TEXT_BASE, .Medium, t.fg)
+        v.space()
+        if toggles {
+            kit.button(mut v, "more", label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_movements(.More))
+        }
+    }
+    kit.rule(mut v, "line", t)
+}
