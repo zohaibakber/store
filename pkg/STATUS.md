@@ -12,6 +12,7 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`account`**: registering, passwords, one-time codes, sessions, Google sign-in, renaming an organization, rate limits, and the HTTP routes for all of it.
 - **`purchasing`**: the text of a purchase order and its WhatsApp link.
 - **`insights`**: demand forecasts, stock plans, alerts, and sales summaries.
+- **`analytics`**: the home figures, stock plans and restock list, worked out in memory in under half a second for 200,000 sold lines. Nothing is stored.
 - **`staff`**: PINs, roles, lockout, the recovery code, and the idle lock.
 - **`remote`**: talking to the accounts and sync servers, keeping a session fresh, and the live socket.
 - **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls.
@@ -31,7 +32,7 @@ The server's half of `account` and `access` has no user.
 ## Left, in a sensible order
 
 1. The engine that joins the device's `replica` to the server (`sync`).
-2. Reads and commands for the screens (`inventory`), and storing what `insights` works out (`analytics`).
+2. Reads and commands for the screens (`inventory`).
 3. The desktop app: its frame, then the screens.
 4. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
 
@@ -57,6 +58,8 @@ A person at a Windows computer still has to try printing on a real roll printer,
 - Two desktop apps by Blood's makers are worth reading: [`switchblade`](https://github.com/anomalyco/switchblade), MIT, for services, updates and a Windows installer, and [`crypt`](https://github.com/anomalyco/crypt), which has no licence, so read it and copy nothing.
 - Statements in a transaction must run under `provide { sql.InTx(tx.id()) }`, or they wait for the transaction and fail `Busy`.
 - `std.path.parent`, `file_name` and `extension` split on `/` only. For a path that may be a Windows one, use `std.path.OsPath`.
+- Opening a database to write makes `bsqlite` walk the whole file: 0.8 to 1.8 seconds for 200,000 sold lines. `OpenOptions.trusted` skips that.
+- One query may hold 128 MiB. Join large tables in Blood.
 - `bsqlite` has no correlated subqueries in `WHERE` and no `json_group_array`.
 - `r#"..."#` strings don't interpolate, and a value the `html"..."` template can't place safely is left out without an error. In a script, wrap it in `html.json(value)`.
 - A `priv` method can only be called in its own file. A `priv` function works across the package.

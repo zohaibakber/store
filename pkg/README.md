@@ -26,6 +26,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`account`](account)       | `apps/auth`, `packages/auth` apart from its client, `db/src/auth`                                                           |
 | [`purchasing`](purchasing) | `services/src/purchasing`                                                                                                   |
 | [`insights`](insights)     | `services/src/insights`                                                                                                     |
+| [`analytics`](analytics)   | `client-db/src/analytics`: reading the shop for `insights`, and when to work it out again                                   |
 | [`staff`](staff)           | `client-db/src/staff`, `contracts/src/staff.ts`                                                                             |
 | [`replica`](replica)       | `packages/sync/src/replica`                                                                                                 |
 | [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
