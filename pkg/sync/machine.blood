@@ -85,7 +85,9 @@ pub fn Machine.status(m: Machine, refreshing: bool) -> Status {
 pub fn Machine.wake(mut m: Machine, wake: Wake, now: u64) {
     let person = wake is .Local | .Network
     let .Rest { until } = m.step else {
-        m.again = m.again || wake != .Timer
+        if person { m.held = false }
+        // A step that is still to claim will find a new command by itself.
+        if wake != .Timer && !(wake is .Local && m.step is .Look | .Register | .Upload) { m.again = true }
         return
     }
     if now < m.cooling { return }

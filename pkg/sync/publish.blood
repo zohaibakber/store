@@ -29,10 +29,10 @@ pub fn publish(p: Publication, sent: u64 -> ()) -> Published needs { remote.Sess
     try {
         move_shop(p, sent)?
     } catch {
-        remote.Failure.Refused { code, status, message } if unauthorized(.Refused { code: code.clone(), status, message: message.clone() }) =>
-            Published.Unconfirmed { failure: .Refused { code: code.clone(), status, message: message.clone() } },
-        remote.Failure.Refused { message, .. } => .Refused { message: message.clone() },
-        e => .Unconfirmed { failure: e },
+        e => match e {
+            .Refused { message, .. } if !unauthorized(e) => .Refused { message: message.clone() },
+            _ => .Unconfirmed { failure: e },
+        },
     }
 }
 

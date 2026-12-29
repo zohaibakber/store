@@ -7,6 +7,7 @@ pub struct Device {
     priv incarnation: Option<str> = .None
     priv snapshot: Option<authority.Manifest> = .None
     priv missing: Vec<u64> = []
+    priv reported: Option<Status> = .None
 }
 
 pub fn Device.new(label: Option<str>) -> Device {

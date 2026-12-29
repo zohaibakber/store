@@ -51,17 +51,15 @@ pub fn Control.release(move c: Control) {
 pub fn run(c: Control, base: remote.BaseUrl, label: Option<str>)
     needs { sql.Db, remote.Session, remote.Sync, Observer, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }
 {
+    let ready = std.sync.Channel<str>.new(1)
+    defer ready.release()
     scope {
-        let ready = std.sync.Channel<str>.new(1)
-        defer ready.release()
-        scope {
-            let reader = fork { listen(c, base, ready) }
-            let lane = fork { drive(c, label, ready) }
-            let _ = try c.stop.recv()
-            ready.close()
-            lane.cancel()
-            reader.cancel()
-        }
+        let reader = fork { listen(c, base, ready) }
+        let lane = fork { drive(c, label, ready) }
+        let _ = try c.stop.recv()
+        ready.close()
+        lane.cancel()
+        reader.cancel()
     }
 }
 
@@ -86,9 +84,8 @@ priv fn drive(c: Control, label: Option<str>, ready: std.sync.Channel<str>)
                 .None => 3_600_000,
             }
             if c.events.recv_timeout(wait.saturating_mul(1_000_000)) is .Ok(event) { signal(mut d, event) }
-        } else if c.events.try_recv() is .Ok(event) {
-            signal(mut d, event)
         }
+        while c.events.try_recv() is .Ok(event) { signal(mut d, event) }
     }
 }
 
@@ -116,7 +113,7 @@ priv fn signal(mut d: Device, event: Signal) needs { sql.Db, std.sys.Clock, std.
             }
         },
     }
-    report(d, false)
+    report(mut d, false)
 }
 
 /// Waits for the replica to be registered, then keeps a live socket open. What it hears goes to the
