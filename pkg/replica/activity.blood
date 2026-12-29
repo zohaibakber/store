@@ -30,7 +30,7 @@ pub fn activity() -> Activity needs { sql.Db } fails { sql.Error } {
     let accepted = sql"SELECT count(*) FROM outbox WHERE status = 'accepted'".scalar<u64>()?
     let rejected_count = sql"SELECT count(*) FROM outbox WHERE status = 'rejected'".scalar<u64>()?
     let row = sql"""
-        SELECT operation_id, command_json, result FROM outbox WHERE status = 'rejected'
+        SELECT operation_id, command AS command_json, result FROM outbox WHERE status = 'rejected'
         ORDER BY client_sequence DESC LIMIT 1
         """.query_opt<RejectedRow>()?
     let rejected: Option<Rejected> = match row {
