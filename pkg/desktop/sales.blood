@@ -5,18 +5,21 @@ pub enum SalesScreen {
     Unbuilt
     New(NewSale)
     List(InvoiceList)
+    One(InvoicePage)
 }
 
 pub enum SalesMsg {
     Nothing
     New(NewSaleMsg)
     List(InvoiceListMsg)
+    One(InvoicePageMsg)
 }
 
 pub fn sales_start(route: Route) -> SalesScreen {
     match route {
         .NewInvoice { add } => .New(NewSale { add: add.clone() })
         .Invoices { q, .. } => .List(invoices_start(q))
+        .Invoice { invoice_id } => .One(InvoicePage { id: invoice_id.clone() })
         _ => .Unbuilt
     }
 }
@@ -26,6 +29,7 @@ pub fn sales_draw(s: SalesScreen, m: Model, mut v: ui.View<Msg>) {
         .Unbuilt => placeholder_draw(m, mut v)
         .New(own) => sale_new_draw(own, m, mut v)
         .List(own) => invoices_draw(own, m, mut v)
+        .One(own) => one_draw(own, m, mut v)
     }
 }
 
@@ -42,6 +46,11 @@ pub fn sales_update(mut s: SalesScreen, msg: SalesMsg, m: Model, mut drafts: Sal
             if msg is .List(sent) { invoices_update(mut own, sent, m, mut t) }
             .List(own)
         }
+        .One(own) => {
+            let own = move own
+            if msg is .One(sent) { one_update(mut own, sent, m, mut t) }
+            .One(own)
+        }
         .Unbuilt => .Unbuilt
     }
 }
@@ -57,6 +66,11 @@ pub fn sales_done(mut s: SalesScreen, outcome: Outcome, m: Model, mut drafts: Sa
         .List(own) => {
             if outcome is .Failed { message, .. } { t.toast(message) }
             .List(own)
+        }
+        .One(own) => {
+            let own = move own
+            one_done(mut own, outcome, mut t)
+            .One(own)
         }
         .Unbuilt => {
             if outcome is .Failed { message, .. } { t.toast(message) }
@@ -79,6 +93,7 @@ pub fn sales_answered(mut s: SalesScreen, m: Model, mut drafts: SaleDrafts, mut 
             invoices_answered(mut own, m)
             .List(own)
         }
+        .One(own) => .One(move own)
         .Unbuilt => .Unbuilt
     }
 }
@@ -88,27 +103,30 @@ pub fn sales_reads(s: SalesScreen, m: Model) -> Vec<Read> {
         .Unbuilt => []
         .New(own) => sale_reads(own, m)
         .List(own) => invoices_reads(own, m)
+        .One(own) => one_reads(own)
     }
 }
 
-pub fn sales_title(s: SalesScreen, _m: Model) -> Option<str> {
+pub fn sales_title(s: SalesScreen, m: Model) -> Option<str> {
     match s {
         .Unbuilt => .None
         .New(_) => .Some("New sale")
         .List(_) => .None
+        .One(own) => one_title(own, m)
     }
 }
 
 pub fn sales_actions(s: SalesScreen, m: Model, mut v: ui.View<Msg>) {
     if s is .New(own) { sale_new_actions(own, m, mut v) }
     if s is .List(own) { invoices_actions(own, m, mut v) }
+    if s is .One(own) { one_actions(own, m, mut v) }
 }
 
 pub fn sales_focus(s: SalesScreen, m: Model) -> Option<ui.Id> {
     match s {
         .Unbuilt => .None
         .New(own) => sale_new_focus(own, m)
-        .List(_) => .None
+        .List(_) | .One(_) => .None
     }
 }
 
@@ -116,7 +134,7 @@ pub fn sales_dialog(s: SalesScreen) -> Option<Dialog> {
     match s {
         .Unbuilt => .None
         .New(own) => sale_new_dialog(own)
-        .List(_) => .None
+        .List(_) | .One(_) => .None
     }
 }
 

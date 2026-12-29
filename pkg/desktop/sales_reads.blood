@@ -29,6 +29,8 @@ pub struct InvoiceView {
     pub items: Vec<shop.Invoice.Item>
     pub created_at: u64
     pub offset_minutes: i64
+    /// The day and time, as the page words them.
+    pub dated: str
     pub sold_by: Option<str>
     pub started_by: Option<str>
 }
@@ -72,6 +74,14 @@ priv fn sale_uuid() -> str needs { sql.Db } fails { sql.Error } {
         """.scalar<str>()?
 }
 
+priv fn sale_dated(unix_ms: u64) -> str needs { std.sys.Clock } {
+    let at = local(unix_ms.to_i64() * 1_000_000)
+    let hour = at.time.hour
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b %Y")} · $twelve:${std.time.format_civil(at, "%M")} $half"
+}
+
 priv fn sale_row(found: inventory.Invoice, now: std.time.Timestamp) -> InvoiceRow needs { std.sys.Clock } {
     let row = found.invoice
     InvoiceRow {
@@ -113,6 +123,7 @@ pub fn sales_answer(read: SalesRead) -> SalesAnswer needs { sql.Db, std.sys.Cloc
                 items: [row.entity.clone() for row in found.items]
                 created_at: found.invoice.stamp.created_at
                 offset_minutes: sale_offset_minutes(found.invoice.stamp.created_at.to_i64() * 1_000_000)
+                dated: sale_dated(found.invoice.stamp.created_at)
                 sold_by: names.sold_by.clone()
                 started_by: names.started_by.clone()
             }))

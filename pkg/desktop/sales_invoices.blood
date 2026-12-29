@@ -105,8 +105,12 @@ priv fn invoices_update(mut s: InvoiceList, msg: InvoiceListMsg, m: Model, mut t
         .Table(sent) => {
             let ask = invoices_ask(s, m)
             let .Some(.Sales(.Page(found))) = m.answer(invoices_page_read(ask)) else { return }
-            if s.rows.apply(sent, found.len()) is .Some(.Open(i)) && i < found.len() {
-                t.go(.Invoice { invoice_id: found[i].id.clone() })
+            let event = s.rows.apply(sent, found.len())
+            // A press on a row opens it, as a click on the row does.
+            let pressed = sent is .Press { y, .. } && s.rows.offset + y < found.len().to_f32() * kit.ROW_H
+            let at = if event is .Some(.Open(i)) { i } else { s.rows.cursor }
+            if (event is .Some(.Open(_)) || pressed) && at < found.len() {
+                t.go(.Invoice { invoice_id: found[at].id.clone() })
             }
         }
     }
