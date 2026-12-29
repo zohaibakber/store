@@ -1,0 +1,55 @@
+namespace edge
+
+@derive(sql.Row)
+priv struct Counts {
+    priv floor: u64
+    priv commits: u64
+    priv leases: u64
+    priv snapshots: u64
+    priv newest: Option<str>
+    priv parts: u64
+    priv retained: u64
+}
+
+priv fn counts() -> Counts needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT coalesce((SELECT retention_floor FROM state), 0) AS floor,
+            (SELECT count(*) FROM commits) AS commits, (SELECT count(*) FROM leases) AS leases,
+            (SELECT count(*) FROM snapshots) AS snapshots,
+            (SELECT snapshot_id FROM snapshots ORDER BY horizon DESC, published_at DESC LIMIT 1) AS newest,
+            (SELECT count(*) FROM import_parts) AS parts,
+            coalesce((SELECT horizon - retention_floor FROM state), 0) AS retained
+        """.query_one<Counts>()?
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Report {
+    pub floor_before: str
+    pub floor_after: str
+    pub deleted_transactions: u64
+    pub expired_leases: u64
+    pub pruned_snapshots: u64
+    pub built_snapshot: bool
+    pub swept_import_parts: u64
+    pub more: bool
+}
+
+priv fn maintain() -> Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let before = counts()?
+    let more = authority.maintain()?
+    let after = counts()?
+    let built = before.newest != after.newest
+    let report = Report {
+        floor_before: "${before.floor}"
+        floor_after: "${after.floor}"
+        deleted_transactions: before.commits - after.commits
+        expired_leases: before.leases - after.leases
+        pruned_snapshots: before.snapshots + (if built { 1 } else { 0 }) - after.snapshots
+        built_snapshot: built
+        swept_import_parts: before.parts - after.parts
+        more
+    }
+    let delay: Option<u64> = if more { .Some(1_000) } else if after.retained > 10_000 || after.leases + after.parts > 0 { .Some(SOON) } else { .None }
+    .Ok { json: std.json.encode(report), publish: .None, delay }
+}

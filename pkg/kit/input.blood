@@ -29,11 +29,11 @@ priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldL
 
 /// A text field at `key/input`. `label` names it to a screen reader and is the hint while it is empty.
 pub fn input<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg) {
-    boxed(mut v, key, label, value, look, t, send) { mut _v => {} }
+    input_with_keys(mut v, key, label, value, look, t, send) { mut _v => {} }
 }
 
-/// `keys` runs right after the field is declared, so what it binds fires while the field has focus.
-priv fn boxed<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
+/// [[input]] whose `keys` binds keys that fire while the field has focus.
+pub fn input_with_keys<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
     let h = look.size.height()
     let left: f32 = if look.icon is .Some(_) { 36.0 } else { 12.0 }
     v.stack(key, ui.Box { w: look.w, h: .Fixed { pt: h } }) { mut v =>

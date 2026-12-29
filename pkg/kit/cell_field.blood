@@ -1,0 +1,10 @@
+namespace kit
+
+/// A small field for a table cell, at `key/input`: Enter and Shift+Enter move on, to where the
+/// caller says.
+pub fn cell_field<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, next: Msg, previous: Msg) {
+    input_with_keys(mut v, key, label, value, FieldLook { size: .Sm, ..look }, t, send) { mut v =>
+        v.on_key(.Enter, ui.Mods {}, next.clone())
+        v.on_key(.Enter, ui.Mods { shift: true }, previous.clone())
+    }
+}

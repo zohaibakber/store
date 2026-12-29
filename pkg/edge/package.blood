@@ -1,0 +1,11 @@
+Package {
+    name: "edge"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    ffi: Ffi { symbols: ["edge_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+    deps: [
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

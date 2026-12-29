@@ -188,10 +188,11 @@ priv fn sale_line(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, index: u64, row
                 sale_batch_cell(s, mut v, t, row, p, today, offset)
                 v.row("qty-cell", ui.Box { w: .Fixed { pt: COL_QTY }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                     v.row("qty", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut v =>
-                        kit.input(mut v, "qty", "Quantity of ${p.product.entity.name}", row.line.quantity, kit.FieldLook { size: .Sm, numeric: true, invalid: row.error is .Some(_) && has_price }, t, { move text => to_sale(.Quantity { key, text }) })
-                        sale_field_keys(mut v, key)
-                        v.on_key(.Up, ui.Mods {}, to_sale(.Step { key, up: true }))
-                        v.on_key(.Down, ui.Mods {}, to_sale(.Step { key, up: false }))
+                        kit.input_with_keys(mut v, "qty", "Quantity of ${p.product.entity.name}", row.line.quantity, kit.FieldLook { size: .Sm, numeric: true, invalid: row.error is .Some(_) && has_price }, t, { move text => to_sale(.Quantity { key, text }) }) { mut v =>
+                            sale_field_keys(mut v, key)
+                            v.on_key(.Up, ui.Mods {}, to_sale(.Step { key, up: true }))
+                            v.on_key(.Down, ui.Mods {}, to_sale(.Step { key, up: false }))
+                        }
                     }
                     if p.category.entity.tracks_packs {
                         let state = if s.menu is .Some(menu) && menu.key == key && menu.unit { menu.list } else { kit.ListState {} }
@@ -201,8 +202,9 @@ priv fn sale_line(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, index: u64, row
                     }
                 }
                 v.row("price", ui.Box { w: .Fixed { pt: COL_PRICE }, h: .Hug }) { mut v =>
-                    kit.input(mut v, "price", "Unit price of ${p.product.entity.name} in PKR", row.price, kit.FieldLook { size: .Sm, numeric: true, invalid: !has_price }, t, { move text => to_sale(.Price { key, text }) })
-                    sale_field_keys(mut v, key)
+                    kit.input_with_keys(mut v, "price", "Unit price of ${p.product.entity.name} in PKR", row.price, kit.FieldLook { size: .Sm, numeric: true, invalid: !has_price }, t, { move text => to_sale(.Price { key, text }) }) { mut v =>
+                        sale_field_keys(mut v, key)
+                    }
                 }
             } else {
                 v.row("gap", ui.Box { w: .Fixed { pt: COL_BATCH + COL_QTY + COL_PRICE + 16.0 }, h: .Hug }) { mut _v => {} }

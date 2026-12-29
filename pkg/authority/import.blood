@@ -57,7 +57,7 @@ pub fn stage_import_part(by: shop.Member, id: shop.Id<Import>, number: shop.Posi
     if part.snapshot_id.text != id.text || part.part_number != number {
         fail shop.Refusal.invalid("The import part does not name this import and part.")
     }
-    if part.rows.is_empty() || part.rows.len() > MAX_PART_ROWS {
+    if part.rows.items.is_empty() || part.rows.items.len() > MAX_PART_ROWS {
         fail shop.Refusal.invalid("An import part holds between 1 and $MAX_PART_ROWS records.")
     }
     let received = Import.PartReceipt { part_number: number, byte_length: payload.len(), sha256: sha256_hex(payload) }

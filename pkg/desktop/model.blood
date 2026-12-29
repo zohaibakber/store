@@ -21,6 +21,10 @@ pub struct Model {
     pub generations: Vec<u64>,
     pub tickets: u64 = 0,
     pub jobs: Vec<Job> = [],
+    /// Who last unlocked the app.
+    pub settled: str = "",
+    /// Text waiting for the window to put it on the clipboard.
+    pub copy: Option<str> = .None,
     pub toasts: Vec<kit.Toast> = [],
     pub toast_ids: u64 = 0,
     pub appearance: kit.Appearance = .System,
@@ -187,6 +191,12 @@ priv fn Model.apply_gate(mut m: Model, state: staff.State) {
         m.toasts.clear()
         m.slots.retain({ slot => slot.read is .Gate || slot.read is .Account })
     }
+    if state is .Unlocked { actor, .. } {
+        let id: str = "${actor.id}"
+        // Whoever takes over at the counter starts on their own page.
+        if was_covered && !first && m.settled != id { m.history.go(landing(actor.role)) }
+        m.settled = move id
+    }
     if !locked && was_covered { m.arrive() }
 }
 
@@ -231,6 +241,7 @@ priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
         let Later { ms, what } = move later
         cmds.after(std.time.millis(ms), .Due { epoch: turn.epoch, what: move what })
     }
+    if turn.copies is .Some(text) { m.copy = .Some(text.clone()) }
     if turn.replaces is .Some(route) { m.history.current = route.clone() }
     if turn.focus is .Some(id) { cmds.focus(id) }
     if turn.goto is .Some(route) {

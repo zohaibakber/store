@@ -44,7 +44,7 @@ pub fn registered(r: authority.Registration) -> Notice needs { sql.Db } fails { 
             }
             let _ = sql"""
                 UPDATE replica SET announced_schema = $SCHEMA_VERSION,
-                    lowest_active_schema = ${r.lowest_active_schema_version}
+                    lowest_active_schema = ${r.lowest_active_schema_version ?? 0}
                 """.exec()?
             notice([])?
         }

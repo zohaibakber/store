@@ -1,0 +1,291 @@
+namespace desktop
+
+priv const ORDERS_DEBOUNCE_MS: i64 = 150
+
+pub struct OrderList {
+    pub ask: OrdersAsk
+    pub typed: str
+    pub serial: u64 = 0
+    pub rows: kit.TableState = kit.TableState {}
+    /// The last page that answered, kept up while the next one loads.
+    pub shown: Option<OrdersAsk> = .None
+    pub builder: Option<Builder> = .None
+}
+
+pub enum OrderListMsg {
+    Typed(str)
+    Settled(u64)
+    Tab(u64)
+    Sort(u64)
+    Previous
+    Next
+    Table(kit.TableMsg)
+    NewOrder
+}
+
+priv fn orders_msg(move msg: OrderListMsg) -> Msg { to_buying(.Orders(move msg)) }
+
+priv fn tab_name(tab: u64) -> str {
+    match tab { 0 => "open", 1 => "drafts", _ => "closed" }
+}
+
+priv fn orders_start(tab: str, new: bool, q: str) -> OrderList {
+    let index: u64 = if tab == "drafts" { 1 } else if tab == "closed" { 2 } else { 0 }
+    OrderList {
+        ask: OrdersAsk { tab: index, q: q.clone(), by_number: false, ascending: false, page: 0 }
+        typed: q.clone()
+        builder: if new { .Some(builder_start([])) } else { .None }
+    }
+}
+
+priv fn orders_route(ask: OrdersAsk) -> Route { .Purchases { tab: tab_name(ask.tab), new: false, q: ask.q.clone() } }
+
+priv fn orders_reads(s: OrderList) -> Vec<Read> {
+    let reads: Vec<Read> = [.Buying(.Blocked), .Buying(.Orders(s.ask.clone()))]
+    if s.shown is .Some(shown) && shown != s.ask { reads.push(.Buying(.Orders(shown.clone()))) }
+    if s.builder is .Some(builder) {
+        for read in builder_reads(builder) {
+            if !reads.contains(read) { reads.push(read.clone()) }
+        }
+    }
+    reads
+}
+
+priv fn orders_answered(mut s: OrderList, m: Model) {
+    if s.builder is .Some(_) {
+        let builder = std.mem.take(mut s.builder)
+        if builder is .Some(open) {
+            let open = open.clone()
+            builder_answered(mut open, m)
+            s.builder = .Some(move open)
+        }
+    }
+    if m.answer(.Buying(.Orders(s.ask.clone()))) is .None { return }
+    if s.shown is .Some(shown) && shown == s.ask { return }
+    s.shown = .Some(s.ask.clone())
+    s.rows = kit.TableState {}
+}
+
+priv fn orders_shown_ask(s: OrderList) -> OrdersAsk {
+    if s.shown is .Some(shown) { shown.clone() } else { s.ask.clone() }
+}
+
+priv fn orders_move(mut s: OrderList, move ask: OrdersAsk, mut t: Turn) {
+    t.replace(orders_route(ask))
+    s.ask = move ask
+}
+
+priv fn orders_update(mut s: OrderList, msg: OrderListMsg, m: Model, mut t: Turn) {
+    let next = s.ask.clone()
+    match msg {
+        .Typed(text) => {
+            s.typed = text.clone()
+            s.serial += 1
+            t.after(ORDERS_DEBOUNCE_MS, .Screen(.Buying(.Orders(.Settled(s.serial)))))
+        }
+        .Settled(serial) => {
+            if serial == s.serial {
+                next.q = s.typed.clone()
+                next.page = 0
+                orders_move(mut s, move next, mut t)
+            }
+        }
+        .Tab(tab) => {
+            next.tab = tab
+            next.page = 0
+            orders_move(mut s, move next, mut t)
+        }
+        .Sort(column) => {
+            let by_number = column == 0
+            // Ascending, then descending, then back to newest first.
+            if next.by_number != by_number {
+                next.by_number = by_number
+                next.ascending = true
+            } else if next.ascending {
+                next.ascending = false
+            } else if by_number {
+                next.by_number = false
+            } else {
+                next.ascending = true
+            }
+            next.page = 0
+            s.ask = move next
+        }
+        .Previous => {
+            if next.page > 0 {
+                next.page -= 1
+                s.ask = move next
+            }
+        }
+        .Next => {
+            next.page += 1
+            s.ask = move next
+        }
+        .Table(sent) => {
+            let ask = orders_shown_ask(s)
+            let .Some(.Buying(.Orders(found))) = m.answer(.Buying(.Orders(ask.clone()))) else { return }
+            let count = found.rows.len()
+            let event = s.rows.apply(sent, count)
+            if event is .Some(.Open(i)) && i < count {
+                t.go(.Purchase { order_id: found.rows[i].id.clone(), receive: false })
+            }
+        }
+        .NewOrder => {
+            if !buying_blocked(m) { s.builder = .Some(builder_start([])) }
+        }
+    }
+}
+
+priv fn orders_built(mut s: OrderList, msg: BuilderMsg, m: Model, mut t: Turn) {
+    let .Some(open) = std.mem.take(mut s.builder) else { return }
+    let open = move open
+    let exit = builder_update(mut open, msg, m, mut t)
+    orders_after_builder(mut s, move open, exit, mut t)
+}
+
+priv fn orders_after_builder(mut s: OrderList, move open: Builder, move exit: BuilderExit, mut t: Turn) {
+    match move exit {
+        .Stay => s.builder = .Some(move open)
+        .Close => {}
+        .Created(ids) => {
+            if ids.len() == 1 {
+                t.go(.Purchase { order_id: ids[0].clone(), receive: false })
+            } else {
+                let next = s.ask.clone()
+                next.tab = 1
+                next.page = 0
+                orders_move(mut s, move next, mut t)
+            }
+        }
+    }
+}
+
+priv fn orders_done(mut s: OrderList, outcome: Outcome, m: Model, mut t: Turn) {
+    let .Some(open) = std.mem.take(mut s.builder) else {
+        if outcome is .Failed { message, .. } { t.toast(message) }
+        return
+    }
+    let open = move open
+    let exit = builder_done(mut open, outcome, m, mut t)
+    orders_after_builder(mut s, move open, exit, mut t)
+}
+
+priv fn orders_found(s: OrderList, m: Model) -> Option<OrderRows> {
+    match m.answer(.Buying(.Orders(orders_shown_ask(s)))) {
+        .Some(.Buying(.Orders(found))) => .Some(found.clone())
+        _ => .None
+    }
+}
+
+priv fn orders_draw(s: OrderList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = buying_width(v.width())
+    let ask = orders_shown_ask(s)
+    v.col("orders", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        blocked_notice(m, mut v)
+        let labels: [str; 3] = ["Open", "Drafts", "Closed"]
+        let found = orders_found(s, m)
+        kit.tabs(mut v, "tabs", 3, s.ask.tab, t, { i =>
+            if found is .Some(rows) { "${labels[i]}  ${count_of(rows.counts[i])}" } else { labels[i].clone() }
+        }, { i => orders_msg(.Tab(i)) })
+        if found is .Some(rows) {
+            if rows.matching == 0 && ask.q.trim().is_empty() {
+                orders_empty(mut v, m, t, ask.tab)
+            } else {
+                orders_table(mut v, s, t, rows, ask, w)
+            }
+        } else if m.answer(.Buying(.Orders(ask.clone()))) is .Some(.Failed(message)) {
+            buying_failed(mut v, t, message)
+        } else {
+            v.col("card", ui.Box { h: .Hug, style: buying_card(mut v, t) }) { mut v => buying_loading(mut v, t) }
+        }
+    }
+}
+
+priv fn orders_empty(mut v: ui.View<Msg>, m: Model, t: kit.Theme, tab: u64) {
+    let titles: [str; 3] = ["No open orders", "No draft orders", "No closed orders"]
+    let details: [str; 3] = [
+        "Orders you have sent to a supplier stay here until you close them."
+        "Start an order here, or select products on the Restock page."
+        "Closed and cancelled orders are kept here."
+    ]
+    v.col("card", ui.Box { h: .Fixed { pt: 240.0 }, style: buying_card(mut v, t) }) { mut v =>
+        kit.empty(mut v, "empty", .ShoppingBasket01, titles[tab], details[tab], t) { mut v =>
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                kit.button(mut v, "new", "New order", kit.ButtonSpec { kind: .Default, icon: .Some(.Add01), disabled: buying_blocked(m) }, t, orders_msg(.NewOrder))
+                kit.button(mut v, "restock", "Order from Restock", kit.ButtonSpec {}, t, .Go(restock()))
+            }
+        }
+    }
+}
+
+priv fn orders_table(mut v: ui.View<Msg>, s: OrderList, t: kit.Theme, found: OrderRows, ask: OrdersAsk, w: f32) {
+    let frame = buying_card(mut v, t)
+    v.col("card", ui.Box { h: .Hug, style: frame }) { mut v =>
+        let inner = w - 2.0
+        let cols: Vec<kit.Column> = [
+            kit.Column { title: "Order", width: 88.0 }
+            kit.Column { title: "Supplier" }
+            kit.Column { title: "Status", width: 152.0 }
+            kit.Column { title: "Lines", width: 72.0, numeric: true, hide_below: 900.0 }
+            kit.Column { title: "Received", width: 112.0, numeric: true, hide_below: 840.0 }
+            kit.Column { title: "Total", width: 148.0, numeric: true }
+            kit.Column { title: "Created", width: 176.0, numeric: true }
+        ]
+        let count = found.rows.len()
+        let room = v.height() - kit.HEADER_H - 130.0
+        let full = kit.TABLE_HEAD_H + 1.0 + count.to_f32() * kit.ROW_H
+        let h = if count == 0 { 200.0 } else { std.num.max(std.num.min(full, room), 160.0) }
+        v.col("table", ui.Box { h: .Fixed { pt: h } }) { mut v =>
+            kit.sorted_table(mut v, "rows", "Purchase orders", kit.Blank { icon: .ShoppingBasket01, title: "No orders match this search.", detail: "" }, cols.view_of(), [true, false, false, false, false, false, true], kit.Order { column: if ask.by_number { 0 } else { 6 }, ascending: ask.ascending }, count, s.rows, inner, t, { i, c => orders_cell(found.rows[i], c) }, { sent => orders_msg(.Table(sent)) }, { c => orders_msg(.Sort(c)) })
+        }
+        if found.matching > 0 { buying_pager(mut v, t, ask.page, ORDERS_PAGE, found.matching, orders_msg(.Previous), orders_msg(.Next)) }
+    }
+}
+
+priv fn orders_cell(row: OrderRow, column: u64) -> kit.Cell {
+    let text = match column {
+        0 => row.number.clone()
+        1 => row.supplier.clone()
+        2 => row.progress.label()
+        3 => count_of(row.lines)
+        4 => row.received.clone()
+        5 => row.total.clone()
+        _ => row.created.clone()
+    }
+    kit.Cell { text, tone: if column == 2 { .Some(progress_tone(row.progress)) } else { .None } }
+}
+
+priv fn buying_pager(mut v: ui.View<Msg>, t: kit.Theme, page: u64, size: u64, total: u64, move previous: Msg, move next: Msg) {
+    kit.rule(mut v, "rule", t)
+    let first = page * size + 1
+    let last = std.num.min((page + 1) * size, total)
+    v.row("foot", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        kit.text(mut v, "range", "${count_of(first)}–${count_of(last)} of ${count_of(total)}", kit.TEXT_XS, .Regular, t.muted_fg)
+        v.space()
+        if total > size {
+            kit.button(mut v, "previous", "Previous", kit.ButtonSpec { size: .Sm, disabled: page == 0 }, t, move previous)
+            kit.button(mut v, "next", "Next", kit.ButtonSpec { size: .Sm, disabled: last >= total }, t, move next)
+        }
+    }
+}
+
+priv fn orders_actions(s: OrderList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let empty = orders_found(s, m) is .Some(found) && found.matching == 0 && s.ask.q.trim().is_empty()
+    kit.input(mut v, "search", "Search by supplier", s.typed, kit.FieldLook { w: .Fixed { pt: 256.0 }, icon: .Some(.Search01) }, t, { move text => orders_msg(.Typed(move text)) })
+    kit.button(mut v, "suppliers", "Suppliers", kit.ButtonSpec {}, t, .Go(.Suppliers))
+    kit.button(mut v, "new", "New order", kit.ButtonSpec { kind: if empty { .Outline } else { .Default }, icon: .Some(.Add01), disabled: buying_blocked(m) }, t, orders_msg(.NewOrder))
+}
+
+priv fn orders_dialog(s: OrderList) -> Option<Dialog> {
+    if s.builder is .Some(_) { .Some(.Form) } else { .None }
+}
+
+priv fn orders_focus(s: OrderList) -> Option<ui.Id> {
+    if s.builder is .Some(_) { .Some(builder_focus()) } else { .None }
+}
+
+priv fn orders_overlay(s: OrderList, m: Model, mut v: ui.View<Msg>) {
+    if s.builder is .Some(builder) { builder_draw(builder, m, mut v) }
+}

@@ -41,7 +41,11 @@ pub struct Turn {
     pub epoch: u64,
     pub replaces: Option<Route> = .None,
     pub focus: Option<ui.Id> = .None,
+    pub copies: Option<str> = .None,
 }
+
+/// Puts text on the clipboard. The screen then hears `.Done`, or `.Failed`.
+pub fn Turn.clip(mut t: Turn, text: str) { t.copies = .Some(text.clone()) }
 
 pub fn Turn.run(mut t: Turn, move command: Command) {
     t.jobs.push(.Run { epoch: t.epoch, command: move command })
@@ -211,6 +215,11 @@ pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts
             let s = move s
             sales_answered(mut s, m, mut drafts, mut t)
             .Sales(s)
+        }
+        .Buying(s) => {
+            let s = move s
+            buying_answered(mut s, m, mut t)
+            .Buying(s)
         }
         .Catalog(s) => {
             let s = move s

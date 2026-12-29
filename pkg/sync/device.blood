@@ -198,8 +198,7 @@ priv fn refused(mut d: Device, request: Request, failure: Failure, t: Sample) ->
 
 priv fn outdated(receipt: authority.Receipt) -> bool {
     if receipt.decision is .Accepted { return false }
-    let outcome = std.json.decode<shop.Outcome>(receipt.result) ?? return false
-    outcome is .Rejected { code: .ReplicaSchemaOutdated, .. }
+    receipt.result is .Rejected { code: .ReplicaSchemaOutdated, .. }
 }
 
 priv fn unauthorized(f: remote.Failure) -> bool {

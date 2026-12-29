@@ -28,7 +28,7 @@ test "a refused command still takes its place in the log" {
         let refused = sent(cashier(), submission("till", 2, 1, categories("op-2", [a_category("general")])))?
         assert refused.answer.receipt.decision == .Rejected
         assert refused.answer.receipt.commit_sequence == Sequence { n: 2 }
-        std.test.assert_eq("result", refused.answer.receipt.result, r#"{"_tag":"rejected","code":"ENTITY_CONFLICT","message":"Category general already exists."}"#)
+        std.test.assert_eq("result", std.json.encode(refused.answer.receipt.result), r#"{"_tag":"rejected","code":"ENTITY_CONFLICT","message":"Category general already exists."}"#)
         assert refused.commit.is_some()
         assert refused.answer.page.is_some()
     }
@@ -72,7 +72,7 @@ test "a submission must fit the shop, the replica and its own hash" {
         let reused = submission("till", 2, 1, categories("op-1", [a_category("other")]))
         assert code(refused(cashier(), reused)?) == .Some(.OperationIdReused)
         let misnamed = Submission { operation_id: shop.Id.new("op-9"), ..submission("till", 2, 1, categories("op-2", [a_category("other")])) }
-        assert sent(cashier(), misnamed)?.answer.receipt.result.contains("COMMAND_IDENTITY_MISMATCH")
+        assert sent(cashier(), misnamed)?.answer.receipt.result is .Rejected { code: .CommandIdentityMismatch, .. }
     }
 }
 
@@ -87,14 +87,14 @@ test "purchases wait for devices that cannot hold them" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate([shop.schema(), schema()])?
         std.sys.Clock.Test.advance(std.time.seconds(100 * 86_400))
-        assert registered("old", 1)?.lowest_active_schema_version == 1
-        assert registered("till", 2)?.lowest_active_schema_version == 1
+        assert registered("old", 1)?.lowest_active_schema_version == .Some(1)
+        assert registered("till", 2)?.lowest_active_schema_version == .Some(1)
 
         let held = sent(cashier(), submission("till", 1, 0, categories("op-1", [a_supplier("acme")])))?
-        assert held.answer.receipt.result.contains("Update Tabaaq on The old before using suppliers and purchase orders.")
+        assert held.answer.receipt.result == .Rejected { code: .ReplicaSchemaOutdated, message: "Update Tabaaq on The old before using suppliers and purchase orders." }
 
         std.sys.Clock.Test.advance(std.time.seconds(15 * 86_400))
-        assert registered("till", 2)?.lowest_active_schema_version == 2
+        assert registered("till", 2)?.lowest_active_schema_version == .Some(2)
         let free = sent(cashier(), submission("till", 2, 1, categories("op-2", [a_supplier("acme")])))?
         assert free.answer.receipt.decision == .Accepted
     }
@@ -107,7 +107,7 @@ test "a registration without a label omits the key" {
 
 test "a receipt validates its outcome and accepts incarnation mismatch" {
     let ok = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"rejected","commitSequence":"1","result":{"_tag":"rejected","code":"INCARNATION_MISMATCH","message":"stale"}}"#
-    assert std.json.decode<Receipt>(ok)?.result.contains("INCARNATION_MISMATCH")
+    assert std.json.decode<Receipt>(ok)?.result is .Rejected { code: .IncarnationMismatch, .. }
     let bad_code = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"rejected","commitSequence":"1","result":{"_tag":"rejected","code":"FUTURE_CODE","message":"x"}}"#
     assert (try std.json.decode<Receipt>(bad_code)) is .Err(_)
     let bad_result = r#"{"operationId":"op1","replicaId":"till","clientSequence":"1","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"accepted","commitSequence":"1","result":null}"#

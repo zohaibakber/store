@@ -1,0 +1,36 @@
+namespace desktop
+
+priv const BUY_LIST_HEADER: str = "\"Product\",\"Category\",\"Class\",\"Status\",\"Usable units\",\"Units per day\",\"Days of cover\",\"Reorder point\",\"On order units\",\"Order quantity\",\"Order unit\",\"Order base units\",\"Estimated cost\""
+
+/// A cell no spreadsheet reads as a formula.
+priv fn buy_cell(value: str) -> str {
+    let trimmed = value.trim_start()
+    let formula = trimmed.starts_with("=") || trimmed.starts_with("+") || trimmed.starts_with("@") || trimmed.starts_with("-")
+    let safe: str = if formula { "'$value" } else { value.clone() }
+    "\"${safe.replace("\"", "\"\"")}\""
+}
+
+priv fn buy_line(row: insights.ProductInsight) -> str {
+    let cells: Vec<str> = [
+        row.name.text.clone(),
+        match row.category_name { .Some(name) => name_of(name), .None => "" },
+        abc_text(row.abc),
+        status_label(row.status),
+        "${row.usable_units}",
+        std.text.fmt_f64_fixed(row.demand.daily_rate, 2),
+        match row.days_of_cover { .Some(days) => "${std.f64.floor(days).to_i64()}", .None => "" },
+        "${row.reorder_point}",
+        "${row.on_order_units}",
+        match row.order { .Some(order) => "${order.quantity}", .None => "" },
+        match row.order { .Some(order) => if order.unit is .Packs { "packs" } else { "units" }, .None => "" },
+        match row.order { .Some(order) => "${order.base_units}", .None => "" },
+        match row.order { .Some(order) => match order.cost { .Some(cost) => std.text.fmt_f64_fixed(cost.paisa.to_f64() / 100.0, 2), .None => "" }, .None => "" },
+    ]
+    std.text.join([buy_cell(cell) for cell in cells], ",")
+}
+
+priv fn buy_list(rows: [str]) -> str {
+    let lines: Vec<str> = [BUY_LIST_HEADER.clone()]
+    for row in rows { lines.push(row.clone()) }
+    std.text.join(lines, "\r\n")
+}

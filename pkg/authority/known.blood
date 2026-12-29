@@ -1,0 +1,33 @@
+namespace authority
+
+/// Records of the kinds this build knows. A newer server also sends kinds added since, which are left out.
+@derive(Eq, Show)
+pub struct Known<T> { pub items: Vec<T> }
+
+impl<T: std.Json> std.Json for Known<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.items, mut out, mut at) }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Known<T>>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let whole = try std.Json.from_json_at<Vec<T>>(bytes, mut at, depth)
+        if whole is .Ok(items) { return Known { items } }
+        at = start
+        let items: Vec<T> = []
+        for value in std.Json.from_json_at<Vec<std.json.Value>>(bytes, mut at, depth)? {
+            let kind = value.get_view("entity") ?? fail std.json.Bad { at: start, expected: "entity", found: .Missing }
+            let name = kind.as_str() ?? fail std.json.Bad { at: start, expected: "entity name", found: .Missing }
+            for entity in shop.Entity.values() {
+                if entity.name() == name { items.push(std.json.decode<T>(value.encode())?) }
+            }
+        }
+        Known { items }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "list", found: .Missing }
+    }
+}
