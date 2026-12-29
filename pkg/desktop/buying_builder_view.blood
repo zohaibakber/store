@@ -39,7 +39,7 @@ priv fn builder_result(mut v: ui.View<Msg>, t: kit.Theme, found: FoundProduct, w
 }
 
 priv fn builder_group(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: DraftGroup, index: u64, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
-    let frame = buying_card(mut v, t)
+    let frame = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(1.0) })
     v.col_ix(index, ui.Box { h: .Hug, style: frame }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -63,7 +63,7 @@ priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftL
     let details: str = std.text.join(parts, " · ")
     let product = line.product.clone()
     v.row_ix(index, ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let name_w = w - 24.0 - 64.0 - 104.0 - 88.0 - 176.0 - 28.0 - 40.0 - 2.0
+        let name_w = w - 24.0 - 64.0 - 104.0 - 120.0 - 176.0 - 28.0 - 40.0 - 2.0
         v.col("product", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
             kit.clipped(mut v, "name", fact.name, name_w, kit.TEXT_SM, .Medium, t.fg)
             if !details.is_empty() { kit.clipped(mut v, "details", details, name_w, kit.TEXT_XS, .Regular, t.muted_fg) }
@@ -79,7 +79,7 @@ priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftL
             }
         }
         let cost = draft_cost(s, line)
-        buying_cell(mut v, "cost", shop.format_price(cost), 88.0, true, if cost.is_none() { t.muted_fg } else { t.fg })
+        buying_cell(mut v, "cost", shop.format_price(cost), 120.0, true, if cost.is_none() { t.muted_fg } else { t.fg })
         v.col("supplier", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, line.product, "Choose a supplier…", suppliers, 176.0) }
         kit.icon_button(mut v, "remove", "Remove ${fact.name}", .Cancel01, .Sm, .Ghost, t, builder_msg(.Remove(line.product.clone())))
     }
