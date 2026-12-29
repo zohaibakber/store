@@ -1,0 +1,173 @@
+name: Blood Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (for example 0.4.0)
+        required: true
+        default: "0.4.0"
+      entry:
+        description: Blood entry to package
+        required: true
+        default: "kit.gallery.main"
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  BLOOD_WIN_SHA256: "5A1B0C39C73243F5371D05E60F9F9880255F1D8E3B5069A86C4C77F4BF81B914"
+  BLOOD_CPU: "x86-64"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig1-dev libfreetype6-dev libdbus-1-dev \
+            libvulkan1 fuse libfuse2 python3 squashfs-tools
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build AppImage and manifest
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$APPIMAGETOOL"
+          chmod +x "$APPIMAGETOOL"
+          bash tools/package/linux.sh \
+            --version "${{ inputs.version }}" \
+            --entry "${{ inputs.entry }}" \
+            --out-dir dist-package/linux \
+            --blood blood
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tabaaq-linux
+          path: |
+            dist-package/linux/*.AppImage
+            dist-package/linux/latest-linux.yml
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:BLOOD_WIN_SHA256) { throw "The Blood download has the wrong checksum" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" | Out-File $env:GITHUB_PATH -Append
+          "C:\Program Files\LLVM\bin" | Out-File $env:GITHUB_PATH -Append
+
+      - name: Ensure NSIS is installed
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          "C:\Program Files (x86)\NSIS" | Out-File $env:GITHUB_PATH -Append
+          makensis /VERSION
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build NSIS installer and manifest
+        run: |
+          & .\tools\package\windows.ps1 `
+            -Version "${{ inputs.version }}" `
+            -Entry "${{ inputs.entry }}" `
+            -OutDir "dist-package\windows"
+
+      - name: Verify silent install, Electron upgrade, run, and uninstall
+        run: |
+          $setup = Resolve-Path "dist-package\windows\Tabaaq-Windows-${{ inputs.version }}-Setup.exe"
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\tabaaq"
+          $userData = Join-Path $env:APPDATA "Tabaaq"
+          $installReg = "HKCU:\Software\94f3774a-2414-5f16-9295-880bf3d40545"
+          $uninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\94f3774a-2414-5f16-9295-880bf3d40545"
+
+          # Seed a fake previous Electron install and user data.
+          New-Item -ItemType Directory -Path "$installDir\resources", "$installDir\locales", $userData -Force | Out-Null
+          "old-electron" | Set-Content "$installDir\resources\app.asar"
+          "old-dll" | Set-Content "$installDir\ffmpeg.dll"
+          "old-pak" | Set-Content "$installDir\chrome_100_percent.pak"
+          "keep-me" | Set-Content "$userData\shop.sqlite"
+          New-Item -Path $installReg -Force | Out-Null
+          Set-ItemProperty -Path $installReg -Name "InstallLocation" -Value $installDir
+          Set-ItemProperty -Path $installReg -Name "KeepShortcuts" -Value "true"
+
+          # Silent upgrade over Electron layout.
+          $p = Start-Process -FilePath $setup -ArgumentList "--updated", "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+
+          if (-not (Test-Path "$installDir\tabaaq.exe")) { throw "tabaaq.exe missing" }
+          if (-not (Test-Path "$installDir\fonts\Inter-Regular.ttf")) { throw "fonts missing" }
+          if (Test-Path "$installDir\resources\app.asar") { throw "old Electron app.asar was not removed" }
+          if (Test-Path "$installDir\ffmpeg.dll") { throw "old Electron ffmpeg.dll was not removed" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "user data was touched" }
+          if (-not (Test-Path "$installDir\Uninstall tabaaq.exe")) { throw "uninstaller missing" }
+
+          $un = Get-ItemProperty -Path $uninstallReg
+          if ($un.DisplayVersion -ne "${{ inputs.version }}") { throw "unexpected DisplayVersion: $($un.DisplayVersion)" }
+
+          # Fresh silent install should create shortcuts.
+          $uninst = "$installDir\Uninstall tabaaq.exe"
+          Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
+          if (Test-Path "$installDir\tabaaq.exe") { throw "uninstall left tabaaq.exe behind" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "uninstall touched user data" }
+
+          Start-Process -FilePath $setup -ArgumentList "/S" -Wait
+          $sm = Join-Path ([Environment]::GetFolderPath("Programs")) "Tabaaq.lnk"
+          $dk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Tabaaq.lnk"
+          if (-not (Test-Path $sm)) { throw "Start Menu shortcut missing" }
+          if (-not (Test-Path $dk)) { throw "Desktop shortcut missing" }
+
+          # Launch briefly and verify it stays alive.
+          $app = Start-Process -FilePath "$installDir\tabaaq.exe" -PassThru
+          Start-Sleep 4
+          if ($app.HasExited) { throw "tabaaq.exe exited early with $($app.ExitCode)" }
+          Stop-Process $app -Force
+
+          # Final clean uninstall.
+          Start-Process -FilePath $uninst -ArgumentList "/currentuser", "/S" -Wait
+          if (Test-Path $installDir) { throw "install dir remained after uninstall" }
+          if (Test-Path $sm) { throw "Start Menu shortcut remained after uninstall" }
+          if (Test-Path $dk) { throw "Desktop shortcut remained after uninstall" }
+          if (Test-Path $uninstallReg) { throw "uninstall registry key remained" }
+          if ((Get-Content "$userData\shop.sqlite") -ne "keep-me") { throw "final uninstall touched user data" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tabaaq-windows
+          path: |
+            dist-package/windows/*.exe
+            dist-package/windows/latest.yml
+          retention-days: 7
