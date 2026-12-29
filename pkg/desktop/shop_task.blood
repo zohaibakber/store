@@ -177,8 +177,9 @@ priv fn holds_a_shop(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     held
 }
 
-/// A file that was moved into an organization is kept under another name for 30 days, so the device
-/// starts an empty shop of its own again. Stopping between the move and this is finished here.
+/// A file that was moved into an organization is kept under another name for 30 days, with any log
+/// that still holds its records, so the device starts an empty shop of its own again. Stopping between
+/// the move and this is finished here.
 priv fn set_aside_if_moved(files: Files, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !there(path) { return true }
     let moved_away = false
@@ -190,6 +191,9 @@ priv fn set_aside_if_moved(files: Files, path: str) -> bool needs { std.sys.Fs, 
     if looked is .None || !moved_away { return true }
     let now = std.sys.Clock.wall().ns / 1_000_000
     try {
+        for suffix in ["-wal", "-shm"] {
+            if there("$path$suffix") { std.sys.Fs.rename("$path$suffix", "$path$ARCHIVE_MARK$now$suffix")? }
+        }
         std.sys.Fs.rename(path, "$path$ARCHIVE_MARK$now")?
         true
     } catch {
@@ -207,7 +211,8 @@ priv fn remove_old_archives(files: Files) needs { std.sys.Fs, std.sys.Clock } {
     for entry in entries {
         let at = entry.name.find(ARCHIVE_MARK) catch { std.NotFound { .. } => continue }
         let stamp: view str = entry.name[at + ARCHIVE_MARK.len()..]
-        let moved_at = (try std.num.parse_i64(stamp.to_owned())).ok()
+        let digits = stamp.to_owned().split("-")
+        let moved_at = if digits.len() == 0 { .None } else { (try std.num.parse_i64(digits[0].clone())).ok() }
         if moved_at is .Some(ms) && now - ms > ARCHIVE_KEPT_MS {
             let _ = try std.sys.Fs.remove(std.path.join(files.shops(), entry.name))
         }
