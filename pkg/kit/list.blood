@@ -27,7 +27,7 @@ pub fn ListState.apply(mut s: ListState, msg: ListMsg, count: u64) -> Option<u64
     let last = if count == 0 { 0 } else { count - 1 }
     let picked: Option<u64> = .None
     match msg {
-        .Open => { s.open = true }
+        .Open => { s.open = count > 0 }
         .Close => { s.open = false }
         .Up => {
             if !s.open { s.open = true }
