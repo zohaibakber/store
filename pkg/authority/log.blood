@@ -38,7 +38,9 @@ pub struct Pull {
     pub subscription: Subscription
     pub after_commit_sequence: Sequence
     /// Set to [[authority.DIGEST_VERSION]] to get a digest with the last page.
+    @std.Json(omit_empty)
     pub digest_version: Option<u64>
+    @std.Json(omit_empty)
     pub max_bytes: Option<u64>
 }
 

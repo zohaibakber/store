@@ -24,6 +24,7 @@ pub struct Replica {
 @std.Json(rename_all: "camelCase")
 pub struct Register {
     pub replica_id: shop.Id<Replica>
+    @std.Json(omit_empty)
     pub device_label: Option<str>
     pub schema_version: shop.Positive
 }
@@ -39,7 +40,8 @@ pub struct Registration {
     pub retention_floor: Sequence
     pub horizon: Sequence
     pub schema_version: u64
-    pub lowest_active_schema_version: u64
+    @std.Json(omit_empty)
+    pub lowest_active_schema_version: Option<u64>
 }
 
 /// Adds the replica, or renews it for the user who added it.
@@ -73,7 +75,7 @@ pub fn register(by: shop.Member, r: Register) -> Registration needs { sql.Db, st
         retention_floor: s.retention_floor
         horizon: s.horizon
         schema_version: WIRE_VERSION
-        lowest_active_schema_version: lowest
+        lowest_active_schema_version: .Some(lowest)
     }
 }
 
