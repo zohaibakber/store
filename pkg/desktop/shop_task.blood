@@ -530,18 +530,11 @@ priv fn start_move(io: ShopIo, serving: Serving, moves: std.sync.Channel<Move>) 
     let _ = moves.try_send(Move { member: m.member() })
 }
 
-priv fn backup_role() -> backup.Role needs { sql.Db, staff.Gate, std.sys.Clock } {
+priv fn is_owner() -> bool needs { sql.Db, staff.Gate, std.sys.Clock } {
     match (try staff.staff_state()).ok() {
-        .Some(.Disabled) | .Some(.Solo) => .Owner
-        .Some(.Unlocked { actor, .. }) if actor.role == .Owner => .Owner
-        _ => .Staff
-    }
-}
-
-priv fn workspace_kind(kind: ShopKind) -> backup.WorkspaceKind {
-    match kind {
-        .Local => .Local
-        .Organization => .Organization
+        .Some(.Disabled) | .Some(.Solo) => true
+        .Some(.Unlocked { actor, .. }) if actor.role == .Owner => true
+        _ => false
     }
 }
 
@@ -679,7 +672,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                 }
             }
             .BackUp { destination_path } => {
-                let allowed: Result<(), backup.Error> = try backup.require_backup(workspace_kind(serving.kind), backup_role())
+                let allowed: Result<(), backup.Error> = try backup.require_backup(is_owner())
                 match allowed {
                     .Err(err) => tell(io, .Backup(.BackupFailed { message: backup.error_message(err) }))
                     .Ok(_) => {
@@ -696,7 +689,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                     backup.discard_staged(old.intent)
                     staged_restore = .None
                 }
-                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                let allowed: Result<(), backup.Error> = try backup.require_restore(serving.kind == .Local, is_owner())
                 match allowed {
                     .Err(err) => tell(io, .Backup(.RestoreRefused { message: backup.error_message(err) }))
                     .Ok(_) => {
@@ -732,7 +725,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                     tell(io, .Backup(.RestoreFailed { message: backup.error_message(.NoStagedRestore) }))
                     continue
                 }
-                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                let allowed: Result<(), backup.Error> = try backup.require_restore(serving.kind == .Local, is_owner())
                 if allowed is .Err(err) {
                     backup.discard_staged(pending.intent)
                     tell(io, .Backup(.RestoreFailed { message: backup.error_message(err) }))

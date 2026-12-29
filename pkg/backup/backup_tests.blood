@@ -321,12 +321,11 @@ test "reconcile recovers cleanly when killed between restore steps" {
 }
 
 test "authorization guards and copy wording match the desktop app" {
-    assert (try { require_backup(.None, .Owner)? }) == .Err(.NoWorkspace)
-    assert (try { require_backup(.Local, .Staff)? }) == .Err(.OwnerOnly)
-    assert (try { require_backup(.Organization, .Owner)? }).is_ok()
-    assert (try { require_restore(.Organization, .Owner)? }) == .Err(.RestoreLocalOnly)
-    assert (try { require_restore(.Local, .Staff)? }) == .Err(.OwnerOnly)
-    assert (try { require_restore(.Local, .Owner)? }).is_ok()
+    assert (try require_backup(false)) == .Err(.OwnerOnly)
+    assert (try require_backup(true)).is_ok()
+    assert (try require_restore(false, true)) == .Err(.RestoreLocalOnly)
+    assert (try require_restore(true, false)) == .Err(.OwnerOnly)
+    assert (try require_restore(true, true)).is_ok()
     assert error_message(.OldFormat).contains("older version")
     assert message(refusal_with(.Damaged, .Unchanged)) == "This backup file is damaged and cannot be restored. Your workspace is unchanged."
     assert catalog_contents(Counts { products: 1, sales: 2, purchase_orders: 0 }) == "1 product and 2 sales"
