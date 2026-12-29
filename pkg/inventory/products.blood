@@ -51,7 +51,18 @@ pub fn product_page(filter: ProductFilter, page: Page<ProductSort>) -> Vec<shop.
         .UnitPrice => sql"unit_price",
         .UpdatedAt => sql"updated_at",
     }
-    sql"SELECT * FROM products WHERE ${product_filter(filter)} ${window(page, target)}".query_as<shop.Saved<shop.Product>>()?
+    let conditions = product_filter(filter)
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let ids = sql"SELECT id AS value FROM products WHERE $conditions ${window(page, target)}".query_as<Text>()?
+            let rows: Vec<shop.Saved<shop.Product>> = []
+            for id in ids {
+                let found = sql"SELECT * FROM products WHERE id = ${id.value}".query_opt<shop.Saved<shop.Product>>()?
+                if found is .Some(row) { rows.push(row.clone()) }
+            }
+            rows
+        }
+    }?
 }
 
 pub fn product_count(filter: ProductFilter) -> u64 needs { sql.Db } fails { sql.Error } {
@@ -97,29 +108,38 @@ priv fn uncategorized(row: shop.Saved<shop.Product>) -> shop.Saved<shop.Category
     }
 }
 
-/// Each of `rows` with its category and batches, in the order given.
+priv fn batches_of(product: shop.Id<shop.Product>) -> Vec<shop.Saved<shop.Batch>> needs { sql.Db } fails { sql.Error } {
+    let batches = sql"SELECT * FROM batches WHERE product_id = $product".query_as<shop.Saved<shop.Batch>>()?
+    batches.sort_by { a, b => a.id.cmp(b.id) }
+    batches
+}
+
+/// Each of `rows` with its category and batches, in the order given. One lookup a product, because
+/// SQLite here scans the whole table for an `IN` list.
 priv fn detailed(rows: [shop.Saved<shop.Product>]) -> Vec<Product> needs { sql.Db } fails { sql.Error } {
     if rows.is_empty() { return [] }
     let known = Map.new<shop.Id<shop.Category>, shop.Saved<shop.Category>>()
     for category in move categories()? { known.insert(category.id.clone(), move category) }
-    let ids = [row.id.clone() for row in rows]
-    let found = sql"SELECT * FROM batches WHERE product_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Batch>>()?
-    let batches = Map.new<shop.Id<shop.Product>, Vec<shop.Saved<shop.Batch>>>()
-    for batch in move found {
-        let owner = batch.entity.product_id.clone()
-        let held = batches.remove(owner) ?? []
-        held.push(move batch)
-        batches.insert(move owner, move held)
-    }
     let out: Vec<Product> = []
     for row in rows {
         out.push(Product {
             product: row.clone()
             category: known.lookup(row.entity.category_id) ?? uncategorized(row)
-            batches: batches.remove(row.id) ?? []
+            batches: batches_of(row.id)?
         })
     }
     out
+}
+
+/// `ids` in order, each once.
+priv fn distinct<T>(ids: [shop.Id<T>]) -> Vec<shop.Id<T>> {
+    let out = [id.clone() for id in ids]
+    out.sort()
+    let kept: Vec<shop.Id<T>> = []
+    for id in move out {
+        if kept.len() == 0 || kept[kept.len() - 1] != id { kept.push(move id) }
+    }
+    kept
 }
 
 /// The products that still exist among `ids`, ordered by id.
@@ -127,7 +147,10 @@ pub fn products_by_id(ids: [shop.Id<shop.Product>]) -> Vec<Product> needs { sql.
     if ids.is_empty() { return [] }
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
-            let rows = sql"SELECT * FROM products WHERE id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Product>>()?
+            let rows: Vec<shop.Saved<shop.Product>> = []
+            for id in distinct(ids) {
+                if shop.find(id)? is .Some(row) { rows.push(row.clone()) }
+            }
             detailed(rows)?
         }
     }?

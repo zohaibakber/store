@@ -19,18 +19,12 @@ priv fn customer_filter(customer: str) -> sql.Query {
 }
 
 priv fn with_items(found: [shop.Saved<shop.Invoice>]) -> Vec<Invoice> needs { sql.Db } fails { sql.Error } {
-    if found.is_empty() { return [] }
-    let ids = [row.id.clone() for row in found]
-    let rows = sql"SELECT * FROM invoice_items WHERE invoice_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Invoice.Item>>()?
-    let items = Map.new<shop.Id<shop.Invoice>, Vec<shop.Saved<shop.Invoice.Item>>>()
-    for item in move rows {
-        let owner = item.entity.invoice_id.clone()
-        let held = items.remove(owner) ?? []
-        held.push(move item)
-        items.insert(move owner, move held)
-    }
     let out: Vec<Invoice> = []
-    for row in found { out.push(Invoice { invoice: row.clone(), items: items.remove(row.id) ?? [] }) }
+    for row in found {
+        let items = sql"SELECT * FROM invoice_items WHERE invoice_id = ${row.id}".query_as<shop.Saved<shop.Invoice.Item>>()?
+        items.sort_by { a, b => a.id.cmp(b.id) }
+        out.push(Invoice { invoice: row.clone(), items })
+    }
     out
 }
 
@@ -83,6 +77,15 @@ pub fn invoice_history(limit: u64, before: Option<Cursor>) -> History<Invoice> n
 
 /// The numbers the invoices among `ids` now have. The server may renumber one.
 pub fn issued_invoices(ids: [shop.Id<shop.Invoice>]) -> Vec<Issued> needs { sql.Db } fails { sql.Error } {
-    if ids.is_empty() { return [] }
-    sql"SELECT id, invoice_number FROM invoices WHERE id IN ${sql.list(ids)} ORDER BY id".query_as<Issued>()?
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let out: Vec<Issued> = []
+            for id in distinct(ids) {
+                if sql"SELECT id, invoice_number FROM invoices WHERE id = $id".query_opt<Issued>()? is .Some(found) {
+                    out.push(found.clone())
+                }
+            }
+            out
+        }
+    }?
 }

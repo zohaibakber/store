@@ -39,22 +39,14 @@ priv fn order_filter(filter: OrderFilter) -> sql.Query {
 }
 
 priv fn lines_of(id: shop.Id<shop.PurchaseOrder>) -> Vec<shop.Saved<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT * FROM purchase_order_items WHERE purchase_order_id = $id ORDER BY id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+    let lines = sql"SELECT * FROM purchase_order_items WHERE purchase_order_id = $id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+    lines.sort_by { a, b => a.id.cmp(b.id) }
+    lines
 }
 
 priv fn with_lines(found: [shop.Saved<shop.PurchaseOrder>]) -> Vec<Order> needs { sql.Db } fails { sql.Error } {
-    if found.is_empty() { return [] }
-    let ids = [row.id.clone() for row in found]
-    let rows = sql"SELECT * FROM purchase_order_items WHERE purchase_order_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
-    let lines = Map.new<shop.Id<shop.PurchaseOrder>, Vec<shop.Saved<shop.PurchaseOrder.Item>>>()
-    for line in move rows {
-        let owner = line.entity.line.purchase_order_id.clone()
-        let held = lines.remove(owner) ?? []
-        held.push(move line)
-        lines.insert(move owner, move held)
-    }
     let out: Vec<Order> = []
-    for row in found { out.push(Order { order: row.clone(), items: lines.remove(row.id) ?? [] }) }
+    for row in found { out.push(Order { order: row.clone(), items: lines_of(row.id)? }) }
     out
 }
 
