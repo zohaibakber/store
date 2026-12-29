@@ -79,15 +79,13 @@ priv fn modified(path: str) -> i64 needs { std.sys.Fs } {
 
 /// The member of an adopted organization shop.
 priv fn owner_of(path: str) -> Option<shop.Member> needs { std.sys.Fs, std.sys.Clock } {
-    try {
-        let found: Option<shop.Member> = .None
+    let found: Option<shop.Member> = .None
+    let _: Option<()> = try {
         provide { sql.sqlite.Open(path, .{}) } {
             if !(replica.is_local()?) { found = replica.member()? }
         }
-        found
-    } catch {
-        _ => .None
     }
+    found
 }
 
 /// Today's session can't be read, so a shop that had an organization opens as that organization's,

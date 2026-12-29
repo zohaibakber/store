@@ -266,7 +266,8 @@ priv fn contents(records: LocalRecords) -> str {
 priv fn offer_for(serving: Serving, dismissed: Vec<str>) -> Offer needs { sql.Db } {
     let .Some(m) = serving.membership else { return .None }
     if serving.kind != .Organization || m.role != .Owner || serving.local.rows == 0 || serving.first_sync { return .None }
-    let empty = try { count(shop.Entity.Product.table())? == 0 && count(shop.Entity.Supplier.table())? == 0 } catch { _ => false }
+    let empty = false
+    let _: Option<()> = try { empty = count(shop.Entity.Product.table())? == 0 && count(shop.Entity.Supplier.table())? == 0 }
     if !empty || dismissed.contains(m.organization_id) { return .None }
     match serving.local.moving_to {
         .Some(target) => {
@@ -469,9 +470,8 @@ priv fn take_requests(io: ShopIo, mut serving: Serving, control: sync.Control, f
                 post(io.out, move msg)
             }
             .Status(now) => {
-                let activity = replica.activity() catch {
-                    _ => replica.Activity { unsent: now.pending, accepted: 0, rejected_count: 0, rejected: .None }
-                }
+                let activity = replica.Activity { unsent: now.pending, accepted: 0, rejected_count: 0, rejected: .None }
+                let _: Option<()> = try { activity = replica.activity()? }
                 let first_sync = now.first_sync_pending
                 tell(io, .Sync(SyncView { state: sync_state(now.health, activity), first_sync, transfer: match now.health {
                     .Running { transfer, .. } => transfer
