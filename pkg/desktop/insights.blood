@@ -22,7 +22,10 @@ pub fn insights_draw(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { home_dr
 pub fn insights_update(mut s: InsightsScreen, msg: InsightsMsg, m: Model, mut t: Turn) {
     match msg {
         .Home(own) => match own {
-            .Range(days) => t.go(.Home { range: days })
+            .Range(days) => {
+                s.range = days
+                t.replace(.Home { range: days })
+            }
             .OpenPlanning => s.planning = .Some(planning_start(saved_policy(m)))
         }
         .Planning(own) => {
