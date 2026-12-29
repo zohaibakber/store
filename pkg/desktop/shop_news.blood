@@ -15,6 +15,10 @@ pub enum ShopRequest {
     CancelMove
     DismissOffer
     DismissProblems
+    BackUp { destination_path: str }
+    StageRestore { source_path: str }
+    DiscardRestore
+    ApplyRestore
     Synced(Vec<Tag>)
     Status(sync.Status)
     Sent { rows: u64 }
@@ -33,8 +37,24 @@ pub enum ShopNews {
     Switchable(bool)
     /// This device's records, counted, are now the organization's.
     MovedIn(str)
+    Backup(BackupNews)
     /// No shop can be opened, and why.
     Unavailable(str)
+}
+
+pub struct RestorePreview {
+    pub file_name: str
+    pub current: backup.Counts
+    pub backup: backup.Counts
+}
+
+pub enum BackupNews {
+    Saved { file_name: str, bytes: u64 }
+    BackupFailed { message: str }
+    Staged(RestorePreview)
+    RestoreRefused { message: str }
+    Restored { file_name: str }
+    RestoreFailed { message: str }
 }
 
 pub struct Opened {

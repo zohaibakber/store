@@ -32,7 +32,14 @@ pub struct Remote {
 /// What to do once a shop is closed.
 priv enum Next {
     Open(ShopKind)
+    Restore { intent: backup.RestoreIntent, file_name: str }
     Quit
+}
+
+/// Tracks a restore waiting for confirmation, or verifying after swap.
+priv struct PendingRestore {
+    priv intent: backup.RestoreIntent
+    priv file_name: str
 }
 
 /// The shop being served.
@@ -75,11 +82,13 @@ pub fn shop_task(io: ShopIo)
     let kind = first.kind
     let sign_in = first.sign_in
     let toast = ""
+    let verifying: Option<PendingRestore> = .None
     loop {
         number += 1
         staff.lock()
-        match run_shop(io, kind, number, sign_in, toast, moved) {
+        match run_shop(io, kind, number, sign_in, toast, moved, verifying) {
             .Ok(next) => {
+                verifying = .None
                 match next {
                     .Quit => return
                     .Open(wanted) => {
@@ -87,9 +96,26 @@ pub fn shop_task(io: ShopIo)
                         sign_in = opening(membership_of(files.profile()) is .Some(_), files.chosen(), is_stocked(files)).sign_in
                         toast = ""
                     }
+                    .Restore { intent, file_name } => {
+                        let swapped: Result<(), backup.Error> = try backup.swap_files(intent)
+                        match swapped {
+                            .Ok(_) => {
+                                verifying = .Some(PendingRestore { intent, file_name })
+                                sign_in = false
+                                toast = ""
+                            }
+                            .Err(err) => {
+                                backup.discard_staged(intent)
+                                tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(err, .Unchanged)) }))
+                                sign_in = false
+                                toast = ""
+                            }
+                        }
+                    }
                 }
             }
             .Err(message) => {
+                verifying = .None
                 if kind == .Organization {
                     kind = .Local
                     toast = message.clone()
@@ -134,7 +160,7 @@ priv fn file_of(path: str) -> str {
 }
 
 /// Opens the shop of `kind` and serves it. The error is what to tell the person.
-priv fn run_shop(io: ShopIo, kind: ShopKind, number: u64, sign_in: bool, toast: str, moved: Moved) -> Result<Next, str>
+priv fn run_shop(io: ShopIo, kind: ShopKind, number: u64, sign_in: bool, toast: str, moved: Moved, verifying: Option<PendingRestore>) -> Result<Next, str>
     needs { staff.Gate, kit.WindowInbox, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     let files = io.files
@@ -146,9 +172,42 @@ priv fn run_shop(io: ShopIo, kind: ShopKind, number: u64, sign_in: bool, toast: 
         return .Err("Your records have not been moved over yet, so this shop is not opened. $why Close Tabaaq and open it again.")
     }
     let settled: Result<backup.ReconcileOutcome, backup.Error> = try backup.reconcile(path)
-    if settled is .Err(_) { return .Err("A restore of this shop did not finish and could not be undone.") }
+    let active_verify: Option<PendingRestore> = verifying.clone()
+    match settled {
+        .Err(_) => return .Err("A restore of this shop did not finish and could not be undone.")
+        .Ok(.NeedsVerify { intent }) => {
+            if active_verify is .None {
+                active_verify = .Some(PendingRestore { intent: intent.clone(), file_name: "the backup" })
+            }
+        }
+        .Ok(.Clean) | .Ok(.RolledBack) => {}
+    }
     try { std.sys.Fs.make_dir_all(files.shops())? } catch { std.sys.IoError { .. } => return .Err("Could not prepare the folder for your shops.") }
     if kind == .Local && !set_aside_if_moved(files, path) { return .Err("Could not set aside the copy of the records that were moved.") }
+    if active_verify is .Some(pending) {
+        let verified: Option<()> = try {
+            provide { sql.sqlite.Open(path, .{ readers: 2, busy_ms: BUSY_MS }) } {
+                let _ = sql.migrate(migrations())?
+                match kind {
+                    .Local => { let _ = replica.open_local()? }
+                    .Organization => if membership is .Some(m) { let _ = replica.open(m.member())? }
+                }
+            }
+        }
+        if verified is .Some(_) {
+            let _ = try backup.mark_committed(pending.intent)
+            let _ = try backup.finish_restore(pending.intent)
+            tell(io, .Backup(.Restored { file_name: pending.file_name.clone() }))
+        } else {
+            let put_back_res: Result<(), backup.Error> = try backup.put_back(pending.intent)
+            if put_back_res is .Ok(_) {
+                tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(.UnopenableBackup, .Unchanged)) }))
+            } else {
+                let saved_as = backup.file_name_of(pending.intent.backup_path)
+                return .Err(backup.message(backup.refusal_with(.BackupNotOpened, .PreviousSaved { saved_as })))
+            }
+        }
+    }
     let next: Next = .Quit
     let opened: Option<()> = try {
         provide { sql.sqlite.Open(path, .{ readers: 2, busy_ms: BUSY_MS }) } {
@@ -321,7 +380,7 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
         let syncer = fork { if kind == .Organization { run_sync(io.remote, io.requests, control, label) } }
         let mover = fork { move_lane(io.remote, io.requests, files, moves) }
         announce(io, serving, sign_in, toast, moved)
-        next = take_requests(io, mut serving, control, forecasts, moves)
+        next = take_requests(io, path, mut serving, control, forecasts, moves)
         // A refresh token exchanged now and not saved would sign the person out.
         for _ in 0..REFRESH_WAIT_STEPS {
             if !io.remote.session.renewing() { break }
@@ -380,13 +439,68 @@ priv fn start_move(io: ShopIo, serving: Serving, moves: std.sync.Channel<Move>) 
     let _ = moves.try_send(Move { member: m.member() })
 }
 
+priv fn backup_role() -> backup.Role needs { sql.Db, staff.Gate, std.sys.Clock } {
+    match (try staff.staff_state()).ok() {
+        .Some(.Unlocked { actor, .. }) if actor.role != .Owner => .Staff
+        _ => .Owner
+    }
+}
+
+priv fn workspace_kind(kind: ShopKind) -> backup.WorkspaceKind {
+    match kind {
+        .Local => .Local
+        .Organization => .Organization
+    }
+}
+
+priv fn stage_backup_file(io: ShopIo, path: str, source_path: str) -> Result<PendingRestore, backup.Error>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
+{
+    let known = migrations()
+    let staged_res: Result<backup.Staged, backup.Error> = try backup.stage(path, source_path, replica.LOCAL_ORGANIZATION, replica.LOCAL_USER, known.view_of())
+    match staged_res {
+        .Ok(staged) => .Ok(PendingRestore { intent: staged.intent.clone(), file_name: staged.source_name.clone() })
+        .Err(.OldFormat) => {
+            let uuid = match (try std.Uuid.v4()).ok() {
+                .Some(u) => u
+                .None => return .Err(.Storage { detail: "A backup identifier could not be created." })
+            }
+            let intent = backup.new_intent(path, uuid.text().replace("-", ""))
+            let map = std.sys.EnvMap.from([("TMPDIR", io.temp_dir.clone())]) catch { std.Malformed => std.sys.EnvMap.empty() }
+            let adopted: Result<adopt.Written, adopt.Error> = provide { std.sys.Env.Fixed(move map) } {
+                try adopt.adopt_backup(source_path, intent.staged_path)
+            }
+            if adopted is .Err(err) {
+                backup.discard_staged(intent)
+                return .Err(.Storage { detail: err.message() })
+            }
+            let summary_res: Result<backup.Summary, backup.Error> = try backup.inspect(intent.staged_path, known.view_of())
+            match summary_res {
+                .Ok(summary) => {
+                    if summary.organization_id != replica.LOCAL_ORGANIZATION || summary.user_id != replica.LOCAL_USER {
+                        backup.discard_staged(intent)
+                        return .Err(.OrganizationBackup)
+                    }
+                    .Ok(PendingRestore { intent, file_name: backup.file_name_of(source_path) })
+                }
+                .Err(err) => {
+                    backup.discard_staged(intent)
+                    .Err(err)
+                }
+            }
+        }
+        .Err(err) => .Err(err)
+    }
+}
+
 /// Serves writes and news in the order they arrive, until another shop is wanted.
-priv fn take_requests(io: ShopIo, mut serving: Serving, control: sync.Control, forecasts: Forecasts, moves: std.sync.Channel<Move>) -> Next
+priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync.Control, forecasts: Forecasts, moves: std.sync.Channel<Move>) -> Next
     needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
 {
     let files = io.files
     let moving = false
     let sent: u64 = 0
+    let staged_restore: Option<PendingRestore> = .None
     if serving.local.moving_to is .Some(target) && serving.membership is .Some(m) && target == m.organization_id {
         moving = true
         start_move(io, serving, moves)
@@ -462,6 +576,79 @@ priv fn take_requests(io: ShopIo, mut serving: Serving, control: sync.Control, f
             .DismissProblems => {
                 if files.adoption() is .Some(a) {
                     let _ = files.keep_adoption(Adoption { problems: a.problems.clone(), dismissed: true })
+                }
+            }
+            .BackUp { destination_path } => {
+                let allowed: Result<(), backup.Error> = try backup.require_backup(workspace_kind(serving.kind), backup_role())
+                match allowed {
+                    .Err(err) => tell(io, .Backup(.BackupFailed { message: backup.error_message(err) }))
+                    .Ok(_) => {
+                        let res: Result<backup.Saved, backup.Error> = try backup.back_up(path, destination_path)
+                        match res {
+                            .Ok(saved) => tell(io, .Backup(.Saved { file_name: saved.file_name, bytes: saved.bytes }))
+                            .Err(err) => tell(io, .Backup(.BackupFailed { message: backup.error_message(err) }))
+                        }
+                    }
+                }
+            }
+            .StageRestore { source_path } => {
+                if staged_restore is .Some(old) {
+                    backup.discard_staged(old.intent)
+                    staged_restore = .None
+                }
+                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                match allowed {
+                    .Err(err) => tell(io, .Backup(.RestoreRefused { message: backup.error_message(err) }))
+                    .Ok(_) => {
+                        match stage_backup_file(io, path, source_path) {
+                            .Ok(pending) => {
+                                let cur = try backup.read_summary(path)
+                                let bak = try backup.read_summary(pending.intent.staged_path)
+                                match (cur, bak) {
+                                    (.Ok(c), .Ok(b)) => {
+                                        let preview = RestorePreview { file_name: pending.file_name.clone(), current: c.counts, backup: b.counts }
+                                        staged_restore = .Some(pending)
+                                        tell(io, .Backup(.Staged(preview)))
+                                    }
+                                    _ => {
+                                        backup.discard_staged(pending.intent)
+                                        tell(io, .Backup(.RestoreRefused { message: backup.error_message(.Damaged) }))
+                                    }
+                                }
+                            }
+                            .Err(err) => tell(io, .Backup(.RestoreRefused { message: backup.error_message(err) }))
+                        }
+                    }
+                }
+            }
+            .DiscardRestore => {
+                if staged_restore is .Some(old) {
+                    backup.discard_staged(old.intent)
+                    staged_restore = .None
+                }
+            }
+            .ApplyRestore => {
+                let .Some(pending) = std.mem.take(mut staged_restore) else {
+                    tell(io, .Backup(.RestoreFailed { message: backup.error_message(.NoStagedRestore) }))
+                    continue
+                }
+                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                if allowed is .Err(err) {
+                    backup.discard_staged(pending.intent)
+                    tell(io, .Backup(.RestoreFailed { message: backup.error_message(err) }))
+                    continue
+                }
+                let floor: u64 = match (try backup.read_summary(path)) {
+                    .Ok(cur) => cur.version
+                    .Err(_) => 0
+                }
+                let prep: Result<(), backup.Error> = try backup.prepare_swap(pending.intent, floor)
+                match prep {
+                    .Ok(_) => return .Restore { intent: pending.intent.clone(), file_name: pending.file_name.clone() }
+                    .Err(err) => {
+                        backup.discard_staged(pending.intent)
+                        tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(err, .Unchanged)) }))
+                    }
                 }
             }
             .Synced(tags) => {

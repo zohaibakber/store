@@ -28,6 +28,16 @@ priv fn run_device(command: DeviceCommand) -> Outcome
                 std.sys.Fs.write_atomic(path, bytes)?
                 .Done
             }
+            .ChooseBackupSave { default_name } => {
+                let options = platform.SaveOptions { title: .Some("Back up to file"), default_name: .Some(default_name.clone()), extension: .Some("sqlite") }
+                let path = platform.Dialogs.save_file(options)? ?? return .Cancelled
+                .BackupDestination { path }
+            }
+            .ChooseBackupOpen => {
+                let options = platform.OpenOptions { title: .Some("Restore from file"), extension: .Some("sqlite") }
+                let path = platform.Dialogs.open_file(options)? ?? return .Cancelled
+                .BackupSource { path }
+            }
             .OpenLink { url } => {
                 platform.Browser.open(url)?
                 .Done

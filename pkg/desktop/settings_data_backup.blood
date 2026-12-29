@@ -1,0 +1,46 @@
+namespace desktop
+
+priv const BACKUP_KILOBYTE: u64 = 1024
+priv const BACKUP_MEGABYTE: u64 = 1_048_576
+
+pub fn format_backup_size(bytes: u64) -> str {
+    if bytes < BACKUP_MEGABYTE {
+        let kb = bytes / BACKUP_KILOBYTE
+        let shown = if kb < 1 { 1 } else { kb }
+        "$shown kB"
+    } else {
+        let tenths = (bytes * 10) / BACKUP_MEGABYTE
+        let whole = tenths / 10
+        let frac = tenths % 10
+        "$whole.$frac MB"
+    }
+}
+
+priv fn today_backup_name() -> str {
+    "tabaaq-backup.sqlite"
+}
+
+pub fn backup_settings_draw(s: DataSettings, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let busy = s.activity != .Idle
+    let is_local = m.shop.kind == .Local
+    let org_name = m.organization_name()
+    let backup_desc = if is_local {
+        "Saves this device\u{2019}s products, stock, sales and purchase orders to a file you choose. This is the only copy outside this device."
+    } else {
+        "Saves this device\u{2019}s copy of $org_name\u{2019}s products, stock, sales and purchase orders to a file you choose."
+    }
+    let restore_desc = if is_local {
+        "Replaces everything on this device with the contents of a backup file."
+    } else {
+        "Only the workspace kept on this device can be restored from a file. An organization\u{2019}s data comes back when you sign in."
+    }
+    let backup_label = if s.activity == .BackingUp { "Backing up\u{2026}" } else { "Back up" }
+    let restore_label = if s.activity == .Choosing || s.activity == .Restoring { "Restoring\u{2026}" } else { "Restore" }
+    kit.setting_row(mut v, "backup", "Back up to file", backup_desc, t) { mut v =>
+        kit.button(mut v, "btn", backup_label, kit.ButtonSpec { kind: .Outline, icon: .Some(.DatabaseExport), disabled: busy }, t, .Screen(.Data(.BackUp)))
+    }
+    kit.rule(mut v, "backup-rule", t)
+    kit.setting_row(mut v, "restore", "Restore from file", restore_desc, t) { mut v =>
+        kit.button(mut v, "btn", restore_label, kit.ButtonSpec { kind: .Outline, icon: .Some(.DatabaseRestore), disabled: !is_local || busy }, t, .Screen(.Data(.Restore)))
+    }
+}

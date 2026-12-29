@@ -152,6 +152,8 @@ pub enum DeviceCommand {
     Print { job: platform.PrintJob }
     /// Asks where, then writes. `name` includes the extension.
     SaveFile { title: str, name: str, extension: str, bytes: Vec<u8> }
+    ChooseBackupSave { default_name: str }
+    ChooseBackupOpen
     OpenLink { url: str }
 }
 
@@ -162,6 +164,8 @@ pub enum Outcome {
     Printers { names: Vec<str>, chosen: Option<str> }
     /// The person closed a file or print dialog.
     Cancelled
+    BackupDestination { path: str }
+    BackupSource { path: str }
     RecoveryCode(str)
     /// A recovery code issued at the lock screen, so it arrives while the app still looks locked.
     OwnerReset(str)

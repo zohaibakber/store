@@ -395,9 +395,43 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
             let last = m.toasts.len() - 1
             m.toasts[last].detail = "$counts from this device now sync with $name."
         }
+        .Backup(news) => m.take_backup_news(move news, mut cmds)
         .Unavailable(message) => {
             m.shop.adopting = false
             m.shop.unavailable = message.clone()
         }
+    }
+}
+
+priv fn Model.toast_with(mut m: Model, title: str, detail: str, tone: kit.Tone, mut cmds: ui.Cmds<Msg>) {
+    m.toast_ids += 1
+    m.toasts.push(kit.Toast { id: m.toast_ids, title: title.clone(), detail: detail.clone(), tone })
+    cmds.after(std.time.millis(TOAST_MS), .Dismiss(m.toast_ids))
+}
+
+priv fn Model.take_backup_news(mut m: Model, move news: BackupNews, mut cmds: ui.Cmds<Msg>) {
+    match news {
+        .Saved { file_name, bytes } => m.toast_with("Backup saved", "$file_name, ${format_backup_size(bytes)}", .Success, mut cmds)
+        .BackupFailed { message } => m.toast_with("Backup not saved", message, .Danger, mut cmds)
+        .Staged(_) => {}
+        .RestoreRefused { message } => m.toast_with("This file cannot be restored", message, .Danger, mut cmds)
+        .Restored { file_name } => {
+            m.drafts = SaleDrafts.default()
+            m.toast_with("Workspace restored", "This device now holds the contents of $file_name.", .Success, mut cmds)
+        }
+        .RestoreFailed { message } => m.toast_with("Not restored", message, .Danger, mut cmds)
+    }
+    if m.screen is .Data(_) {
+        let turn = m.turn()
+        let now = std.mem.replace(mut m.screen, .Placeholder)
+        match move now {
+            .Data(s) => {
+                let s = move s
+                data_shop_news(mut s, news, mut turn)
+                m.screen = .Data(s)
+            }
+            other => m.screen = move other
+        }
+        m.settle(move turn, mut cmds)
     }
 }
