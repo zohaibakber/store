@@ -7,7 +7,7 @@ priv fn planning_focus() -> ui.Id {
     ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child("heading").child("close").child("action")
 }
 
-priv fn planning_draw(p: Planning, m: Model, mut v: ui.View<Msg>) {
+priv fn planning_draw(p: Planning, m: Model, mut v: ui.View<Msg>, planning_msg: |move PlanningMsg| -> Msg) {
     let t = m.theme()
     let fields = planning_fields()
     kit.sheet(mut v, Dialog.Form.key(), "Planning", t, planning_msg(.Close)) { mut v =>
@@ -20,9 +20,9 @@ priv fn planning_draw(p: Planning, m: Model, mut v: ui.View<Msg>) {
                     kit.paragraph(mut v, "detail", "Odds of not running out before a delivery. Best sellers +2, long tail −5.", kit.TEXT_XS, .Regular, t.muted_fg, .Start)
                     kit.segmented(mut v, "choices", "Service level", 4, service_level_index(p.service_level), t, { i => ["90%", "95%", "97.5%", "99%"][i].clone() }, { i => planning_msg(.ServiceLevel(i)) })
                 }
-                for i in 0u64..REORDER_FIELDS { planning_row(p, fields.view_of(), i, mut v, t) }
+                for i in 0u64..REORDER_FIELDS { planning_row(p, fields.view_of(), i, mut v, t, planning_msg) }
                 kit.text(mut v, "alerts", "Alerts", kit.TEXT_BASE, .Medium, t.fg)
-                for i in REORDER_FIELDS..fields.len() { planning_row(p, fields.view_of(), i, mut v, t) }
+                for i in REORDER_FIELDS..fields.len() { planning_row(p, fields.view_of(), i, mut v, t, planning_msg) }
             }
         }
         v.row("footer", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -34,7 +34,7 @@ priv fn planning_draw(p: Planning, m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn planning_row(p: Planning, fields: [PlanningField], i: u64, mut v: ui.View<Msg>, t: kit.Theme) {
+priv fn planning_row(p: Planning, fields: [PlanningField], i: u64, mut v: ui.View<Msg>, t: kit.Theme, planning_msg: |move PlanningMsg| -> Msg) {
     v.col_ix(i, ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
         v.row("head", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
             v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
