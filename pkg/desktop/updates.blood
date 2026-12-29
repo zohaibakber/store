@@ -25,11 +25,13 @@ priv fn update_tone(kind: update.ToastKind) -> kit.Tone {
     }
 }
 
-/// Replaces the in-flight checking toast in place when present, otherwise adds a new toast.
+/// Replaces the in-flight checking toast in place when present, otherwise updates any matching toast
+/// or adds a new one so repeated clicks never stack identical notices.
 priv fn Model.settle_check_toast(mut m: Model, title: str, detail: str, tone: kit.Tone, mut cmds: ui.Cmds<Msg>) {
     match m.updates.check_toast_id {
         .Some(id) => {
             m.updates.check_toast_id = .None
+            m.toasts.retain({ toast => !(toast.title == title && toast.detail == detail && toast.id != id) })
             let found = false
             for i in 0..m.toasts.len() {
                 if m.toasts[i].id == id {
@@ -44,7 +46,10 @@ priv fn Model.settle_check_toast(mut m: Model, title: str, detail: str, tone: ki
                 m.toast_with(title, detail, tone, mut cmds)
             }
         }
-        .None => m.toast_with(title, detail, tone, mut cmds)
+        .None => {
+            m.toasts.retain({ toast => !(toast.title == title && toast.detail == detail) })
+            m.toast_with(title, detail, tone, mut cmds)
+        }
     }
 }
 
@@ -90,7 +95,7 @@ pub fn Model.apply_update_event(mut m: Model, event: update.Event, mut cmds: ui.
 pub fn Model.run_update_msg(mut m: Model, msg: UpdateMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Check => {
-            if m.updates.checking { return }
+            if m.updates.checking || m.updates.phase == .Downloading { return }
             m.updates.checking = true
             m.toast_ids += 1
             let id = m.toast_ids
