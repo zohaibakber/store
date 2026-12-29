@@ -1,0 +1,200 @@
+namespace adopt
+
+priv fn map_bs_err(e: bsqlite.Error) -> sql.Error {
+    match e {
+        .Io | .BrokenPipe => .Connection,
+        .Busy => .Busy,
+        .Constraint => .Constraint,
+        .Sql { at } => .Syntax { at },
+        .NotFound => .NotFound,
+        .Mismatch | .IntegerOverflow => .Decode,
+        .Transaction => .Transaction,
+        .Usage | .Unsupported | .Ambiguous => .Usage,
+        .Truncated | .Corrupt | .InvalidHeader | .ResourceLimit | .Full => .Internal,
+    }
+}
+
+priv fn val_to_owned(v: sql.Val) -> bsqlite.OwnedVal fails { sql.Error } {
+    match v {
+        .Null => .Null,
+        .Bool(b) => bsqlite.OwnedVal.bool(b),
+        .Int(i) => .Int(i),
+        .Real(f) => .Real(f),
+        .Text(s) => bsqlite.OwnedVal.text(s),
+        .Bytes(b) => bsqlite.OwnedVal.blob(b.view_of()),
+        .Ext { .. } => fail .Usage,
+    }
+}
+
+priv fn owned_to_val(v: bsqlite.OwnedVal) -> sql.Val fails { sql.Error } {
+    match v {
+        .Null => .Null,
+        .Int(i) => .Int(i),
+        .Real(f) => .Real(f),
+        .Text(b) => {
+            let s = std.bytes.to_str(b.view_of()) catch {
+                std.Malformed { .. } => fail sql.Error.Decode,
+            }
+            .Text(move s)
+        },
+        .Blob(b) => .Bytes(b.clone()),
+    }
+}
+
+priv fn read_columns(st: bsqlite.Statement, ncols: u32) -> Vec<str> fails { sql.Error } {
+    let cols: Vec<str> = Vec.with_capacity(ncols.to_u64())
+    for c in 0u32..ncols {
+        let raw = st.column_name(c) catch { e => fail map_bs_err(e) }
+        let name = std.bytes.to_str(raw) catch {
+            std.Malformed { .. } => fail sql.Error.Decode,
+        }
+        cols.push(move name)
+    }
+    cols
+}
+
+priv fn read_record(st: bsqlite.Statement, ncols: u32) -> sql.Record fails { sql.Error } {
+    let vals: Vec<sql.Val> = Vec.with_capacity(ncols.to_u64())
+    for c in 0u32..ncols {
+        let cell = st.column(c) catch { e => fail map_bs_err(e) }
+        vals.push(owned_to_val(cell)?)
+    }
+    sql.Record { vals }
+}
+
+priv fn release_stmt(move st: bsqlite.Statement) {
+    let _: () = loop (cur: bsqlite.Statement = move st) {
+        match move bsqlite.Statement.release_closed(move cur) {
+            .None => break,
+            .Some(still) => continue(move still),
+        }
+    }
+}
+
+priv fn finish_stmt(mut db: bsqlite.Database, move st: bsqlite.Statement) -> Option<bsqlite.Error> needs { std.sys.Fs } {
+    match move bsqlite.Statement.finish(move st, mut db) {
+        .Closed => .None,
+        .Failed(e) => .Some(e),
+        .WrongOwner(still) => {
+            release_stmt(move still)
+            .Some(.Usage)
+        },
+    }
+}
+
+priv fn query_ro(mut db: bsqlite.Database, s: str, params: [sql.Val]) -> sql.Rows needs { std.sys.Fs } fails { sql.Error } {
+    let st = db.prepare(s) catch { e => fail map_bs_err(e) }
+    if params.len() != st.parameter_count().to_u64() {
+        let _ = finish_stmt(mut db, move st)
+        fail .Usage
+    }
+    for i in 0..params.len() {
+        let ov = match (try val_to_owned(params[i])) {
+            .Ok(v) => v,
+            .Err(e) => {
+                let _ = finish_stmt(mut db, move st)
+                fail e
+            },
+        }
+        if (try st.bind((i + 1).to_u32(), ov)) is .Err(e) {
+            let _ = finish_stmt(mut db, move st)
+            fail map_bs_err(e)
+        }
+    }
+    let columns: Vec<str> = []
+    let items: Vec<sql.Record> = []
+    let described = false
+    let ncols: u32 = 0
+    while true {
+        let step = try st.step(mut db)
+        match step {
+            .Ok(.Row) => {
+                if !described {
+                    ncols = st.column_count()
+                    columns = match (try read_columns(st, ncols)) {
+                        .Ok(c) => c,
+                        .Err(e) => {
+                            let _ = finish_stmt(mut db, move st)
+                            fail e
+                        },
+                    }
+                    described = true
+                }
+                let rec = match (try read_record(st, ncols)) {
+                    .Ok(r) => r,
+                    .Err(e) => {
+                        let _ = finish_stmt(mut db, move st)
+                        fail e
+                    },
+                }
+                items.push(move rec)
+            },
+            .Ok(.Done) => break,
+            .Err(e) => {
+                let _ = finish_stmt(mut db, move st)
+                fail map_bs_err(e)
+            },
+        }
+    }
+    if finish_stmt(mut db, move st) is .Some(e) { fail map_bs_err(e) }
+    sql.Rows { columns, items }
+}
+
+priv fn check_integrity(mut db: bsqlite.Database) needs { std.sys.Fs } fails { sql.Error } {
+    let rs = match (try db.query("PRAGMA integrity_check")) {
+        .Ok(r) => r,
+        // bsqlite's integrity_check returns Unsupported on databases with expression indexes or
+        // FTS5 virtual tables (both present in old TypeScript replicas); subsequent full-table
+        // scans still catch any corrupt B-tree pages.
+        .Err(.Unsupported) => return,
+        .Err(e) => fail map_bs_err(e),
+    }
+    if rs.len() != 1 { fail .Internal }
+    let .Some(.Text(b)) = rs.cell(0, 0) else { fail .Internal }
+    let text = std.bytes.to_str(b.view_of()) catch {
+        std.Malformed { .. } => fail sql.Error.Internal,
+    }
+    if text != "ok" { fail .Internal }
+}
+
+priv fn open_ro_mu(path: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fails { sql.Error } {
+    let raw = bsqlite.Database.open(path) catch { e => fail map_bs_err(e) }
+    if (try check_integrity(mut raw)) is .Err(e) {
+        bsqlite.Database.close(move raw)
+        fail e
+    }
+    std.sync.Mutex.new<bsqlite.Database>(move raw)
+}
+
+priv fn close_ro_mu(move mu: std.sync.Mutex<bsqlite.Database>) needs { std.sys.Fs } {
+    bsqlite.Database.close(std.sync.Mutex.into_inner<bsqlite.Database>(move mu))
+}
+
+/// Read-only `sql.Db` layer backed by `bsqlite.Database.open`, so old TypeScript databases
+/// containing FTS5 virtual tables or partial indexes can be read without writer-mode restrictions.
+priv layer ReadOnlySqlite(path: str): sql.Db needs { std.sys.Fs } fails { sql.Error } {
+    let mu: std.sync.Mutex<bsqlite.Database> = open_ro_mu(path)?
+    defer close_ro_mu(move mu)
+
+    fn dialect() -> sql.Dialect { .Sqlite }
+
+    fn run(_tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], _stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        if !(kind is .Query) { fail .Usage }
+        let rows: Option<sql.Rows> = .None
+        let err: Option<sql.Error> = .None
+        std.sync.Mutex.with<bsqlite.Database, ()>(mu, { mut db =>
+            match (try query_ro(mut db, s, params)) {
+                .Ok(r) => rows = .Some(r.clone()),
+                .Err(e) => err = .Some(e),
+            }
+        })
+        if err is .Some(e) { fail e }
+        .Rows { rows: rows ?? fail .Internal }
+    }
+
+    fn run_batch(_tx: sql.TxScope, _ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } { fail .Usage }
+    fn exec_script(_s: str) fails { sql.Error } { fail .Usage }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { fail .Usage }
+    fn commit(_tx_id: u64) fails { sql.Error } { fail .Usage }
+    fn rollback(_tx_id: u64) fails { sql.Error } { fail .Usage }
+}

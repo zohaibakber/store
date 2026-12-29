@@ -17,7 +17,8 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`remote`**: talking to the accounts and sync servers, keeping a session fresh, and the live socket.
 - **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls.
 - **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
-- **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A long queue of unsent commands is still slow to catch up.
+- **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A shop without an account decides its own commands for good, and can later be moved to one. A long queue of unsent commands is still slow to catch up.
+- **`adopt`**: today's files brought over, read from a private copy and written in one step. It keeps shops that never signed in, commands the server has not answered, and staff. A signed-in shop with unsent commands downloads its records again and then sends them.
 - **`inventory`**: what the screens read and every change a person can make. It agreed with the TypeScript on 455 reads and 63 commands over the same shop.
 - **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
 - **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
@@ -35,7 +36,7 @@ The server's half of `account` and `access` has no user.
 
 1. The engine that joins the device's `replica` to the server (`sync`).
 2. The rest of the desktop app's screens.
-3. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
+3. Joining it up: running `adopt` on first start, backups, updates and moving a local shop to an account.
 
 ## Deploy before the new app ships
 

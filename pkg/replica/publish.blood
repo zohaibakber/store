@@ -1,0 +1,313 @@
+namespace replica
+
+priv const PUBLISH_MARKER_ID: str = "__publish__"
+priv const PUBLISH_SCAN_ROWS: u64 = 1_000
+
+/// Why the server or network failed one publish call.
+@derive(Eq, Show)
+pub enum PublishError {
+    /// The server explicitly refused the import (for example, the organization already has stock).
+    Refused { message: str }
+    /// The network failed or the server's answer could not be confirmed; safe to retry.
+    Unconfirmed { message: str }
+}
+
+/// The three import calls `pkg/sync` forwards to `remote.Sync` (or tests forward to `pkg/authority`).
+pub service PublishTarget {
+    fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { PublishError }
+    fn commit_import(id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { PublishError }
+    fn import_status(id: shop.Id<authority.Import>) -> authority.Import.Status fails { PublishError }
+}
+
+/// Outcome of attempting to publish a local shop into a signed-in organization.
+@derive(Eq, Show)
+pub enum PublishOutcome {
+    /// Every record moved to the organization and this database is now an ordinary replica.
+    Published { notice: Notice, horizon: authority.Sequence, rows: u64 }
+    /// The local shop has no records to move.
+    Empty
+    /// This database is not a local shop (for example, it was already published).
+    NotLocal
+    /// A previous publish was started for a different organization; discard it first.
+    MovingElsewhere { organization_id: shop.Id<shop.Organization> }
+    /// The server refused the move (such as an organization that already has inventory).
+    /// The local shop is untouched.
+    Refused { message: str }
+    /// A sale or edit occurred while publishing; retry to send the updated shop.
+    ChangedWhilePublishing
+    /// The server had already committed an earlier publish, and local changes were made after it.
+    MovedBeforeChanges
+    /// The local shop has more data than fits in one import.
+    TooLarge { message: str }
+    /// Network or server error before the move could be confirmed; calling `publish` again resumes.
+    Unconfirmed { message: str }
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct PublishMarker {
+    priv organization_id: shop.Id<shop.Organization>
+    priv user_id: shop.Id<shop.User>
+    priv import_id: shop.Id<authority.Import>
+    priv version: u64
+}
+
+@derive(Eq, Show)
+priv struct BuiltPart {
+    priv number: shop.Positive
+    priv payload: str
+    priv sha256: str
+}
+
+priv struct BuiltExport {
+    priv import_id: shop.Id<authority.Import>
+    priv version: u64
+    priv rows: u64
+    priv parts: Vec<BuiltPart>
+    priv digest: authority.Digest
+}
+
+priv fn read_marker() -> Option<PublishMarker> needs { sql.Db } fails { sql.Error } {
+    let raw = sql"SELECT payload FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID AND part_number = 0".scalar_opt<str>()?
+    let .Some(text) = raw else { return .None }
+    let decoded = std.json.decode<PublishMarker>(text) catch {
+        std.json.Bad { .. } => fail sql.Error.Decode,
+    }
+    .Some(decoded)
+}
+
+priv fn write_marker(m: PublishMarker) needs { sql.Db } fails { sql.Error } {
+    let payload = std.json.encode(m)
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let _ = sql"INSERT OR REPLACE INTO staged VALUES($PUBLISH_MARKER_ID, 0, $payload)".exec()?
+        }
+    }?
+}
+
+/// Clears any unfinished publish marker so a fresh publish can be started.
+pub fn discard_publish() needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
+        }
+    }?
+}
+
+priv fn import_id_for(replica_id: shop.Id<authority.Replica>, version: u64) -> shop.Id<authority.Import> {
+    shop.Id.new<authority.Import>(authority.sha256_hex("${replica_id}:$version"))
+}
+
+priv fn pack_part(id: shop.Id<authority.Import>, number: u64, move rows: Vec<shop.Image>) -> BuiltPart {
+    let pos = shop.Positive.new(number)
+    let payload = std.json.encode(authority.Snapshot.Part {
+        snapshot_id: shop.Id.new<authority.Snapshot>("$id")
+        part_number: pos
+        rows
+    })
+    let sha256 = authority.sha256_hex(payload)
+    BuiltPart { number: pos, payload, sha256 }
+}
+
+priv fn build_export() -> Result<BuiltExport, PublishOutcome> needs { sql.Db } fails { Error, sql.Error } {
+    let s = load_state()?
+    if !state_is_local(s) { return .Err(.NotLocal) }
+    let id = import_id_for(s.replica_id, s.version)
+    let parts: Vec<BuiltPart> = []
+    let rows: Vec<shop.Image> = []
+    let bytes: u64 = 0
+    let total_rows: u64 = 0
+    let number: u64 = 1
+
+    for entity in shop.Entity.values() {
+        let after = ""
+        while true {
+            let images = entity.images(after, PUBLISH_SCAN_ROWS)?
+            let read = images.len()
+            for image in move images {
+                let size = image.byte_len()
+                if rows.len() == authority.MAX_PART_ROWS || (bytes + size > authority.MAX_PART_BYTES && !rows.is_empty()) {
+                    if number > authority.MAX_IMPORT_PARTS {
+                        return .Err(.TooLarge { message: "This device holds more data than can be moved in one go." })
+                    }
+                    let built = pack_part(id, number, std.mem.take(mut rows))
+                    if built.payload.len() > authority.MAX_PART_BYTES {
+                        return .Err(.TooLarge { message: "One record on this device is too large to move." })
+                    }
+                    parts.push(move built)
+                    number += 1
+                    bytes = 0
+                }
+                bytes += size
+                total_rows += 1
+                after = image.entity_id.clone()
+                rows.push(move image)
+            }
+            if read < PUBLISH_SCAN_ROWS { break }
+        }
+    }
+
+    if total_rows == 0 { return .Err(.Empty) }
+    if !rows.is_empty() {
+        if number > authority.MAX_IMPORT_PARTS {
+            return .Err(.TooLarge { message: "This device holds more data than can be moved in one go." })
+        }
+        let built = pack_part(id, number, rows)
+        if built.payload.len() > authority.MAX_PART_BYTES {
+            return .Err(.TooLarge { message: "One record on this device is too large to move." })
+        }
+        parts.push(move built)
+    }
+
+    let d = authority.digest()?
+    // Ensure no local write occurred while scanning the tables.
+    if load_state()?.version != s.version {
+        return .Err(.ChangedWhilePublishing)
+    }
+    .Ok(BuiltExport { import_id: id, version: s.version, rows: total_rows, parts, digest: d })
+}
+
+priv fn total_shop_rows() -> u64 needs { sql.Db } fails { sql.Error } {
+    let total: u64 = 0
+    for e in shop.Entity.values() {
+        total += sql"SELECT count(*) FROM ${sql.ident(e.table())}".scalar<u64>()?
+    }
+    total
+}
+
+/// Rewrites every record's author/organization to `target` (matching `shop.Image.restore` on the
+/// server) and turns this database into an ordinary replica, only if no local writes happened since
+/// `expected_version`.
+priv fn finalize_published(target: shop.Member, expected_version: u64, horizon: authority.Sequence, rows: u64) -> PublishOutcome needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    let at = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            if !state_is_local(s) { return .NotLocal }
+            if s.version != expected_version {
+                let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
+                return .MovedBeforeChanges
+            }
+
+            for e in shop.Entity.values() {
+                if e is .StockMovement {
+                    let _ = sql"""
+                        UPDATE stock_movements
+                        SET organization_id = ${target.organization_id}, actor_user_id = ${target.user_id}
+                        """.exec()?
+                } else {
+                    let _ = sql"""
+                        UPDATE ${sql.ident(e.table())}
+                        SET organization_id = ${target.organization_id},
+                            created_by_user_id = ${target.user_id},
+                            updated_by_user_id = ${target.user_id}
+                        """.exec()?
+                }
+            }
+
+            let _ = sql"""
+                UPDATE replica
+                SET organization_id = ${target.organization_id},
+                    user_id = ${target.user_id},
+                    incarnation = '',
+                    applied = $horizon,
+                    next_client_sequence = 1,
+                    registered = 0,
+                    announced_schema = 0,
+                    coverage = ${Coverage.Downloaded},
+                    verified_at = $at
+                """.exec()?
+            let _ = sql"DELETE FROM outbox".exec()?
+            let _ = sql"DELETE FROM base".exec()?
+            let _ = sql"DELETE FROM staged".exec()?
+            let ver = next_version()?
+            .Published {
+                notice: Notice { version: ver, changed: .Everything }
+                horizon
+                rows
+            }
+        }
+    }?
+}
+
+/// One entry point for `pkg/sync` to publish a local shop into `target`.
+/// Handles accounts that already have a shop, interrupted or repeated publishes, sales made while
+/// publishing, and transitions the database into an ordinary replica once committed.
+pub fn publish(target: shop.Member) -> PublishOutcome needs { sql.Db, PublishTarget, std.sys.Clock } fails { Error, sql.Error } {
+    let s = load_state()?
+    if !state_is_local(s) { return .NotLocal }
+
+    if read_marker()? is .Some(marker) {
+        if marker.organization_id != target.organization_id {
+            return .MovingElsewhere { organization_id: marker.organization_id.clone() }
+        }
+        let status = PublishTarget.import_status(marker.import_id) catch {
+            PublishError.Refused { message } => {
+                discard_publish()?
+                return .Refused { message }
+            },
+            PublishError.Unconfirmed { message } => return .Unconfirmed { message },
+        }
+        match status {
+            .Committed { result } => {
+                let rows = total_shop_rows()?
+                return finalize_published(target, marker.version, result.horizon, rows)?
+            },
+            .Other { message } => {
+                discard_publish()?
+                return .Refused { message }
+            },
+            .None => {},
+        }
+    }
+
+    let exported = match build_export()? {
+        .Ok(exp) => exp,
+        .Err(outcome) => return outcome,
+    }
+
+    write_marker(PublishMarker {
+        organization_id: target.organization_id.clone()
+        user_id: target.user_id.clone()
+        import_id: exported.import_id.clone()
+        version: exported.version
+    })?
+
+    for part in exported.parts {
+        let receipt = PublishTarget.stage_part(exported.import_id, part.number, part.payload) catch {
+            PublishError.Refused { message } => {
+                discard_publish()?
+                return .Refused { message }
+            },
+            PublishError.Unconfirmed { message } => return .Unconfirmed { message },
+        }
+        if receipt.sha256 != part.sha256 {
+            return .Unconfirmed { message: "The server received something other than what this device sent. Try again." }
+        }
+        if load_state()?.version != exported.version {
+            discard_publish()?
+            return .ChangedWhilePublishing
+        }
+    }
+
+    if load_state()?.version != exported.version {
+        discard_publish()?
+        return .ChangedWhilePublishing
+    }
+
+    let req = authority.Import {
+        organization_id: target.organization_id.clone()
+        part_count: shop.Positive.new(exported.parts.len())
+        digest: exported.digest.digest.clone()
+        digest_version: exported.digest.version
+    }
+    let committed = PublishTarget.commit_import(exported.import_id, req) catch {
+        PublishError.Refused { message } => {
+            discard_publish()?
+            return .Refused { message }
+        },
+        PublishError.Unconfirmed { message } => return .Unconfirmed { message },
+    }
+
+    finalize_published(target, exported.version, committed.horizon, exported.rows)?
+}

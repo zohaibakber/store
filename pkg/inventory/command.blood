@@ -44,7 +44,7 @@ priv fn submit(actor: Option<staff.Id>, by: shop.Member, at: shop.Positive, move
 
 priv fn enqueue(actor: Option<staff.Id>, by: shop.Member, command: shop.Command) -> replica.Notice
     needs { sql.Db, std.sys.Clock } fails { staff.Error, shop.Refusal, replica.Error, sql.Error } {
-    let notice = replica.enqueue(by, command)?
+    let notice = if replica.is_local()? { replica.decide_local(command)?.notice } else { replica.enqueue(by, command)? }
     if actor is .Some(id) { staff.record_command_staff(command.id().text, id)? }
     notice
 }
