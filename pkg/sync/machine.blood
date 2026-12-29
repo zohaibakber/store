@@ -56,6 +56,9 @@ pub struct Machine {
     /// The server will not take the command at the head of the queue. Pulls carry on.
     priv held: bool = false
     priv transfer: Transfer = Transfer { parts_done: 0, parts_total: 0 }
+    /// The server has said who it is since this process started.
+    priv checked: bool = false
+    /// It has said so in this cycle.
     priv renewed: bool = false
     priv recovered: bool = false
     priv advanced: bool = false
@@ -117,11 +120,12 @@ pub fn Machine.begin(mut m: Machine, p: replica.Position) {
     m.failed = false
     m.again = false
     m.reached = false
-    m.step = if p.announce { .Register } else { .Upload }
+    m.step = if p.announce || !m.checked { .Register } else { .Upload }
 }
 
 pub fn Machine.registered(mut m: Machine, horizon: u64) {
     m.hint(horizon)
+    m.checked = true
     m.renewed = true
     m.step = .Upload
 }
@@ -129,7 +133,7 @@ pub fn Machine.registered(mut m: Machine, horizon: u64) {
 /// Nothing is left to send, or sending is held.
 pub fn Machine.drained(mut m: Machine, p: replica.Position, t: Sample) {
     if p.coverage is .NeedsSnapshot || (p.coverage is .Empty && p.cursor.n == 0) {
-        m.step = .Acquire
+        m.acquire()
         return
     }
     let following = p.coverage is .Downloaded && p.cursor.n >= m.horizon
@@ -261,7 +265,7 @@ pub fn Machine.fail(mut m: Machine, failure: Failure, t: Sample) {
 /// The server turned a request down without deciding anything.
 priv fn Machine.turned_down(mut m: Machine, r: shop.Refusal, t: Sample) {
     match r.code {
-        .EpochMismatch => m.halt(.RecoveryRequired { message: RESTORED }),
+        .EpochMismatch | .IncarnationMismatch => m.halt(.RecoveryRequired { message: RESTORED }),
         .SchemaVersionUnsupported => m.halt(.UpdateRequired { message: UPDATE }),
         .ReplicaUnknown if !m.renewed => m.step = .Register,
         .SnapshotRequired => m.repair(t),
@@ -284,8 +288,13 @@ priv fn Machine.repair(mut m: Machine, t: Sample) {
     if m.recovered {
         m.fail(.Malformed, t)
     } else {
-        m.step = .Acquire
+        m.acquire()
     }
+}
+
+/// A snapshot does not say which server made it, so the server is asked first.
+priv fn Machine.acquire(mut m: Machine) {
+    m.step = if m.renewed { .Acquire } else { .Register }
 }
 
 priv fn Machine.halt(mut m: Machine, problem: Health) {

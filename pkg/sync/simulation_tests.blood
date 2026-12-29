@@ -72,7 +72,23 @@ priv struct Network {
     priv decided: Set<shop.Id<shop.Operation>>
     priv sold: Vec<Set<shop.Id<shop.Operation>>>
     priv sales: u64 = 0
+    priv files: Vec<str>
+    priv server: str
+    priv replaced: bool = false
 }
+
+/// A submit's answer crosses the wire as JSON, and now and then arrives with an outcome that
+/// cannot be read.
+priv fn Network.wire(mut n: Network, move reply: Reply) -> Reply {
+    let .Submitted(answer) = reply else { return move reply }
+    let text = std.json.encode(answer)
+    if n.noisy && n.roll(12) == 0 { text = text.replace("\"result\":{\"_tag\":\"", "\"result\":{\"_tag\":\"?") }
+    let read: Option<authority.Answer> = try std.json.decode<authority.Answer>(text)
+    if read is .Some(sound) { return .Submitted(sound.clone()) }
+    .Failed(.Malformed { detail: "junk" })
+}
+
+priv fn database(n: Network, till: u64) -> str { n.files[till].clone() }
 
 priv fn Network.roll(mut n: Network, sides: u64) -> u64 { n.rng.next() % sides }
 
@@ -108,8 +124,12 @@ priv fn unavailable(status: u16, retry_after_secs: Option<u64>) -> remote.Failur
     .Unavailable { retry_after_secs, status: .Some(status), message: "no" }
 }
 
-priv fn Network.answer(mut n: Network, origin: u64, token: u64, request: Request) -> Reply needs { sql.Db, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error, std.os.Errno } {
+priv fn Network.answer(mut n: Network, origin: u64, token: u64, request: Request) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error, std.os.Errno } {
     if token != n.token { return .Failed(unavailable(401, .None)) }
+    // The server can say so itself, as well as leaving the device to see it.
+    if n.replaced && n.roll(4) == 0 {
+        return .Failed(.Refused { code: .Shop { code: .IncarnationMismatch }, status: 409, message: "no" })
+    }
     if n.noisy {
         match n.roll(40) {
             0 => return .Failed(unavailable(429, .Some(90))),
@@ -120,22 +140,23 @@ priv fn Network.answer(mut n: Network, origin: u64, token: u64, request: Request
             _ => {},
         }
     }
-    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { serve(mut n, origin, request)? } } catch {
-        shop.Refusal { code, message } => Reply.Failed(.Refused { code: .Shop { code }, status: 409, message: message.clone() }),
-        _ => ?,
+    provide { sql.sqlite.Open(n.server, .{}) } {
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { serve(mut n, origin, request)? } } catch {
+            shop.Refusal { code, message } => Reply.Failed(.Refused { code: .Shop { code }, status: 409, message: message.clone() }),
+            _ => ?,
+        }
     }
 }
 
-priv fn database(till: u64) -> str { "/till-$till.db" }
 
 priv fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
 
-priv fn deliver(mut n: Network, mut till: Till, e: Envelope) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno } {
+priv fn deliver(mut n: Network, mut till: Till, e: Envelope) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno } {
     let t = Sample { now: now(), draw: n.rng.next() }
     match e.packet {
         .Request { request, token } => {
             let reply = n.answer(e.to, token, request)?
-            n.post(e.to, e.id, .Answer { request: request.clone(), reply })
+            n.post(e.to, e.id, .Answer { request: request.clone(), reply: n.wire(reply) })
         },
         .Answer { request, reply } => {
             if till.waiting != .Some(e.id) { return }
@@ -147,26 +168,26 @@ priv fn deliver(mut n: Network, mut till: Till, e: Envelope) needs { sql.Db, std
             }
             till.waiting = .None
             till.token = n.token
-            provide { sql.sqlite.Open(database(e.to), .{}) } {
-                let _ = receive(mut till.device, request, reply, t)?
+            provide { sql.sqlite.Open(database(n, e.to), .{}) } {
+                let _ = advance(mut till.device, .Answered { request: request.clone(), reply: reply.clone() }, t)
             }
         },
-        .Frame(frame) => provide { sql.sqlite.Open(database(e.to), .{}) } {
+        .Frame(frame) => provide { sql.sqlite.Open(database(n, e.to), .{}) } {
             till.device.machine.connection(true, true, t)
             let _ = hear(mut till.device, frame, t)?
         },
     }
 }
 
-priv fn turn(mut n: Network, mut till: Till, i: u64) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, replica.Error, std.os.Errno } {
+priv fn turn(mut n: Network, mut till: Till, i: u64) needs { std.sys.Clock, std.sys.Fs } fails { sql.Error, replica.Error, std.os.Errno } {
     let t = Sample { now: now(), draw: n.rng.next() }
-    provide { sql.sqlite.Open(database(i), .{}) } {
+    provide { sql.sqlite.Open(database(n, i), .{}) } {
         if till.waiting.is_some() {
             if t.now < till.expires { return }
             till.waiting = .None
             till.device.machine.fail(.Offline, t)
         }
-        if prepare(mut till.device, t)? is .Send(request) {
+        if advance(mut till.device, .Ready, t) is .Send(request) {
             n.serial += 1
             till.waiting = .Some(n.serial)
             till.retried = false
@@ -176,10 +197,10 @@ priv fn turn(mut n: Network, mut till: Till, i: u64) needs { sql.Db, std.sys.Clo
     }
 }
 
-priv fn sell(mut n: Network, mut till: Till, i: u64) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, replica.Error, std.os.Errno } {
+priv fn sell(mut n: Network, mut till: Till, i: u64) needs { std.sys.Clock, std.sys.Fs } fails { sql.Error, replica.Error, std.os.Errno } {
     n.sales += 1
     let id = "$i-${n.sales}"
-    provide { sql.sqlite.Open(database(i), .{}) } {
+    provide { sql.sqlite.Open(database(n, i), .{}) } {
         try {
             let _ = replica.enqueue(cashier(), sale(id, n.sales))?
             assert n.sold[i].insert(shop.Id.new(id))
@@ -215,7 +236,7 @@ priv fn idle(tills: [Till], queue: u64) -> bool {
 
 /// The network behaves and time passes. Nothing is woken by hand, so whatever converges does so on
 /// the engine's own timers.
-priv fn quiet(mut n: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
+priv fn quiet(mut n: Network, mut tills: Vec<Till>) needs { std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
     n.noisy = false
     for round in 0..4 {
         std.sys.Clock.Test.advance(std.time.seconds(if round == 1 { 7 * 60 * 60 } else { 20 * 60 }))
@@ -235,7 +256,7 @@ priv fn quiet(mut n: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, 
     }
 }
 
-priv fn chaos(mut n: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
+priv fn chaos(mut n: Network, mut tills: Vec<Till>) needs { std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
     n.noisy = true
     for _ in 0..STEPS {
         std.sys.Clock.Test.advance(std.time.seconds(if n.roll(20) == 0 { 200 } else { 2 }))
@@ -243,7 +264,7 @@ priv fn chaos(mut n: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, 
         match n.roll(64) {
             0 => tills[i] = Till { device: Device.new(.None), token: tills[i].token },
             1 => n.token += 1,
-            2 => prune()?,
+            2 => provide { sql.sqlite.Open(n.server, .{}) } { prune()? },
             3 => tills[i].device.machine.connection(false, true, Sample { now: now(), draw: n.rng.next() }),
             4 => tills[i].device.machine.wake(.Network, now()),
             5 | 6 | 7 | 8 => sell(mut n, mut tills[i], i)?,
@@ -257,32 +278,58 @@ priv fn chaos(mut n: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, 
     }
 }
 
-test "every sale is decided once and every till converges" (seed: u64) {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.MemFs, sql.sqlite.Memory } {
-        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
-        let _ = sql.migrate([shop.schema(), authority.schema()])?
-        let _ = authority.register(cashier(), authority.Register { replica_id: shop.Id.new("owner"), schema_version: shop.Positive.new(replica.SCHEMA_VERSION), device_label: .None })?
-        let _ = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { stock().decide(cashier())? } }?
-        let n = Network { rng: std.rand.seeded(seed), decided: Set.new(), sold: [] }
-        let tills: Vec<Till> = []
-        for i in 0..TILLS {
-            provide { sql.sqlite.Open(database(i), .{}) } {
-                let _ = sql.migrate([shop.schema(), replica.schema()])?
-                let _ = replica.open(cashier())?
-            }
-            n.sold.push(Set.new())
-            tills.push(Till { device: Device.new(.None) })
+/// Puts an older copy of the server's database back, or an empty one, under a new name.
+priv fn replace_server(n: Network, older: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, shop.Refusal, std.sys.IoError, std.os.Errno } {
+    if older {
+        std.sys.Fs.write(n.server, std.sys.Fs.read("${n.server}.kept")?)?
+        provide { sql.sqlite.Open(n.server, .{}) } { let _ = sql"UPDATE state SET incarnation = 'restored'".exec()? }
+    } else {
+        std.sys.Fs.remove(n.server)?
+        provide { sql.sqlite.Open(n.server, .{}) } { open_shop()? }
+    }
+}
+
+priv fn open_shop() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, shop.Refusal, std.os.Errno } {
+    let _ = sql.migrate([shop.schema(), authority.schema()])?
+    let _ = authority.register(cashier(), owner())?
+    let _ = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { stock().decide(cashier())? } }?
+}
+
+priv fn owner() -> authority.Register {
+    authority.Register { replica_id: shop.Id.new("owner"), schema_version: shop.Positive.new(replica.SCHEMA_VERSION), device_label: .None }
+}
+
+priv fn set_up(mut n: Network, mut tills: Vec<Till>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, shop.Refusal, replica.Error, std.os.Errno } {
+    provide { sql.sqlite.Open(n.server, .{}) } { open_shop()? }
+    for i in 0..TILLS {
+        provide { sql.sqlite.Open(database(n, i), .{}) } {
+            let _ = sql.migrate([shop.schema(), replica.schema()])?
+            let _ = replica.open(cashier())?
         }
+        n.sold.push(Set.new())
+        tills.push(Till { device: Device.new(.None) })
+    }
+}
+
+test "every sale is decided once and every till converges" (seed: u64) {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let dir = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        let files: Vec<str> = [dir.join("till-$i.db")? for i in 0..TILLS]
+        let n = Network { rng: std.rand.seeded(seed), decided: Set.new(), sold: [], files, server: dir.join("server.db")? }
+        let tills: Vec<Till> = []
+        set_up(mut n, mut tills)?
         quiet(mut n, mut tills)?
         chaos(mut n, mut tills)?
         quiet(mut n, mut tills)?
 
-        let rows = records()?
-        let horizon = authority.state(cashier())?.horizon.n
+        let rows: Vec<shop.Image> = provide { sql.sqlite.Open(n.server, .{}) } { records()? }
+        let horizon: u64 = provide { sql.sqlite.Open(n.server, .{}) } { authority.state(cashier())?.horizon.n }
         let sold: u64 = 0
         for i in 0..TILLS {
             sold += n.sold[i].len()
-            provide { sql.sqlite.Open(database(i), .{}) } {
+            provide { sql.sqlite.Open(database(n, i), .{}) } {
                 let p = replica.position()?
                 std.test.assert_eq("seed $seed till $i pending", p.pending, 0)
                 std.test.assert_eq("seed $seed till $i cursor", p.cursor.n, horizon)
@@ -297,7 +344,43 @@ test "every sale is decided once and every till converges" (seed: u64) {
             }
         }
         std.test.assert_eq("seed $seed decisions", n.decided.len(), sold)
-        std.test.assert_eq("seed $seed receipts", sql"SELECT count(*) FROM receipts".scalar<u64>()?, sold)
+        let receipts: u64 = provide { sql.sqlite.Open(n.server, .{}) } { sql"SELECT count(*) FROM receipts".scalar<u64>()? }
+        std.test.assert_eq("seed $seed receipts", receipts, sold)
         std.test.assert_eq("seed $seed horizon", horizon, sold)
+    }
+}
+
+test "a replaced server halts every till and settles nothing it did not decide" (seed: u64) {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let dir = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        let files: Vec<str> = [dir.join("till-$i.db")? for i in 0..TILLS]
+        let n = Network { rng: std.rand.seeded(seed), decided: Set.new(), sold: [], files, server: dir.join("server.db")? }
+        let tills: Vec<Till> = []
+        set_up(mut n, mut tills)?
+        quiet(mut n, mut tills)?
+        std.sys.Fs.write("${n.server}.kept", std.sys.Fs.read(n.server)?)?
+        chaos(mut n, mut tills)?
+        let first = std.mem.replace(mut n.decided, Set.new())
+        replace_server(n, seed % 2 == 0)?
+        n.replaced = true
+        chaos(mut n, mut tills)?
+        quiet(mut n, mut tills)?
+
+        for i in 0..TILLS {
+            provide { sql.sqlite.Open(database(n, i), .{}) } {
+                std.test.assert_eq("seed $seed till $i", tills[i].device.machine.status(false).health, .RecoveryRequired { message: RESTORED })
+                for id in n.sold[i].items_view() {
+                    let progress = replica.progress(id)?
+                    let kept = if progress is .Some(at) {
+                        at.status is .Pending || first.contains(id) || n.decided.contains(id)
+                    } else {
+                        false
+                    }
+                    std.test.assert_eq("seed $seed sale $id kept", kept, true)
+                }
+            }
+        }
     }
 }

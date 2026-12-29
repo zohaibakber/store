@@ -36,41 +36,19 @@ priv fn exchange(mut d: Device, request: Request) -> Reply needs { sql.Db, remot
 /// Performs at most one round trip. Call again until the step is a rest, and on a wake or when the
 /// rest ends.
 priv fn tick(mut d: Device) -> Step needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
-    let failure: Option<Failure> = try {
-        advance(mut d)?
-        .None
-    } catch {
-        replica.Error.EpochChanged => .Some(failure_from(.EpochChanged)),
-        replica.Error.IncarnationChanged => .Some(failure_from(.IncarnationChanged)),
-        replica.Error.OtherReplica => .Some(failure_from(.OtherReplica)),
-        replica.Error.SentBeforeRegistration => .Some(failure_from(.SentBeforeRegistration)),
-        replica.Error.ReceiptMismatch => .Some(failure_from(.ReceiptMismatch)),
-        replica.Error.BadSnapshot { .. } => .Some(.Malformed),
-        replica.Error.SnapshotBehind => .Some(.Malformed),
-        replica.Error.NotOpen => .Some(.Storage),
-        replica.Error.NotRegistered => .Some(.Storage),
-        _ => .Some(.Storage),
-    }
-    if failure is .Some(reason) {
-        d.snapshot = .None
-        d.machine.fail(reason, sample())
-    }
-    report(mut d, false)
-    d.machine.step()
-}
-
-priv fn advance(mut d: Device) needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } fails { replica.Error, sql.Error } {
-    match prepare(mut d, sample())? {
+    match advance(mut d, .Ready, sample()) {
         .Idle => {},
         .Changed(n) => Observer.changed(n),
         .Send(request) => {
             report(mut d, false)
             let reply = exchange(mut d, request) catch { e => Reply.Failed(e) }
             // Cancelled: the server may have decided, and the same command will be sent again.
-            if std.tasks.scope_cancelled() { return }
-            if receive(mut d, request, reply, sample())? is .Some(n) { Observer.changed(n) }
+            if std.tasks.scope_cancelled() { return d.machine.step() }
+            if advance(mut d, .Answered { request, reply }, sample()) is .Changed(n) { Observer.changed(n) }
         },
     }
+    report(mut d, false)
+    d.machine.step()
 }
 
 /// Tells the observer when what a person sees has changed.

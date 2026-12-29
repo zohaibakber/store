@@ -37,6 +37,41 @@ priv enum Work {
     Idle
 }
 
+priv enum Input {
+    Ready
+    Answered { request: Request, reply: Reply }
+}
+
+/// Moves the device on, up to the next request or the next change on the screen. A replica that
+/// cannot do what was asked becomes a state a person can see, never an error for the caller.
+priv fn advance(mut d: Device, input: Input, t: Sample) -> Work needs { sql.Db, std.sys.Clock } {
+    let failure: Failure = try {
+        return match input {
+            .Ready => prepare(mut d, t)?,
+            .Answered { request, reply } => match receive(mut d, request, reply, t)? {
+                .Some(notice) => .Changed(notice),
+                .None => .Idle,
+            },
+        }
+    } catch {
+        replica.Error.EpochChanged => .Restored,
+        replica.Error.IncarnationChanged => .Restored,
+        replica.Error.BadSnapshot { .. } => .Malformed,
+        replica.Error.SnapshotBehind => .Malformed,
+        replica.Error.OtherReplica => invalid("The authority registered a different replica identity."),
+        replica.Error.SentBeforeRegistration => invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved."),
+        replica.Error.ReceiptMismatch => invalid("The receipt does not match the command."),
+        replica.Error.NotOpen => .Storage,
+        replica.Error.NotRegistered => .Storage,
+        _ => .Storage,
+    }
+    d.snapshot = .None
+    d.machine.fail(failure, t)
+    .Idle
+}
+
+priv fn invalid(message: str) -> Failure { .Protocol(shop.Refusal.invalid(message)) }
+
 /// The next request to send. Every transaction has ended by the time it leaves.
 priv fn prepare(mut d: Device, t: Sample) -> Work needs { sql.Db } fails { replica.Error, sql.Error } {
     loop {
@@ -101,6 +136,10 @@ priv fn receive(mut d: Device, request: Request, reply: Reply, t: Sample) -> Opt
         .Submitted(answer) => {
             let .Submit(input) = request else { fail sql.Error.Usage }
             if answer.receipt.operation_id != input.operation_id { fail replica.Error.ReceiptMismatch }
+            // A replaced server's answer settles nothing.
+            if answer.page is .Some(page) && d.incarnation is .Some(known) && page.incarnation != known {
+                fail replica.Error.IncarnationChanged
+            }
             let result = replica.settle(answer)?
             let horizon = answer.receipt.commit_sequence.n
             let reached = false
@@ -179,25 +218,12 @@ priv fn failure_of(f: remote.Failure) -> Failure {
         .Unavailable { retry_after_secs: .Some(seconds), .. } => .RetryAfter { millis: std.num.min(seconds, 300) * 1_000 },
         .Refused { code: .Shop { code }, message, .. } => .Protocol(shop.Refusal { code, message: message.clone() }),
         .Refused { code: .Other { code }, message, .. } => {
-            if code == "INCARNATION_MISMATCH" { return .Restored }
             if code == "ENTITY_WRITE_FAILED" { return .Protocol(shop.Refusal { code: .InvalidOperation, message: message.clone() }) }
             .Refused
         },
         .Refused { .. } => .Refused,
         .Malformed { .. } => .Malformed,
         _ => .Offline,
-    }
-}
-
-/// What a replica error means for syncing.
-priv fn failure_from(e: replica.Error) -> Failure {
-    match e {
-        .EpochChanged | .IncarnationChanged => .Restored,
-        .BadSnapshot { .. } | .SnapshotBehind => .Malformed,
-        .OtherReplica => .Protocol(shop.Refusal.invalid("The authority registered a different replica identity.")),
-        .SentBeforeRegistration => .Protocol(shop.Refusal.invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved.")),
-        .ReceiptMismatch => .Protocol(shop.Refusal.invalid("The receipt does not match the command.")),
-        .NotOpen | .NotRegistered => .Storage,
     }
 }
 
