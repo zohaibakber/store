@@ -43,7 +43,7 @@ pub fn receive_delivery(by: shop.Member, id: shop.Id<shop.PurchaseOrder>, entrie
             let batches: Vec<shop.Write> = []
             for entry in entries {
                 let item = required(entry.line, "This order line")?.entity.line
-                if item.purchase_order_id != id { fail shop.Refusal.conflict("This line belongs to a different purchase order.") }
+                if item.purchase_order_id != id { fail shop.Refusal { code: .EntityRelationInvalid, message: "This order line no longer exists." } }
                 let stored = required(item.product_id, "This product")?
                 let packs = received(entry.packs, "Pack")?
                 let units = received(entry.units, "Unit")?
