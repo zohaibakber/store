@@ -1,0 +1,106 @@
+namespace analytics
+
+/// The home page's figures, or `.None` before the first run.
+pub fn Latest.summary(l: Latest) -> Option<insights.Summary> {
+    std.sync.Shared.with_mutex(l.slot, { mut held =>
+        if held.run is .Some(run) { .Some(run.summary.clone()) } else { .None }
+    })
+}
+
+/// The stock plans of the products asked for, in that order, leaving out any the run does not have.
+/// `.None` before the first run.
+pub fn Latest.products(l: Latest, ids: [shop.Id<shop.Product>]) -> Option<Vec<insights.ProductInsight>> {
+    std.sync.Shared.with_mutex(l.slot, { mut held =>
+        if held.run is .Some(run) {
+            let found: Vec<insights.ProductInsight> = []
+            for id in ids {
+                if run.places.lookup(id.clone()) is .Some(at) { found.push(run.rows[at].insight.clone()) }
+            }
+            .Some(move found)
+        } else {
+            .None
+        }
+    })
+}
+
+/// Which products the restock list shows.
+@derive(Copy, Eq, Show)
+pub enum View { Action, Out, Critical, Low, Overstock, Dead, All }
+
+pub fn View.shows(v: View, status: insights.Status) -> bool {
+    match v {
+        .Action => status is .Out | .Critical | .Low,
+        .Out => status is .Out,
+        .Critical => status is .Critical,
+        .Low => status is .Low,
+        .Overstock => status is .Overstock,
+        .Dead => status is .Dead,
+        .All => !(status is .Inactive),
+    }
+}
+
+@derive(Eq, Show)
+pub struct Filter {
+    pub view: View
+    /// Part of a product's name, in any case. Blank shows every name.
+    pub search: str
+    pub orders_only: bool
+}
+
+/// Where the next page starts, in one run.
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    priv number: u64
+    priv next: u64
+}
+
+pub struct RestockPage {
+    pub rows: Vec<insights.ProductInsight>
+    pub next: Option<Cursor>
+    /// The number of rows the filter shows, counted for the first page only.
+    pub total: Option<u64>
+    /// The cursor was from an earlier run. Start again from the first page.
+    pub cursor_expired: bool
+}
+
+priv fn shown(row: Row, view: View, orders_only: bool, term: str) -> bool {
+    view.shows(row.insight.status) && (!orders_only || row.insight.order.is_some()) && row.name_key.contains(term)
+}
+
+/// One page of the restock list, most urgent first. `.None` before the first run.
+pub fn Latest.restock_page(l: Latest, filter: Filter, cursor: Option<Cursor>, limit: u64) -> Option<RestockPage> {
+    let term = std.text.lower(filter.search.trim())
+    std.sync.Shared.with_mutex(l.slot, { mut held =>
+        if held.run is .Some(run) {
+            .Some(page(held.number, run, filter.view, filter.orders_only, term, cursor, limit))
+        } else {
+            .None
+        }
+    })
+}
+
+priv fn page(number: u64, run: Run, view: View, orders_only: bool, term: str, cursor: Option<Cursor>, limit: u64) -> RestockPage {
+    let from: u64 = 0
+    if cursor is .Some(c) {
+        if c.number != number {
+            return RestockPage { rows: [], next: .None, total: .None, cursor_expired: true }
+        }
+        from = c.next
+    }
+    let rows: Vec<insights.ProductInsight> = []
+    let next: Option<Cursor> = .None
+    let total: u64 = 0
+    let last: u64 = from
+    for at in from..run.rows.len() {
+        if !shown(run.rows[at], view, orders_only, term) { continue }
+        total += 1
+        if rows.len() < limit {
+            rows.push(run.rows[at].insight.clone())
+            last = at + 1
+        } else {
+            next = .Some(Cursor { number, next: last })
+            if cursor.is_some() { break }
+        }
+    }
+    RestockPage { rows: move rows, next, total: if cursor.is_none() { .Some(total) } else { .None }, cursor_expired: false }
+}
