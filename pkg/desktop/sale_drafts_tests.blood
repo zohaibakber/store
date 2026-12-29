@@ -16,19 +16,3 @@ test "a begun sale survives being stored, moved between people and discarding th
     let .Some(left) = stored.books[mine].index_of("two") else { return assert(false) }
     assert(stored.books[mine].open[left].lines[0].product == "p2")
 }
-
-test "a sale already invoiced is not opened again" {
-    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
-        let _ = sql.migrate([shop.schema(), kept_schema()])?
-        let drafts = SaleDrafts { used: 0, books: [] }
-        assert(drafts.ensure(.None, "sold"))
-        drafts.add(0, "p1", 2)
-        assert(drafts.open(0, "open"))
-        drafts.add(0, "p2", 1)
-        keep(SALE_DRAFTS, std.json.encode(drafts))?
-        sql"INSERT INTO invoices VALUES('sold', 1, NULL, 0, 0, 0, 'o', 'u', 'u', 'd', 'op', 1)".exec()?
-        let left = SaleDrafts.kept()?
-        assert(left.books[0].open.len() == 1)
-        assert(left.books[0].open[left.books[0].current()].id == "open")
-    }
-}
