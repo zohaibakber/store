@@ -19,8 +19,6 @@ pub enum ShopRequest {
     StageRestore { source_path: str }
     DiscardRestore
     ApplyRestore
-    CheckUpdate
-    InstallUpdate
     Synced(Vec<Tag>)
     Status(sync.Status)
     Sent { rows: u64 }
@@ -40,7 +38,6 @@ pub enum ShopNews {
     /// This device's records, counted, are now the organization's.
     MovedIn(str)
     Backup(BackupNews)
-    Update(update.Event)
     /// No shop can be opened, and why.
     Unavailable(str)
 }

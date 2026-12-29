@@ -15,6 +15,11 @@ priv struct Config {
     api_url: str,
     stub: bool,
     stub_server: str,
+    stub_open: Option<str>,
+    stub_save: Option<str>,
+    update_url: Option<str>,
+    update_initial_ms: i64,
+    appimage: Option<str>,
     temp_dir: str,
     started_ns: u64,
 }
@@ -63,6 +68,14 @@ priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.En
     let auth_url = if stub { NOWHERE.clone() } else { std.sys.Env.var("STORE_AUTH_URL") ?? AUTH_URL.clone() }
     let api_url = if stub { NOWHERE.clone() } else { std.sys.Env.var("STORE_API_URL") ?? API_URL.clone() }
     let stub_server = std.sys.Env.var("STORE_STUB_SERVER") ?? std.path.join(data, "stub-server")
+    let stub_open = std.sys.Env.var("STORE_STUB_OPEN")
+    let stub_save = std.sys.Env.var("STORE_STUB_SAVE")
+    let update_url = std.sys.Env.var("STORE_UPDATE_URL")
+    let update_initial_ms: i64 = match std.sys.Env.var("STORE_UPDATE_INITIAL_MS") {
+        .Some(raw) => (try std.num.parse_i64(raw)).ok() ?? UPDATE_INITIAL_DELAY_MS
+        .None => UPDATE_INITIAL_DELAY_MS
+    }
+    let appimage = std.sys.Env.var("APPIMAGE")
     Config {
         data
         logs
@@ -71,6 +84,11 @@ priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.En
         api_url
         stub
         stub_server
+        stub_open
+        stub_save
+        update_url
+        update_initial_ms
+        appimage
         temp_dir: std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TEMP") ?? "/tmp"
         started_ns
     }
@@ -123,7 +141,14 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
     let browsers = std.sync.Channel<Attempt>.new(0)
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
     let devices = std.sync.Channel<Job>.new(0)
+    let updater = std.sync.Channel<UpdateRequest>.new(0)
     let files = Files { data: config.data.clone(), logs: config.logs.clone() }
+    let update_config = UpdateConfig {
+        base_url: config.update_url.clone()
+        updates_dir: files.path("updates")
+        appimage: config.appimage.clone()
+        initial_delay_ms: config.update_initial_ms
+    }
     let session = remote.SessionState.new()
     let vault = remote.MemoryVaultStore.new()
     let stub: Option<str> = if config.stub { .Some(config.stub_server.clone()) } else { .None }
@@ -144,13 +169,17 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
         }
     }
     let code: u8 = 0
+    let pending_install: Option<(str, str)> = .None
     scope {
         let shop = fork { shop_task(io) }
         let network = fork { run_net_lane(nets, out, files, auth, config.stub, session, vault) }
         let browser = fork { run_browser_lane(browsers, out, auth, config.stub, waits) }
-        let device = fork { run_device_lane(devices, out, files, config.stub) }
-        let lanes = Lanes { requests, reads, nets, browsers, devices }
-        code = window(config, files, out, lanes, waits)
+        let device = fork { run_device_lane(devices, out, files, config.stub, config.stub_open, config.stub_save) }
+        let updates = fork { update_lane(updater, out, update_config) }
+        let lanes = Lanes { requests, reads, nets, browsers, devices, updater }
+        let (exit_code, install) = window(config, files, out, lanes, waits)
+        code = exit_code
+        pending_install = install
         waits.cancel(0)
         waits.cancel(1)
         requests.close()
@@ -160,9 +189,17 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
         nets.close()
         browsers.close()
         devices.close()
+        let _ = updater.try_send(.Stop)
+        updater.close()
         network.join_ok()
         browser.join_ok()
         device.join_ok()
+        updates.join_ok()
+    }
+    if pending_install is .Some((staged, dest)) {
+        if install_staged_update(staged, dest, config.appimage, false) is .Err(err) {
+            say("Update install failed: ${err.message()}")
+        }
     }
     io.release()
     requests.release()
@@ -170,6 +207,7 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
     nets.release()
     browsers.release()
     devices.release()
+    updater.release()
     session.release()
     vault.release()
     let Outbox { queue, .. } = move out
@@ -184,15 +222,17 @@ priv struct Lanes {
     nets: view std.sync.Channel<Job>
     browsers: view std.sync.Channel<Attempt>
     devices: view std.sync.Channel<Job>
+    updater: view std.sync.Channel<UpdateRequest>
 }
 
-/// With `STORE_STUB`, prints to nowhere and saves files into the data folder.
-priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool)
+/// With `STORE_STUB`, prints to nowhere and uses `STORE_STUB_OPEN`/`STORE_STUB_SAVE` (or `<data>/saved`).
+priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool, stub_open: Option<str>, stub_save: Option<str>)
     needs { kit.WindowInbox, platform.WinPlatformSys, std.sys.Clock, std.sys.Fs, std.sys.Process }
 {
     if stub {
         let paper = std.sync.Mutex.new(platform.MemoryPrinters { printers: ["Counter", "Office"], default_name: .Some("Counter"), submitted: [] })
-        let answers = platform.MemoryDialogs { next_open: .None, next_save: .Some(files.path("saved")) }
+        let save_path = stub_save.clone() ?? files.path("saved")
+        let answers = platform.MemoryDialogs { next_open: stub_open.clone(), next_save: .Some(save_path) }
         provide { platform.Browser.Live, platform.Dialogs.Memory(answers), platform.Printers.Memory(paper) } { device_lane(jobs, out) }
         let _ = std.sync.Mutex.into_inner(move paper)
     } else {
@@ -246,7 +286,7 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> u8
+priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> (u8, Option<(str, str)>)
     needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark(), SaleDrafts.default())
@@ -274,7 +314,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
             if !opened {
                 if !runner.is_open(ui.app.MAIN) {
                     say("Tabaaq could not open a window.")
-                    return 2
+                    return (2, .None)
                 }
                 opened = true
                 if timing { say("first frame ${(std.perf.now_ns() - config.started_ns) / 1_000_000} ms") }
@@ -326,9 +366,18 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
                 runner.wake_now()
             }
             dispatch(mut model, lanes, waits, mut attempts)
+            if model.updates.install_requested { break }
         }
     }
-    0
+    let install: Option<(str, str)> = if model.updates.phase == .Downloaded {
+        match (model.updates.staged_path, model.updates.dest_path) {
+            (.Some(staged), .Some(dest)) => .Some((staged.clone(), dest.clone()))
+            _ => .None
+        }
+    } else {
+        .None
+    }
+    (0, install)
 }
 
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -365,6 +414,9 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
             }
             .Shop(request) => {
                 let _ = lanes.requests.try_send(move request)
+            }
+            .Update(request) => {
+                let _ = lanes.updater.try_send(move request)
             }
             .StopReading => {}
             .Net { epoch, command } => {

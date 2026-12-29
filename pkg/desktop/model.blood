@@ -405,7 +405,6 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
             m.toasts[last].detail = "$counts from this device now sync with $name."
         }
         .Backup(news) => m.take_backup_news(move news, mut cmds)
-        .Update(event) => m.apply_update_event(event, mut cmds)
         .Unavailable(message) => {
             m.shop.adopting = false
             m.shop.unavailable = message.clone()
@@ -419,7 +418,13 @@ pub fn Model.toast_with(mut m: Model, title: str, detail: str, tone: kit.Tone, m
     cmds.after(std.time.millis(TOAST_MS), .Dismiss(m.toast_ids))
 }
 
+pub fn Model.toast_persistent(mut m: Model, title: str, detail: str, tone: kit.Tone) {
+    m.toast_ids += 1
+    m.toasts.push(kit.Toast { id: m.toast_ids, title: title.clone(), detail: detail.clone(), tone })
+}
+
 priv fn Model.take_backup_news(mut m: Model, move news: BackupNews, mut cmds: ui.Cmds<Msg>) {
+    let was_staged = news is .Staged(_)
     match news {
         .Saved { file_name, bytes } => m.toast_with("Backup saved", "$file_name, ${format_backup_size(bytes)}", .Success, mut cmds)
         .BackupFailed { message } => m.toast_with("Backup not saved", message, .Danger, mut cmds)
@@ -443,5 +448,7 @@ priv fn Model.take_backup_news(mut m: Model, move news: BackupNews, mut cmds: ui
             other => m.screen = move other
         }
         m.settle(move turn, mut cmds)
+    } else if was_staged {
+        m.jobs.push(.Shop(.DiscardRestore))
     }
 }

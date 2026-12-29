@@ -5,15 +5,17 @@ pub struct UpdateView {
     pub phase: update.Phase = .Idle
     pub version: str = ""
     pub staged_path: Option<str> = .None
+    pub dest_path: Option<str> = .None
     pub checking: bool = false
+    pub check_toast_id: Option<u64> = .None
+    pub install_requested: bool = false
 }
 
 pub enum UpdateMsg {
     Check
     Install
     Event(update.Event)
-    Ready { version: str, staged_path: str }
-    CheckFinished
+    Ready { version: str, staged_path: str, dest_path: str }
 }
 
 priv fn update_tone(kind: update.ToastKind) -> kit.Tone {
@@ -21,6 +23,36 @@ priv fn update_tone(kind: update.ToastKind) -> kit.Tone {
         .Info => .Neutral
         .Success => .Success
         .Error => .Danger
+    }
+}
+
+/// Replaces the in-flight checking toast in place when present, otherwise adds a new toast.
+priv fn Model.settle_check_toast(mut m: Model, title: str, detail: str, tone: kit.Tone, mut cmds: ui.Cmds<Msg>) {
+    match m.updates.check_toast_id {
+        .Some(id) => {
+            m.updates.check_toast_id = .None
+            let found = false
+            for i in 0..m.toasts.len() {
+                if m.toasts[i].id == id {
+                    m.toasts[i] = kit.Toast { id, title: title.clone(), detail: detail.clone(), tone }
+                    found = true
+                    break
+                }
+            }
+            if found {
+                cmds.after(std.time.millis(5_000), .Dismiss(id))
+            } else {
+                m.toast_with(title, detail, tone, mut cmds)
+            }
+        }
+        .None => m.toast_with(title, detail, tone, mut cmds)
+    }
+}
+
+priv fn Model.close_check_toast(mut m: Model) {
+    if m.updates.check_toast_id is .Some(id) {
+        m.updates.check_toast_id = .None
+        m.toasts.retain({ toast => toast.id != id })
     }
 }
 
@@ -41,56 +73,41 @@ pub fn Model.apply_update_event(mut m: Model, event: update.Event, mut cmds: ui.
     }
     match event {
         .Downloaded { version } => {
+            m.close_check_toast()
             let notice = update.update_ready_toast(version)
-            m.toast_with(notice.title, notice.description, update_tone(notice.kind), mut cmds)
+            m.toast_persistent(notice.title, notice.description, update_tone(notice.kind))
         }
         _ => {
             if was_checking && settled {
                 if update.toast_for_check(event, VERSION) is .Some(notice) {
-                    m.toast_with(notice.title, notice.description, update_tone(notice.kind), mut cmds)
+                    m.settle_check_toast(notice.title, notice.description, update_tone(notice.kind), mut cmds)
                 }
             }
         }
     }
 }
 
-/// Runs a requested update check or install against `update.Feed.github`.
+/// Runs a requested update check or install against the dedicated update lane.
 pub fn Model.run_update_msg(mut m: Model, msg: UpdateMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Check => {
             if m.updates.checking { return }
             m.updates.checking = true
-            m.toast_with("Checking for updates\u{2026}", "", .Neutral, mut cmds)
-            m.jobs.push(.Shop(.CheckUpdate))
+            m.toast_ids += 1
+            let id = m.toast_ids
+            m.updates.check_toast_id = .Some(id)
+            m.toasts.push(kit.Toast { id, title: "Checking for updates\u{2026}", detail: "", tone: .Neutral })
+            m.jobs.push(.Update(.Check))
         }
         .Install => {
             if !update.can_install(m.writes_in_flight > 0, m.updates.phase) { return }
-            m.jobs.push(.Shop(.InstallUpdate))
+            m.updates.install_requested = true
         }
         .Event(event) => m.apply_update_event(event, mut cmds)
-        .Ready { version, staged_path } => {
+        .Ready { version, staged_path, dest_path } => {
             m.updates.staged_path = .Some(staged_path.clone())
+            m.updates.dest_path = .Some(dest_path.clone())
             m.apply_update_event(.Downloaded { version: version.clone() }, mut cmds)
         }
-        .CheckFinished => m.updates.checking = false
-    }
-}
-
-/// Checks the configured release feed and reports the result as an `update.Event`.
-pub fn check_for_updates(current_version: str) -> update.Event
-    needs { http.Client }
-{
-    let current = match (try update.parse_version(current_version)) {
-        .Ok(v) => v
-        .Err(err) => return update.error_event(err)
-    }
-    let feed = match (try update.Feed.github("zohaibakber", "store", std.os.target())) {
-        .Ok(f) => f
-        .Err(err) => return update.error_event(err)
-    }
-    match (try update.check_feed(feed, current)) {
-        .Ok(.Some(manifest)) => .Available { version: manifest.raw_version }
-        .Ok(.None) => .NotAvailable
-        .Err(err) => update.error_event(err)
     }
 }

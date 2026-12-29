@@ -187,6 +187,7 @@ pub enum Job {
     /// Ends the wait for the browser.
     Abandon
     Shop(ShopRequest)
+    Update(UpdateRequest)
     /// The reads of a shop that is closing end here.
     StopReading
 }

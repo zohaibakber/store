@@ -495,7 +495,7 @@ priv fn stage_backup_file(io: ShopIo, path: str, source_path: str) -> Result<Pen
 
 /// Serves writes and news in the order they arrive, until another shop is wanted.
 priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync.Control, forecasts: Forecasts, moves: std.sync.Channel<Move>) -> Next
-    needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+    needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
 {
     let files = io.files
     let moving = false
@@ -651,19 +651,6 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                     }
                 }
             }
-            .CheckUpdate => {
-                let event: update.Event = if io.remote.stub is .Some(_) {
-                    .NotAvailable
-                } else {
-                    provide { http.DnsLookup, http.Client.Live } {
-                        check_for_updates(VERSION)
-                    }
-                }
-                tell(io, .Update(event))
-            }
-            .InstallUpdate => {
-                // Runs on the shop task between commands, so no write is in flight.
-            }
             .Synced(tags) => {
                 let msg = Msg.Changed(tags.clone())
                 forecasts.heard(msg)
@@ -713,7 +700,7 @@ priv layer Counted(requests: std.sync.Channel<ShopRequest>): replica.PublishTarg
     fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { replica.PublishError } {
         let receipt = replica.PublishTarget.stage_part(id, number, payload)?
         let part: Result<authority.Snapshot.Part, std.json.Bad> = try std.json.decode<authority.Snapshot.Part>(payload)
-        if part is .Ok(sent) { let _ = requests.try_send(.Sent { rows: sent.rows.len() }) }
+        if part is .Ok(sent) { let _ = requests.try_send(.Sent { rows: sent.rows.items.len() }) }
         receipt
     }
 
