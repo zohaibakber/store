@@ -39,6 +39,10 @@ pub struct Turn {
     pub toasts: Vec<str>,
     pub later: Vec<Later>,
     pub epoch: u64,
+    /// The page's own route, rewritten without making the screen again.
+    pub patch: Option<Route> = .None,
+    /// Where the keyboard is asked to go.
+    pub focus: Option<ui.Id> = .None,
 }
 
 pub fn Turn.run(mut t: Turn, move command: Command) {
@@ -60,6 +64,10 @@ pub fn Turn.browse(mut t: Turn) { t.jobs.push(.Browser { epoch: t.epoch }) }
 pub fn Turn.abandon(mut t: Turn) { t.jobs.push(.Abandon) }
 
 pub fn Turn.go(mut t: Turn, route: Route) { t.goto = .Some(route.clone()) }
+
+pub fn Turn.stay(mut t: Turn, route: Route) { t.patch = .Some(route.clone()) }
+
+pub fn Turn.look(mut t: Turn, at: ui.Id) { t.focus = .Some(at) }
 
 pub fn Turn.toast(mut t: Turn, title: str) { t.toasts.push(title.clone()) }
 

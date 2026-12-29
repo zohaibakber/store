@@ -221,6 +221,8 @@ priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
         let Later { ms, what } = move later
         cmds.after(std.time.millis(ms), .Due { epoch: turn.epoch, what: move what })
     }
+    if turn.patch is .Some(route) { m.history.current = route.clone() }
+    if turn.focus is .Some(at) { cmds.focus(at) }
     if turn.goto is .Some(route) {
         m.history.go(route)
         m.arrive()

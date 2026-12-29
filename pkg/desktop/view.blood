@@ -124,7 +124,7 @@ pub fn focus_of(m: Model) -> Option<ui.Id> {
         .Some(.Recovery) => .Some(panel_id(.Recovery).child("written").child("action"))
         .Some(.Search) => if m.search is .Some(search) { search_focus(search) } else { .None }
         .Some(_) => screen_focus(m.screen, m)
-        .None => if m.covered() || m.history.current is .SignIn { screen_focus(m.screen, m) } else { .None }
+        .None => screen_focus(m.screen, m)
     }
 }
 
