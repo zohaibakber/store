@@ -1,0 +1,60 @@
+namespace kit
+
+/// Which column the rows are ordered by.
+@derive(Copy, Eq)
+pub struct Order { pub column: u64, pub ascending: bool }
+
+priv fn sorted_head<Msg>(mut v: ui.View<Msg>, cols: [Column], w: [f32], sortable: [bool], order: Order, t: Theme, press: |u64| -> Msg) {
+    for c in 0..cols.len {
+        if w[c] == 0.0 { continue }
+        let room = w[c]
+        v.row_ix(c, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: TABLE_HEAD_H } }) { mut v =>
+            let align: ui.TextAlign = if cols[c].numeric { .Right } else { .Left }
+            let st = v.style(ui.Style {
+                font: ui.Font.aligned(TEXT_XS, font(TEXT_XS, .Medium).face, align)
+                color: .Some(t.muted_fg)
+                bg: .Some(ui.Color.clear())
+                pad: ui.Insets.xy(CELL_PAD, (TABLE_HEAD_H - 16.0) / 2.0)
+                hover_bg: if sortable[c] { .Some(t.accent) } else { .None }
+            })
+            if sortable[c] {
+                let mark = if order.column != c { "" } else if order.ascending { " ↑" } else { " ↓" }
+                v.button_box("sort", "${cols[c].title}$mark", .Fill, .Fill, st, press(c))
+            } else {
+                v.row("title", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if cols[c].numeric { .End } else { .Start }, pad: ui.Insets.xy(CELL_PAD, 0.0) }) { mut v =>
+                    text(mut v, "label", cols[c].title, TEXT_XS, .Medium, t.muted_fg)
+                }
+            }
+        }
+    }
+}
+
+priv fn sorted_body<Msg>(mut v: ui.View<Msg>, label: str, blank: Blank, cols: [Column], w: [f32], count: u64, state: TableState, t: Theme, line: ui.StyleId, cell: |u64, u64| -> Cell) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("body", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.describe(0, label)
+        if count == 0 {
+            v.col("none", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                icon(mut v, "icon", blank.icon, 20.0, t.muted_fg)
+                text(mut v, "title", blank.title, TEXT_BASE, .Medium, t.fg)
+            }
+        } else {
+            rows(mut v, cols, w, count, state, t, line, { _ => false }, cell)
+        }
+    }
+}
+
+/// [[table]] with column titles that can be pressed to order the rows.
+pub fn sorted_table<Msg>(mut v: ui.View<Msg>, key: str, label: str, blank: Blank, cols: [Column], sortable: [bool], order: Order, count: u64, state: TableState, w: f32, t: Theme, cell: |u64, u64| -> Cell, send: |TableMsg| -> Msg, press: |u64| -> Msg) {
+    let cw = widths(cols, w)
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: TABLE_HEAD_H } }) { mut v =>
+            sorted_head(mut v, cols, cw.view_of(), sortable, order, t, press)
+        }
+        v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        sorted_body(mut v, label, blank, cols, cw.view_of(), count, state, t, line, cell)
+        v.on_click(send(.Open))
+        v.on_input({ move e => table_input(e, send) })
+    }
+}
