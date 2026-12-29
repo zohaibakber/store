@@ -207,7 +207,7 @@ priv fn run_entry(move open: Search, index: u64, m: Model, mut t: Turn) -> Optio
 
 priv fn run_act(act: SearchAct, page: Option<RecentProduct>, m: Model, mut t: Turn) {
     match act {
-        .NewSale => t.go(new_sale())
+        .NewSale => if m.history.current is .NewInvoice { t.after(0, .Screen(.Sales(.New(.Hold)))) } else { t.go(new_sale()) }
         .AddProduct => t.go(.NewProduct)
         .NewOrder => t.go(.Purchases { tab: "open", new: true, q: "" })
         .Home => t.go(home())
