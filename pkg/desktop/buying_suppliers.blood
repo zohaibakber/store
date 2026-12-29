@@ -131,7 +131,7 @@ priv fn suppliers_done(mut s: SupplierPage, outcome: Outcome, mut t: Turn) {
 }
 
 priv fn supplier_field_id(key: str) -> ui.Id {
-    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child(key).child("enter").child(key).child("input")
+    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child(key).child(key).child("input")
 }
 
 priv fn suppliers_dialog(s: SupplierPage) -> Option<Dialog> {
@@ -210,6 +210,7 @@ priv fn suppliers_overlay(s: SupplierPage, m: Model, mut v: ui.View<Msg>) {
     if s.form is .Some(form) {
         let editing = form.existing.is_some()
         kit.sheet(mut v, Dialog.Form.key(), if editing { "Edit supplier" } else { "Add supplier" }, t, supplier_msg(.Close)) { mut v =>
+            v.key(.Enter, ui.Mods {}, supplier_msg(.Save))
             note(mut v, t, "about", "The name appears on purchase orders. The number is used for WhatsApp.")
             let problem = if form.submitted && form.name.trim().is_empty() {
                 "Name is required"
@@ -247,9 +248,6 @@ priv fn supplier_input(mut v: ui.View<Msg>, t: kit.Theme, field: SupplierField, 
         .Note => ("note", "Note", "Delivery days, payment terms, contact person")
     }
     kit.labelled(mut v, key, label, t) { mut v =>
-        v.col("enter", ui.Box { h: .Hug }) { mut v =>
-            v.on_key(.Enter, ui.Mods {}, supplier_msg(.Save))
-            kit.input(mut v, key, blank, value, kit.FieldLook { invalid }, t, { move text => supplier_msg(.Typed(field, move text)) })
-        }
+        kit.input(mut v, key, blank, value, kit.FieldLook { invalid }, t, { move text => supplier_msg(.Typed(field, move text)) })
     }
 }
