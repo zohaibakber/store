@@ -153,7 +153,7 @@ pub enum DeviceCommand {
     Print { job: platform.PrintJob }
     /// Asks where, then writes. `name` includes the extension.
     SaveFile { title: str, name: str, extension: str, bytes: Vec<u8> }
-    ChooseBackupSave { default_name: str }
+    ChooseBackupSave
     ChooseBackupOpen
     OpenLink { url: str }
 }

@@ -75,6 +75,7 @@ pub fn shop_task(io: ShopIo)
     let moved = Moved { problems: [], blocked: [] }
     provide { std.sys.Env.Fixed(move map) } { moved = adopt_today(files, io.old) }
     remove_old_archives(files)
+    remove_orphan_staged(files)
     let number: u64 = 0
     let profile = files.profile()
     let membership = membership_of(profile)
@@ -322,6 +323,24 @@ priv fn set_aside_if_moved(files: Files, path: str) -> bool needs { std.sys.Fs, 
         std.sys.IoError { .. } => {
             let _ = record(files.logs, "could not set the moved shop aside")
             false
+        }
+    }
+}
+
+priv fn remove_orphan_staged(files: Files) needs { std.sys.Fs } {
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(files.shops())
+    let .Ok(entries) = listed else { return }
+    let has_journal = false
+    for entry in entries {
+        if entry.name.ends_with(".restore.json") {
+            has_journal = true
+            break
+        }
+    }
+    if has_journal { return }
+    for entry in entries {
+        if entry.name.starts_with("restore-") {
+            let _ = try std.sys.Fs.remove(std.path.join(files.shops(), entry.name))
         }
     }
 }
@@ -580,7 +599,10 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
     offer_news(io, serving)
     let owed = serving.kind == .Organization && hand_over(io, serving.membership, control)
     loop {
-        let .Ok(request) = try io.requests.recv() else { return .Quit }
+        let .Ok(request) = try io.requests.recv() else {
+            if staged_restore is .Some(old) { backup.discard_staged(old.intent) }
+            return .Quit
+        }
         match move request {
             .Run { epoch, command } => {
                 let writes_records = command is .Catalog(_) || command is .Sales(_) || command is .Buying(_)
@@ -595,6 +617,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                 if moving || wanted == serving.kind {
                     announce(io, serving, false, "", Moved { problems: [], blocked: [] })
                 } else {
+                    if staged_restore is .Some(old) { backup.discard_staged(old.intent) }
                     let _ = files.choose(wanted)
                     return .Open(wanted)
                 }

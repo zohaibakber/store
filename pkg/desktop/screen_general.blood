@@ -26,7 +26,7 @@ pub fn general_draw(m: Model, mut v: ui.View<Msg>) {
         }
         kit.rule(mut v, "updates-rule", t)
         kit.setting_row(mut v, "updates", "Updates", "Asks GitHub if a newer desktop build is out.", t) { mut v =>
-            if m.updates.phase == .Downloaded && m.updates.staged_path is .Some(_) {
+            if m.updates.phase == .Downloaded && m.updates.staged is .Some(_) {
                 let busy = m.writes_in_flight > 0
                 kit.button(mut v, "install", "Restart to install", kit.ButtonSpec { kind: .Default, disabled: busy }, t, .Update(.Install))
             } else {

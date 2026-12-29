@@ -28,13 +28,9 @@ priv fn run_device(command: DeviceCommand) -> Outcome
                 std.sys.Fs.write_atomic(path, bytes)?
                 .Done
             }
-            .ChooseBackupSave { default_name } => {
-                let name = if default_name.is_empty() {
-                    let today = local(std.sys.Clock.wall().ns)
-                    "tabaaq-backup-${day_of(today)}.sqlite"
-                } else {
-                    default_name.clone()
-                }
+            .ChooseBackupSave => {
+                let today = local(std.sys.Clock.wall().ns)
+                let name = "tabaaq-backup-${day_of(today)}.sqlite"
                 let options = platform.SaveOptions { title: .Some("Back up to file"), default_name: .Some(name), extension: .Some("sqlite") }
                 let path = platform.Dialogs.save_file(options)? ?? return .Cancelled
                 .BackupDestination { path }

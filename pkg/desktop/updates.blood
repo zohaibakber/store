@@ -4,8 +4,7 @@ namespace desktop
 pub struct UpdateView {
     pub phase: update.Phase = .Idle
     pub version: str = ""
-    pub staged_path: Option<str> = .None
-    pub dest_path: Option<str> = .None
+    pub staged: Option<StagedUpdate> = .None
     pub checking: bool = false
     pub check_toast_id: Option<u64> = .None
     pub install_requested: bool = false
@@ -15,7 +14,7 @@ pub enum UpdateMsg {
     Check
     Install
     Event(update.Event)
-    Ready { version: str, staged_path: str, dest_path: str }
+    Ready(StagedUpdate)
 }
 
 priv fn update_tone(kind: update.ToastKind) -> kit.Tone {
@@ -104,10 +103,9 @@ pub fn Model.run_update_msg(mut m: Model, msg: UpdateMsg, mut cmds: ui.Cmds<Msg>
             m.updates.install_requested = true
         }
         .Event(event) => m.apply_update_event(event, mut cmds)
-        .Ready { version, staged_path, dest_path } => {
-            m.updates.staged_path = .Some(staged_path.clone())
-            m.updates.dest_path = .Some(dest_path.clone())
-            m.apply_update_event(.Downloaded { version: version.clone() }, mut cmds)
+        .Ready(ready) => {
+            m.updates.staged = .Some(ready.clone())
+            m.apply_update_event(.Downloaded { version: ready.version.clone() }, mut cmds)
         }
     }
 }

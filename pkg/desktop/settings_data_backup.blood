@@ -16,8 +16,6 @@ pub fn format_backup_size(bytes: u64) -> str {
     }
 }
 
-priv fn today_backup_name() -> str { "" }
-
 pub fn backup_settings_draw(s: DataSettings, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let busy = s.activity != .Idle
     let is_local = m.shop.kind == .Local

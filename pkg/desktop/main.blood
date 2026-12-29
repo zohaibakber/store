@@ -142,6 +142,7 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
     let devices = std.sync.Channel<Job>.new(0)
     let updater = std.sync.Channel<UpdateRequest>.new(0)
+    let update_stop = std.sync.Atomic.new(false)
     let files = Files { data: config.data.clone(), logs: config.logs.clone() }
     let update_config = UpdateConfig {
         base_url: config.update_url.clone()
@@ -169,19 +170,20 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
         }
     }
     let code: u8 = 0
-    let pending_install: Option<(str, str)> = .None
+    let pending_install: Option<StagedUpdate> = .None
     scope {
         let shop = fork { shop_task(io) }
         let network = fork { run_net_lane(nets, out, files, auth, config.stub, session, vault) }
         let browser = fork { run_browser_lane(browsers, out, auth, config.stub, waits) }
         let device = fork { run_device_lane(devices, out, files, config.stub, config.stub_open, config.stub_save) }
-        let updates = fork { update_lane(updater, out, update_config) }
+        let updates = fork { update_lane(updater, out, update_config, update_stop) }
         let lanes = Lanes { requests, reads, nets, browsers, devices, updater }
         let (exit_code, install) = window(config, files, out, lanes, waits)
         code = exit_code
         pending_install = install
         waits.cancel(0)
         waits.cancel(1)
+        update_stop.store(true, .Release)
         requests.close()
         // The shop task finishes the writes it already has before anything else is taken away.
         shop.join_ok()
@@ -191,13 +193,13 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> u8
         devices.close()
         let _ = updater.try_send(.Stop)
         updater.close()
+        updates.cancel()
         network.join_ok()
         browser.join_ok()
         device.join_ok()
-        updates.join_ok()
     }
-    if pending_install is .Some((staged, dest)) {
-        if install_staged_update(staged, dest, config.appimage, false) is .Err(err) {
+    if pending_install is .Some(ready) {
+        if install_staged_update(ready, config.appimage, false) is .Err(err) {
             say("Update install failed: ${err.message()}")
         }
     }
@@ -286,7 +288,7 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> (u8, Option<(str, str)>)
+priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> (u8, Option<StagedUpdate>)
     needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark(), SaleDrafts.default())
@@ -369,11 +371,8 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
             if model.updates.install_requested { break }
         }
     }
-    let install: Option<(str, str)> = if model.updates.phase == .Downloaded {
-        match (model.updates.staged_path, model.updates.dest_path) {
-            (.Some(staged), .Some(dest)) => .Some((staged.clone(), dest.clone()))
-            _ => .None
-        }
+    let install: Option<StagedUpdate> = if model.updates.phase == .Downloaded {
+        model.updates.staged.clone()
     } else {
         .None
     }

@@ -4,11 +4,21 @@ priv const MAX_UPDATE_BYTES: u64 = 536_870_912
 priv const UPDATE_INITIAL_DELAY_MS: i64 = 5_000
 priv const UPDATE_INTERVAL_MS: i64 = 900_000
 priv const UPDATE_RETRY_MS: i64 = 30_000
+priv const DOWNLOAD_CHUNK_BYTES: u64 = 16_384
+priv const APPIMAGE_FILE_MODE: u32 = 493
 
 /// Messages sent from the window to the dedicated background update lane.
 pub enum UpdateRequest {
     Check
     Stop
+}
+
+/// A verified update waiting to be installed on restart or quit.
+@derive(Eq)
+pub struct StagedUpdate {
+    pub version: str
+    pub staged_path: str
+    pub dest_path: str
 }
 
 /// Configuration for the update lane. `base_url` is `None` when no Blood release feed is set,
@@ -36,18 +46,27 @@ priv fn post_update(out: Outbox, move msg: UpdateMsg) needs { kit.WindowInbox } 
     post(out, .Update(move msg))
 }
 
-/// Runs update checks and verified background downloads on a lane of its own.
+priv fn now_wall_ms() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000
+}
+
+priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
+    let raw = opened.header("content-length") ?? return .None
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    (try std.num.parse_u64(trimmed)).ok()
+}
+
+/// Runs update checks and cancellable, verified background downloads on a lane of its own.
 /// Never shares a thread or mutex with `shop_task`, so sales never wait for the network.
-pub fn update_lane(requests: std.sync.Channel<UpdateRequest>, out: Outbox, config: UpdateConfig)
+pub fn update_lane(requests: std.sync.Channel<UpdateRequest>, out: Outbox, config: UpdateConfig, stop: std.sync.Atomic<bool>)
     needs { kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
-    let phase: update.Phase = .Idle
-    let staged_version = ""
-    let staged_path = ""
-    let dest_path = ""
+    let staged: Option<StagedUpdate> = .None
     let has_feed = config.base_url is .Some(_)
     let next_check_ms: i64 = if has_feed { now_wall_ms() + config.initial_delay_ms } else { 0 }
     loop {
+        if stop.load(.Acquire) { return }
         let req_res: std.Result<UpdateRequest, std.sync.RecvTimeoutError> = if has_feed {
             let wait = next_check_ms - now_wall_ms()
             let timeout_ns = if wait <= 0 { 0u64 } else { wait.to_u64() * 1_000_000 }
@@ -58,170 +77,235 @@ pub fn update_lane(requests: std.sync.Channel<UpdateRequest>, out: Outbox, confi
                 .Err(_) => return
             }
         }
+        if stop.load(.Acquire) { return }
         match req_res {
-            .Ok(.Stop) => return
-            .Err(.Closed) => return
-            .Ok(.Check) => {
-                if phase == .Downloaded && !staged_version.is_empty() {
-                    post_update(out, .Ready {
-                        version: staged_version.clone()
-                        staged_path: staged_path.clone()
-                        dest_path: dest_path.clone()
-                    })
-                } else if phase == .Downloading {
+            .Ok(.Stop) | .Err(.Closed) => return
+            .Ok(.Check) | .Err(.Timeout) => {
+                if staged is .Some(ready) {
+                    if req_res is .Ok(.Check) {
+                        post_update(out, .Ready(ready.clone()))
+                    }
+                    if has_feed { next_check_ms = now_wall_ms() + UPDATE_INTERVAL_MS }
                     continue
-                } else {
-                    let outcome = run_update_check(out, config)
-                    phase = outcome.phase
-                    if outcome.phase == .Downloaded {
-                        staged_version = outcome.version.clone()
-                        staged_path = outcome.staged_path.clone()
-                        dest_path = outcome.dest_path.clone()
-                    }
-                    if has_feed {
-                        next_check_ms = now_wall_ms() + if outcome.retry_soon { UPDATE_RETRY_MS } else { UPDATE_INTERVAL_MS }
-                    }
                 }
-            }
-            .Err(.Timeout) => {
-                if phase == .Idle {
-                    let outcome = run_update_check(out, config)
-                    phase = outcome.phase
-                    if outcome.phase == .Downloaded {
-                        staged_version = outcome.version.clone()
-                        staged_path = outcome.staged_path.clone()
-                        dest_path = outcome.dest_path.clone()
-                    }
-                    next_check_ms = now_wall_ms() + if outcome.retry_soon { UPDATE_RETRY_MS } else { UPDATE_INTERVAL_MS }
-                } else {
-                    next_check_ms = now_wall_ms() + UPDATE_INTERVAL_MS
+                let (next_staged, retry_soon) = run_update_check(out, config, stop)
+                staged = next_staged
+                if has_feed {
+                    next_check_ms = now_wall_ms() + if retry_soon { UPDATE_RETRY_MS } else { UPDATE_INTERVAL_MS }
                 }
             }
         }
     }
 }
 
-priv struct CheckOutcome {
-    phase: update.Phase = .Idle
-    version: str = ""
-    staged_path: str = ""
-    dest_path: str = ""
-    retry_soon: bool = false
-}
-
-priv fn now_wall_ms() -> i64 needs { std.sys.Clock } {
-    std.sys.Clock.wall().ns / 1_000_000
-}
-
-priv fn run_update_check(out: Outbox, config: UpdateConfig) -> CheckOutcome
+priv fn run_update_check(out: Outbox, config: UpdateConfig, stop: std.sync.Atomic<bool>) -> (Option<StagedUpdate>, bool)
     needs { kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     let .Some(base_url) = config.base_url else {
         post_update(out, .Event(.NotAvailable))
-        return CheckOutcome {}
+        return (.None, false)
     }
     if is_loopback_feed(base_url) {
         provide { http.DnsLookup, http.ClientFetch(local_server()) } {
-            check_and_download(out, base_url, config)
+            check_and_download(out, base_url, config, stop)
         }
     } else {
         provide { http.DnsLookup, http.Client.Live } {
-            check_and_download(out, base_url, config)
+            check_and_download(out, base_url, config, stop)
         }
     }
 }
 
-priv fn check_and_download(out: Outbox, base_url: str, config: UpdateConfig) -> CheckOutcome
+priv fn check_and_download(out: Outbox, base_url: str, config: UpdateConfig, stop: std.sync.Atomic<bool>) -> (Option<StagedUpdate>, bool)
     needs { http.Client, kit.WindowInbox, std.sys.Fs }
 {
     let current = match (try update.parse_version(VERSION)) {
         .Ok(v) => v
         .Err(err) => {
             post_update(out, .Event(update.error_event(err)))
-            return CheckOutcome {}
+            return (.None, false)
         }
     }
     let feed = match feed_for(base_url) {
         .Ok(f) => f
         .Err(err) => {
             post_update(out, .Event(update.error_event(err)))
-            return CheckOutcome {}
+            return (.None, false)
         }
     }
+    if stop.load(.Acquire) { return (.None, false) }
     let manifest = match (try update.check_feed(feed, current)) {
         .Ok(.Some(m)) => m
         .Ok(.None) => {
             post_update(out, .Event(.NotAvailable))
-            return CheckOutcome {}
+            return (.None, false)
         }
         .Err(err) => {
-            let ev = update.error_event(err)
-            let retry_soon = err is .PendingRelease { .. }
-            post_update(out, .Event(ev))
-            return CheckOutcome { retry_soon }
+            if !stop.load(.Acquire) { post_update(out, .Event(update.error_event(err))) }
+            return (.None, err is .PendingRelease { .. })
         }
     }
+    if stop.load(.Acquire) { return (.None, false) }
     post_update(out, .Event(.Available { version: manifest.raw_version.clone() }))
     let _ = try std.sys.Fs.make_dir_all(config.updates_dir)
-    let staged = std.path.join(config.updates_dir, manifest.path)
-    let dest = match std.os.target() {
+    let staged_path = std.path.join(config.updates_dir, manifest.path)
+    let dest_path = match std.os.target() {
         .Linux => match config.appimage {
             .Some(cur) => match (try update.appimage_destination(cur, manifest.path)) {
                 .Ok(d) => d
                 .Err(err) => {
                     post_update(out, .Event(update.error_event(err)))
-                    return CheckOutcome {}
+                    return (.None, false)
                 }
             }
-            .None => staged.clone()
+            .None => staged_path.clone()
         }
-        _ => staged.clone()
+        _ => staged_path.clone()
     }
-    let dl: Result<(), update.Error> = try update.download_verified(
+    let dl = download_cancellable(
         feed.asset_url(manifest.path),
-        staged,
+        staged_path,
         manifest.sha512,
         manifest.size,
-        MAX_UPDATE_BYTES,
+        stop,
         { pct => post_update(out, .Event(.Progress { percent: pct })) },
     )
+    if stop.load(.Acquire) { return (.None, false) }
     match dl {
         .Ok(_) => {
-            post_update(out, .Ready {
+            let ready = StagedUpdate {
                 version: manifest.raw_version.clone()
-                staged_path: staged.clone()
-                dest_path: dest.clone()
-            })
-            CheckOutcome {
-                phase: .Downloaded
-                version: manifest.raw_version.clone()
-                staged_path: staged
-                dest_path: dest
+                staged_path
+                dest_path
             }
+            post_update(out, .Ready(ready.clone()))
+            (.Some(ready), false)
         }
         .Err(err) => {
             post_update(out, .Event(update.error_event(err)))
-            CheckOutcome {}
+            (.None, false)
         }
     }
 }
 
+/// Streams and SHA-512 verifies into an `AtomicFile`, checking `stop` between every chunk so
+/// quitting aborts immediately and leaves no partial file behind.
+priv fn download_cancellable(
+    url: str,
+    dest_path: str,
+    expected_sha512: [u8; 64],
+    expected_size: Option<u64>,
+    stop: std.sync.Atomic<bool>,
+    on_progress: |u8| -> (),
+) -> Result<(), update.Error>
+    needs { http.Client, std.sys.Fs }
+{
+    let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 3_600_000, idle_ms: 15_000 }
+    let req = http.ClientRequest.get(url)
+        .with_timeout(timeout)
+        .with_max_response_bytes(MAX_UPDATE_BYTES)
+    let opened = match (try http.Client.open(req)) {
+        .Ok(o) => o
+        .Err(_) => return .Err(.Network { message: "Could not reach the update server." })
+    }
+    let content_len = parse_content_length(opened)
+    let target_len: Option<u64> = match expected_size {
+        .Some(n) => .Some(n)
+        .None => content_len
+    }
+    if target_len is .Some(n) && n > MAX_UPDATE_BYTES {
+        http.OpenedResponse.close_quiet(move opened)
+        return .Err(.TooLarge { max: MAX_UPDATE_BYTES })
+    }
+    let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        http.Client.close_body_quiet(move body)
+        return .Err(.Http { status, message: "Download failed with HTTP $status." })
+    }
+    let temp = match (try std.sys.AtomicFile.create(dest_path, APPIMAGE_FILE_MODE)) {
+        .Ok(t) => t
+        .Err(_) => {
+            http.Client.close_body_quiet(move body)
+            return .Err(.Io { message: "Could not create temporary update file." })
+        }
+    }
+    let hasher = std.crypto.Sha512.new()
+    let written: u64 = 0
+    let last_pct: u8 = 255
+    let err: Option<update.Error> = .None
+    loop {
+        if stop.load(.Acquire) {
+            err = .Some(.Truncated)
+            break
+        }
+        let chunk = match (try http.Client.read_body(mut body, DOWNLOAD_CHUNK_BYTES)) {
+            .Ok(c) => c
+            .Err(_) => {
+                err = .Some(.Truncated)
+                break
+            }
+        }
+        let n = chunk.data.len()
+        if n > 0 {
+            if written > MAX_UPDATE_BYTES || n > MAX_UPDATE_BYTES - written {
+                err = .Some(.TooLarge { max: MAX_UPDATE_BYTES })
+                break
+            }
+            let data = chunk.data.view_of()
+            if (try temp.write_all(data)) is .Err(_) {
+                err = .Some(.Io { message: "Could not write update data to disk." })
+                break
+            }
+            hasher.update(data)
+            written += n
+            let pct = update.clamp_percent(written, target_len)
+            if pct != last_pct {
+                last_pct = pct
+                on_progress(pct)
+            }
+        }
+        if chunk.done { break }
+    }
+    http.Client.close_body_quiet(move body)
+    if err is .Some(e) {
+        std.sys.AtomicFile.abort(move temp)
+        return .Err(e)
+    }
+    if expected_size is .Some(exp) && written != exp {
+        std.sys.AtomicFile.abort(move temp)
+        return .Err(.SizeMismatch { expected: exp, actual: written })
+    }
+    if content_len is .Some(exp) && written != exp {
+        std.sys.AtomicFile.abort(move temp)
+        return .Err(.Truncated)
+    }
+    let actual = hasher.finish()
+    if !std.crypto.ct_eq(actual, expected_sha512) {
+        std.sys.AtomicFile.abort(move temp)
+        return .Err(.HashMismatch)
+    }
+    if (try std.sys.AtomicFile.commit(move temp)) is .Err(_) {
+        return .Err(.Io { message: "Could not commit verified update file." })
+    }
+    .Ok(())
+}
+
 /// Installs a verified downloaded update. Must only be called when no shop write is in flight.
-pub fn install_staged_update(staged_path: str, dest_path: str, appimage: Option<str>, sale_in_flight: bool) -> Result<(), update.Error>
+pub fn install_staged_update(ready: StagedUpdate, appimage: Option<str>, sale_in_flight: bool) -> Result<(), update.Error>
     needs { std.sys.Fs, std.sys.Process }
 {
     if sale_in_flight { return .Err(.BusySale) }
     match std.os.target() {
         .Linux => {
             let .Some(cur) = appimage else { return .Ok(()) }
-            match (try update.install_appimage(staged_path, cur, dest_path, sale_in_flight)) {
+            match (try update.install_appimage(ready.staged_path, cur, ready.dest_path, sale_in_flight)) {
                 .Ok(_) => .Ok(())
                 .Err(err) => .Err(err)
             }
         }
         .Windows => {
             let args = update.nsis_install_args(update.NsisOptions { silent: true, force_run: true })
-            try update.launch_installer(staged_path, args.view_of(), sale_in_flight)
+            try update.launch_installer(ready.staged_path, args.view_of(), sale_in_flight)
         }
         _ => .Err(.UnsupportedPlatform)
     }
