@@ -50,6 +50,25 @@ test "a locked app shows and answers nothing else" {
     assert reset.screen is .Lock(_)
     send(mut reset, .Done { epoch: reset.epoch, outcome: .OwnerReset("the only copy"), changed: [] })
     assert reset.recovery_code == "the only copy"
+    assert modal_of(reset) is .Some(_)
+
+    let idle = started(unlocked())
+    send(mut idle, .Done { epoch: idle.epoch, outcome: .RecoveryCode("keep-me"), changed: [] })
+    assert idle.recovery_code == "keep-me"
+    send(mut idle, .Lock)
+    assert idle.recovery_code == "keep-me"
+    assert modal_of(idle) is .None
+    reply(mut idle, .Gate, .Gate(unlocked()))
+    assert idle.recovery_code == "keep-me"
+    assert modal_of(idle) is .Some(_)
+    send(mut idle, .Lock)
+    let cashier = staff.State.Unlocked {
+        actor: staff.Member { id: staff.Id.new("cashier"), name: "Ali", role: .Cashier }
+        staff: []
+        auto_lock_minutes: 5
+    }
+    reply(mut idle, .Gate, .Gate(cashier))
+    assert idle.recovery_code == ""
 }
 
 priv fn drawn(m: Model, key: str) -> bool {
