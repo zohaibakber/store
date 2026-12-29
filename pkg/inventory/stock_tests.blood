@@ -8,9 +8,9 @@ test "a delivery sold across repeated lines opens one pack, and a refused sale w
         let category = create_category(by, "Tablets", true)?
         let product = create_product(by, ProductForm { name: "دوا", category_id: .Some(category.id.clone()), units_per_pack: "10" })?
         let supplier = save_supplier(by, .None, SupplierForm { name: "Supply" })?
-        let order = create_order(by, supplier.id.clone(), [OrderEntry { product_id: product.id.clone(), quantity: "1", measure: .Pack }])?
+        let order = create_order(by, supplier.id, [OrderEntry { product_id: product.id.clone(), quantity: "1", measure: .Pack }])?
         let lines = lines_of(order.id)?
-        let _ = receive_delivery(by, order.id.clone(), [DeliveryEntry { line: lines[0].id.clone(), packs: "1" }], true)?
+        let _ = receive_delivery(by, order.id, [DeliveryEntry { line: lines[0].id.clone(), packs: "1" }], true)?
         let four = SaleEntry { product_id: product.id.clone(), quantity: "4", measure: .Unit, price: "0.25" }
         let _ = issue_invoice(by, .None, "", "", [copy_of(four), copy_of(four)])?
         let sold = replica.position()?.pending

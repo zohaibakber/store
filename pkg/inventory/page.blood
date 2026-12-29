@@ -4,6 +4,7 @@ namespace inventory
 pub enum Direction { Asc, Desc }
 
 /// One numbered page of a list. A size outside 1 to 100 is brought within it.
+@derive(Copy)
 pub struct Page<T> {
     pub column: T
     pub direction: Direction

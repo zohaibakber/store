@@ -11,6 +11,10 @@ pub struct BatchForm {
     pub units: str = ""
 }
 
+/// A new batch must bring some stock; a correction may empty one.
+@derive(Copy, Eq)
+pub enum BatchUse { Adding, Correcting }
+
 priv struct CheckedBatch {
     priv packs: u64
     priv units: u64
@@ -38,7 +42,7 @@ priv fn expiry(at: Option<u64>, mut errors: Vec<FieldError>) -> Option<shop.Posi
     .Some(shop.Positive.new(ms))
 }
 
-priv fn read_batch(form: BatchForm, tracks_packs: bool, adding: bool) -> CheckedBatch {
+priv fn read_batch(form: BatchForm, tracks_packs: bool, entry: BatchUse) -> CheckedBatch {
     let errors: Vec<FieldError> = []
     if shop.utf16_len(form.batch_number) > MAX_BATCH_NUMBER {
         errors.push(wrong(.BatchNumber, "Batch number can be at most 64 characters."))
@@ -47,7 +51,7 @@ priv fn read_batch(form: BatchForm, tracks_packs: bool, adding: bool) -> Checked
     let units = quantity_field(form.units, .UnitQuantity, mut errors)
     let expires_at = expiry(form.expires_at, mut errors)
     let held = if tracks_packs { packs + units } else { units }
-    if adding && errors.is_empty() && held < 1 {
+    if entry == .Adding && errors.is_empty() && held < 1 {
         errors.push(if tracks_packs {
             wrong(.PackQuantity, "Add at least one pack or loose unit.")
         } else {
@@ -57,9 +61,8 @@ priv fn read_batch(form: BatchForm, tracks_packs: bool, adding: bool) -> Checked
     CheckedBatch { packs, units, expires_at, errors }
 }
 
-/// `adding` is a new batch, which must bring some stock.
-pub fn BatchForm.check(form: BatchForm, tracks_packs: bool, adding: bool) -> Vec<FieldError> {
-    read_batch(form, tracks_packs, adding).errors.clone()
+pub fn BatchForm.check(form: BatchForm, tracks_packs: bool, entry: BatchUse) -> Vec<FieldError> {
+    read_batch(form, tracks_packs, entry).errors.clone()
 }
 
 priv fn tracks_packs(product: shop.Id<shop.Product>) -> bool needs { sql.Db } fails { shop.Refusal, sql.Error } {
@@ -88,7 +91,7 @@ pub fn create_batch(by: shop.Member, product: shop.Id<shop.Product>, form: Batch
     atomically() { tx =>
         provide { sql.InTx(tx.id()) } {
             let actor = staff.authorize(.ManageStock)?
-            let checked = read_batch(form, tracks_packs(product)?, true)
+            let checked = read_batch(form, tracks_packs(product)?, .Adding)
             if checked.errors.get_view(0) is .Some(first) { fail shop.Refusal.invalid(first.message) }
             let id = fresh<shop.Batch>()?
             let row = shop.Batch {
@@ -114,7 +117,7 @@ pub fn update_batch(by: shop.Member, id: shop.Id<shop.Batch>, form: BatchForm) -
             let actor = staff.authorize(.ManageStock)?
             let current = required(id, "This batch")?
             let packs = tracks_packs(current.entity.product_id)?
-            let checked = read_batch(form, packs, false)
+            let checked = read_batch(form, packs, .Correcting)
             if checked.errors.get_view(0) is .Some(first) { fail shop.Refusal.invalid(first.message) }
             let row = current.entity.clone()
             row.expires_at = checked.expires_at
