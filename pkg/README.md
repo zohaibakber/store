@@ -35,6 +35,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`receipt`](receipt)       | `services/src/receipts`, and printing them                                                                                  |
 | [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
 | [`backup`](backup)         | the desktop's backup and restore                                                                                            |
+| [`update`](update)         | `apps/desktop/electron/updater.ts`; `tools/package` replaces `electron-builder`                                             |
 | [`kit`](kit)               | `apps/desktop/src/ui`, its theme and the shared components                                                                  |
 | [`desktop`](desktop)       | `apps/desktop`: so far its window, sign-in, staff, lock screen and settings                                                 |
 

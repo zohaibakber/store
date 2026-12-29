@@ -4,6 +4,7 @@ namespace inventory
 pub enum OrderTab { Open, Drafts, Closed }
 @derive(Copy, Eq)
 pub enum OrderSort { CreatedAt, OrderNumber }
+@derive(Eq)
 pub struct OrderFilter {
     pub tab: OrderTab
     pub supplier_ids: Option<Vec<shop.Id<shop.Supplier>>> = .None

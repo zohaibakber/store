@@ -122,7 +122,7 @@ priv fn recover(mut s: Lock, mut t: Turn) {
     } else if r.pin != r.again {
         s.error = "The two PINs do not match."
     } else {
-        t.run(.RecoverOwner { code, pin: r.pin.clone() })
+        t.run(.Staff(.RecoverOwner { code, pin: r.pin.clone() }))
         s.busy = true
         s.error = ""
     }
@@ -149,7 +149,7 @@ priv fn unlock(mut s: Lock, id: str, mut t: Turn) {
     if s.busy { return }
     let .Pin(p) = s.step else { return }
     if !is_pin(p.pin) { return }
-    t.run(.Unlock { id: id.clone(), pin: p.pin.clone() })
+    t.run(.Staff(.Unlock { id: id.clone(), pin: p.pin.clone() }))
     s.step = .Pin(PinStep { picked: match p.picked { .Some(who) => .Some(who.clone()), .None => .None }, pin: "" })
     s.busy = true
     s.error = ""
@@ -178,7 +178,7 @@ pub fn lock_update(mut s: Lock, msg: LockMsg, mut t: Turn) {
                 s.error = ""
             } else {
                 s.error = "Too many wrong attempts. ${wait_copy(.Some(s.wait_ms))}"
-                t.in_a_second = .Some(.Lock(.Tick(s.wait_ms)))
+                t.after(1000, .Screen(.Lock(.Tick(s.wait_ms))))
             }
         },
     }
@@ -189,6 +189,6 @@ pub fn lock_done(mut s: Lock, outcome: Outcome, mut t: Turn) {
     if outcome is .Failed { message, retry_after_ms } {
         s.error = message.clone()
         s.wait_ms = retry_after_ms
-        if retry_after_ms > 0 { t.in_a_second = .Some(.Lock(.Tick(retry_after_ms))) }
+        if retry_after_ms > 0 { t.after(1000, .Screen(.Lock(.Tick(retry_after_ms)))) }
     }
 }

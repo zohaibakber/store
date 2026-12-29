@@ -25,7 +25,8 @@ pub struct Model {
     pub toast_ids: u64 = 0,
     pub appearance: kit.Appearance = .System,
     pub system_dark: bool = false,
-    pub search_open: bool = false,
+    pub search: Option<Search> = .None,
+    pub drafts: SaleDrafts,
     pub recovery_code: str = "",
     pub owner_was_reset: bool = false,
     pub touch_due: bool = true,
@@ -45,16 +46,17 @@ pub enum Msg {
     Answered { ticket: u64, answer: Answer }
     Done { epoch: u64, outcome: Outcome, changed: Vec<Tag> }
     Changed(Vec<Tag>)
+    Due { epoch: u64, what: Timed }
     Activity
     TouchAgain
     IdleExpired
-    Search(bool)
+    Search(SearchMsg)
     Lock
     WrittenDown
     Dismiss(u64)
 }
 
-pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool) -> Model {
+pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool, move drafts: SaleDrafts) -> Model {
     let m = Model {
         history: History.start(route)
         screen: .Placeholder
@@ -62,6 +64,7 @@ pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool) ->
         generations: Vec.filled<u64>(TAGS, 1)
         appearance
         system_dark
+        drafts: move drafts
     }
     m.sync_reads()
     m
@@ -118,7 +121,12 @@ pub fn Model.sync_reads(mut m: Model) {
     let wanted: Vec<Read> = [.Gate, .Account]
     if !m.covered() && m.allowed() {
         for read in screen_reads(m.screen) {
-            if !wanted.contains(read) { wanted.push(read) }
+            if !wanted.contains(read) { wanted.push(read.clone()) }
+        }
+    }
+    if !m.covered() && m.search is .Some(search) {
+        for read in search_reads(search) {
+            if !wanted.contains(read) { wanted.push(read.clone()) }
         }
     }
     m.slots.retain({ slot => wanted.contains(slot.read) })
@@ -131,13 +139,13 @@ pub fn Model.sync_reads(mut m: Model) {
                     m.tickets += 1
                     m.slots[i].stamp = stamp
                     m.slots[i].ticket = m.tickets
-                    m.jobs.push(.Read { ticket: m.tickets, read })
+                    m.jobs.push(.Read { ticket: m.tickets, read: read.clone() })
                 }
             }
             .None => {
                 m.tickets += 1
-                m.slots.push(Slot { read, stamp, ticket: m.tickets, answer: .None })
-                m.jobs.push(.Read { ticket: m.tickets, read })
+                m.slots.push(Slot { read: read.clone(), stamp, ticket: m.tickets, answer: .None })
+                m.jobs.push(.Read { ticket: m.tickets, read: read.clone() })
             }
         }
     }
@@ -147,7 +155,7 @@ priv fn Model.arrive(mut m: Model) {
     if m.screen is .SignIn(s) && s.busy == .Browser { m.jobs.push(.Abandon) }
     m.epoch += 1
     m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
-    m.search_open = false
+    m.search = .None
 }
 
 priv fn Model.bump(mut m: Model, tags: [Tag]) {
@@ -179,31 +187,40 @@ enum ToScreen {
     Answer(Outcome)
 }
 
+priv fn Model.turn(m: Model) -> Turn {
+    Turn { route: m.history.current.clone(), jobs: [], goto: .None, toasts: [], later: [], epoch: m.epoch }
+}
+
 priv fn Model.run_screen(mut m: Model, move input: ToScreen, mut cmds: ui.Cmds<Msg>) {
-    let turn = Turn {
-        route: m.history.current.clone()
-        jobs: []
-        goto: .None
-        toasts: []
-        in_a_second: .None
-        epoch: m.epoch
+    let turn = m.turn()
+    let now = std.mem.replace(mut m.screen, .Placeholder)
+    let drafts = std.mem.take(mut m.drafts)
+    m.screen = match move input {
+        .Message(msg) => update_screen(move now, move msg, m, mut drafts, mut turn)
+        .Answer(outcome) => screen_done(move now, outcome, m, mut drafts, mut turn)
     }
-    match move input {
-        .Message(msg) => {
-            let now = std.mem.replace(mut m.screen, .Placeholder)
-            m.screen = update_screen(move now, move msg, mut turn)
-        }
-        .Answer(outcome) => {
-            let now = std.mem.replace(mut m.screen, .Placeholder)
-            m.screen = screen_done(move now, outcome, mut turn)
-        }
-    }
+    m.drafts = move drafts
+    m.settle(move turn, mut cmds)
+}
+
+priv fn Model.run_search(mut m: Model, move msg: SearchMsg, mut cmds: ui.Cmds<Msg>) {
+    let turn = m.turn()
+    let now = std.mem.take(mut m.search)
+    m.search = search_update(move now, move msg, m, mut turn)
+    m.settle(move turn, mut cmds)
+}
+
+/// Does what a screen or the search asked for.
+priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
     for title in turn.toasts { m.toast(title, mut cmds) }
     for job in turn.jobs {
         if job is .Run { command: .SetAppearance { appearance }, .. } { m.appearance = appearance }
     }
     m.jobs.append_move(std.mem.take(mut turn.jobs))
-    if std.mem.take(mut turn.in_a_second) is .Some(later) { cmds.after(std.time.millis(1000), .Screen(move later)) }
+    for later in move std.mem.take(mut turn.later) {
+        let Later { ms, what } = move later
+        cmds.after(std.time.millis(ms), .Due { epoch: turn.epoch, what: move what })
+    }
     if turn.goto is .Some(route) {
         m.history.go(route)
         m.arrive()
@@ -280,12 +297,20 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Activity => {}
         .TouchAgain => m.touch_due = true
         .IdleExpired => m.bump([Tag.Staff])
-        .Search(open) => m.search_open = open
+        .Search(own) => m.run_search(move own, mut cmds)
+        .Due { epoch, what } => {
+            if epoch == m.epoch {
+                match move what {
+                    .Screen(own) => m.run_screen(.Message(move own), mut cmds)
+                    .Search(own) => m.run_search(move own, mut cmds)
+                }
+            }
+        }
         .Lock => {
             if m.gate is .Some(state) {
                 m.apply_gate(staff.lock_state(state))
                 m.bump([Tag.Staff])
-                m.jobs.push(.Run { epoch: m.epoch, command: .Lock })
+                m.jobs.push(.Run { epoch: m.epoch, command: .Staff(.Lock) })
             }
         }
         .WrittenDown => m.recovery_code = ""

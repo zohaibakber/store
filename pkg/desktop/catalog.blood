@@ -1,0 +1,52 @@
+namespace desktop
+
+/// Products, one product, its form and stock, and categories.
+@derive(Copy)
+pub enum CatalogScreen { Unbuilt }
+
+@derive(Copy)
+pub enum CatalogMsg { Nothing }
+
+@derive(Eq)
+pub enum CatalogRead { Counts }
+
+pub enum CatalogAnswer { Counts(Vec<inventory.CategoryCount>) }
+
+pub enum CatalogCommand { DeleteCategory { id: shop.Id<shop.Category> } }
+
+pub fn catalog_tags(read: CatalogRead) -> Vec<Tag> {
+    match read { .Counts => [.Catalog] }
+}
+
+pub fn catalog_answer(read: CatalogRead) -> CatalogAnswer needs { sql.Db } fails { sql.Error } {
+    match read { .Counts => .Counts(inventory.category_product_counts()?) }
+}
+
+pub fn catalog_run(by: shop.Member, command: CatalogCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command { .DeleteCategory { id } => saved(inventory.delete_category(by, id)?) }
+}
+
+pub fn catalog_start(_route: Route) -> CatalogScreen { .Unbuilt }
+
+pub fn catalog_draw(_s: CatalogScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
+
+pub fn catalog_update(mut _s: CatalogScreen, _msg: CatalogMsg, _m: Model, mut _t: Turn) {}
+
+pub fn catalog_done(mut _s: CatalogScreen, outcome: Outcome, _m: Model, mut t: Turn) {
+    if outcome is .Failed { message, .. } { t.toast(message) }
+}
+
+pub fn catalog_reads(_s: CatalogScreen) -> Vec<Read> { [] }
+
+pub fn catalog_title(_s: CatalogScreen, _m: Model) -> Option<str> { .None }
+
+pub fn catalog_actions(_s: CatalogScreen, _m: Model, mut _v: ui.View<Msg>) {}
+
+pub fn catalog_focus(_s: CatalogScreen, _m: Model) -> Option<ui.Id> { .None }
+
+pub fn catalog_dialog(_s: CatalogScreen) -> Option<Dialog> { .None }
+
+pub fn catalog_overlay(_s: CatalogScreen, _m: Model, mut _v: ui.View<Msg>) {}

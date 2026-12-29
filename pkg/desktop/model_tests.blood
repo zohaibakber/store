@@ -9,7 +9,7 @@ priv fn unlocked() -> staff.State {
 }
 
 priv fn started(state: staff.State) -> Model {
-    let m = Model.new(home(), .Light, false)
+    let m = Model.new(home(), .Light, false, SaleDrafts { open: [] })
     reply(mut m, .Gate, .Gate(state.clone()))
     m
 }
@@ -28,18 +28,18 @@ test "a locked app shows and answers nothing else" {
     let m = started(unlocked())
     send(mut m, .Go(settings(.Staff)))
     send(mut m, .Screen(.Account(.LogOut)))
-    send(mut m, .Search(true))
+    send(mut m, .Search(.Open))
     send(mut m, .Lock)
 
     assert m.covered()
-    assert !m.search_open
+    assert m.search is .None
     assert modal_of(m) is .None
     let before = m.history.current.clone()
     send(mut m, .Go(products()))
     send(mut m, .Back)
-    send(mut m, .Search(true))
+    send(mut m, .Search(.Open))
     assert m.history.current == before
-    assert !m.search_open
+    assert m.search is .None
 
     assert !drawn(m, "shell")
     assert drawn(m, "alone")

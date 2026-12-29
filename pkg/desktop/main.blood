@@ -85,6 +85,10 @@ priv fn with_database(config: Config) -> u8
     try {
         provide { sql.sqlite.Open(std.path.join(config.data, "store.db"), .{}), staff.Gate.Live(staff.KDF_COST) } {
             let _ = sql.migrate(migrations())?
+            if replica.member()? is .None && !start_local_shop(config.logs) {
+                say("Tabaaq could not start a shop on this device.")
+                return 1
+            }
             with_lanes(config)
         }
     } catch {
@@ -96,8 +100,26 @@ priv fn with_database(config: Config) -> u8
     }
 }
 
-/// Each package that keeps data adds its schema here.
-priv fn migrations() -> Vec<sql.Migration> { [staff.schema()] }
+priv fn start_local_shop(logs: str) -> bool needs { sql.Db, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+    let what = try {
+        let _ = replica.open_local()?
+        return true
+    } catch {
+        shop.Refusal { message, .. } => message
+        replica.Error.NotOpen | replica.Error.NotRegistered | replica.Error.OtherReplica | replica.Error.EpochChanged | replica.Error.IncarnationChanged | replica.Error.SentBeforeRegistration | replica.Error.ReceiptMismatch | replica.Error.BadSnapshot { .. } | replica.Error.SnapshotBehind => "the shop's records are not in order"
+        std.os.Errno { .. } => "no random numbers"
+        e => "$e"
+    }
+    let _ = record(logs, "no local shop: $what")
+    false
+}
+
+/// The tables a shop taken over from today's app already has, then the app's own.
+priv fn migrations() -> Vec<sql.Migration> {
+    let all = adopt.target_migrations()
+    all.push(kept_schema())
+    all
+}
 
 priv fn with_lanes(config: Config) -> u8
     needs { kit.WinSys, kit.WindowInbox, platform.WinPlatformSys, remote.DpapiSys, sql.Db, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
@@ -114,30 +136,41 @@ priv fn with_lanes(config: Config) -> u8
     let nets = std.sync.Channel<Job>.new(0)
     let browsers = std.sync.Channel<Attempt>.new(0)
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
-    let files = Files { data: config.data.clone() }
+    let devices = std.sync.Channel<Job>.new(0)
+    let files = Files { data: config.data.clone(), logs: config.logs.clone() }
+    let drafts = SaleDrafts.kept() catch {
+        e => {
+            let _ = record(config.logs, "drafts failed to load: $e")
+            SaleDrafts { open: [] }
+        }
+    }
     let code: u8 = 0
     scope {
         let reader = fork { read_lane(reads, out, files) }
         let writer = fork { write_lane(writes, out, files) }
         let network = fork { run_net_lane(nets, out, files, base, config.stub) }
         let browser = fork { run_browser_lane(browsers, out, base, config.stub, waits) }
-        let lanes = Lanes { reads, writes, nets, browsers }
-        code = window(config, files, out, lanes, waits)
+        let device = fork { run_device_lane(devices, out, files, config.stub) }
+        let lanes = Lanes { reads, writes, nets, browsers, devices }
+        code = window(config, files, out, lanes, waits, move drafts)
         waits.cancel(0)
         waits.cancel(1)
         reads.close()
         writes.close()
         nets.close()
         browsers.close()
+        devices.close()
         writer.join_ok()
         reader.join_ok()
         network.join_ok()
         browser.join_ok()
+        device.join_ok()
     }
     reads.release()
     writes.release()
     nets.release()
     browsers.release()
+    devices.release()
     let Outbox { queue, .. } = move out
     queue.release()
     code
@@ -149,6 +182,21 @@ priv struct Lanes {
     writes: view std.sync.Channel<Job>
     nets: view std.sync.Channel<Job>
     browsers: view std.sync.Channel<Attempt>
+    devices: view std.sync.Channel<Job>
+}
+
+/// With `STORE_STUB`, prints to nowhere and saves files into the data folder.
+priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool)
+    needs { kit.WindowInbox, platform.WinPlatformSys, std.sys.Clock, std.sys.Fs, std.sys.Process }
+{
+    if stub {
+        let paper = std.sync.Mutex.new(platform.MemoryPrinters { printers: ["Counter", "Office"], default_name: .Some("Counter"), submitted: [] })
+        let answers = platform.MemoryDialogs { next_open: .None, next_save: .Some(files.path("saved")) }
+        provide { platform.Browser.Live, platform.Dialogs.Memory(answers), platform.Printers.Memory(paper) } { device_lane(jobs, out) }
+        let _ = std.sync.Mutex.into_inner(move paper)
+    } else {
+        provide { platform.Browser.Live, platform.Dialogs.Live, platform.Printers.Live(files.data) } { device_lane(jobs, out) }
+    }
 }
 
 priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, stub: bool)
@@ -186,10 +234,10 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> u8
-    needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.sys.Process, ui.WindowHost }
+priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits, move drafts: SaleDrafts) -> u8
+    needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
-    let model = Model.new(home(), files.appearance(), kit.system_dark())
+    let model = Model.new(home(), files.appearance(), kit.system_dark(), move drafts)
     {
         let runner = ui.app.Runner.open<ui.app.Main, Msg>()
         defer runner.close()
@@ -255,7 +303,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let modal_was = modal_of(m)
     let was = focus_of(m)
-    if msg is .Screen(_) || msg is .Dismiss(_) { m.stale = true }
+    if msg is .Due { .. } || msg is .Dismiss(_) { m.stale = true }
     update(mut m, move msg, mut cmds)
     let modal = modal_of(m)
     if modal_was is .Some(_) || modal is .Some(_) { kit.follow_modal(mut cmds, modal_was, modal) }
@@ -280,12 +328,15 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
             .Read { ticket, read } => {
                 let _ = lanes.reads.try_send(.Read { ticket, read })
             }
-            .Run { command: .Lock, .. } => staff.lock()
+            .Run { command: .Staff(.Lock), .. } => staff.lock()
             .Run { epoch, command } => {
                 let _ = lanes.writes.try_send(.Run { epoch, command: move command })
             }
             .Net { epoch, command } => {
                 let _ = lanes.nets.try_send(.Net { epoch, command: move command })
+            }
+            .Device { epoch, command } => {
+                let _ = lanes.devices.try_send(.Device { epoch, command: move command })
             }
             .Browser { epoch } => {
                 waits.cancel(attempts)

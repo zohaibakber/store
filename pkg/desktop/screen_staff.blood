@@ -253,19 +253,19 @@ priv fn checked(form: PersonForm, keeps_pin: bool) -> Result<str, str> {
 }
 
 priv fn save(mut s: StaffSettings, mut t: Turn) {
-    let command: Result<Command, str> = match s.dialog {
+    let command: Result<StaffCommand, str> = match s.dialog {
         .Owner(form) => match checked(form, false) {
             .Ok(name) => .Ok(.SetUpOwner { name, pin: form.pin.clone() })
             .Err(why) => .Err(why)
         }
         .Add(form) => match checked(form, false) {
-            .Ok(name) => .Ok(.AddStaff { name, role: form.role, pin: form.pin.clone() })
+            .Ok(name) => .Ok(.Add { name, role: form.role, pin: form.pin.clone() })
             .Err(why) => .Err(why)
         }
         .Edit(edit) => match checked(edit.form, edit.form.pin.is_empty() && edit.form.again.is_empty()) {
             .Ok(name) => {
                 let role: staff.Role = if edit.owner { .Owner } else if edit.form.role is .Manager { .Manager } else { .Cashier }
-                .Ok(.UpdateStaff { id: edit.id.clone(), name, role, pin: edit.form.pin.clone() })
+                .Ok(.Update { id: edit.id.clone(), name, role, pin: edit.form.pin.clone() })
             }
             .Err(why) => .Err(why)
         }
@@ -273,7 +273,7 @@ priv fn save(mut s: StaffSettings, mut t: Turn) {
     }
     match command {
         .Ok(command) => {
-            t.run(command)
+            t.run(.Staff(command))
             s.busy = true
             s.error = ""
         }
@@ -338,15 +338,15 @@ pub fn staff_update(mut s: StaffSettings, msg: StaffMsg, mut t: Turn) {
         .Confirm => {
             if s.busy { return }
             match s.dialog {
-                .Remove(who) => t.run(.RemoveStaff { id: who.id.clone() })
-                .Renew => t.run(.RenewRecoveryCode)
-                .TurnOff => t.run(.TurnOffStaff)
+                .Remove(who) => t.run(.Staff(.Remove { id: who.id.clone() }))
+                .Renew => t.run(.Staff(.RenewRecoveryCode))
+                .TurnOff => t.run(.Staff(.TurnOff))
                 .Closed | .Owner(_) | .Add(_) | .Edit(_) => return
             }
             s.busy = true
         }
         .SaveMinutes(typed) => {
-            if minutes_of(typed) is .Some(minutes) { t.run(.SetAutoLock { minutes }) }
+            if minutes_of(typed) is .Some(minutes) { t.run(.Staff(.SetAutoLock { minutes })) }
         }
     }
 }

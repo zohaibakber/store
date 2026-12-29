@@ -1,0 +1,39 @@
+namespace update
+
+/// Why an update check, download, or install did not complete.
+@derive(Eq, Show)
+pub enum Error {
+    InvalidManifest { message: str }
+    InvalidVersion { raw: str }
+    InvalidUrl { message: str }
+    HashMismatch
+    SizeMismatch { expected: u64, actual: u64 }
+    TooLarge { max: u64 }
+    Truncated
+    Network { message: str }
+    PendingRelease { message: str }
+    Http { status: u16, message: str }
+    Io { message: str }
+    BusySale
+    UnsupportedPlatform
+    LaunchFailed { message: str }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .InvalidManifest { message } => message.clone(),
+        .InvalidVersion { raw } => "Invalid version: $raw",
+        .InvalidUrl { message } => message.clone(),
+        .HashMismatch => "The downloaded update failed its SHA-512 check and was discarded.",
+        .SizeMismatch { expected, actual } => "Expected $expected bytes, received $actual bytes.",
+        .TooLarge { max } => "The update exceeded the $max byte limit.",
+        .Truncated => "The update download was interrupted before finishing.",
+        .Network { message } => message.clone(),
+        .PendingRelease { message } => message.clone(),
+        .Http { status, message } => "HTTP $status: $message",
+        .Io { message } => message.clone(),
+        .BusySale => "Cannot install an update while a sale is being written.",
+        .UnsupportedPlatform => "Automatic updates are only supported on Linux and Windows.",
+        .LaunchFailed { message } => message.clone(),
+    }
+}

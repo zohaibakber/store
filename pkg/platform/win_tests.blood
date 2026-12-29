@@ -39,7 +39,7 @@ priv fn pdf_starts_with_header(bytes: Vec<u8>) -> bool {
 
 @target(os: "windows")
 test "Windows lists printers and includes Microsoft Print to PDF" {
-    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.Clock.Fixed, WinPlatformSys, Printers.Live } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Fixed, WinPlatformSys, Printers.Live("") } {
         let printers = Printers.list()?
         let has_pdf = false
         for name in printers {
