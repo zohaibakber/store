@@ -5,7 +5,7 @@ namespace kit
 /// Escape closes; a second Escape reaches the app as `.Close` too.
 pub fn picker<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, query: str, count: u64, state: ListState, w: f32, heading: str, blank: str, t: Theme, row: |mut ui.View<Msg>, u64| -> (), typed: |move str| -> Msg, send: |ListMsg| -> Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL } }) { mut v =>
-        boxed(mut v, "field", label, query, FieldLook { icon: .Some(.Search01) }, t, typed) { mut v =>
+        input_with_keys(mut v, "field", label, query, FieldLook { icon: .Some(.Search01) }, t, typed) { mut v =>
             v.on_key(.Up, ui.Mods {}, send(.Up))
             v.on_key(.Down, ui.Mods {}, send(.Down))
             v.on_key(.Escape, ui.Mods {}, send(.Close))

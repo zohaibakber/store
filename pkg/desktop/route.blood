@@ -73,6 +73,9 @@ pub fn Route.permission(route: Route) -> staff.Permission {
     }
 }
 
+/// Where a person starts.
+pub fn landing(role: staff.Role) -> Route { if role is .Cashier { new_sale() } else { home() } }
+
 /// The sidebar entry a route belongs under.
 pub fn Route.area(route: Route) -> str {
     match route {
