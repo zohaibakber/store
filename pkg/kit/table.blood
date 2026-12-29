@@ -28,6 +28,8 @@ pub struct Blank {
 pub struct TableState {
     pub cursor: u64 = 0
     pub offset: f32 = 0.0
+    /// The row the pointer went down on; letting go on it opens it.
+    pub pressed: Option<u64> = .None
 }
 
 @derive(Copy, Eq)
@@ -39,6 +41,7 @@ pub enum TableMsg {
     Move { step: Step, view: f32 }
     Wheel { dy: f32, view: f32 }
     Press { y: f32, view: f32 }
+    Release { y: f32, view: f32 }
     Open
     Toggle
 }
@@ -59,6 +62,12 @@ priv fn reveal(mut s: TableState, count: u64, view: f32) {
     if top < s.offset { s.offset = top }
     else if top + ROW_H > s.offset + view { s.offset = top + ROW_H - view }
     s.offset = bounded(s.offset, count, view)
+}
+
+/// The row under `y`, unless that is below the last one.
+priv fn row_at(s: TableState, count: u64, y: f32) -> Option<u64> {
+    let at = s.offset + y
+    if at >= 0.0 && at < count.to_f32() * ROW_H { .Some(std.num.min(std.f32.floor(at / ROW_H).to_u64(), count - 1)) } else { .None }
 }
 
 pub fn TableState.apply(mut s: TableState, msg: TableMsg, count: u64) -> Option<TableEvent> {
@@ -83,11 +92,16 @@ pub fn TableState.apply(mut s: TableState, msg: TableMsg, count: u64) -> Option<
         }
         .Wheel { dy, view } => { s.offset = bounded(s.offset + dy, count, view) }
         .Press { y, view } => {
-            let at = s.offset + y
-            if at >= 0.0 && at < count.to_f32() * ROW_H {
-                s.cursor = std.num.min(std.f32.floor(at / ROW_H).to_u64(), last)
+            s.pressed = row_at(s, count, y)
+            if s.pressed is .Some(row) {
+                s.cursor = row
                 reveal(mut s, count, view)
             }
+        }
+        .Release { y, view } => {
+            let pressed = s.pressed
+            s.pressed = .None
+            if y >= 0.0 && y < view && pressed is .Some(row) && row_at(s, count, y) == pressed { return .Some(.Open(row)) }
         }
         .Open => { return .Some(.Open(s.cursor)) }
         .Toggle => { return .Some(.Toggle(s.cursor)) }
@@ -111,6 +125,7 @@ priv fn table_input<Msg>(e: ui.InputEvent, send: |TableMsg| -> Msg) -> ui.Reply<
     let view = e.rect.h
     match e.kind {
         .Down { button, .. } => if button == .Left { .Send(send(.Press { y: e.y, view })) } else { .Pass }
+        .Up { button } => if button == .Left { .Send(send(.Release { y: if e.x >= 0.0 && e.x < e.rect.w { e.y } else { -1.0 }, view })) } else { .Pass }
         .Wheel { dy, .. } => .Send(send(.Wheel { dy, view }))
         .Key { key, .. } => {
             if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
