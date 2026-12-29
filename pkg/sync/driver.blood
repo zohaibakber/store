@@ -1,0 +1,96 @@
+namespace sync
+
+/// Called on the device's task, after each local commit and when health changes.
+pub service Observer {
+    fn changed(notice: replica.Notice)
+    fn status(status: Status)
+}
+
+priv fn sample() -> Sample needs { std.sys.Clock, std.sys.Random } {
+    Sample { now: (std.sys.Clock.wall().ns / 1_000_000).to_u64(), draw: std.rand.below(400_000) ?? 200_000 }
+}
+
+priv fn send(request: Request, token: str) -> Reply needs { remote.Sync } fails { remote.Failure } {
+    match request {
+        .Register(input) => .Registered(remote.Sync.register_replica(token, input)?),
+        .Submit(input) => .Submitted(remote.Sync.submit_command(token, input)?),
+        .Pull(input) => .Pulled(remote.Sync.pull(token, input)?),
+        .Snapshot(input) => .Snapshot(remote.Sync.acquire_snapshot(token, input)?),
+        .Part { id, number } => .Part(remote.Sync.snapshot_part(token, id, number)?),
+    }
+}
+
+priv fn unauthorized(e: remote.Failure) -> bool {
+    e.is_signed_out() || e is .Refused { status: 401, .. }
+}
+
+priv fn exchange(request: Request, status: Status) -> Reply needs { remote.Session, remote.Sync, Observer } fails { remote.Failure } {
+    let token = remote.Session.access_token()?
+    send(request, token) catch {
+        e => {
+            if !unauthorized(e) || std.tasks.scope_cancelled() { fail e }
+            let refreshing = status.clone()
+            refreshing.refreshing = true
+            Observer.status(refreshing)
+            defer Observer.status(status)
+            let fresh = remote.Session.force_refresh()?
+            send(request, fresh)?
+        },
+    }
+}
+
+priv fn failure_of(e: remote.Failure) -> Failure {
+    if unauthorized(e) { return .SignedOut }
+    match e {
+        .Unavailable { retry_after_secs: .Some(seconds), .. } => .RetryAfter { millis: std.num.min(seconds, 300) * 1_000 },
+        .Refused { code: .Shop { code }, message, .. } => .Protocol(shop.Refusal { code, message: message.clone() }),
+        .Refused { code: .Other { code }, message, .. } => {
+            if code == "INCARNATION_MISMATCH" { return .Restored }
+            if code == "ENTITY_WRITE_FAILED" { return .Protocol(shop.Refusal { code: .InvalidOperation, message: message.clone() }) }
+            .Refused
+        },
+        .Refused { .. } => .Refused,
+        .Malformed { .. } => .Malformed,
+        _ => .Offline,
+    }
+}
+
+priv fn local_failure(e: replica.Error) -> Failure {
+    match e {
+        .EpochChanged | .IncarnationChanged => .Restored,
+        .BadSnapshot { .. } | .SnapshotBehind => .Malformed,
+        .OtherReplica => .Protocol(shop.Refusal.invalid("The authority registered a different replica identity.")),
+        .SentBeforeRegistration => .Protocol(shop.Refusal.invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved.")),
+        .ReceiptMismatch => .Protocol(shop.Refusal.invalid("The receipt does not match the command.")),
+        _ => .Storage,
+    }
+}
+
+priv fn advance(mut d: Device) needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } fails { replica.Error, sql.Error } {
+    match prepare(mut d, sample())? {
+        .Idle => {},
+        .Changed(n) => Observer.changed(n),
+        .Send(request) => {
+            Observer.status(d.status())
+            let reply = exchange(request, d.status()) catch { e => Reply.Failed(failure_of(e)) }
+            if std.tasks.scope_cancelled() {
+                d.stop()
+                return
+            }
+            if receive(mut d, request, reply, sample())? is .Some(n) { Observer.changed(n) }
+        },
+    }
+}
+
+/// Performs at most one HTTP round trip, with one retry on an expired access token.
+/// Call again until Sleep or Stopped, and on a wake or the sleep deadline.
+pub fn Device.tick(mut d: Device) -> Action needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
+    if std.tasks.scope_cancelled() { d.stop() }
+    if d.action() is .Stopped { return .Stopped }
+    advance(mut d) catch {
+        sql.Error => d.machine.failed(.Storage, sample()),
+        e => d.machine.failed(local_failure(e), sample()),
+    }
+    Observer.status(d.status())
+    d.action()
+}

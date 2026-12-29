@@ -1,0 +1,198 @@
+namespace sync
+
+/// One open replica. Calls are serialized by its owner. Discard on quit or sign-out.
+pub struct Device {
+    priv machine: Machine
+    priv label: Option<str>
+    priv incarnation: Option<str> = .None
+    priv snapshot: Option<authority.Manifest> = .None
+    priv missing: Vec<u64> = []
+}
+
+pub fn Device.new(label: Option<str>) -> Device {
+    Device { machine: Machine.new(), label: label.clone() }
+}
+
+pub fn Device.status(d: Device) -> Status { d.machine.status() }
+
+pub fn Device.action(d: Device) -> Action { d.machine.action() }
+
+pub fn Device.stop(mut d: Device) {
+    d.machine.stop()
+    d.snapshot = .None
+    d.missing.clear()
+}
+
+pub fn Device.wake(mut d: Device, now: u64) { d.machine.wake(true, now) }
+
+pub fn Device.connection(mut d: Device, live: bool, visible: bool, t: Sample) {
+    d.machine.connection(live, visible, t)
+}
+
+priv enum Request {
+    Register(authority.Register)
+    Submit(authority.Submission)
+    Pull(authority.Pull)
+    Snapshot(authority.Acquire)
+    Part { id: shop.Id<authority.Snapshot>, number: shop.Positive }
+}
+
+priv enum Reply {
+    Registered(authority.Registration)
+    Submitted(authority.Answer)
+    Pulled(authority.Page)
+    Snapshot(authority.Manifest)
+    Part(authority.Snapshot.Payload)
+    Failed(Failure)
+}
+
+priv enum Work {
+    Send(Request)
+    Changed(replica.Notice)
+    Idle
+}
+
+/// All replica calls return before a request leaves the device.
+priv fn prepare(mut d: Device, t: Sample) -> Work needs { sql.Db } fails { replica.Error, sql.Error } {
+    if d.action() is .Stopped { return .Idle }
+    if d.action() is .Sleep { until } && t.now < until { return .Idle }
+    let p = replica.position()?
+    d.machine.inspect(p, t.now)
+    loop {
+        match d.action() {
+            .Register => {
+                let input = replica.registration()?
+                input.device_label = d.label.clone()
+                return .Send(.Register(input))
+            },
+            .Upload => {
+                if replica.claim()? is .Some(input) { return .Send(.Submit(input)) }
+                d.machine.drained(p, t.now)
+            },
+            .Pull { digest } => return .Send(.Pull(authority.Pull {
+                epoch: p.epoch.clone()
+                subscription: .Operational
+                after_commit_sequence: p.cursor
+                digest_version: if digest { .Some(authority.DIGEST_VERSION) } else { .None }
+                max_bytes: .None
+            })),
+            .Snapshot => return .Send(.Snapshot(authority.Acquire {
+                epoch: p.epoch.clone()
+                subscription: .Operational
+                replica_id: .Some(p.replica_id.clone())
+            })),
+            .Download => {
+                let .Some(m) = d.snapshot else { fail sql.Error.Usage }
+                let number = d.missing[d.missing.len() - 1]
+                return .Send(.Part { id: m.snapshot_id.clone(), number: shop.Positive.new(number) })
+            },
+            .Install => {
+                let .Some(m) = d.snapshot else { fail sql.Error.Usage }
+                let notice = replica.install(m)?
+                d.snapshot = .None
+                d.machine.installed()
+                return .Changed(notice)
+            },
+            .Inspect | .Sleep { .. } | .Stopped => return .Idle,
+        }
+    }
+}
+
+priv fn outdated(receipt: authority.Receipt) -> bool {
+    if receipt.decision is .Accepted { return false }
+    let outcome = std.json.decode<shop.Outcome>(receipt.result) ?? return false
+    outcome is .Rejected { code: .ReplicaSchemaOutdated, .. }
+}
+
+priv fn refused(mut d: Device, request: Request, failure: Failure, t: Sample) -> Option<replica.Notice> needs { sql.Db } fails { replica.Error, sql.Error } {
+    let notice: Option<replica.Notice> = .None
+    if failure is .Protocol(r) {
+        if request is .Submit(s) {
+            notice = .Some(replica.refused(s.operation_id, r)?)
+        } else if r.code is .SnapshotRequired {
+            notice = .Some(replica.require_snapshot()?)
+        }
+    }
+    d.machine.failed(failure, t)
+    notice
+}
+
+
+priv fn receive(mut d: Device, request: Request, reply: Reply, t: Sample) -> Option<replica.Notice> needs { sql.Db, std.sys.Clock } fails { replica.Error, sql.Error } {
+    if d.action() is .Stopped { return .None }
+    match reply {
+        .Failed(failure) => refused(mut d, request, failure, t)?,
+        .Registered(r) => {
+            let notice = replica.registered(r)?
+            d.incarnation = .Some(r.incarnation.clone())
+            d.machine.hint(r.horizon.n)
+            d.machine.registered(replica.position()?, t.now)
+            .Some(notice)
+        },
+        .Submitted(answer) => {
+            let .Submit(input) = request else { fail sql.Error.Usage }
+            if answer.receipt.operation_id != input.operation_id { fail replica.Error.ReceiptMismatch }
+            let result = replica.settle(answer)?
+            if answer.page is .Some(page) {
+                d.incarnation = .Some(page.incarnation.clone())
+                d.machine.hint(page.horizon.n)
+            }
+            d.machine.uploaded(answer.receipt.commit_sequence.n, outdated(answer.receipt))
+            .Some(result.notice)
+        },
+        .Pulled(page) => {
+            let result = replica.integrate(page)?
+            d.incarnation = .Some(page.incarnation.clone())
+            d.machine.pulled(replica.position()?, result.outcome, page.horizon.n, t)
+            .Some(result.notice)
+        },
+        .Snapshot(m) => {
+            let .Snapshot(input) = request else { fail sql.Error.Usage }
+            if m.epoch != input.epoch { fail replica.Error.EpochChanged }
+            if m.schema_version > replica.SCHEMA_VERSION {
+                d.machine.failed(.Protocol(shop.Refusal { code: .SchemaVersionUnsupported, message: UPDATE }), t)
+                return .None
+            }
+            for part in m.parts {
+                if part.part_number == 0 { fail replica.Error.BadSnapshot { reason: "Invalid part number." } }
+            }
+            d.missing = replica.missing(m)?
+            d.missing.reverse()
+            d.machine.progress(Transfer { parts_done: m.parts.len() - d.missing.len(), parts_total: m.parts.len() })
+            d.snapshot = .Some(m.clone())
+            .None
+        },
+        .Part(part) => {
+            let .Part { number, .. } = request else { fail sql.Error.Usage }
+            let .Some(m) = d.snapshot else { fail sql.Error.Usage }
+            replica.stage(m, number.n, part)?
+            d.missing.truncate(d.missing.len() - 1)
+            d.machine.progress(Transfer { parts_done: m.parts.len() - d.missing.len(), parts_total: m.parts.len() })
+            .None
+        },
+    }
+}
+
+pub fn Device.frame(mut d: Device, frame: authority.Frame, t: Sample) -> Option<replica.Notice> needs { sql.Db, std.sys.Clock } fails { replica.Error, sql.Error } {
+    if d.action() is .Stopped { return .None }
+    let p = replica.position()?
+    if !d.machine.frame(p, frame, t.now) { return .None }
+    let .Some(incarnation) = d.incarnation else {
+        d.machine.wake(false, t.now)
+        return .None
+    }
+    let .Transactions { epoch, subscription, schema_version, to_commit_sequence, transactions, .. } = frame else { return .None }
+    let result = replica.integrate(authority.Page {
+        epoch: epoch.clone()
+        incarnation: incarnation.clone()
+        subscription
+        schema_version
+        transactions: transactions.clone()
+        next_commit_sequence: to_commit_sequence
+        horizon: to_commit_sequence
+        retention_floor: authority.Sequence { n: 0 }
+        digest: .None
+    })?
+    if result.outcome is .NeedsSnapshot || result.outcome is .Gap { d.machine.wake(false, t.now) }
+    .Some(result.notice)
+}

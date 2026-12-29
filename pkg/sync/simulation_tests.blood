@@ -1,0 +1,236 @@
+namespace sync
+
+priv fn cashier() -> shop.Member { shop.Member { organization_id: shop.Id.new("shop"), user_id: shop.Id.new("cashier") } }
+
+priv fn stock() -> shop.Command {
+    let one = shop.Positive.new(1)
+    .CatalogWrite { payload: shop.CatalogWrite {
+        command_id: shop.Id.new("stock")
+        device_id: shop.Id.new("counter")
+        occurred_at: one
+        writes: [
+            .Category(.Upsert { id: shop.Id.new("c"), expected_row_version: .None, row: shop.Category { name: shop.Name.new("General"), tracks_packs: true } }),
+            .Product(.Upsert {
+                id: shop.Id.new("p")
+                expected_row_version: .None
+                row: shop.Product {
+                    name: shop.Name.new("Tablets"), category_id: shop.Id.new("c"), aisle: .None, composition: .None,
+                    strength: .None, units_per_pack: one, purchase_price: .None, retail_price: .None, unit_price: .None, visible: true
+                }
+            }),
+            .Batch(.Upsert {
+                id: shop.Id.new("b"), expected_row_version: .None, movement_id: shop.Id.new("receipt"), note: .None, receipt: .None
+                row: shop.Batch { product_id: shop.Id.new("p"), batch_number: .None, expires_at: .None, pack_quantity: 6, unit_quantity: 0 }
+            }),
+        ]
+    } }
+}
+
+priv fn sale(id: str) -> shop.Command {
+    let one = shop.Positive.new(1)
+    let price = shop.Money { paisa: 100 }
+    .IssueInvoice { payload: shop.Sale {
+        command_id: shop.Id.new(id), device_id: shop.Id.new("till"), occurred_at: one
+        invoice_id: shop.Id.new("invoice-$id"), invoice_number: one
+        input: shop.Sale.Cart {
+            customer_name: .None
+            items: [shop.Sale.Line { product_id: shop.Id.new("p"), batch_id: .None, quantity: one, quantity_type: .Pack, sale_price: price }]
+        }
+        allocations: [shop.Sale.Take {
+            invoice_item_id: shop.Id.new("item-$id"), sale_movement_id: shop.Id.new("sold-$id"), open_pack_movement_id: .None
+            product_id: shop.Id.new("p"), batch_id: shop.Id.new("b"), quantity: one, quantity_type: .Pack, sale_price: price, packs_opened: 0
+        }]
+    } }
+}
+
+priv struct Till {
+    priv device: Device
+    priv waiting: Option<u64> = .None
+    priv expires: u64 = 0
+    priv token: u64 = 0
+}
+
+priv enum Packet {
+    Request { request: Request, token: u64 }
+    Answer { request: Request, reply: Reply }
+    Frame(authority.Frame)
+}
+
+priv struct Envelope { priv to: u64, priv id: u64, priv packet: Packet }
+
+priv struct Network {
+    priv rng: std.rand.Rng
+    priv queue: Vec<Envelope> = []
+    priv serial: u64 = 0
+    priv decisions: Set<str>
+    priv token: u64 = 0
+    priv noisy: bool = false
+}
+
+priv fn Network.post(mut net: Network, to: u64, id: u64, move packet: Packet) {
+    let roll = net.rng.next() % 10
+    if net.noisy && roll == 0 { return }
+    let e = Envelope { to, id, packet }
+    if net.noisy && roll < 4 { net.queue.push(e.clone()) }
+    net.queue.push(move e)
+}
+
+priv fn decide(mut net: Network, origin: u64, request: Request) -> Reply needs { sql.Db, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error, shop.Refusal, std.os.Errno } {
+    let by = cashier()
+    match request {
+        .Register(input) => .Registered(authority.register(by, input)?),
+        .Submit(s) => {
+            let submitted = authority.submit(by, s)?
+            if submitted.commit is .Some(c) {
+                assert net.decisions.insert(c.operation_id.text.clone())
+                for i in 0..3 {
+                    if i != origin { net.post(i, 0, .Frame(authority.Frame.of_commit(s.epoch, c))) }
+                }
+            }
+            .Submitted(submitted.answer)
+        },
+        .Pull(p) => .Pulled(authority.pull(by, p)?),
+        .Snapshot(a) => .Snapshot(authority.acquire_snapshot(by, a)?),
+        .Part { id, number } => .Part(authority.snapshot_part(by, id, number.n)?),
+    }
+}
+
+priv fn deliver(mut net: Network, mut till: Till, e: Envelope, t: Sample) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno } {
+    match e.packet {
+        .Request { request, token } => {
+            let reply: Reply = if token != net.token {
+                .Failed(.SignedOut)
+            } else {
+                sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { decide(mut net, e.to, request)? } } catch {
+                    shop.Refusal { code, message } => Reply.Failed(.Protocol(shop.Refusal { code, message: message.clone() })),
+                    _ => ?,
+                }
+            }
+            net.post(e.to, e.id, .Answer { request: request.clone(), reply })
+        },
+        .Answer { request, reply } => {
+            if till.waiting != .Some(e.id) { return }
+            if reply is .Failed(.SignedOut) {
+                till.token = net.token
+                net.post(e.to, e.id, .Request { request: request.clone(), token: till.token })
+                return
+            }
+            till.waiting = .None
+            provide { sql.sqlite.Open("/till-${e.to}.db", .{}) } {
+                let _ = receive(mut till.device, request, reply, t)?
+            }
+        },
+        .Frame(frame) => provide { sql.sqlite.Open("/till-${e.to}.db", .{}) } {
+            let _ = till.device.frame(frame, t)?
+        },
+    }
+}
+
+priv fn turn(mut net: Network, mut till: Till, i: u64, t: Sample) needs { sql.Db } fails { sql.Error, replica.Error } {
+    if till.waiting.is_some() {
+        if t.now < till.expires { return }
+        till.waiting = .None
+        till.device.machine.failed(.Offline, t)
+    }
+    if prepare(mut till.device, t)? is .Send(request) {
+        net.serial += 1
+        till.waiting = .Some(net.serial)
+        till.expires = t.now + 30_000
+        net.post(i, net.serial, .Request { request: request.clone(), token: till.token })
+    }
+}
+
+priv fn records() -> Vec<shop.Image> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<shop.Image> = []
+    for e in shop.Entity.values() { rows.append_move(e.images("", 1000)?) }
+    rows
+}
+
+/// Let all outstanding calls finish, then elapse a complete idle interval so even a lost final
+/// frame is repaired. A stopped machine or a spinning recovery loop cannot pass.
+priv fn quiet(mut net: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
+    net.noisy = false
+    for round in 0..2 {
+        std.sys.Clock.Test.advance(std.time.seconds(1200))
+        let done = false
+        for _ in 0..100 {
+            let t = sample()
+            for i in 0..3 {
+                provide { sql.sqlite.Open("/till-$i.db", .{}) } { turn(mut net, mut tills[i], i, t)? }
+            }
+            while !net.queue.is_empty() {
+                let e = net.queue.pop()?
+                deliver(mut net, mut tills[e.to], e, t)?
+            }
+            done = true
+            for till in tills {
+                if !(till.device.action() is .Sleep { .. }) || till.waiting.is_some() { done = false }
+            }
+            if done { break }
+        }
+        assert done
+    }
+}
+
+test "every sale is decided once and every till converges" (seed: u64) {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.MemFs, sql.sqlite.Memory } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        let _ = sql.migrate([shop.schema(), authority.schema()])?
+        let _ = authority.register(cashier(), authority.Register { replica_id: shop.Id.new("owner"), schema_version: shop.Positive.new(2), device_label: .None })?
+        assert stock().decide(cashier())?.outcome is .CatalogWrite { .. }
+        let net = Network { rng: std.rand.seeded(seed), decisions: Set.new() }
+        let tills: Vec<Till> = []
+        for i in 0..3 {
+            provide { sql.sqlite.Open("/till-$i.db", .{}) } {
+                let _ = sql.migrate([shop.schema(), replica.schema()])?
+                let _ = replica.open(cashier())?
+            }
+            tills.push(Till { device: Device.new(.None) })
+        }
+        quiet(mut net, mut tills)?
+        for i in 0..3 {
+            provide { sql.sqlite.Open("/till-$i.db", .{}) } {
+                for n in 0..3 { let _ = replica.enqueue(cashier(), sale("$i-$n"))? }
+            }
+            tills[i].device.wake(0)
+        }
+        net.noisy = true
+        for step in 0..150 {
+            std.sys.Clock.Test.advance(std.time.seconds(2))
+            let t = sample()
+            let i = net.rng.next() % 3
+            if step == 75 {
+                let _ = sql"DELETE FROM leases".exec()?
+                let _ = sql"DELETE FROM snapshots".exec()?
+                let _ = authority.maintain()?
+                let _ = sql"UPDATE state SET retention_floor = horizon".exec()?
+                let _ = sql"DELETE FROM commits".exec()?
+            }
+            let roll = net.rng.next() % 32
+            if roll == 0 {
+                tills[i] = Till { device: Device.new(.None) }
+            } else if roll == 1 {
+                net.token += 1
+            } else if roll < 20 && !net.queue.is_empty() {
+                let e = net.queue.swap_remove(net.rng.next() % net.queue.len())?
+                deliver(mut net, mut tills[e.to], e, t)?
+            } else {
+                provide { sql.sqlite.Open("/till-$i.db", .{}) } { turn(mut net, mut tills[i], i, t)? }
+            }
+        }
+        quiet(mut net, mut tills)?
+        let rows = records()?
+        std.test.assert_eq("seed $seed decisions", net.decisions.len(), 9)
+        std.test.assert_eq("seed $seed receipts", sql"SELECT count(*) FROM receipts".scalar<u64>()?, 9)
+        std.test.assert_eq("seed $seed horizon", authority.state(cashier())?.horizon.n, 9)
+        std.test.assert_eq("seed $seed invoices", sql"SELECT count(*) FROM invoices".scalar<u64>()?, 6)
+        for i in 0..3 {
+            provide { sql.sqlite.Open("/till-$i.db", .{}) } {
+                let p = replica.position()?
+                std.test.assert_eq("seed $seed till $i pending", p.pending, 0)
+                std.test.assert_eq("seed $seed till $i cursor", p.cursor.n, 9)
+                std.test.assert_eq("seed $seed till $i records", records()?, rows)
+            }
+        }
+    }
+}
