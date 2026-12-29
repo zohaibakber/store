@@ -7,19 +7,6 @@ pub enum InsightsScreen { Unbuilt }
 @derive(Copy)
 pub enum InsightsMsg { Nothing }
 
-@derive(Eq)
-pub enum InsightsRead { RecentInvoices { limit: u64 } }
-
-pub enum InsightsAnswer { RecentInvoices(inventory.History<inventory.Invoice>) }
-
-pub fn insights_tags(read: InsightsRead) -> Vec<Tag> {
-    match read { .RecentInvoices { .. } => [.Sales] }
-}
-
-pub fn insights_answer(read: InsightsRead) -> InsightsAnswer needs { sql.Db } fails { sql.Error } {
-    match read { .RecentInvoices { limit } => .RecentInvoices(inventory.invoice_history(limit, .None)?) }
-}
-
 pub fn insights_start(_route: Route) -> InsightsScreen { .Unbuilt }
 
 pub fn insights_draw(_s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }

@@ -12,17 +12,17 @@ priv fn post(out: Outbox, move msg: Msg) needs { kit.WindowInbox } {
 }
 
 /// Answers reads, one at a time, until the queue is closed.
-pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs { sql.Db, staff.Gate, std.sys.Clock, kit.WindowInbox, std.sys.Fs } {
+pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, forecasts: Forecasts) needs { sql.Db, staff.Gate, std.sys.Clock, kit.WindowInbox, std.sys.Fs } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
         if job is .Read { ticket, read } {
-            post(out, .Answered { ticket, answer: answer(read, files) })
+            post(out, .Answered { ticket, answer: answer(read, files, forecasts) })
         }
     }
 }
 
-priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } {
-    let what = try { return find(read, files)? } catch {
+priv fn answer(read: Read, files: Files, forecasts: Forecasts) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } {
+    let what = try { return find(read, files, forecasts)? } catch {
         staff.Error.Refused(r) => "$r"
         staff.Error.Storage(e) => "$e"
         staff.Error.Random(e) => "$e"
@@ -33,7 +33,7 @@ priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, s
     .Failed("Could not read this device's data.")
 }
 
-priv fn find(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } fails { staff.Error, sql.Error } {
+priv fn find(read: Read, files: Files, forecasts: Forecasts) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } fails { staff.Error, sql.Error } {
     match read {
         .Gate => .Gate(staff.staff_state()?)
         .StaffEvents => {
@@ -54,7 +54,7 @@ priv fn find(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std
         .Catalog(own) => .Catalog(catalog_answer(own)?)
         .Sales(own) => .Sales(sales_answer(own)?)
         .Buying(own) => .Buying(buying_answer(own)?)
-        .Insights(own) => .Insights(insights_answer(own)?)
+        .Insights(own) => .Insights(insights_answer(own, forecasts)?)
     }
 }
 
