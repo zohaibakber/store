@@ -85,6 +85,12 @@ priv fn write_marker(m: PublishMarker) needs { sql.Db } fails { sql.Error } {
     }?
 }
 
+/// The organization an unfinished publish was started for.
+pub fn publishing() -> Option<shop.Id<shop.Organization>> needs { sql.Db } fails { sql.Error } {
+    let .Some(marker) = read_marker()? else { return .None }
+    .Some(marker.organization_id.clone())
+}
+
 /// Clears any unfinished publish marker so a fresh publish can be started.
 pub fn discard_publish() needs { sql.Db } fails { sql.Error } {
     sql.tx_write() { tx =>

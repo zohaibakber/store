@@ -26,12 +26,14 @@ priv struct SessionInner {
 pub struct SessionState {
     priv inner: std.sync.Shared<std.sync.Mutex<SessionInner>>
     priv flight: std.sync.SingleFlight<u64, Tokens, Failure>
+    priv renewing: std.sync.Shared<std.sync.Atomic<u64>>
 }
 
 pub fn SessionState.new() -> SessionState {
     SessionState {
         inner: std.sync.Shared.new_mutex(SessionInner { owner: 0, tokens: .None, unsaved: false })
         flight: std.sync.SingleFlight.new<u64, Tokens, Failure>()
+        renewing: std.sync.Shared.new(std.sync.Atomic.new(0))
     }
 }
 
@@ -39,12 +41,20 @@ pub fn SessionState.share(s: SessionState) -> SessionState {
     SessionState {
         inner: s.inner.share()
         flight: s.flight.share()
+        renewing: s.renewing.share()
     }
 }
 
+/// A refresh token is being exchanged. Stopping the task that does it can lose the new one, which
+/// signs the person out.
+pub fn SessionState.renewing(s: SessionState) -> bool {
+    s.renewing.with { count => count.load(.SeqCst) > 0 }
+}
+
 pub fn SessionState.release(move s: SessionState) {
-    let SessionState { inner, flight } = move s
+    let SessionState { inner, flight, renewing } = move s
     std.sync.Shared.release_mutex(move inner)
+    std.sync.Shared.release(move renewing)
     flight.release()
 }
 
@@ -155,6 +165,8 @@ priv fn refresh_once(state: SessionState, refused_token: Option<str>) -> str nee
     if refused_token is .Some(refused) && current_access is .Some(cur) && cur != refused {
         return cur
     }
+    state.renewing.with { count => { let _ = count.fetch_add(1, .SeqCst) } }
+    defer state.renewing.with { count => { let _ = count.fetch_sub(1, .SeqCst) } }
     let outcome = state.flight.run_shared(owner) { =>
         do_refresh(state, owner, refused_token.clone())
     } catch {
