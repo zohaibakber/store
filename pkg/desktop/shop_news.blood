@@ -31,6 +31,8 @@ pub enum ShopNews {
     Adopting
     /// A shop is open, or stayed open. A new `number` means everything on screen is stale.
     Opened(Opened)
+    /// The window must let go of the shop's file before anything is done with it.
+    Closing
     Sync(SyncView)
     Offer(Offer)
     Move(MovePhase)
@@ -59,6 +61,8 @@ pub enum BackupNews {
 
 pub struct Opened {
     pub number: u64,
+    /// The file, for the window's own reads.
+    pub path: str,
     pub kind: ShopKind,
     pub switchable: bool,
     pub sign_in: bool,
@@ -103,6 +107,10 @@ pub struct ShopView {
     pub kind: ShopKind = .Local,
     /// Another shop is being opened, and nothing of the last one may be read or written.
     pub switching: bool = true,
+    /// The file of the open shop, which the window reads from.
+    pub path: Option<str> = .None,
+    /// The shop task waits to hear that the file is let go.
+    pub leaving: bool = false,
     pub adopting: bool = false,
     pub unavailable: str = "",
     pub switchable: bool = false,

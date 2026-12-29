@@ -10,6 +10,12 @@ pub struct Slot {
     pub answer: Option<Answer>,
 }
 
+/// A read the window has yet to do.
+pub struct Asked {
+    pub ticket: u64,
+    pub read: Read,
+}
+
 /// What the person did, plus the answers to the reads now on screen. Nothing else is kept.
 pub struct Model {
     pub history: History,
@@ -21,6 +27,7 @@ pub struct Model {
     pub generations: Vec<u64>,
     pub tickets: u64 = 0,
     pub jobs: Vec<Job> = [],
+    pub asked: Vec<Asked> = [],
     /// Who last unlocked the app.
     pub settled: str = "",
     /// Text waiting for the window to put it on the clipboard.
@@ -128,7 +135,14 @@ priv fn stamp_of(m: Model, read: Read) -> u64 {
     sum
 }
 
-/// Starts the reads the screen on show needs and drops the rest, so a late answer has nowhere to go.
+/// The reads to do now, without those nobody waits for any more.
+fn Model.take_asked(mut m: Model) -> Vec<Asked> {
+    let asked = std.mem.take(mut m.asked)
+    asked.retain({ one => m.slots.any({ slot => slot.ticket == one.ticket }) })
+    asked
+}
+
+/// Asks for the reads the screen on show needs and drops the rest, so a late answer has nowhere to go.
 pub fn Model.sync_reads(mut m: Model) {
     if m.shop.switching { return }
     let wanted: Vec<Read> = [.Gate, .Account]
@@ -152,13 +166,13 @@ pub fn Model.sync_reads(mut m: Model) {
                     m.tickets += 1
                     m.slots[i].stamp = stamp
                     m.slots[i].ticket = m.tickets
-                    m.jobs.push(.Read { ticket: m.tickets, read: read.clone() })
+                    m.asked.push(Asked { ticket: m.tickets, read: read.clone() })
                 }
             }
             .None => {
                 m.tickets += 1
                 m.slots.push(Slot { read: read.clone(), stamp, ticket: m.tickets, answer: .None })
-                m.jobs.push(.Read { ticket: m.tickets, read: read.clone() })
+                m.asked.push(Asked { ticket: m.tickets, read: read.clone() })
             }
         }
     }
@@ -300,6 +314,10 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 match answer {
                     .Gate(state) => m.apply_gate(state)
                     .Account(profile) => m.profile = profile.clone()
+                    .Failed(_) if m.slots[i].read is .Gate => {
+                        m.cover()
+                        m.shop.unavailable = "Its records could not be read. Close Tabaaq and open it again."
+                    }
                     _ => {}
                 }
                 if i < m.slots.len() && m.slots[i].ticket == ticket {
@@ -360,16 +378,20 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 /// Covers the window and forgets what was on it, until the shop task says which shop is open.
 fn Model.switch_to(mut m: Model, move request: ShopRequest) {
+    m.cover()
+    m.jobs.push(.Shop(move request))
+}
+
+fn Model.cover(mut m: Model) {
     m.shop.switching = true
     m.shop.menu = .None
     m.gate = .None
     m.slots.clear()
     m.search = .None
-    m.jobs.push(.Shop(move request))
 }
 
 priv fn Model.opened(mut m: Model, move opened: Opened, mut cmds: ui.Cmds<Msg>) {
-    let Opened { number, kind, switchable, sign_in, drafts, acknowledged, problems, toast } = move opened
+    let Opened { number, path, kind, switchable, sign_in, drafts, acknowledged, problems, toast } = move opened
     let fresh = number != m.shop.number
     if fresh {
         m.shop.sync = .None
@@ -380,6 +402,7 @@ priv fn Model.opened(mut m: Model, move opened: Opened, mut cmds: ui.Cmds<Msg>) 
         m.drafts = move drafts
     }
     m.shop.number = number
+    m.shop.path = .Some(path)
     m.shop.kind = kind
     m.shop.switching = false
     m.shop.adopting = false
@@ -397,6 +420,11 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
     match move news {
         .Adopting => m.shop.adopting = true
         .Opened(opened) => m.opened(move opened, mut cmds)
+        .Closing => {
+            m.cover()
+            m.shop.path = .None
+            m.shop.leaving = true
+        }
         .Sync(view) => m.shop.sync = .Some(view.clone())
         .Offer(offer) => m.shop.offer = offer.clone()
         .Move(phase) => {

@@ -150,7 +150,8 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
     let (auth, api) = urls
     let out = Outbox { queue: std.sync.Channel<Msg>.new(0), window: std.sync.Atomic.new(0) }
     let requests = std.sync.Channel<ShopRequest>.new(0)
-    let reads = std.sync.Channel<Job>.new(0)
+    let left = std.sync.Channel<()>.new(0)
+    let forecasts = Forecasts.new()
     let nets = std.sync.Channel<Job>.new(0)
     let browsers = std.sync.Channel<Attempt>.new(0)
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
@@ -169,7 +170,8 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
     let stub: Option<str> = if config.stub { .Some(config.stub_server.clone()) } else { .None }
     let io = ShopIo {
         requests
-        reads
+        left
+        forecasts
         out
         files: Files { data: config.data.clone(), logs: config.logs.clone() }
         old: move folders
@@ -190,15 +192,15 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
         let browser = fork { run_browser_lane(browsers, out, auth, config.stub, waits) }
         let device = fork { run_device_lane(devices, out, files, config.stub, config.stub_open, config.stub_save) }
         let updates = fork { update_lane(updater, out, update_config, update_stop) }
-        let lanes = Lanes { requests, reads, nets, browsers, devices, updater }
-        closed = window(config, files, out, lanes, waits)
+        let lanes = Lanes { requests, left, nets, browsers, devices, updater }
+        closed = window(config, files, out, forecasts, lanes, waits)
         waits.cancel(0)
         waits.cancel(1)
         update_stop.store(true, .Release)
         requests.close()
+        left.close()
         // The shop task finishes the writes it already has before anything else is taken away.
         shop.join_ok()
-        reads.close()
         nets.close()
         browsers.close()
         devices.close()
@@ -211,7 +213,8 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
     }
     io.release()
     requests.release()
-    reads.release()
+    left.release()
+    forecasts.release()
     nets.release()
     browsers.release()
     devices.release()
@@ -226,7 +229,7 @@ priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
 @derive(Copy)
 priv struct Lanes {
     requests: view std.sync.Channel<ShopRequest>
-    reads: view std.sync.Channel<Job>
+    left: view std.sync.Channel<()>
     nets: view std.sync.Channel<Job>
     browsers: view std.sync.Channel<Attempt>
     devices: view std.sync.Channel<Job>
@@ -293,91 +296,141 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
     }
 }
 
-/// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> Closed
+/// What the window loop remembers from one turn to the next.
+priv struct Watch {
+    timing: bool
+    shown: Route
+    idle_at: u64 = 0
+    attempts: u64 = 0
+    opened: bool = false
+    focused: bool = true
+}
+
+priv enum Turned { Again, Quit, NoWindow }
+
+/// Runs the window until it closes. While a shop is open the window reads its file directly.
+priv fn window(config: Config, files: Files, out: Outbox, forecasts: Forecasts, lanes: Lanes, waits: Waits) -> Closed
     needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark(), SaleDrafts.default())
+    let turned = Turned.Again
     {
         let runner = ui.app.Runner.open<ui.app.Main, Msg>()
         defer runner.close()
         runner.set_fonts(kit.font_set(config.fonts))
-        let opened = false
-        let idle_at: u64 = 0
-        let timing = std.sys.Env.var("STORE_TIMING") is .Some(_)
-        let attempts: u64 = 0
-        let focused = true
-        dispatch(mut model, lanes, waits, mut attempts)
-        let shown = model.history.current.clone()
-        loop {
-            let more = runner.next(
-                mut model,
-                { _m, sh =>
-                    sh.window(ui.app.MAIN, "Tabaaq", WIDTH, HEIGHT)
-                    if idle_at > 0 { sh.at("idle", idle_at, .IdleExpired) }
-                },
-                { _id, m, v => draw(m, mut v) },
-                { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) },
-            )
-            if !opened {
-                if !runner.is_open(ui.app.MAIN) {
-                    say("Tabaaq could not open a window.")
-                    return Closed { code: 2 }
-                }
-                opened = true
-                if timing { say("first frame ${(std.perf.now_ns() - config.started_ns) / 1_000_000} ms") }
+        let watch = Watch { timing: std.sys.Env.var("STORE_TIMING") is .Some(_), shown: model.history.current.clone() }
+        dispatch(mut model, lanes, waits, mut watch.attempts)
+        while turned is .Again {
+            if std.mem.take(mut model.shop.leaving) { let _ = lanes.left.try_send(()) }
+            let .Some(path) = model.shop.path.clone() else {
+                turned = turn(mut model, mut runner, mut watch, config, out, lanes, waits)
+                continue
             }
-            if !more { break }
-            if modal_of(model) is .None { model.opener = kit.focused(mut runner) }
-            out.window.store(runner.window_handle(ui.app.MAIN), .SeqCst)
-            let answered = false
-            loop {
-                match move out.queue.try_recv() {
-                    .Ok(msg) => {
-                        answered = true
-                        let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+            // The shop task has just opened and checked this file.
+            let read: Option<()> = try {
+                provide { sql.sqlite.Open(path, .{ readers: 1, busy_ms: BUSY_MS, trusted: true }) } {
+                    while turned is .Again && model.shop.path is .Some(_) {
+                        read_asked(mut model, mut runner, files, forecasts)
+                        turned = turn(mut model, mut runner, mut watch, config, out, lanes, waits)
                     }
-                    .Err(_) => break
                 }
             }
-            if answered {
-                runner.invalidate(ui.app.MAIN)
-                runner.wake_now()
+            if read is .None {
+                let _ = record(files.logs, "the window could not read the open shop")
+                model.shop.path = .None
+                model.shop.unavailable = "Its records could not be read. Close Tabaaq and open it again."
+                model.cover()
             }
-            if model.pointer.swap(false, .AcqRel) && model.touch_due {
-                let _ = runner.send(mut model, ui.app.MAIN, .Activity, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
-            }
-            if model.stale {
-                model.stale = false
-                runner.invalidate(ui.app.MAIN)
-                runner.wake_now()
-            }
-            if model.touched {
-                model.touched = false
-                staff.touch()
-            }
-            if model.history.current != shown {
-                shown = model.history.current.clone()
-                let _ = lanes.requests.try_send(.Asked)
-            }
-            if runner.window(ui.app.MAIN) is .Some(info) && info.focused != focused {
-                focused = info.focused
-                let _ = lanes.requests.try_send(.Focused(focused))
-            }
-            idle_at = idle_deadline(model, idle_at, runner.now_ns())
-            if std.mem.take(mut model.copy) is .Some(text) {
-                let copied = ui.engine.host_clipboard_write(runner.window_handle(ui.app.MAIN), text)
-                let outcome: Outcome = if copied { .Done } else { .Failed { message: "Could not copy.", retry_after_ms: 0 } }
-                let done: Msg = .Done { epoch: model.epoch, outcome, changed: [] }
-                let _ = runner.send(mut model, ui.app.MAIN, move done, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
-                runner.invalidate(ui.app.MAIN)
-                runner.wake_now()
-            }
-            dispatch(mut model, lanes, waits, mut attempts)
-            if model.updates.install_requested { break }
         }
     }
+    if turned is .NoWindow {
+        say("Tabaaq could not open a window.")
+        return Closed { code: 2 }
+    }
     Closed { code: 0, install: model.updates.staged.clone(), reopen: model.updates.install_requested }
+}
+
+/// Does the reads the screens ask for, before the next frame is drawn.
+priv fn read_asked(mut m: Model, mut runner: ui.app.Runner<ui.app.Main, Msg>, files: Files, forecasts: Forecasts)
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs, ui.WindowHost }
+{
+    let any = false
+    loop {
+        let asked = m.take_asked()
+        if asked.is_empty() { break }
+        any = true
+        for one in asked {
+            let found: Msg = .Answered { ticket: one.ticket, answer: answer(one.read, files, forecasts) }
+            let _ = runner.send(mut m, ui.app.MAIN, move found, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+        }
+    }
+    if any {
+        runner.invalidate(ui.app.MAIN)
+        runner.wake_now()
+    }
+}
+
+/// One turn of the window: input, a frame, news from the lanes, and what the model asked them for.
+priv fn turn(mut model: Model, mut runner: ui.app.Runner<ui.app.Main, Msg>, mut watch: Watch, config: Config, out: Outbox, lanes: Lanes, waits: Waits) -> Turned
+    needs { kit.WinSys, staff.Gate, std.sys.Clock, std.sys.Stdio, ui.WindowHost }
+{
+    let idle_at = watch.idle_at
+    let more = runner.next(
+        mut model,
+        { _m, sh =>
+            sh.window(ui.app.MAIN, "Tabaaq", WIDTH, HEIGHT)
+            if idle_at > 0 { sh.at("idle", idle_at, .IdleExpired) }
+        },
+        { _id, m, v => draw(m, mut v) },
+        { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) },
+    )
+    if !watch.opened {
+        if !runner.is_open(ui.app.MAIN) { return .NoWindow }
+        watch.opened = true
+        if watch.timing { say("first frame ${(std.perf.now_ns() - config.started_ns) / 1_000_000} ms") }
+    }
+    if !more { return .Quit }
+    if modal_of(model) is .None { model.opener = kit.focused(mut runner) }
+    out.window.store(runner.window_handle(ui.app.MAIN), .SeqCst)
+    let told = false
+    loop {
+        match move out.queue.try_recv() {
+            .Ok(msg) => {
+                told = true
+                let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+            }
+            .Err(_) => break
+        }
+    }
+    if model.pointer.swap(false, .AcqRel) && model.touch_due {
+        let _ = runner.send(mut model, ui.app.MAIN, .Activity, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+    }
+    if model.touched {
+        model.touched = false
+        staff.touch()
+    }
+    if model.history.current != watch.shown {
+        watch.shown = model.history.current.clone()
+        let _ = lanes.requests.try_send(.Asked)
+    }
+    if runner.window(ui.app.MAIN) is .Some(info) && info.focused != watch.focused {
+        watch.focused = info.focused
+        let _ = lanes.requests.try_send(.Focused(watch.focused))
+    }
+    watch.idle_at = idle_deadline(model, watch.idle_at, runner.now_ns())
+    if std.mem.take(mut model.copy) is .Some(text) {
+        told = true
+        let copied = ui.engine.host_clipboard_write(runner.window_handle(ui.app.MAIN), text)
+        let outcome: Outcome = if copied { .Done } else { .Failed { message: "Could not copy.", retry_after_ms: 0 } }
+        let done: Msg = .Done { epoch: model.epoch, outcome, changed: [] }
+        let _ = runner.send(mut model, ui.app.MAIN, move done, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+    }
+    if std.mem.take(mut model.stale) || told {
+        runner.invalidate(ui.app.MAIN)
+        runner.wake_now()
+    }
+    dispatch(mut model, lanes, waits, mut watch.attempts)
+    if model.updates.install_requested { .Quit } else { .Again }
 }
 
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -405,9 +458,6 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
     let queued = std.mem.take(mut m.jobs)
     for job in move queued {
         match move job {
-            .Read { ticket, read } => {
-                let _ = lanes.reads.try_send(.Read { ticket, read })
-            }
             .Run { command: .Staff(.Lock), .. } => staff.lock()
             .Run { epoch, command } => {
                 let _ = lanes.requests.try_send(.Run { epoch, command: move command })
@@ -418,7 +468,6 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
             .Update(request) => {
                 let _ = lanes.updater.try_send(move request)
             }
-            .StopReading => {}
             .Net { epoch, command } => {
                 let _ = lanes.nets.try_send(.Net { epoch, command: move command })
             }

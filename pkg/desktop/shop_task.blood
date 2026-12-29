@@ -8,7 +8,9 @@ priv const BUSY_MS: u64 = 30_000
 /// What the shop task needs that outlives any one shop.
 pub struct ShopIo {
     pub requests: view std.sync.Channel<ShopRequest>,
-    pub reads: view std.sync.Channel<Job>,
+    /// The window says here that it has let go of the open shop's file.
+    pub left: view std.sync.Channel<()>,
+    pub forecasts: view Forecasts,
     pub out: view Outbox,
     pub files: Files,
     pub old: Vec<str>,
@@ -463,17 +465,17 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
         acknowledged: seen ?? ""
         first_sync
     }
-    let forecasts = Forecasts.new()
+    let forecasts = io.forecasts
+    forecasts.reset()
     let control = sync.Control.new()
     let moves = std.sync.Channel<Move>.new(1)
     let next: Next = .Quit
     let label: Option<str> = .None
     scope {
-        let reader = fork { read_lane(io.reads, io.out, files, forecasts) }
         let forecaster = fork { run_forecast_lane(path, io.out, forecasts, files.logs) }
         let syncer = fork { if kind == .Organization { run_sync(io.remote, io.requests, control, label) } }
         let mover = fork { move_lane(io.remote, io.requests, files, moves) }
-        announce(io, serving, sign_in, toast, moved)
+        announce(io, path, serving, sign_in, toast, moved)
         next = take_requests(io, path, mut serving, control, forecasts, moves)
         // A refresh token exchanged now and not saved would sign the person out.
         for _ in 0..REFRESH_WAIT_STEPS {
@@ -483,19 +485,21 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
         control.cancel()
         moves.close()
         mover.cancel()
-        forecasts.close()
-        let _ = io.reads.try_send(.StopReading)
+        forecasts.stop()
         syncer.join_ok()
         forecaster.join_ok()
-        reader.join_ok()
+    }
+    // Out here because a wait inside a scope with a cancelled task does not wait.
+    if !(next is .Quit) {
+        tell(io, .Closing)
+        if (try io.left.recv()) is .Err(_) { next = .Quit }
     }
     control.release()
     moves.release()
-    forecasts.release()
     next
 }
 
-priv fn announce(io: ShopIo, serving: Serving, sign_in: bool, toast: str, moved: Moved)
+priv fn announce(io: ShopIo, path: str, serving: Serving, sign_in: bool, toast: str, moved: Moved)
     needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock }
 {
     let drafts = SaleDrafts.kept() catch {
@@ -511,6 +515,7 @@ priv fn announce(io: ShopIo, serving: Serving, sign_in: bool, toast: str, moved:
     }
     tell(io, .Opened(Opened {
         number: serving.number
+        path: path.clone()
         kind: serving.kind
         switchable: switchable(serving)
         sign_in
@@ -612,7 +617,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
             }
             .Select(wanted) => {
                 if moving || wanted == serving.kind {
-                    announce(io, serving, false, "", Moved { problems: [], blocked: [] })
+                    announce(io, path, serving, false, "", Moved { problems: [], blocked: [] })
                 } else {
                     if staged_restore is .Some(old) { backup.discard_staged(old.intent) }
                     let _ = files.choose(wanted)
@@ -636,7 +641,7 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                 }
                 serving.stocked = stocked
                 control.changed()
-                announce(io, serving, wanted.sign_in, "", Moved { problems: [], blocked: [] })
+                announce(io, path, serving, wanted.sign_in, "", Moved { problems: [], blocked: [] })
             }
             .Focused(focused) => control.visible(focused)
             .Retry => control.changed()

@@ -13,6 +13,8 @@ pub enum ForecastSignal {
     Changed
     /// A page was opened or a setting saved: the policy, the day or a retry may be due.
     Asked
+    /// The shop is closing.
+    Stop
 }
 
 /// What the forecast lane shares with the reads and the window.
@@ -26,7 +28,13 @@ pub fn Forecasts.new() -> Forecasts {
     Forecasts { latest: analytics.Latest.new(), signals: std.sync.Channel.new(0), state: std.sync.Atomic.new(0) }
 }
 
-pub fn Forecasts.close(f: Forecasts) { f.signals.close() }
+/// Forgets the last shop's figures, once its lane has ended.
+pub fn Forecasts.reset(f: Forecasts) {
+    f.latest.clear()
+    f.show(.Idle, false)
+}
+
+pub fn Forecasts.stop(f: Forecasts) { let _ = f.signals.try_send(.Stop) }
 
 pub fn Forecasts.release(move f: Forecasts) {
     let Forecasts { latest, signals, .. } = move f
@@ -94,6 +102,10 @@ priv fn run_forecast_lane(database: str, out: Outbox, forecasts: Forecasts, logs
             let _ = record(logs, "forecasts stopped: $e")
             forecasts.show(.Idle, true)
             post(out, .Changed([.Insights]))
+            loop {
+                let signal = forecasts.signals.recv() catch { std.sync.ChannelClosed => break }
+                if signal is .Stop { break }
+            }
         }
     }
 }
@@ -132,6 +144,7 @@ priv fn forecast_lane(out: Outbox, forecasts: Forecasts, logs: str)
                         asked = true
                     }
                     .Asked => asked = true
+                    .Stop => break
                 }
             }
             .Err(error) => {

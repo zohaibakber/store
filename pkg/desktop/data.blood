@@ -171,7 +171,6 @@ pub enum Outcome {
 }
 
 pub enum Job {
-    Read { ticket: u64, read: Read }
     Run { epoch: u64, command: Command }
     Net { epoch: u64, command: NetCommand }
     Device { epoch: u64, command: DeviceCommand }
@@ -181,6 +180,4 @@ pub enum Job {
     Abandon
     Shop(ShopRequest)
     Update(UpdateRequest)
-    /// The reads of a shop that is closing end here.
-    StopReading
 }

@@ -11,17 +11,7 @@ priv fn post(out: Outbox, move msg: Msg) needs { kit.WindowInbox } {
     let _ = kit.wake(out.window.load(.SeqCst))
 }
 
-/// Answers reads, one at a time, until the queue is closed.
-pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, forecasts: Forecasts) needs { sql.Db, staff.Gate, std.sys.Clock, kit.WindowInbox, std.sys.Fs } {
-    loop {
-        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
-        if job is .StopReading { break }
-        if job is .Read { ticket, read } {
-            post(out, .Answered { ticket, answer: answer(read, files, forecasts) })
-        }
-    }
-}
-
+/// What `read` finds, or that it could not be read.
 priv fn answer(read: Read, files: Files, forecasts: Forecasts) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } {
     let what = try { return find(read, files, forecasts)? } catch {
         staff.Error.Refused(r) => "$r"

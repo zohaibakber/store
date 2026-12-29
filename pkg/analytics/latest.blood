@@ -21,6 +21,14 @@ pub fn Latest.release(move l: Latest) {
     slot.release_mutex()
 }
 
+/// Drops the run, as when its shop closes.
+pub fn Latest.clear(l: Latest) {
+    std.sync.Shared.with_mutex(l.slot, { mut held =>
+        held.number += 1
+        held.run = .None
+    })
+}
+
 /// Replaces the run the readers see. Restock cursors into the one before expire.
 pub fn Latest.publish(l: Latest, move run: Run) {
     std.sync.Shared.with_mutex(l.slot, { mut held =>
