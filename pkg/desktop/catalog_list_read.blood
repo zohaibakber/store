@@ -1,0 +1,100 @@
+namespace desktop
+
+/// One row of the list, worded in the read lane.
+pub struct ProductRow {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub stock: str
+    pub unit_price: str
+    pub retail_price: str
+    pub purchase_price: str
+    pub aisle: str
+    pub composition: str
+    pub units_per_pack: str
+    pub updated: str
+}
+
+pub struct ProductsFound {
+    pub lines: Vec<ProductRow>
+    pub total: u64
+    /// The page answered, which is the last one when the query asked past it.
+    pub page: u64
+}
+
+pub struct FilterValues {
+    pub aisles: Vec<str>
+    pub compositions: Vec<str>
+    pub strengths: Vec<str>
+}
+
+priv const LIST_PAGE: u64 = 50
+
+priv fn list_filter(q: ProductsQuery) -> inventory.ProductFilter {
+    let category: Option<shop.Id<shop.Category>> = .None
+    if !q.category.is_empty() { category = .Some(shop.Id.new(q.category)) }
+    inventory.ProductFilter {
+        search: q.search.clone()
+        category_id: category
+        aisle: q.aisle.clone()
+        composition: q.composition.clone()
+        strength: q.strength.clone()
+    }
+}
+
+pub fn products_found(q: ProductsQuery) -> ProductsFound needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let filter = list_filter(q)
+    let total = inventory.product_count(filter)?
+    let last = if total == 0 { 0 } else { (total - 1) / LIST_PAGE }
+    let page = std.num.min(q.page, last)
+    let rows = inventory.product_page(filter, inventory.Page {
+        column: q.sort
+        direction: if q.descending { .Desc } else { .Asc }
+        index: page
+        size: LIST_PAGE
+    })?
+    let found = inventory.products_by_id([row.id.clone() for row in rows])?
+    let lines: Vec<ProductRow> = []
+    for row in rows {
+        for p in found {
+            if p.product.id == row.id { lines.push(product_row(p)) }
+        }
+    }
+    ProductsFound { lines, total, page }
+}
+
+priv fn product_row(p: inventory.Product) -> ProductRow needs { std.sys.Clock } {
+    let e = p.product.entity
+    let name: str = e.name.text.clone()
+    if e.strength is .Some(strength) && !strength.is_empty() { name.push("  $strength") }
+    let units: u64 = 0
+    for batch in p.batches { units += batch.entity.stock().base_units(e.units_per_pack) }
+    ProductRow {
+        id: p.product.id.text.clone()
+        name
+        category: p.category.entity.name.text.clone()
+        stock: catalog_stock(units, e.units_per_pack.n, p.category.entity.tracks_packs)
+        unit_price: shop.format_price(e.unit_price)
+        retail_price: shop.format_price(e.retail_price)
+        purchase_price: shop.format_price(e.purchase_price)
+        aisle: catalog_or_dash(e.aisle)
+        composition: catalog_or_dash(e.composition)
+        units_per_pack: shop.format_count(e.units_per_pack.n.to_i64())
+        updated: catalog_date(p.product.stamp.updated_at)
+    }
+}
+
+pub fn filter_values() -> FilterValues needs { sql.Db } fails { sql.Error } {
+    let aisles: Vec<str> = []
+    let compositions: Vec<str> = []
+    let strengths: Vec<str> = []
+    for facet in inventory.product_facets(inventory.ProductFilter {}, [.Aisle, .Composition, .Strength])? {
+        match facet.facet {
+            .Aisle => aisles = facet.values.clone()
+            .Composition => compositions = facet.values.clone()
+            .Strength => strengths = facet.values.clone()
+            .Name => {}
+        }
+    }
+    FilterValues { aisles, compositions, strengths }
+}

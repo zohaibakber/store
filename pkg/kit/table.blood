@@ -190,7 +190,6 @@ pub fn table<Msg>(mut v: ui.View<Msg>, key: str, label: str, blank: Blank, cols:
                 rows(mut v, cols, cw.view_of(), count, state, t, line, selected, cell)
             }
         }
-        v.on_click(send(.Open))
         v.on_input({ move e => table_input(e, send) })
     }
 }

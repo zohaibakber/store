@@ -212,6 +212,11 @@ pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts
             sales_answered(mut s, m, mut drafts, mut t)
             .Sales(s)
         }
+        .Catalog(s) => {
+            let s = move s
+            catalog_answered(mut s, m, mut t)
+            .Catalog(s)
+        }
         other => other
     }
 }
@@ -219,7 +224,7 @@ pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts
 pub fn screen_reads(state: ScreenState, m: Model) -> Vec<Read> {
     match state {
         .Staff(_) => [.StaffEvents],
-        .Catalog(s) => catalog_reads(s),
+        .Catalog(s) => catalog_reads(s, m),
         .Sales(s) => sales_reads(s, m),
         .Buying(s) => buying_reads(s),
         .Insights(s) => insights_reads(s),
