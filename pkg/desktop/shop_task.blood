@@ -484,6 +484,7 @@ priv fn take_requests(io: ShopIo, mut serving: Serving, control: sync.Control, f
                 moving = false
                 match end {
                     .Published => {
+                        tell(io, .MovedIn(contents(serving.local)))
                         serving.local = local_records(files)
                         serving.stocked = serving.local.rows > 0
                         tell(io, .Move(.Idle))

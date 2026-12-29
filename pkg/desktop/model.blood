@@ -384,10 +384,15 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
         .Sync(view) => m.shop.sync = .Some(view.clone())
         .Offer(offer) => m.shop.offer = offer.clone()
         .Move(phase) => {
-            if m.shop.moving is .Moving { .. } && phase is .Idle { m.toast("This device's data was moved to your organization.", mut cmds) }
             m.shop.moving = phase.clone()
         }
         .Switchable(switchable) => m.shop.switchable = switchable
+        .MovedIn(counts) => {
+            let name = m.organization_name()
+            m.toast("Moved to $name", mut cmds)
+            let last = m.toasts.len() - 1
+            m.toasts[last].detail = "$counts from this device now sync with $name."
+        }
         .Unavailable(message) => {
             m.shop.adopting = false
             m.shop.unavailable = message.clone()

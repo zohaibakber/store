@@ -31,6 +31,8 @@ pub enum ShopNews {
     Offer(Offer)
     Move(MovePhase)
     Switchable(bool)
+    /// This device's records, counted, are now the organization's.
+    MovedIn(str)
     /// No shop can be opened, and why.
     Unavailable(str)
 }
