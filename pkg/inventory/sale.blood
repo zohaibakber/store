@@ -27,6 +27,12 @@ priv fn discount_of(text: str) -> f64 {
     if percent > 100.0 { 0.0 } else { percent }
 }
 
+/// Whether the text is a discount from 0 to 100 percent.
+pub fn valid_discount(text: str) -> bool {
+    let typed = text.trim()
+    is_decimal(typed) && ((try std.num.parse_f64(typed)).ok() ?? 101.0) <= 100.0
+}
+
 priv fn discounted(price: shop.Money, percent: f64) -> shop.Money {
     let kept = price.paisa.to_f64() * (1.0 - percent / 100.0)
     shop.Money { paisa: (kept + 0.5).to_u64() }

@@ -632,3 +632,22 @@ pub fn record_command_staff(operation_id: str, staff_id: Id)
     let _ = sql"INSERT INTO command_staff(operationId, staffId, at) VALUES($operation_id, $staff_id, $at)"
         .exec() catch { e => fail .Storage(e) }
 }
+
+/// Who sold an invoice, and who began the sale when somebody else finished it.
+pub struct InvoiceStaff {
+    pub sold_by: Option<str>
+    pub started_by: Option<str>
+}
+
+pub fn invoice_staff(invoice_id: str) -> InvoiceStaff needs { sql.Db } fails { sql.Error } {
+    InvoiceStaff {
+        sold_by: sql"""
+            SELECT s.name FROM command_staff c JOIN staff s ON s.id = c.staffId
+            WHERE c.operationId = $invoice_id LIMIT 1
+            """.scalar_opt<str>()?
+        started_by: sql"""
+            SELECT s.name FROM staff_events e JOIN staff s ON s.id = e.fromStaffId
+            WHERE e.kind = 'draftHandedOver' AND e.subjectId = $invoice_id ORDER BY e.seq LIMIT 1
+            """.scalar_opt<str>()?
+    }
+}

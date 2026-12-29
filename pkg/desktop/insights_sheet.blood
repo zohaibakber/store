@@ -1,0 +1,50 @@
+namespace desktop
+
+priv fn planning_msg(move msg: PlanningMsg) -> Msg { .Screen(.Insights(.Planning(msg))) }
+
+/// The sheet opens with the keyboard on its close button.
+priv fn planning_focus() -> ui.Id {
+    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child("heading").child("close").child("action")
+}
+
+priv fn planning_draw(p: Planning, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let fields = planning_fields()
+    kit.sheet(mut v, Dialog.Form.key(), "Planning", t, planning_msg(.Close)) { mut v =>
+        kit.paragraph(mut v, "about", "Reorder points, order sizes and alerts use these. Saved on this device.", kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        v.scroll("fields", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("groups", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets.all(2.0) }) { mut v =>
+                kit.text(mut v, "reordering", "Reordering", kit.TEXT_BASE, .Medium, t.fg)
+                v.col("level", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+                    kit.text(mut v, "label", "Service level", kit.TEXT_SM, .Medium, t.fg)
+                    kit.paragraph(mut v, "detail", "Odds of not running out before a delivery. Best sellers +2, long tail −5.", kit.TEXT_XS, .Regular, t.muted_fg, .Start)
+                    kit.segmented(mut v, "choices", "Service level", 4, service_level_index(p.service_level), t, { i => ["90%", "95%", "97.5%", "99%"][i].clone() }, { i => planning_msg(.ServiceLevel(i)) })
+                }
+                for i in 0u64..REORDER_FIELDS { planning_row(p, fields.view_of(), i, mut v, t) }
+                kit.text(mut v, "alerts", "Alerts", kit.TEXT_BASE, .Medium, t.fg)
+                for i in REORDER_FIELDS..fields.len() { planning_row(p, fields.view_of(), i, mut v, t) }
+            }
+        }
+        v.row("footer", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            kit.button(mut v, "reset", "Reset to defaults", kit.ButtonSpec { kind: .Ghost }, t, planning_msg(.Reset))
+            v.space()
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, planning_msg(.Close))
+            kit.button(mut v, "save", "Save", kit.ButtonSpec { kind: .Default, disabled: p.busy }, t, planning_msg(.Save))
+        }
+    }
+}
+
+priv fn planning_row(p: Planning, fields: [PlanningField], i: u64, mut v: ui.View<Msg>, t: kit.Theme) {
+    v.col_ix(i, ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                kit.text(mut v, "label", fields[i].label, kit.TEXT_SM, .Medium, t.fg)
+                kit.paragraph(mut v, "detail", fields[i].detail, kit.TEXT_XS, .Regular, t.muted_fg, .Start)
+            }
+            v.col("control", ui.Box { w: .Fixed { pt: 140.0 }, h: .Hug, gap: 2.0 }) { mut v =>
+                kit.number_field(mut v, "number", fields[i].label, p.fields[i], kit.FieldLook { w: .Fixed { pt: 140.0 } }, t, { move text => planning_msg(.Typed(i, move text)) }, planning_msg(.Step(i, false)), planning_msg(.Step(i, true)))
+                v.row("unit", ui.Box { h: .Hug, justify: .Center }) { mut v => kit.text(mut v, "text", fields[i].unit, kit.TEXT_XS, .Regular, t.muted_fg) }
+            }
+        }
+    }
+}

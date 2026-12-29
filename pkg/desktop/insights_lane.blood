@@ -7,6 +7,7 @@ priv const NANOS_PER_MINUTE: i64 = 60_000_000_000
 priv const IDLE_MILLIS: u64 = 3_600_000
 priv const FAILED_BIT: u64 = 4
 
+@derive(Copy)
 pub enum ForecastSignal {
     /// Records changed that a figure is made from.
     Changed
@@ -81,7 +82,7 @@ priv fn utc_offset_minutes(now: std.time.Timestamp) -> i64 needs { std.sys.Clock
 priv fn now_millis() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
 
 priv fn run_forecast_lane(database: str, out: Outbox, forecasts: Forecasts, logs: str)
-    needs { kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    needs { kit.WindowInbox, std.sys.Fs, std.sys.Clock }
 {
     try {
         provide { sql.sqlite.Open(database, .{}) } { forecast_lane(out, forecasts, logs) }
@@ -97,14 +98,19 @@ priv fn run_forecast_lane(database: str, out: Outbox, forecasts: Forecasts, logs
 /// Computes a run whenever [[analytics.Schedule]] says one is due, on a database handle no screen
 /// waits for.
 priv fn forecast_lane(out: Outbox, forecasts: Forecasts, logs: str)
-    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock }
 {
     let schedule = analytics.Schedule.new()
     let asked = true
     loop {
         let now = now_millis()
         if asked {
-            let policy = try { kept_policy()? } catch { _ => insights.DEFAULT_STOCK_POLICY }
+            let policy = try { kept_policy()? } catch {
+                e => {
+                    let _ = record(logs, "planning settings unreadable: $e")
+                    insights.DEFAULT_STOCK_POLICY
+                }
+            }
             let offset = utc_offset_minutes(std.sys.Clock.wall())
             schedule.asked(analytics.Context { policy, utc_offset_minutes: offset }, now)
             asked = false
@@ -133,7 +139,7 @@ priv fn forecast_lane(out: Outbox, forecasts: Forecasts, logs: str)
 }
 
 priv fn forecast_run(mut schedule: analytics.Schedule, context: analytics.Context, out: Outbox, forecasts: Forecasts, logs: str)
-    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock }
 {
     forecasts.show(schedule.activity(now_millis()), schedule.has_failed())
     post(out, .Changed([.Insights]))

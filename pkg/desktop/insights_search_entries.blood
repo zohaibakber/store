@@ -1,0 +1,263 @@
+namespace desktop
+
+priv const PRODUCT_LIMIT: u64 = 30
+priv const ALL_PRODUCT_LIMIT: u64 = 8
+priv const ALL_INVOICE_LIMIT: u64 = 5
+priv const INVOICE_LIMIT: u64 = 30
+priv const INVOICE_WINDOW: u64 = 200
+
+@derive(Copy, Eq)
+priv enum SearchScope { All, Products, Invoices, Actions }
+
+priv fn scope_at(index: u64) -> SearchScope {
+    match index { 0 => .All, 1 => .Products, 2 => .Invoices, _ => .Actions }
+}
+
+priv fn scope_index(scope: SearchScope) -> u64 {
+    match scope { .All => 0, .Products => 1, .Invoices => 2, .Actions => 3 }
+}
+
+priv fn scope_label(index: u64) -> str {
+    match index { 0 => "All", 1 => "Products", 2 => "Invoices", _ => "Actions" }
+}
+
+priv fn scope_hint(scope: SearchScope) -> str {
+    match scope {
+        .All => "Search products, invoices, and actions…",
+        .Products => "Search products…",
+        .Invoices => "Search invoices by number or customer…",
+        .Actions => "Search actions…",
+    }
+}
+
+@derive(Copy, Eq)
+priv enum SearchAct {
+    NewSale
+    AddProduct
+    NewOrder
+    Home
+    Products
+    Categories
+    Purchases
+    Suppliers
+    Restock
+    Invoices
+    Settings
+    Theme
+    Open
+    AddToSale
+    AddStock
+    Edit
+}
+
+priv const ROOT_ACTS: [SearchAct; 12] = [.NewSale, .AddProduct, .NewOrder, .Home, .Products, .Categories, .Purchases, .Suppliers, .Restock, .Invoices, .Settings, .Theme]
+priv const PAGE_ACTS: [SearchAct; 4] = [.Open, .AddToSale, .AddStock, .Edit]
+priv const SUGGESTED_ACTS: [SearchAct; 4] = [.NewSale, .AddProduct, .Products, .Invoices]
+
+priv fn act_label(act: SearchAct, dark: bool) -> str {
+    match act {
+        .NewSale => "New sale",
+        .AddProduct => "Add product",
+        .NewOrder => "New purchase order",
+        .Home => "Go to Home",
+        .Products => "Go to Products",
+        .Categories => "Go to Categories",
+        .Purchases => "Go to Purchases",
+        .Suppliers => "Suppliers",
+        .Restock => "Go to Restock",
+        .Invoices => "Go to Invoices",
+        .Settings => "Go to Settings",
+        .Theme => if dark { "Switch to light theme" } else { "Switch to dark theme" },
+        .Open => "Open product",
+        .AddToSale => "Add to sale",
+        .AddStock => "Add stock",
+        .Edit => "Edit product",
+    }
+}
+
+priv fn act_keywords(act: SearchAct) -> str {
+    match act {
+        .NewSale => "invoice sell checkout bill",
+        .AddProduct => "new create product",
+        .NewOrder => "supplier buy restock order draft purchase",
+        .Home => "dashboard overview",
+        .Products => "catalog inventory",
+        .Categories => "category groups",
+        .Purchases => "purchase orders supplier deliveries",
+        .Suppliers => "go to suppliers wholesaler distributor vendor",
+        .Restock => "reorder order low stock",
+        .Invoices => "sales history receipts",
+        .Settings => "preferences account organization",
+        .Theme => "toggle theme appearance dark light mode",
+        .Open => "view details",
+        .AddToSale => "sell invoice cart",
+        .AddStock => "batch receive restock",
+        .Edit => "change update price",
+    }
+}
+
+priv fn act_icon(act: SearchAct) -> kit.Icon {
+    match act {
+        .NewSale => .PlusSignCircle,
+        .AddProduct => .Add01,
+        .NewOrder | .Purchases => .ShoppingBasket01,
+        .Home => .Home01,
+        .Products => .Tag,
+        .Categories => .Tags,
+        .Suppliers => .UserMultiple,
+        .Restock => .Package,
+        .Invoices => .Invoice01,
+        .Settings => .Settings01,
+        .Theme => .SunMoon,
+        .Open => .View,
+        .AddToSale => .ShoppingCartAdd01,
+        .AddStock => .PackageAdd,
+        .Edit => .PencilEdit02,
+    }
+}
+
+priv fn act_allowed(m: Model, act: SearchAct) -> bool {
+    match act {
+        .AddProduct | .NewOrder | .Categories | .Purchases | .Suppliers | .Restock | .AddStock | .Edit => m.permits(.ManageStock),
+        .Home => m.permits(.ViewReports),
+        .Settings => m.permits(.ManageShop),
+        .NewSale | .Products | .Invoices | .Theme | .Open | .AddToSale => true,
+    }
+}
+
+priv fn act_matches(act: SearchAct, dark: bool, words: str) -> bool {
+    let haystack = std.text.lower("${act_label(act, dark)} ${act_keywords(act)}")
+    for word in words.split(" ") {
+        if !word.is_empty() && !haystack.contains(word) { return false }
+    }
+    true
+}
+
+priv enum SearchEntry {
+    /// `stock` and `price` are `.None` for one remembered rather than found.
+    Product { product: RecentProduct, stock: Option<u64>, price: Option<str> }
+    Invoice(SearchInvoice)
+    Action(SearchAct)
+}
+
+priv struct SearchGroup { priv title: str, priv entries: Vec<SearchEntry> }
+
+/// One sale as the search lists and matches it.
+@derive(Eq)
+pub struct SearchInvoice {
+    pub id: str
+    pub number: u64
+    pub customer: str
+    pub date: str
+    pub total: str
+}
+
+priv fn product_entry(product: inventory.Product) -> SearchEntry {
+    let per_pack = product.product.entity.units_per_pack
+    let stock: u64 = 0
+    for batch in product.batches { stock += batch.entity.stock().base_units(per_pack) }
+    let price: str = match product.product.entity.unit_price { .Some(amount) => money(amount), .None => "—" }
+    .Product { product: recent_of(product), stock: .Some(stock), price: .Some(price) }
+}
+
+/// The sales whose number starts with what was typed, or whose customer contains it.
+priv fn matching_invoices(invoices: [SearchInvoice], typed: str, limit: u64) -> Vec<SearchEntry> {
+    let wanted = std.text.lower(typed.trim())
+    let number: str = wanted.clone()
+    if number.starts_with("#") { number = sliced(number, 1) }
+    while number.len() > 1 && number.starts_with("0") { number = sliced(number, 1) }
+    let numeric = !number.is_empty() && all_digits(number)
+    let found: Vec<SearchEntry> = []
+    for invoice in invoices {
+        if found.len() >= limit { break }
+        let matched = wanted.is_empty() || if numeric {
+            "${invoice.number}".starts_with(number)
+        } else {
+            std.text.lower(invoice.customer).contains(wanted)
+        }
+        if matched { found.push(.Invoice(invoice.clone())) }
+    }
+    found
+}
+
+priv fn sliced(text: str, from: u64) -> str {
+    let rest: view str = text[from..text.len()]
+    "$rest"
+}
+
+priv fn searches_products(scope: SearchScope, typed: str) -> bool {
+    scope == .Products || scope == .All && !typed.is_empty()
+}
+
+priv fn searches_invoices(scope: SearchScope, typed: str) -> bool {
+    scope == .Invoices || scope == .All && !typed.is_empty()
+}
+
+priv fn add_group(mut groups: Vec<SearchGroup>, title: str, move entries: Vec<SearchEntry>) {
+    if !entries.is_empty() { groups.push(SearchGroup { title: title.clone(), entries }) }
+}
+
+priv fn action_entries(m: Model, acts: [SearchAct], words: str) -> Vec<SearchEntry> {
+    let dark = m.theme().dark
+    let found: Vec<SearchEntry> = []
+    for act in acts {
+        if act_allowed(m, act) && act_matches(act, dark, words) { found.push(.Action(act)) }
+    }
+    found
+}
+
+/// What is listed for a scope and what was typed. `products` and `invoices` are what has been read.
+priv fn root_groups(m: Model, scope: SearchScope, typed: str, products: [inventory.Product], recents: [RecentProduct], invoices: [SearchInvoice]) -> Vec<SearchGroup> {
+    let words = std.text.lower(typed.trim())
+    let empty = words.is_empty()
+    let groups: Vec<SearchGroup> = []
+    let recent: Vec<SearchEntry> = [SearchEntry.Product { product: one.clone(), stock: .None, price: .None } for one in recents]
+    match scope {
+        .All => {
+            if empty {
+                add_group(mut groups, "Recent", move recent)
+                add_group(mut groups, "Suggested", action_entries(m, SUGGESTED_ACTS, words))
+            } else {
+                add_group(mut groups, "Products", product_entries(products, ALL_PRODUCT_LIMIT, []))
+                add_group(mut groups, "Invoices", matching_invoices(invoices, typed, ALL_INVOICE_LIMIT))
+                add_group(mut groups, "Actions", action_entries(m, ROOT_ACTS, words))
+            }
+        }
+        .Products => {
+            if empty {
+                add_group(mut groups, "Recent", move recent)
+                add_group(mut groups, "Products", product_entries(products, PRODUCT_LIMIT, recents))
+            } else {
+                add_group(mut groups, "Products", product_entries(products, PRODUCT_LIMIT, []))
+            }
+        }
+        .Invoices => add_group(mut groups, if empty { "Latest invoices" } else { "Invoices" }, matching_invoices(invoices, typed, INVOICE_LIMIT)),
+        .Actions => add_group(mut groups, "Actions", action_entries(m, ROOT_ACTS, words)),
+    }
+    groups
+}
+
+priv fn product_entries(products: [inventory.Product], limit: u64, without: [RecentProduct]) -> Vec<SearchEntry> {
+    let found: Vec<SearchEntry> = []
+    for i in 0..std.num.min(products.len, limit) {
+        let listed = false
+        for one in without {
+            if one.id == products[i].product.id.text { listed = true }
+        }
+        if !listed { found.push(product_entry(products[i])) }
+    }
+    found
+}
+
+priv fn empty_message(scope: SearchScope, typed: str, on_page: bool) -> str {
+    if on_page { return "No matching actions." }
+    if typed.trim().is_empty() {
+        if scope == .Invoices { "No invoices yet." } else { "Type to search products." }
+    } else {
+        match scope {
+            .Invoices => "No invoices found.",
+            .Actions => "No actions found.",
+            .All | .Products => "No results found.",
+        }
+    }
+}

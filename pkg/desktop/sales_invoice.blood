@@ -1,0 +1,175 @@
+namespace desktop
+
+priv const ONE_QTY: f32 = 112.0
+priv const ONE_MONEY: f32 = 128.0
+priv const ONE_BATCH: f32 = 144.0
+priv const ONE_MENU_W: f32 = 152.0
+
+/// What the printer or the save dialog is doing for the page.
+pub enum InvoiceJob {
+    Idle
+    Printing
+    Saving(str)
+}
+
+pub struct InvoicePage {
+    pub id: str
+    pub menu: kit.ListState = kit.ListState {}
+    pub job: InvoiceJob = .Idle
+}
+
+@derive(Copy)
+pub enum InvoicePageMsg {
+    /// Print on the paper the receipt settings name.
+    Print
+    Menu(kit.ListMsg)
+}
+
+priv fn to_one(move msg: InvoicePageMsg) -> Msg { .Screen(.Sales(.One(move msg))) }
+
+priv fn one_reads(s: InvoicePage) -> Vec<Read> {
+    [.Sales(.Invoice { id: s.id.clone() }), .Kept { key: RECEIPT_FORMAT.clone() }]
+}
+
+priv fn one_view(s: InvoicePage, m: Model) -> Option<InvoiceView> {
+    if m.answer(.Sales(.Invoice { id: s.id.clone() })) is .Some(.Sales(.Invoice(found))) { found.clone() } else { .None }
+}
+
+priv fn one_format(m: Model) -> ReceiptFormat {
+    if m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
+        sale_format_of(kept)
+    } else {
+        ReceiptFormat.standard()
+    }
+}
+
+priv fn one_menu_label(index: u64) -> str {
+    match index {
+        0 => "A4 invoice"
+        1 => "Thermal receipt"
+        2 => "Save as PDF"
+        _ => "Receipt settings"
+    }
+}
+
+priv fn one_print(mut s: InvoicePage, m: Model, thermal: bool, mut t: Turn) {
+    if !(s.job is .Idle) { return }
+    let .Some(view) = one_view(s, m) else {
+        t.toast("This invoice is no longer available to print.")
+        return
+    }
+    s.job = .Printing
+    sale_print(view, one_format(m), thermal, mut t)
+}
+
+priv fn one_update(mut s: InvoicePage, msg: InvoicePageMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Print => one_print(mut s, m, one_format(m).thermal, mut t)
+        .Menu(sent) => {
+            let .Some(picked) = s.menu.apply(sent, 4) else { return }
+            match picked {
+                0 => one_print(mut s, m, false, mut t)
+                1 => one_print(mut s, m, true, mut t)
+                2 => {
+                    if !(s.job is .Idle) { return }
+                    let .Some(view) = one_view(s, m) else { return }
+                    s.job = .Saving(sale_pdf_name(view))
+                    sale_save_pdf(view, one_format(m), mut t)
+                }
+                _ => t.go(settings(.Receipts))
+            }
+        }
+    }
+}
+
+priv fn one_done(mut s: InvoicePage, outcome: Outcome, mut t: Turn) {
+    let job = std.mem.replace(mut s.job, .Idle)
+    match outcome {
+        .Done => if job is .Saving(name) { t.toast("Saved $name") }
+        .Failed { message, .. } => if job is .Printing { t.toast("Could not print the receipt.") } else { t.toast(message) }
+        _ => {}
+    }
+}
+
+priv fn one_title(s: InvoicePage, m: Model) -> Option<str> {
+    let .Some(view) = one_view(s, m) else { return .None }
+    .Some("Invoice #${shop.format_order_number(view.invoice.invoice_number)}")
+}
+
+priv fn one_description(view: InvoiceView) -> str {
+    let line = "${view.invoice.customer_name ?? "Walk-in customer"} · ${view.dated}"
+    let .Some(sold) = view.sold_by else { return line }
+    let started = if view.started_by is .Some(by) { " · Started by $by" } else { "" }
+    "$line · Sold by $sold$started"
+}
+
+priv fn one_draw(s: InvoicePage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let answer = m.answer(.Sales(.Invoice { id: s.id.clone() }))
+    let .Some(.Sales(.Invoice(found))) = answer else {
+        for i in 0..6 {
+            v.row_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "row", .Fill, 24.0, t) }
+        }
+        return
+    }
+    let .Some(view) = found else {
+        kit.empty(mut v, "missing", .Invoice01, "Invoice not found", "", t) { mut v =>
+            kit.button(mut v, "back", "Back to invoices", kit.ButtonSpec {}, t, .Go(invoices()))
+        }
+        return
+    }
+    v.key(.Char { ch: 'p' }, ui.Mods {}, to_one(.Print))
+    let w = std.num.min(kit.page_width(v.width()) - kit.PAGE_PAD * 2.0, 960.0)
+    let paper = receipt.receipt_of(view.invoice, view.items.view_of(), view.created_at, view.offset_minutes)
+    let units: u64 = 0
+    for item in view.items { units += item.base_unit_quantity.n }
+    let product_w = std.num.max(w - ONE_BATCH - ONE_QTY - ONE_MONEY * 2.0 - 4.0 * 8.0 - 34.0, 160.0)
+    v.col("invoice", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0 }) { mut v =>
+        kit.clipped(mut v, "about", one_description(view), w, kit.TEXT_SM, .Regular, t.muted_fg)
+        let detail = "${sale_counted(view.items.len(), "line")} · ${sale_counted(units, "unit")}"
+        kit.section(mut v, "items", "Items", detail, t, { mut _v => {} }) { mut v =>
+            one_row(mut v, t, "head", product_w, ["Product", "Batch", "Qty", "Unit price", "Total"], kit.TEXT_XS, t.muted_fg)
+            for i in 0..paper.lines.len() {
+                v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+                    kit.rule(mut v, "line", t)
+                    let line = paper.lines[i]
+                    one_row(mut v, t, "row", product_w, [line.name.clone(), line.batch.clone() ?? "—", line.quantity.clone(), line.unit_price.clone(), line.amount.clone()], kit.TEXT_SM, t.fg)
+                }
+            }
+            kit.rule(mut v, "foot", t)
+            if paper.discount is .Some(off) {
+                one_sum(mut v, t, "subtotal", "Subtotal", paper.subtotal)
+                one_sum(mut v, t, "discount", "Discount", "−$off")
+            }
+            one_sum(mut v, t, "total", "Total", paper.total)
+        }
+    }
+}
+
+priv fn one_row(mut v: ui.View<Msg>, t: kit.Theme, key: str, product_w: f32, cells: [str], size: f32, color: ui.Color) {
+    let widths: [f32; 5] = [product_w, ONE_BATCH, ONE_QTY, ONE_MONEY, ONE_MONEY]
+    v.row(key, ui.Box { h: .Fixed { pt: if size == kit.TEXT_XS { kit.TABLE_HEAD_H } else { kit.ROW_H } }, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        for c in 0..5 {
+            v.row_ix(c, ui.Box { w: .Fixed { pt: widths[c] }, h: .Hug, justify: if c >= 2 { .End } else { .Start } }) { mut v =>
+                kit.clipped(mut v, "text", cells[c], widths[c], size, .Regular, color)
+            }
+        }
+    }
+}
+
+priv fn one_sum(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str) {
+    v.row(key, ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_SM, .Medium, t.fg)
+        v.space()
+        kit.text(mut v, "value", value, kit.TEXT_SM, .Medium, t.fg)
+    }
+}
+
+priv fn one_actions(s: InvoicePage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    if one_view(s, m) is .Some(_) {
+        kit.button(mut v, "print", "Print", kit.ButtonSpec { icon: .Some(.Printer), disabled: !(s.job is .Idle) }, t, to_one(.Print))
+        kit.menu(mut v, "ways", "More ways to print", .ArrowDown01, 4, s.menu, ONE_MENU_W, t, { i => one_menu_label(i) }, { sent => to_one(.Menu(sent)) })
+    }
+    kit.button(mut v, "new", "New sale", kit.ButtonSpec { kind: .Default, icon: .Some(.PlusSignCircle) }, t, .Go(new_sale()))
+}

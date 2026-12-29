@@ -1,0 +1,28 @@
+namespace kit
+
+/// A row of choices with one chosen, at `key/<index>/action`. `name` says what is being chosen.
+pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, name: str, count: u64, chosen: u64, t: Theme, label: |u64| -> str, send: |u64| -> Msg) {
+    let track = v.style(ui.Style { bg: .Some(t.muted), radius: RADIUS_MD, pad: ui.Insets.all(2.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: CONTROL }, gap: 2.0, style: track }) { mut v =>
+        v.describe(0, name)
+        for i in 0..count {
+            let on = i == chosen
+            let words = label(i)
+            let w = measure(mut v, words, TEXT_SM, .Medium) + 20.0
+            v.stack_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_SM } }) { mut v =>
+                let id = v.scope_id().child("action")
+                let st = v.style(ui.Style {
+                    font: ui.Font.aligned(TEXT_SM, font(TEXT_SM, .Medium).face, .Center)
+                    color: .Some(if on { t.fg } else { t.muted_fg })
+                    bg: .Some(if on { t.bg } else { ui.Color.clear() })
+                    hover_bg: .Some(if on { t.bg } else { t.accent })
+                    radius: RADIUS_SM
+                    pad: ui.Insets.xy(10.0, 4.0)
+                    focus_for: id
+                })
+                v.button_box("action", words, .Fill, .Fill, st, send(i))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}

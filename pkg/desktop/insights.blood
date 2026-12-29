@@ -1,36 +1,102 @@
 namespace desktop
 
-/// The home page, forecasts and a product's stock plan.
-@derive(Copy)
-pub enum InsightsScreen { Unbuilt }
-
-@derive(Copy)
-pub enum InsightsMsg { Nothing }
-
-pub fn insights_start(_route: Route) -> InsightsScreen { .Unbuilt }
-
-pub fn insights_draw(_s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
-
-pub fn insights_update(mut _s: InsightsScreen, _msg: InsightsMsg, _m: Model, mut _t: Turn) {}
-
-pub fn insights_done(mut _s: InsightsScreen, outcome: Outcome, _m: Model, mut t: Turn) {
-    if outcome is .Failed { message, .. } { t.toast(message) }
+/// Home. The stock plan on a product's page is drawn by [[stock_plan_draw]] and holds no state.
+pub struct InsightsScreen {
+    priv range: u64
+    priv planning: Option<Planning>
 }
 
-pub fn insights_reads(_s: InsightsScreen) -> Vec<Read> { [] }
+pub enum InsightsMsg { Home(HomeMsg), Planning(PlanningMsg) }
 
-pub fn insights_title(_s: InsightsScreen, _m: Model) -> Option<str> { .None }
+@derive(Copy)
+pub enum HomeMsg { Range(u64), OpenPlanning }
 
-pub fn insights_actions(_s: InsightsScreen, _m: Model, mut _v: ui.View<Msg>) {}
+priv const RECENT_INVOICES: u64 = 5
 
-pub fn insights_focus(_s: InsightsScreen, _m: Model) -> Option<ui.Id> { .None }
+pub fn insights_start(route: Route) -> InsightsScreen {
+    let range: u64 = match route { .Home { range } => range, _ => 30 }
+    InsightsScreen { range: if range == 7 || range == 30 || range == 90 { range } else { 30 }, planning: .None }
+}
 
-pub fn insights_dialog(_s: InsightsScreen) -> Option<Dialog> { .None }
+pub fn insights_draw(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { home_draw(s.range, m, mut v) }
 
-pub fn insights_overlay(_s: InsightsScreen, _m: Model, mut _v: ui.View<Msg>) {}
+pub fn insights_update(mut s: InsightsScreen, msg: InsightsMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Home(own) => match own {
+            .Range(days) => {
+                s.range = days
+                t.replace(.Home { range: days })
+            }
+            .OpenPlanning => s.planning = .Some(planning_start(saved_policy(m)))
+        }
+        .Planning(own) => {
+            let planning = std.mem.take(mut s.planning)
+            if planning is .Some(open) { s.planning = planning_update(move open, own, mut t) }
+        }
+    }
+}
 
-/// The stock plan on a product's page.
-pub fn stock_plan_draw(_product: shop.Id<shop.Product>, _m: Model, mut _v: ui.View<Msg>) {}
+priv fn saved_policy(m: Model) -> insights.StockPolicy {
+    match m.answer(.Insights(.Policy)) {
+        .Some(.Insights(.Policy(policy))) => policy
+        _ => insights.DEFAULT_STOCK_POLICY
+    }
+}
 
-/// What [[stock_plan_draw]] needs. The product page adds it to its own reads.
-pub fn stock_plan_reads(_product: shop.Id<shop.Product>) -> Vec<Read> { [] }
+pub fn insights_done(mut s: InsightsScreen, outcome: Outcome, _m: Model, mut t: Turn) {
+    let open = std.mem.take(mut s.planning)
+    if outcome is .Failed { message, .. } {
+        t.toast(message)
+        if open is .Some(planning) {
+            planning.busy = false
+            s.planning = .Some(move planning)
+        }
+    } else if open is .Some(planning) {
+        if planning.busy { t.toast("Planning settings saved") } else { s.planning = .Some(move planning) }
+    }
+}
+
+pub fn insights_reads(_s: InsightsScreen) -> Vec<Read> {
+    [
+        .Insights(.Summary)
+        .Insights(.Activity)
+        .Insights(.Policy)
+        .Insights(.RecentInvoices { limit: RECENT_INVOICES })
+        .Matches { query: "", limit: 1 }
+    ]
+}
+
+/// Whether the shop has nothing to report on yet.
+priv fn shop_is_empty(m: Model) -> bool {
+    match m.answer(.Matches { query: "", limit: 1 }) {
+        .Some(.Products(found)) => found.is_empty()
+        _ => false
+    }
+}
+
+pub fn insights_title(_s: InsightsScreen, m: Model) -> Option<str> {
+    if shop_is_empty(m) { .Some("Home") } else { .Some("Dashboard") }
+}
+
+pub fn insights_actions(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) {
+    if shop_is_empty(m) { return }
+    let t = m.theme()
+    v.col("range", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        kit.segmented(mut v, "days", "Reporting period", 3, range_index(s.range), t, { i => "${insights.SALES_RANGE_DAYS[i]}D" }, { i => .Screen(.Insights(.Home(.Range(insights.SALES_RANGE_DAYS[i])))) })
+    }
+    kit.button(mut v, "planning", "Planning", kit.ButtonSpec { icon: .Some(.Settings01) }, t, .Screen(.Insights(.Home(.OpenPlanning))))
+}
+
+priv fn range_index(range: u64) -> u64 { if range == 7 { 0 } else if range == 90 { 2 } else { 1 } }
+
+pub fn insights_focus(s: InsightsScreen, _m: Model) -> Option<ui.Id> {
+    if s.planning is .Some(_) { .Some(planning_focus()) } else { .None }
+}
+
+pub fn insights_dialog(s: InsightsScreen) -> Option<Dialog> {
+    if s.planning is .Some(_) { .Some(.Form) } else { .None }
+}
+
+pub fn insights_overlay(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) {
+    if s.planning is .Some(planning) { planning_draw(planning, m, mut v) }
+}

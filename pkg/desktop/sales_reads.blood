@@ -1,0 +1,145 @@
+namespace desktop
+
+pub const SALE_PAGE: u64 = 50
+
+@derive(Eq)
+pub enum SalesRead {
+    /// An id for a new sale. `used` counts those taken, so taking one asks for the next.
+    Spare { used: u64 }
+    Today
+    Issued { ids: Vec<str> }
+    Count { customer: str }
+    Page { customer: str, by_number: bool, ascending: bool, page: u64 }
+    Invoice { id: str }
+}
+
+pub struct InvoiceRow {
+    pub id: str
+    pub number: str
+    pub customer: Option<str>
+    /// When, as the list words it.
+    pub when: str
+    pub items: u64
+    pub total: str
+}
+
+pub struct InvoiceView {
+    pub id: str
+    pub invoice: shop.Invoice
+    pub items: Vec<shop.Invoice.Item>
+    pub created_at: u64
+    pub offset_minutes: i64
+    /// The day and time, as the page words them.
+    pub dated: str
+    pub sold_by: Option<str>
+    pub started_by: Option<str>
+}
+
+pub enum SalesAnswer {
+    Spare(str)
+    Today { ms: u64, offset_minutes: i64 }
+    Issued(Vec<inventory.Issued>)
+    Count(u64)
+    Page(Vec<InvoiceRow>)
+    Invoice(Option<InvoiceView>)
+}
+
+pub enum SalesCommand {
+    Issue { draft: str, customer: str, discount: str, lines: Vec<inventory.SaleEntry> }
+    /// Notes who began a parked sale that somebody else takes over.
+    TakeOver { from: str, draft: str }
+}
+
+pub fn sales_tags(read: SalesRead) -> Vec<Tag> {
+    match read {
+        .Spare { .. } | .Today => [],
+        .Issued { .. } | .Count { .. } | .Page { .. } => [.Sales],
+        .Invoice { .. } => [.Sales, .Staff],
+    }
+}
+
+priv fn sale_offset_minutes(ns: i64) -> i64 needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns }
+    let local = std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
+    let utc = std.time.utc(t)
+    let minutes = local.time.hour.to_u64().to_i64() * 60 + local.time.minute.to_u64().to_i64()
+        - utc.time.hour.to_u64().to_i64() * 60 - utc.time.minute.to_u64().to_i64()
+    if local.date == utc.date { minutes } else if local.date > utc.date { minutes + 1440 } else { minutes - 1440 }
+}
+
+priv fn sale_uuid() -> str needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-4' || substr(h, 14, 3) || '-a' || substr(h, 18, 3) || '-' || substr(h, 21)
+        FROM (SELECT lower(hex(randomblob(16))) AS h)
+        """.scalar<str>()?
+}
+
+priv fn sale_dated(unix_ms: u64) -> str needs { std.sys.Clock } {
+    let at = local(unix_ms.to_i64() * 1_000_000)
+    let hour = at.time.hour
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b %Y")} · $twelve:${std.time.format_civil(at, "%M")} $half"
+}
+
+priv fn sale_row(found: inventory.Invoice, now: std.time.Timestamp) -> InvoiceRow needs { std.sys.Clock } {
+    let row = found.invoice
+    InvoiceRow {
+        id: row.id.text.clone()
+        number: "#${shop.format_order_number(row.entity.invoice_number)}"
+        customer: row.entity.customer_name.clone()
+        when: worded(row.stamp.created_at, now)
+        items: found.items.len()
+        total: shop.format_price(.Some(row.entity.total))
+    }
+}
+
+pub fn sales_answer(read: SalesRead) -> SalesAnswer needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match read {
+        .Spare { .. } => .Spare(sale_uuid()?),
+        .Today => {
+            let ns = std.sys.Clock.wall().ns
+            .Today { ms: (ns / 1_000_000).to_u64(), offset_minutes: sale_offset_minutes(ns) }
+        }
+        .Issued { ids } => .Issued(inventory.issued_invoices([shop.Id.new<shop.Invoice>(id) for id in ids])?),
+        .Count { customer } => .Count(inventory.invoice_count(customer)?),
+        .Page { customer, by_number, ascending, page } => {
+            let column: inventory.InvoiceSort = if by_number { .InvoiceNumber } else { .CreatedAt }
+            let direction: inventory.Direction = if ascending { .Asc } else { .Desc }
+            let now = std.sys.Clock.wall()
+            let rows: Vec<InvoiceRow> = []
+            for found in inventory.invoice_page(customer, inventory.Page { column, direction, index: page, size: SALE_PAGE })? {
+                rows.push(sale_row(found, now))
+            }
+            .Page(rows)
+        }
+        .Invoice { id } => {
+            if id.is_empty() { return .Invoice(.None) }
+            let .Some(found) = inventory.invoice_by_id(shop.Id.new(id))? else { return .Invoice(.None) }
+            let names = staff.invoice_staff(id)?
+            .Invoice(.Some(InvoiceView {
+                id: id.clone()
+                invoice: found.invoice.entity.clone()
+                items: [row.entity.clone() for row in found.items]
+                created_at: found.invoice.stamp.created_at
+                offset_minutes: sale_offset_minutes(found.invoice.stamp.created_at.to_i64() * 1_000_000)
+                dated: sale_dated(found.invoice.stamp.created_at)
+                sold_by: names.sold_by.clone()
+                started_by: names.started_by.clone()
+            }))
+        }
+    }
+}
+
+pub fn sales_run(by: shop.Member, command: SalesCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command {
+        .Issue { draft, customer, discount, lines } => saved(inventory.issue_invoice(by, .Some(shop.Id.new(draft)), customer, discount, lines)?)
+        .TakeOver { from, draft } => {
+            staff.hand_over_draft(draft, staff.Id.new(from))?
+            Ran { outcome: .Saved { id: draft.clone() }, changed: [.Staff] }
+        }
+    }
+}

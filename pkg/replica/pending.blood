@@ -2,10 +2,6 @@ namespace replica
 
 /// Applies a command on top of the server's records, keeping what each record it may change was
 /// before. A command that no longer applies writes nothing.
-///
-/// The records are read from the command rather than by trying it and rolling back, because in Blood
-/// 0.0.25's `bsqlite` releasing a savepoint after another was rolled back costs time in proportion to the
-/// database's size.
 priv fn apply(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db } fails { sql.Error } {
     let targets = c.footprint()
     for target in targets { keep_base(target.entity, target.id)? }

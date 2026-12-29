@@ -3,9 +3,8 @@ namespace shop
 /// The columns every stamped table ends with, in [[shop.Stamp]]'s order.
 priv const STAMP: str = "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, organization_id TEXT NOT NULL, created_by_user_id TEXT NOT NULL, updated_by_user_id TEXT NOT NULL, device_id TEXT NOT NULL, operation_id TEXT NOT NULL, row_version INTEGER NOT NULL"
 
-/// Creates the shop's tables. One database holds one shop. The tables are `WITHOUT ROWID` because
-/// in Blood 0.0.25's `bsqlite` ending a savepoint that inserted into a rowid table with a text key costs time in
-/// proportion to the table's size.
+/// Creates the shop's tables. One database holds one shop. Rows are found by their text id, so the
+/// tables are `WITHOUT ROWID`: one tree to write for each instead of two.
 pub fn schema() -> sql.Migration {
     sql.Migration { version: 1, name: "shop", up: """
 CREATE TABLE categories(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, tracks_packs INTEGER NOT NULL, $STAMP) WITHOUT ROWID;

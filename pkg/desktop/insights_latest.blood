@@ -1,0 +1,83 @@
+namespace desktop
+
+priv fn expiring_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = w - 2.0
+    let with_batch = inner >= 460.0
+    let columns: Vec<DashColumn> = [DashColumn { title: "Product", width: 0.0 }]
+    if with_batch { columns.push(DashColumn { title: "Batch", width: 88.0 }) }
+    columns.push(DashColumn { title: "Units", width: 56.0, numeric: true })
+    columns.push(DashColumn { title: "At risk", width: 64.0, numeric: true })
+    columns.push(DashColumn { title: "Expires", width: 104.0, numeric: true })
+    let shown = std.num.min(summary.expiring.len(), EXPIRING_SHOWN)
+    let detail = "Within ${counted(summary.policy.expiry_warning_days, "day")}"
+    dash_card(mut v, "expiring", "Expiring soon", detail, w, t, { mut _v => {} }) { mut v =>
+        if shown == 0 {
+            dash_blank(mut v, "none", .CheckmarkCircle02, "Nothing expiring", "No stocked batch expires inside the warning window.", t)
+        } else {
+            dash_head(mut v, columns.view_of(), inner, 0.0, t)
+            v.col("rows", ui.Box { h: .Hug }) { mut v =>
+                for i in 0..shown {
+                    let batch = summary.expiring[i]
+                    let cells: Vec<DashCell> = [DashCell { text: name_of(batch.name) }]
+                    if with_batch { cells.push(DashCell { text: batch_label(batch), color: .Some(t.muted_fg) }) }
+                    cells.push(DashCell { text: count_of(batch.units) })
+                    cells.push(if batch.at_risk_units > 0 {
+                        DashCell { text: count_of(batch.at_risk_units), color: .Some(t.warning_fg) }
+                    } else {
+                        DashCell { text: "—", color: .Some(t.muted_fg) }
+                    })
+                    cells.push(DashCell { text: date_text(batch.expires_at.to_i64(), summary.utc_offset_minutes), color: .Some(t.muted_fg) })
+                    dash_row(mut v, i, name_of(batch.name), product_route(batch.product_id), columns.view_of(), cells.view_of(), inner, 0.0, t) { mut _v => {} }
+                }
+            }
+        }
+    }
+}
+
+priv fn recent_card(m: Model, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = w - 2.0
+    let columns: [DashColumn; 4] = [
+        DashColumn { title: "Invoice", width: 72.0 }
+        DashColumn { title: "Customer", width: 0.0 }
+        DashColumn { title: "When", width: 96.0, numeric: true }
+        DashColumn { title: "Total", width: 112.0, numeric: true }
+    ]
+    dash_card(mut v, "recent", "Recent invoices", "", w, t, { mut v => view_all(mut v, "View all", invoices(), t) }) { mut v =>
+        match m.answer(.Insights(.RecentInvoices { limit: RECENT_INVOICES })) {
+            .Some(.Insights(.RecentInvoices(found))) => {
+                if found.is_empty() {
+                    dash_blank(mut v, "none", .Invoice01, "No invoices yet", "Completed sales show up here.", t)
+                } else {
+                    dash_head(mut v, columns, inner, 0.0, t)
+                    v.col("rows", ui.Box { h: .Hug }) { mut v =>
+                        for i in 0..found.len() { recent_row(found[i], i, columns, inner, mut v, t) }
+                    }
+                }
+            }
+            .Some(.Failed(message)) => dash_note(mut v, "failed", message, t)
+            _ => {
+                for i in 0u64..5 {
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: kit.ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => kit.skeleton(mut v, "row", .Fill, 16.0, t) }
+                }
+            }
+        }
+    }
+}
+
+priv fn recent_row(line: RecentLine, index: u64, columns: [DashColumn], inner: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let customer: str = line.customer ?? ""
+    let cells: [DashCell; 4] = [
+        DashCell { text: line.number.clone() }
+        if customer.is_empty() { DashCell { text: "Walk-in customer", color: .Some(t.muted_fg) } } else { DashCell { text: customer.clone() } }
+        DashCell { text: line.when.clone(), color: .Some(t.muted_fg) }
+        DashCell { text: line.total.clone() }
+    ]
+    dash_row(mut v, index, line.number, .Invoice { invoice_id: line.id.clone() }, columns, cells, inner, 0.0, t) { mut _v => {} }
+}
+
+priv fn batch_label(batch: insights.ExpiringBatch) -> str {
+    match batch.batch_number {
+        .Some(number) => number.clone()
+        .None => "—"
+    }
+}
