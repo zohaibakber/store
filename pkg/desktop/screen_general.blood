@@ -24,6 +24,15 @@ pub fn general_draw(m: Model, mut v: ui.View<Msg>) {
         kit.setting_row(mut v, "version", "Version", "", t) { mut v =>
             kit.text(mut v, "number", "v$VERSION", kit.TEXT_SM, .Regular, t.muted_fg)
         }
+        kit.rule(mut v, "updates-rule", t)
+        kit.setting_row(mut v, "updates", "Updates", "Asks GitHub if a newer desktop build is out.", t) { mut v =>
+            if m.updates.phase == .Downloaded && m.updates.staged is .Some(_) {
+                kit.button(mut v, "install", "Restart to install", kit.ButtonSpec { kind: .Default }, t, .Update(.Install))
+            } else {
+                let label = if m.updates.checking { "Checking\u{2026}" } else { "Check for updates" }
+                kit.button(mut v, "check", label, kit.ButtonSpec { kind: .Outline, icon: .Some(.Reload), disabled: m.updates.checking }, t, .Update(.Check))
+            }
+        }
     }
 }
 

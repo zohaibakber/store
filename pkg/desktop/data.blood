@@ -79,6 +79,8 @@ pub fn Read.tags(read: Read) -> Vec<Tag> {
 pub struct Profile {
     pub name: str
     pub email: str
+    @std.Json(omit_empty)
+    pub organization: Option<Membership>
 }
 
 /// One staff event with its time already worded for this machine's clock.
@@ -141,6 +143,7 @@ pub enum NetCommand {
     Code { email: str, challenge_id: str, code: str }
     Register { email: str, name: str, password: str }
     Google { code: str, verifier: str }
+    RenameOrganization { organization_id: str, name: str }
     SignOut
 }
 
@@ -150,6 +153,8 @@ pub enum DeviceCommand {
     Print { job: platform.PrintJob }
     /// Asks where, then writes. `name` includes the extension.
     SaveFile { title: str, name: str, extension: str, bytes: Vec<u8> }
+    ChooseBackupSave
+    ChooseBackupOpen
     OpenLink { url: str }
 }
 
@@ -160,12 +165,15 @@ pub enum Outcome {
     Printers { names: Vec<str>, chosen: Option<str> }
     /// The person closed a file or print dialog.
     Cancelled
+    BackupDestination { path: str }
+    BackupSource { path: str }
     RecoveryCode(str)
     /// A recovery code issued at the lock screen, so it arrives while the app still looks locked.
     OwnerReset(str)
     Route(account.Route)
     GoogleCode { code: str, verifier: str }
     SignedIn(Profile)
+    Renamed { organization_id: str, name: str }
     Failed { message: str, retry_after_ms: u64 }
 }
 
@@ -178,4 +186,8 @@ pub enum Job {
     Browser { epoch: u64 }
     /// Ends the wait for the browser.
     Abandon
+    Shop(ShopRequest)
+    Update(UpdateRequest)
+    /// The reads of a shop that is closing end here.
+    StopReading
 }

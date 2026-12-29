@@ -1,0 +1,118 @@
+namespace desktop
+
+/// What the window asks of the task that holds the open shop, and what that task's own lanes tell it.
+pub enum ShopRequest {
+    Run { epoch: u64, command: Command }
+    Select(ShopKind)
+    /// Someone signed in or out.
+    Session
+    Focused(bool)
+    /// Try syncing again now.
+    Retry
+    /// A page was opened, so forecasts may be due.
+    Asked
+    Move
+    CancelMove
+    DismissOffer
+    DismissProblems
+    BackUp { destination_path: str }
+    StageRestore { source_path: str }
+    DiscardRestore
+    ApplyRestore
+    Synced(Vec<Tag>)
+    Status(sync.Status)
+    Sent { rows: u64 }
+    Moved(MoveEnd)
+}
+
+/// What the person is told about the shop.
+pub enum ShopNews {
+    /// Today's records are being brought over.
+    Adopting
+    /// A shop is open, or stayed open. A new `number` means everything on screen is stale.
+    Opened(Opened)
+    Sync(SyncView)
+    Offer(Offer)
+    Move(MovePhase)
+    Switchable(bool)
+    /// This device's records, counted, are now the organization's.
+    MovedIn(str)
+    Backup(BackupNews)
+    /// No shop can be opened, and why.
+    Unavailable(str)
+}
+
+pub struct RestorePreview {
+    pub file_name: str
+    pub current: backup.Counts
+    pub backup: backup.Counts
+}
+
+pub enum BackupNews {
+    Saved { file_name: str, bytes: u64 }
+    BackupFailed { message: str }
+    Staged(RestorePreview)
+    RestoreRefused { message: str }
+    Restored { file_name: str }
+    RestoreFailed { message: str }
+}
+
+pub struct Opened {
+    pub number: u64,
+    pub kind: ShopKind,
+    pub switchable: bool,
+    pub sign_in: bool,
+    pub drafts: SaleDrafts,
+    /// The refused command the person has already dismissed.
+    pub acknowledged: str,
+    pub problems: Vec<str>,
+    /// A message to show once it is open.
+    pub toast: str,
+}
+
+@derive(Eq)
+pub struct SyncView {
+    pub state: SyncState
+    pub first_sync: bool
+    pub transfer: Option<sync.Transfer>
+}
+
+/// The offer to move this device's own records into the organization.
+@derive(Eq)
+pub enum Offer {
+    None
+    Available { counts: str }
+    Elsewhere { destination: str, counts: str }
+}
+
+@derive(Eq)
+pub enum MovePhase {
+    Idle
+    Moving { sent: u64, total: u64 }
+    Failed(str)
+}
+
+pub enum MoveEnd {
+    Published
+    Failed(str)
+}
+
+/// The shop as the window knows it.
+pub struct ShopView {
+    pub number: u64 = 0,
+    pub kind: ShopKind = .Local,
+    /// Another shop is being opened, and nothing of the last one may be read or written.
+    pub switching: bool = true,
+    pub adopting: bool = false,
+    pub unavailable: str = "",
+    pub switchable: bool = false,
+    pub sync: Option<SyncView> = .None,
+    pub offer: Offer = .None,
+    pub moving: MovePhase = .Idle,
+    pub acknowledged: str = "",
+    pub problems: Vec<str> = [],
+    pub menu: Option<SidebarMenu> = .None,
+}
+
+@derive(Copy, Eq)
+pub enum SidebarMenu { Shops, Person }

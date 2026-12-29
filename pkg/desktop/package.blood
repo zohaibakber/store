@@ -12,6 +12,8 @@ Package {
         Dep { name: "account", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "adopt", caps: [.Clock, .Random, .Fs, .Stdio, .Env] }
         Dep { name: "analytics", caps: [.Clock, .Random] }
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "backup", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "insights", caps: [.Clock] }
         Dep { name: "inventory", caps: [.Clock, .Random] }
@@ -25,8 +27,10 @@ Package {
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "staff", caps: [.Clock, .Random] }
+        Dep { name: "sync", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "update", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

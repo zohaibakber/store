@@ -243,35 +243,29 @@ pub fn appimage_destination(current_appimage: str, asset_name: str) -> str fails
     }
 }
 
-/// Atomically replaces the AppImage by renaming a verified sibling file into `dest` once.
-/// Refuses when a sale is being written. Never reads the binary into memory or deletes the
-/// running AppImage before the rename succeeds.
-pub fn install_appimage(
-    staged_path: str,
-    current_appimage: str,
-    dest: str,
-    sale_in_flight: bool,
-) -> str needs { std.sys.Fs } fails { Error } {
-    if sale_in_flight { fail .BusySale }
-    std.sys.Fs.rename(staged_path, dest) catch {
-        std.sys.IoError { .. } => fail .Io { message: "Could not replace AppImage atomically." },
+/// Puts the verified download at `dest` in one rename, copying it beside `dest` first when it lies on
+/// another disk. The running AppImage is only removed once the new one is in place.
+pub fn install_appimage(staged_path: str, current_appimage: str, dest: str) needs { std.sys.Fs } fails { Error } {
+    if (try std.sys.Fs.rename(staged_path, dest)) is .Err(_) {
+        let beside = "$dest.part"
+        try {
+            let _ = std.sys.Fs.copy_file_with(staged_path, beside, std.sys.CopyOptions {})?
+            std.sys.Fs.rename(beside, dest)?
+        } catch {
+            std.sys.IoError { .. } => {
+                let _ = try std.sys.Fs.remove(beside)
+                fail .Io { message: "Could not replace the AppImage." }
+            },
+        }
+        let _ = try std.sys.Fs.remove(staged_path)
     }
-    if dest != current_appimage {
-        // A leftover old file only takes up space, and the new version is already in place.
-        std.sys.Fs.remove(current_appimage) catch { std.sys.IoError { .. } => () }
-    }
-    dest.clone()
+    // A leftover old file only takes up space, and the new version is already in place.
+    if dest != current_appimage { let _ = try std.sys.Fs.remove(current_appimage) }
 }
 
-/// Starts a Windows NSIS installer detached with the given arguments. Refuses while a sale is
-/// being written.
-pub fn launch_installer(
-    installer_path: str,
-    args: [str],
-    sale_in_flight: bool,
-) needs { std.sys.Process } fails { Error } {
-    if sale_in_flight { fail .BusySale }
-    let cmd = std.sys.command(installer_path)
+/// Starts a program that outlives this one.
+pub fn launch(path: str, args: [str]) needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(path)
     for arg in args {
         cmd.args.push(arg.clone())
     }
@@ -284,14 +278,14 @@ pub fn launch_installer(
         detached: true,
     }
     let child = std.sys.spawn_io(cmd, opts) catch {
-        std.sys.IoError { .. } => fail .LaunchFailed { message: "Could not start the update installer." },
+        std.sys.IoError { .. } => fail .LaunchFailed { message: "Could not start the new version." },
     }
     match move std.sys.IoChild.detach(move child) {
         .Ok(_) => (),
         .Err(d) => {
             let std.sys.IoDetachError { child: failed, error: _ } = move d
             std.sys.IoChild.abort(move failed)
-            fail .LaunchFailed { message: "Could not detach the update installer." }
+            fail .LaunchFailed { message: "Could not start the new version." }
         },
     }
 }

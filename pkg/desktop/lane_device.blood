@@ -2,7 +2,7 @@ namespace desktop
 
 /// Printers, file dialogs and links, apart from the other lanes because a dialog may stay open for minutes.
 pub fn device_lane(jobs: std.sync.Channel<Job>, out: Outbox)
-    needs { kit.WindowInbox, platform.Browser, platform.Dialogs, platform.Printers, std.sys.Fs }
+    needs { kit.WindowInbox, platform.Browser, platform.Dialogs, platform.Printers, std.sys.Clock, std.sys.Fs }
 {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
@@ -13,7 +13,7 @@ pub fn device_lane(jobs: std.sync.Channel<Job>, out: Outbox)
 }
 
 priv fn run_device(command: DeviceCommand) -> Outcome
-    needs { platform.Browser, platform.Dialogs, platform.Printers, std.sys.Fs }
+    needs { platform.Browser, platform.Dialogs, platform.Printers, std.sys.Clock, std.sys.Fs }
 {
     try {
         match command {
@@ -27,6 +27,18 @@ priv fn run_device(command: DeviceCommand) -> Outcome
                 let path = platform.Dialogs.save_file(options)? ?? return .Cancelled
                 std.sys.Fs.write_atomic(path, bytes)?
                 .Done
+            }
+            .ChooseBackupSave => {
+                let today = local(std.sys.Clock.wall().ns)
+                let name = "tabaaq-backup-${day_of(today)}.sqlite"
+                let options = platform.SaveOptions { title: .Some("Back up to file"), default_name: .Some(name), extension: .Some("sqlite") }
+                let path = platform.Dialogs.save_file(options)? ?? return .Cancelled
+                .BackupDestination { path }
+            }
+            .ChooseBackupOpen => {
+                let options = platform.OpenOptions { title: .Some("Restore from file"), extension: .Some("sqlite") }
+                let path = platform.Dialogs.open_file(options)? ?? return .Cancelled
+                .BackupSource { path }
             }
             .OpenLink { url } => {
                 platform.Browser.open(url)?

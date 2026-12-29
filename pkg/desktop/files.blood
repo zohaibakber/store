@@ -12,7 +12,7 @@ priv struct Settings { appearance: str }
 pub fn Files.path(f: Files, name: str) -> str { std.path.join(f.data, name) }
 
 /// `None` when the file is missing or cannot be read.
-priv fn Files.read(f: Files, name: str) -> Option<str> needs { std.sys.Fs } {
+fn Files.read(f: Files, name: str) -> Option<str> needs { std.sys.Fs } {
     try {
         .Some(std.sys.Fs.read_text(f.path(name))?)
     } catch {
@@ -21,7 +21,7 @@ priv fn Files.read(f: Files, name: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-priv fn Files.write(f: Files, name: str, text: str) -> bool needs { std.sys.Fs } {
+fn Files.write(f: Files, name: str, text: str) -> bool needs { std.sys.Fs } {
     try {
         std.sys.Fs.write_atomic(f.path(name), std.bytes.of_str(text))?
         true

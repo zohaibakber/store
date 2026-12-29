@@ -1,0 +1,52 @@
+namespace desktop
+
+pub fn publish_settings_draw(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    if m.shop.kind != .Organization { return }
+    let .Some(profile) = m.profile else { return }
+    let .Some(org) = profile.organization else { return }
+    if org.role != .Owner { return }
+    let name = m.organization_name()
+    let title = "Move this device\u{2019}s data to $name"
+    match m.shop.moving {
+        .Moving { sent, total } => {
+            let desc = "Moving into $name. Keep Tabaaq open until it finishes."
+            let step = if sent == 0 {
+                "Reading this device\u{2019}s data"
+            } else if sent >= total {
+                "Finishing up"
+            } else {
+                "$sent of $total records sent"
+            }
+            kit.setting_row(mut v, "publish", title, desc, t) { mut v =>
+                kit.button(mut v, "btn", "Moving\u{2026}", kit.ButtonSpec { kind: .Outline, icon: .Some(.CloudUpload), disabled: true }, t, .Screen(.Data(.MoveData)))
+            }
+            v.row("publish-progress", ui.Box { h: .Hug, pad: ui.Insets { left: kit.PAGE_PAD, top: 0.0, right: kit.PAGE_PAD, bottom: 12.0 } }) { mut v =>
+                kit.text(mut v, "step", step, kit.TEXT_XS, .Regular, t.muted_fg)
+            }
+            kit.rule(mut v, "publish-rule", t)
+        }
+        .Failed(message) => {
+            kit.setting_row(mut v, "publish", title, message, t) { mut v =>
+                kit.button(mut v, "btn", "Try again", kit.ButtonSpec { kind: .Outline, icon: .Some(.CloudUpload) }, t, .Screen(.Data(.MoveData)))
+            }
+            kit.rule(mut v, "publish-rule", t)
+        }
+        .Idle => match m.shop.offer {
+            .None => {}
+            .Available { counts } => {
+                let desc = "The $counts saved on this device move into $name and sync from there. A copy stays on this device for 30 days."
+                kit.setting_row(mut v, "publish", title, desc, t) { mut v =>
+                    kit.button(mut v, "btn", "Move data", kit.ButtonSpec { kind: .Outline, icon: .Some(.CloudUpload) }, t, .Screen(.Data(.MoveData)))
+                }
+                kit.rule(mut v, "publish-rule", t)
+            }
+            .Elsewhere { destination, counts } => {
+                let desc = "The $counts on this device are waiting to move to $destination. Open $destination to finish, or cancel that move to move them here instead. If that move already finished, the data stays there too."
+                kit.setting_row(mut v, "publish", title, desc, t) { mut v =>
+                    kit.button(mut v, "btn", "Cancel that move", kit.ButtonSpec { kind: .Outline }, t, .Screen(.Data(.CancelElsewhere)))
+                }
+                kit.rule(mut v, "publish-rule", t)
+            }
+        }
+    }
+}

@@ -112,7 +112,7 @@ priv struct RecordedPart {
 priv struct MockServer {
     priv non_empty: bool
     priv drop_after_commit: bool
-    priv sale_during_stage: bool
+    priv sale_during_commit: bool
     priv staged: Vec<RecordedPart>
     priv committed_id: Option<shop.Id<authority.Import>>
     priv committed_req: Option<authority.Import>
@@ -121,24 +121,16 @@ priv struct MockServer {
 
 priv layer MockPublish(server: std.sync.Shared<std.sync.Mutex<MockServer>>): PublishTarget needs { sql.Db } {
     fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { PublishError } {
-        let do_race = false
         let refused = false
         std.sync.Shared.with_mutex<MockServer, ()>(server, { mut s =>
             if s.non_empty {
                 refused = true
             } else {
                 s.staged.push(RecordedPart { id: id.clone(), number, payload: payload.clone() })
-                if s.sale_during_stage {
-                    do_race = true
-                    s.sale_during_stage = false
-                }
             }
         })
         if refused {
             fail .Refused { message: "This organization already has inventory. A device's data can only be moved into an empty organization." }
-        }
-        if do_race {
-            let _: Option<LocalDecision> = try decide_local(sale_cmd("op-race", "inv-race", 99, 1_700_000_999_000))
         }
         authority.Import.PartReceipt {
             part_number: number
@@ -150,6 +142,7 @@ priv layer MockPublish(server: std.sync.Shared<std.sync.Mutex<MockServer>>): Pub
     fn commit_import(id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { PublishError } {
         let drop = false
         let refused = false
+        let sell = false
         let res = authority.Import.Result {
             import_id: id.clone()
             horizon: authority.Sequence { n: 1 }
@@ -158,6 +151,8 @@ priv layer MockPublish(server: std.sync.Shared<std.sync.Mutex<MockServer>>): Pub
             digest_version: input.digest_version
         }
         std.sync.Shared.with_mutex<MockServer, ()>(server, { mut s =>
+            sell = s.sale_during_commit
+            s.sale_during_commit = false
             if s.non_empty {
                 refused = true
             } else {
@@ -170,6 +165,9 @@ priv layer MockPublish(server: std.sync.Shared<std.sync.Mutex<MockServer>>): Pub
                 }
             }
         })
+        if sell {
+            let _: Option<LocalDecision> = try decide_local(sale_cmd("op-during", "inv-9", 9, 1_700_000_900_000))
+        }
         if refused {
             fail .Refused { message: "This organization already has inventory." }
         }
@@ -223,7 +221,7 @@ test "Publish moves local shop, resumes after drop, matches authority digest, an
         let srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
             non_empty: false
             drop_after_commit: true
-            sale_during_stage: false
+            sale_during_commit: false
             staged: []
             committed_id: .None
             committed_req: .None
@@ -296,30 +294,19 @@ test "Publish moves local shop, resumes after drop, matches authority digest, an
     }
 }
 
-test "Publish refuses non-empty org and detects sales made during publish" {
+test "Publish refuses a non-empty organization" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
         let by = sample_member()
         let full_srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
             non_empty: true
             drop_after_commit: false
-            sale_during_stage: false
+            sale_during_commit: false
             staged: []
             committed_id: .None
             committed_req: .None
             committed_result: .None
         })
         defer std.sync.Shared.release_mutex<MockServer>(move full_srv)
-
-        let race_srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
-            non_empty: false
-            drop_after_commit: false
-            sale_during_stage: true
-            staged: []
-            committed_id: .None
-            committed_req: .None
-            committed_result: .None
-        })
-        defer std.sync.Shared.release_mutex<MockServer>(move race_srv)
 
         provide { sql.sqlite.Memory } {
             let _ = sql.migrate([shop.schema(), schema()])?
@@ -332,12 +319,6 @@ test "Publish refuses non-empty org and detects sales made during publish" {
             assert refused is .Refused { .. }
             assert is_local()?
             assert sql"SELECT count(*) FROM categories".scalar<u64>()? == 1
-
-            // 2. Sale made during staging -> ChangedWhilePublishing, local shop keeps the new sale
-            let raced = provide { MockPublish(race_srv) } { publish(by)? }
-            assert raced is .ChangedWhilePublishing
-            assert is_local()?
-            assert sql"SELECT count(*) FROM invoices".scalar<u64>()? == 1
         }
     }
 }

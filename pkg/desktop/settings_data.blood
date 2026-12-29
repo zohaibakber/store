@@ -1,0 +1,130 @@
+namespace desktop
+
+@derive(Copy, Eq)
+pub enum DataActivity {
+    Idle
+    BackingUp
+    Choosing
+    Restoring
+}
+
+pub struct DataSettings {
+    pub activity: DataActivity = .Idle
+    pub staged: Option<RestorePreview> = .None
+    pub confirming: bool = false
+}
+
+@derive(Copy)
+pub enum DataMsg {
+    BackUp
+    Restore
+    CloseDialog
+    Replace
+    MoveData
+    CancelElsewhere
+}
+
+pub fn data_start() -> DataSettings { DataSettings {} }
+
+pub fn data_draw(s: DataSettings, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.section(mut v, "data", "Data on this device", "", t, { mut _v => {} }) { mut v =>
+        publish_settings_draw(m, mut v, t)
+        backup_settings_draw(s, m, mut v, t)
+    }
+}
+
+pub fn data_overlay(s: DataSettings, m: Model, mut v: ui.View<Msg>) {
+    if !s.confirming { return }
+    let .Some(staged) = s.staged else { return }
+    let t = m.theme()
+    let current = backup.catalog_contents(staged.current)
+    let incoming = backup.catalog_contents(staged.backup)
+    let detail = "This device has $current. They will be replaced by the $incoming in ${staged.file_name}. Anything added since that backup is lost."
+    kit.dialog(mut v, Dialog.Confirm.key(), "Replace everything on this device?", t, .Screen(.Data(.CloseDialog))) { mut v =>
+        kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        v.row("actions", ui.Box { h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, .Screen(.Data(.CloseDialog)))
+            kit.button(mut v, "replace", "Replace", kit.ButtonSpec { kind: .Destructive }, t, .Screen(.Data(.Replace)))
+        }
+    }
+}
+
+pub fn data_dialog(s: DataSettings) -> Option<Dialog> {
+    if s.confirming { .Some(.Confirm) } else { .None }
+}
+
+pub fn data_focus(s: DataSettings) -> Option<ui.Id> {
+    if s.confirming {
+        .Some(panel_id(.Confirm).child("actions").child("cancel").child("action"))
+    } else {
+        .None
+    }
+}
+
+pub fn data_update(mut s: DataSettings, msg: DataMsg, m: Model, mut t: Turn) {
+    let busy = s.activity != .Idle
+    match msg {
+        .BackUp => {
+            if busy { return }
+            s.activity = .BackingUp
+            t.ask(.ChooseBackupSave)
+        }
+        .Restore => {
+            if busy || m.shop.kind != .Local { return }
+            s.activity = .Choosing
+            t.ask(.ChooseBackupOpen)
+        }
+        .CloseDialog => {
+            if !s.confirming { return }
+            s.confirming = false
+            s.staged = .None
+            t.jobs.push(.Shop(.DiscardRestore))
+        }
+        .Replace => {
+            if s.staged is .None { return }
+            s.confirming = false
+            s.activity = .Restoring
+            t.jobs.push(.Shop(.ApplyRestore))
+        }
+        .MoveData => t.jobs.push(.Shop(.Move))
+        .CancelElsewhere => t.jobs.push(.Shop(.CancelMove))
+    }
+}
+
+pub fn data_done(mut s: DataSettings, outcome: Outcome, mut t: Turn) {
+    match outcome {
+        .BackupDestination { path } => t.jobs.push(.Shop(.BackUp { destination_path: path.clone() }))
+        .BackupSource { path } => t.jobs.push(.Shop(.StageRestore { source_path: path.clone() }))
+        .Cancelled => s.activity = .Idle
+        .Failed { message, .. } => {
+            s.activity = .Idle
+            t.toast(message)
+        }
+        _ => {}
+    }
+}
+
+/// Applies backup/restore results arriving from the shop task while Data settings is on screen.
+pub fn data_shop_news(mut s: DataSettings, news: BackupNews, mut t: Turn) {
+    match news {
+        .Saved { .. } => s.activity = .Idle
+        .BackupFailed { .. } => s.activity = .Idle
+        .Staged(preview) => {
+            s.activity = .Idle
+            s.staged = .Some(preview.clone())
+            s.confirming = true
+        }
+        .RestoreRefused { .. } => s.activity = .Idle
+        .Restored { .. } => {
+            s.activity = .Idle
+            s.staged = .None
+            s.confirming = false
+        }
+        .RestoreFailed { .. } => {
+            s.activity = .Idle
+            s.staged = .None
+            s.confirming = false
+        }
+    }
+}

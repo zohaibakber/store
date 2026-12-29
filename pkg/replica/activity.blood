@@ -1,0 +1,53 @@
+namespace replica
+
+/// One command the server refused.
+pub struct Rejected {
+    pub operation_id: str
+    pub command: shop.Command
+    pub code: shop.Refusal.Code
+    pub message: str
+}
+
+/// Where this device's own commands stand, for the person to see.
+pub struct Activity {
+    /// Queued and not yet answered.
+    pub unsent: u64
+    /// Accepted by the server, and not yet back from it.
+    pub accepted: u64
+    pub rejected_count: u64
+    pub rejected: Option<Rejected>
+}
+
+@derive(sql.Row)
+priv struct RejectedRow {
+    priv operation_id: str
+    priv command_json: str
+    priv result: Option<str>
+}
+
+pub fn activity() -> Activity needs { sql.Db } fails { sql.Error } {
+    let unsent = sql"SELECT count(*) FROM outbox WHERE status = 'pending'".scalar<u64>()?
+    let accepted = sql"SELECT count(*) FROM outbox WHERE status = 'accepted'".scalar<u64>()?
+    let rejected_count = sql"SELECT count(*) FROM outbox WHERE status = 'rejected'".scalar<u64>()?
+    let row = sql"""
+        SELECT operation_id, command AS command_json, result FROM outbox WHERE status = 'rejected'
+        ORDER BY client_sequence DESC LIMIT 1
+        """.query_opt<RejectedRow>()?
+    let rejected: Option<Rejected> = match row {
+        .None => .None
+        .Some(r) => .Some(rejected_of(r)?)
+    }
+    Activity { unsent, accepted, rejected_count, rejected }
+}
+
+priv fn rejected_of(r: RejectedRow) -> Rejected fails { sql.Error } {
+    let command = std.json.decode<shop.Command>(r.command_json) catch { std.json.Bad { .. } => fail sql.Error.Decode }
+    let outcome: Option<shop.Outcome> = match r.result {
+        .Some(text) => (try std.json.decode<shop.Outcome>(text)).ok()
+        .None => .None
+    }
+    if outcome is .Some(.Rejected { code, message }) {
+        return Rejected { operation_id: r.operation_id.clone(), command, code, message: message.clone() }
+    }
+    Rejected { operation_id: r.operation_id.clone(), command, code: .InvalidOperation, message: "The server rejected this change." }
+}

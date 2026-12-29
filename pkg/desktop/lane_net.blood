@@ -58,6 +58,34 @@ priv fn run_net(command: NetCommand, files: Files) -> Outcome
                 let exchange = account.ExchangeGoogle { code: code.clone(), code_verifier: account.Verifier(verifier.clone()), client: client() }
                 signed_in(remote.Accounts.exchange_google(exchange)?, "", "", files)?
             }
+            .RenameOrganization { organization_id, name } => {
+                let trimmed = name.trim()
+                if shop.utf16_len(trimmed) < 2 || shop.utf16_len(trimmed) > 60 {
+                    return failed("Enter a valid organization name.")
+                }
+                let updated = remote.with_session({ token =>
+                    try remote.Accounts.rename(token, account.Rename {
+                        organization_id: shop.Id.new(organization_id.clone())
+                        name: account.OrganizationName(trimmed.clone())
+                    })
+                })?
+                if files.profile() is .Some(p) {
+                    if p.organization is .Some(o) && "${o.organization_id}" == "${updated.id}" {
+                        let next_org = Membership {
+                            organization_id: "${updated.id}"
+                            organization_name: updated.name.clone()
+                            user_id: o.user_id.clone()
+                            role: updated.role
+                        }
+                        let _ = files.save_profile(Profile {
+                            name: p.name.clone()
+                            email: p.email.clone()
+                            organization: .Some(next_org)
+                        })
+                    }
+                }
+                .Renamed { organization_id: "${updated.id}", name: updated.name.clone() }
+            }
             .SignOut => {
                 let _ = files.forget_profile()
                 remote.Session.sign_out()?
@@ -74,12 +102,24 @@ priv fn run_net(command: NetCommand, files: Files) -> Outcome
 priv fn signed_in(issued: remote.IssuedSession, email: str, name: str, files: Files) -> Outcome
     needs { remote.Session, std.sys.Fs } fails { remote.Failure }
 {
-    let profile = match issued.workspace {
-        .Some(workspace) => match workspace.user {
-            .Some(user) => Profile { name: user.name.clone(), email: user.email.clone() }
+    let workspace: Option<access.Workspace> = match issued.workspace {
+        .Some(w) => .Some(w.clone())
+        .None => .None
+    }
+    let claimed = claims_of(issued.access_token)
+    let profile = match workspace {
+        .Some(w) => match w.user {
+            .Some(user) => Profile { name: user.name.clone(), email: user.email.clone(), organization: membership_in(w, user) }
             .None => fallback_profile(email, name)
         }
-        .None => fallback_profile(email, name)
+        .None => match claimed {
+            .Some(c) => Profile {
+                name: c.name.clone()
+                email: c.email.clone()
+                organization: .Some(Membership { organization_id: c.org.clone(), organization_name: c.org_name.clone(), user_id: c.sub.clone(), role: c.role })
+            }
+            .None => fallback_profile(email, name)
+        }
     }
     remote.Session.adopt(issued)?
     let _ = files.save_profile(profile)
@@ -88,7 +128,35 @@ priv fn signed_in(issued: remote.IssuedSession, email: str, name: str, files: Fi
 
 priv fn fallback_profile(email: str, name: str) -> Profile {
     let shown = if name.is_empty() { if email.is_empty() { "Signed in" } else { email } } else { name }
-    Profile { name: shown.clone(), email: email.clone() }
+    Profile { name: shown.clone(), email: email.clone(), organization: .None }
+}
+
+priv fn membership_in(workspace: access.Workspace, user: access.Workspace.User) -> Option<Membership> {
+    match workspace.active_organization {
+        .Some(here) => .Some(Membership { organization_id: "${here.id}", organization_name: here.name.clone(), user_id: "${user.id}", role: here.role })
+        .None => .None
+    }
+}
+
+/// The parts of an access token that say where its bearer is, for a server that sends no workspace
+/// with a new session. They are only shown and used to name the shop's file.
+@derive(std.Json)
+priv struct TokenClaims {
+    sub: str
+    org: str
+    org_name: str
+    role: access.Role
+    email: str
+    name: str
+}
+
+priv fn claims_of(token: str) -> Option<TokenClaims> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return .None }
+    let decoded: Result<Vec<u8>, std.Malformed> = try std.enc.base64_decode_vec(std.bytes.of_str(parts[1]), .UrlNoPad)
+    let .Ok(bytes) = decoded else { return .None }
+    let text = std.bytes.to_str(bytes) ?? return .None
+    (try std.json.decode<TokenClaims>(text)).ok()
 }
 
 /// The two flags take turns, so ending one wait can never end the next.

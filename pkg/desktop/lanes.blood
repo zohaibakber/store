@@ -15,6 +15,7 @@ priv fn post(out: Outbox, move msg: Msg) needs { kit.WindowInbox } {
 pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, forecasts: Forecasts) needs { sql.Db, staff.Gate, std.sys.Clock, kit.WindowInbox, std.sys.Fs } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        if job is .StopReading { break }
         if job is .Read { ticket, read } {
             post(out, .Answered { ticket, answer: answer(read, files, forecasts) })
         }
@@ -55,18 +56,6 @@ priv fn find(read: Read, files: Files, forecasts: Forecasts) -> Answer needs { s
         .Sales(own) => .Sales(sales_answer(own)?)
         .Buying(own) => .Buying(buying_answer(own)?)
         .Insights(own) => .Insights(insights_answer(own, forecasts)?)
-    }
-}
-
-/// Runs commands in the order they were given. Closing the queue lets the ones already in it finish,
-/// so no accepted write is lost when the window closes.
-pub fn write_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, kit.WindowInbox, std.sys.Fs } {
-    loop {
-        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
-        if job is .Run { epoch, command } {
-            let Ran { outcome, changed } = run_command(command, files)
-            post(out, .Done { epoch, outcome: move outcome, changed: move changed })
-        }
     }
 }
 

@@ -3,14 +3,32 @@ namespace desktop
 priv const WIDTH: f32 = 1180.0
 priv const HEIGHT: f32 = 800.0
 priv const AUTH_URL: str = "https://auth.tabaaq.app"
+priv const API_URL: str = "https://api.tabaaq.app"
+/// With `STORE_STUB` nothing may reach a real server.
+priv const NOWHERE: str = "http://127.0.0.1:9"
 
 priv struct Config {
     data: str,
     logs: str,
     fonts: str,
     auth_url: str,
+    api_url: str,
     stub: bool,
+    stub_server: str,
+    stub_open: Option<str>,
+    stub_save: Option<str>,
+    update_url: Option<str>,
+    update_initial_ms: i64,
+    appimage: Option<str>,
+    temp_dir: str,
     started_ns: u64,
+}
+
+/// How the window closed, and the update to put in place now that it has.
+priv struct Closed {
+    code: u8
+    install: Option<StagedUpdate> = .None
+    reopen: bool = false
 }
 
 pub fn main() -> u8 {
@@ -41,10 +59,17 @@ priv fn start(started_ns: u64) -> u8
         }
     }
     let _ = record(config.logs, "start")
-    let code = with_database(config)
-    let _ = record(config.logs, "stop $code")
+    let closed = with_gate(config)
+    let _ = record(config.logs, "stop ${closed.code}")
     std.sys.Fs.close_quiet(move lock)
-    code
+    if closed.install is .Some(ready) {
+        try { install_staged_update(ready, config.appimage, closed.reopen)? } catch {
+            e => {
+                let _ = record(config.logs, "update not installed: ${e.message()}")
+            }
+        }
+    }
+    closed.code
 }
 
 priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.Env, std.sys.Process } fails { platform.Error } {
@@ -53,12 +78,32 @@ priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.En
     let logs = std.sys.Env.var("STORE_DATA_DIR") ?? dirs.logs.clone()
     platform.Places.ensure_private(data)?
     platform.Places.ensure_private(logs)?
+    let stub = std.sys.Env.var("STORE_STUB") is .Some(_)
+    let auth_url = if stub { NOWHERE.clone() } else { std.sys.Env.var("STORE_AUTH_URL") ?? AUTH_URL.clone() }
+    let api_url = if stub { NOWHERE.clone() } else { std.sys.Env.var("STORE_API_URL") ?? API_URL.clone() }
+    let stub_server = std.sys.Env.var("STORE_STUB_SERVER") ?? std.path.join(data, "stub-server")
+    let stub_open = std.sys.Env.var("STORE_STUB_OPEN")
+    let stub_save = std.sys.Env.var("STORE_STUB_SAVE")
+    let update_url = std.sys.Env.var("STORE_UPDATE_URL")
+    let update_initial_ms: i64 = match std.sys.Env.var("STORE_UPDATE_INITIAL_MS") {
+        .Some(raw) => (try std.num.parse_i64(raw)).ok() ?? UPDATE_INITIAL_DELAY_MS
+        .None => UPDATE_INITIAL_DELAY_MS
+    }
+    let appimage = std.sys.Env.var("APPIMAGE")
     Config {
         data
         logs
         fonts: kit.fonts_dir()
-        auth_url: std.sys.Env.var("STORE_AUTH_URL") ?? AUTH_URL.clone()
-        stub: std.sys.Env.var("STORE_STUB") is .Some(_)
+        auth_url
+        api_url
+        stub
+        stub_server
+        stub_open
+        stub_save
+        update_url
+        update_initial_ms
+        appimage
+        temp_dir: std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TEMP") ?? "/tmp"
         started_ns
     }
 }
@@ -79,39 +124,11 @@ priv fn take_instance(data: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
     }
 }
 
-priv fn with_database(config: Config) -> u8
+priv fn with_gate(config: Config) -> Closed
     needs { kit.WinSys, kit.WindowInbox, platform.WinPlatformSys, remote.DpapiSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
-    try {
-        provide { sql.sqlite.Open(std.path.join(config.data, "store.db"), .{}), staff.Gate.Live(staff.KDF_COST) } {
-            let _ = sql.migrate(migrations())?
-            if replica.member()? is .None && !start_local_shop(config.logs) {
-                say("Tabaaq could not start a shop on this device.")
-                return 1
-            }
-            with_lanes(config)
-        }
-    } catch {
-        e => {
-            let _ = record(config.logs, "database failed to open: $e")
-            say("Tabaaq could not open its database.")
-            1
-        }
-    }
-}
-
-priv fn start_local_shop(logs: str) -> bool needs { sql.Db, std.sys.Random, std.sys.Fs, std.sys.Clock } {
-    let what = try {
-        let _ = replica.open_local()?
-        return true
-    } catch {
-        shop.Refusal { message, .. } => message
-        replica.Error.NotOpen | replica.Error.NotRegistered | replica.Error.OtherReplica | replica.Error.EpochChanged | replica.Error.IncarnationChanged | replica.Error.SentBeforeRegistration | replica.Error.ReceiptMismatch | replica.Error.BadSnapshot { .. } | replica.Error.SnapshotBehind => "the shop's records are not in order"
-        std.os.Errno { .. } => "no random numbers"
-        e => "$e"
-    }
-    let _ = record(logs, "no local shop: $what")
-    false
+    let folders = old_folders()
+    provide { staff.Gate.Live(staff.KDF_COST) } { with_lanes(config, move folders) }
 }
 
 /// The tables a shop taken over from today's app already has, then the app's own.
@@ -121,83 +138,109 @@ priv fn migrations() -> Vec<sql.Migration> {
     all
 }
 
-priv fn with_lanes(config: Config) -> u8
-    needs { kit.WinSys, kit.WindowInbox, platform.WinPlatformSys, remote.DpapiSys, sql.Db, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+priv fn with_lanes(config: Config, move folders: Vec<str>) -> Closed
+    needs { kit.WinSys, kit.WindowInbox, platform.WinPlatformSys, remote.DpapiSys, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
-    let base = try { remote.BaseUrl.parse(config.auth_url)? } catch {
+    let urls = try { (remote.BaseUrl.parse(config.auth_url)?, remote.BaseUrl.parse(config.api_url)?) } catch {
         e => {
-            say("STORE_AUTH_URL is not a usable address. $e")
-            return 1
+            say("STORE_AUTH_URL or STORE_API_URL is not a usable address. $e")
+            return Closed { code: 1 }
         }
     }
+    let (auth, api) = urls
     let out = Outbox { queue: std.sync.Channel<Msg>.new(0), window: std.sync.Atomic.new(0) }
+    let requests = std.sync.Channel<ShopRequest>.new(0)
     let reads = std.sync.Channel<Job>.new(0)
-    let writes = std.sync.Channel<Job>.new(0)
     let nets = std.sync.Channel<Job>.new(0)
     let browsers = std.sync.Channel<Attempt>.new(0)
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
     let devices = std.sync.Channel<Job>.new(0)
+    let updater = std.sync.Channel<UpdateRequest>.new(0)
+    let update_stop = std.sync.Atomic.new(false)
     let files = Files { data: config.data.clone(), logs: config.logs.clone() }
-    let forecasts = Forecasts.new()
-    let database = std.path.join(config.data, "store.db")
-    let drafts = SaleDrafts.kept() catch {
-        e => {
-            let _ = record(config.logs, "drafts failed to load: $e")
-            SaleDrafts.default()
+    let update_config = UpdateConfig {
+        base_url: config.update_url.clone()
+        updates_dir: files.path("updates")
+        appimage: config.appimage.clone()
+        initial_delay_ms: config.update_initial_ms
+    }
+    let session = remote.SessionState.new()
+    let vault = remote.MemoryVaultStore.new()
+    let stub: Option<str> = if config.stub { .Some(config.stub_server.clone()) } else { .None }
+    let io = ShopIo {
+        requests
+        reads
+        out
+        files: Files { data: config.data.clone(), logs: config.logs.clone() }
+        old: move folders
+        temp_dir: config.temp_dir.clone()
+        remote: Remote {
+            auth: auth.clone()
+            api
+            session: session.share()
+            vault: vault.share()
+            vault_path: files.path("session")
+            stub
         }
     }
-    let code: u8 = 0
+    let closed = Closed { code: 0 }
     scope {
-        let reader = fork { read_lane(reads, out, files, forecasts) }
-        let forecaster = fork { run_forecast_lane(database, out, forecasts, config.logs) }
-        let writer = fork { write_lane(writes, out, files) }
-        let network = fork { run_net_lane(nets, out, files, base, config.stub) }
-        let browser = fork { run_browser_lane(browsers, out, base, config.stub, waits) }
-        let device = fork { run_device_lane(devices, out, files, config.stub) }
-        let lanes = Lanes { reads, writes, nets, browsers, devices }
-        code = window(config, files, out, lanes, waits, forecasts, move drafts)
+        let shop = fork { shop_task(io) }
+        let network = fork { run_net_lane(nets, out, files, auth, config.stub, session, vault) }
+        let browser = fork { run_browser_lane(browsers, out, auth, config.stub, waits) }
+        let device = fork { run_device_lane(devices, out, files, config.stub, config.stub_open, config.stub_save) }
+        let updates = fork { update_lane(updater, out, update_config, update_stop) }
+        let lanes = Lanes { requests, reads, nets, browsers, devices, updater }
+        closed = window(config, files, out, lanes, waits)
         waits.cancel(0)
         waits.cancel(1)
+        update_stop.store(true, .Release)
+        requests.close()
+        // The shop task finishes the writes it already has before anything else is taken away.
+        shop.join_ok()
         reads.close()
-        writes.close()
         nets.close()
         browsers.close()
         devices.close()
-        forecasts.close()
-        writer.join_ok()
-        forecaster.join_ok()
-        reader.join_ok()
+        let _ = updater.try_send(.Stop)
+        updater.close()
+        updates.cancel()
         network.join_ok()
         browser.join_ok()
         device.join_ok()
     }
+    io.release()
+    requests.release()
     reads.release()
-    writes.release()
     nets.release()
     browsers.release()
     devices.release()
-    forecasts.release()
+    updater.release()
+    session.release()
+    vault.release()
     let Outbox { queue, .. } = move out
     queue.release()
-    code
+    closed
 }
 
 @derive(Copy)
 priv struct Lanes {
+    requests: view std.sync.Channel<ShopRequest>
     reads: view std.sync.Channel<Job>
-    writes: view std.sync.Channel<Job>
     nets: view std.sync.Channel<Job>
     browsers: view std.sync.Channel<Attempt>
     devices: view std.sync.Channel<Job>
+    updater: view std.sync.Channel<UpdateRequest>
 }
 
-/// With `STORE_STUB`, prints to nowhere and saves files into the data folder.
-priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool)
+/// With `STORE_STUB`, prints to nowhere and uses `STORE_STUB_OPEN`/`STORE_STUB_SAVE` (or `<data>/saved`).
+priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, stub: bool, stub_open: Option<str>, stub_save: Option<str>)
     needs { kit.WindowInbox, platform.WinPlatformSys, std.sys.Clock, std.sys.Fs, std.sys.Process }
 {
     if stub {
         let paper = std.sync.Mutex.new(platform.MemoryPrinters { printers: ["Counter", "Office"], default_name: .Some("Counter"), submitted: [] })
-        let answers = platform.MemoryDialogs { next_open: .None, next_save: .Some(files.path("saved")) }
+        let save_path = stub_save.clone() ?? files.path("saved")
+        let answers = platform.MemoryDialogs { next_open: stub_open.clone(), next_save: .Some(save_path) }
         provide { platform.Browser.Live, platform.Dialogs.Memory(answers), platform.Printers.Memory(paper) } { device_lane(jobs, out) }
         let _ = std.sync.Mutex.into_inner(move paper)
     } else {
@@ -205,24 +248,31 @@ priv fn run_device_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, 
     }
 }
 
-priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, stub: bool)
+priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, stub: bool, session: remote.SessionState, vault: remote.MemoryVaultStore)
     needs { kit.WindowInbox, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
-    let session = remote.SessionState.new()
-    defer session.release()
     if stub {
-        let vault = remote.MemoryVaultStore.new()
-        defer vault.release()
         provide { StubAccounts, remote.Vault.Memory(vault), remote.Session.Live(session) } {
             net_lane(jobs, out, files)
         }
+    } else if base.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()) } { net_over(jobs, out, files, base, session) }
     } else {
-        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base) } {
-            if std.os.target() is .Windows {
-                provide { remote.Vault.Dpapi(files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
-            } else {
-                provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } { net_lane(jobs, out, files) }
-            }
+        provide { http.DnsLookup, http.Client.Live } { net_over(jobs, out, files, base, session) }
+    }
+}
+
+/// The HTTP client refuses cleartext and private addresses; a server on this computer needs both.
+priv fn local_server() -> http.ClientFetchConfig { http.ClientFetchConfig { allow_http: true, allow_private_ips: true } }
+
+priv fn net_over(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, session: remote.SessionState)
+    needs { kit.WindowInbox, remote.DpapiSys, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    provide { remote.Accounts.Live(base) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } { net_lane(jobs, out, files) }
         }
     }
 }
@@ -232,6 +282,10 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 {
     if stub {
         provide { StubAccounts, platform.Browser.Live } { browser_lane(jobs, out, stub, waits) }
+    } else if base.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()), remote.Accounts.Live(base), platform.Browser.Live } {
+            browser_lane(jobs, out, stub, waits)
+        }
     } else {
         provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), platform.Browser.Live } {
             browser_lane(jobs, out, stub, waits)
@@ -240,10 +294,10 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits, forecasts: Forecasts, move drafts: SaleDrafts) -> u8
+priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits) -> Closed
     needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
-    let model = Model.new(home(), files.appearance(), kit.system_dark(), move drafts)
+    let model = Model.new(home(), files.appearance(), kit.system_dark(), SaleDrafts.default())
     {
         let runner = ui.app.Runner.open<ui.app.Main, Msg>()
         defer runner.close()
@@ -252,6 +306,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
         let idle_at: u64 = 0
         let timing = std.sys.Env.var("STORE_TIMING") is .Some(_)
         let attempts: u64 = 0
+        let focused = true
         dispatch(mut model, lanes, waits, mut attempts)
         let shown = model.history.current.clone()
         loop {
@@ -267,7 +322,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
             if !opened {
                 if !runner.is_open(ui.app.MAIN) {
                     say("Tabaaq could not open a window.")
-                    return 2
+                    return Closed { code: 2 }
                 }
                 opened = true
                 if timing { say("first frame ${(std.perf.now_ns() - config.started_ns) / 1_000_000} ms") }
@@ -280,7 +335,6 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
                 match move out.queue.try_recv() {
                     .Ok(msg) => {
                         answered = true
-                        forecasts.heard(msg)
                         let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
                     }
                     .Err(_) => break
@@ -304,7 +358,11 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
             }
             if model.history.current != shown {
                 shown = model.history.current.clone()
-                forecasts.ask()
+                let _ = lanes.requests.try_send(.Asked)
+            }
+            if runner.window(ui.app.MAIN) is .Some(info) && info.focused != focused {
+                focused = info.focused
+                let _ = lanes.requests.try_send(.Focused(focused))
             }
             idle_at = idle_deadline(model, idle_at, runner.now_ns())
             if std.mem.take(mut model.copy) is .Some(text) {
@@ -316,9 +374,10 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
                 runner.wake_now()
             }
             dispatch(mut model, lanes, waits, mut attempts)
+            if model.updates.install_requested { break }
         }
     }
-    0
+    Closed { code: 0, install: model.updates.staged.clone(), reopen: model.updates.install_requested }
 }
 
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -351,8 +410,15 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
             }
             .Run { command: .Staff(.Lock), .. } => staff.lock()
             .Run { epoch, command } => {
-                let _ = lanes.writes.try_send(.Run { epoch, command: move command })
+                let _ = lanes.requests.try_send(.Run { epoch, command: move command })
             }
+            .Shop(request) => {
+                let _ = lanes.requests.try_send(move request)
+            }
+            .Update(request) => {
+                let _ = lanes.updater.try_send(move request)
+            }
+            .StopReading => {}
             .Net { epoch, command } => {
                 let _ = lanes.nets.try_send(.Net { epoch, command: move command })
             }

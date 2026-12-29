@@ -6,8 +6,10 @@ pub enum ScreenState {
     SignIn(SignIn)
     Lock(Lock)
     Account
+    Organization(OrganizationSettings)
     General
     Staff(StaffSettings)
+    Data(DataSettings)
     Catalog(CatalogScreen)
     Sales(SalesScreen)
     Buying(BuyingScreen)
@@ -18,8 +20,10 @@ pub enum ScreenMsg {
     SignIn(SignInMsg)
     Lock(LockMsg)
     Account(AccountMsg)
+    Organization(OrganizationMsg)
     General(GeneralMsg)
     Staff(StaffMsg)
+    Data(DataMsg)
     Catalog(CatalogMsg)
     Sales(SalesMsg)
     Buying(BuyingMsg)
@@ -82,7 +86,8 @@ pub fn ScreenState.start(route: Route) -> ScreenState {
             .General => .General,
             .Staff => .Staff(StaffSettings.start()),
             .Receipts => .Sales(sales_start(route)),
-            .Organization | .Data => .Placeholder,
+            .Data => .Data(data_start()),
+            .Organization => .Organization(organization_start()),
         },
         .Products { .. } | .NewProduct | .Product { .. } | .EditProduct { .. } | .Categories => .Catalog(catalog_start(route)),
         .NewInvoice { .. } | .Invoices { .. } | .Invoice { .. } => .Sales(sales_start(route)),
@@ -98,8 +103,10 @@ pub fn draw_screen(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
         .SignIn(s) => sign_in_draw(s, m, mut v),
         .Lock(s) => lock_draw(s, m, mut v),
         .Account => account_draw(m, mut v),
+        .Organization(s) => organization_draw(s, m, mut v),
         .General => general_draw(m, mut v),
         .Staff(s) => staff_draw(s, m, mut v),
+        .Data(s) => data_draw(s, m, mut v),
         .Catalog(s) => catalog_draw(s, m, mut v),
         .Sales(s) => sales_draw(s, m, mut v),
         .Buying(s) => buying_draw(s, m, mut v),
@@ -127,9 +134,19 @@ pub fn update_screen(move state: ScreenState, move msg: ScreenMsg, m: Model, mut
             if msg is .Staff(own) { staff_update(mut s, own, mut t) }
             .Staff(s)
         }
+        .Data(s) => {
+            let s = move s
+            if msg is .Data(own) { data_update(mut s, own, m, mut t) }
+            .Data(s)
+        }
         .Account => {
             if msg is .Account(own) { account_update(own, mut t) }
             .Account
+        }
+        .Organization(s) => {
+            let s = move s
+            if msg is .Organization(own) { organization_update(mut s, move own, m, mut t) }
+            .Organization(s)
         }
         .General => {
             if msg is .General(own) { general_update(own, mut t) }
@@ -176,9 +193,19 @@ pub fn screen_done(move state: ScreenState, outcome: Outcome, m: Model, mut draf
             staff_done(mut s, outcome, mut t)
             .Staff(s)
         }
+        .Data(s) => {
+            let s = move s
+            data_done(mut s, outcome, mut t)
+            .Data(s)
+        }
         .Account => {
             if outcome is .Failed { message, .. } { t.toast(message) }
             .Account
+        }
+        .Organization(s) => {
+            let s = move s
+            organization_done(mut s, outcome, mut t)
+            .Organization(s)
         }
         .General => {
             if outcome is .Failed { message, .. } { t.toast(message) }
@@ -247,6 +274,7 @@ pub fn screen_focus(state: ScreenState, m: Model) -> Option<ui.Id> {
         .SignIn(s) => .Some(sign_in_focus(s)),
         .Lock(s) => .Some(lock_focus(s, m)),
         .Staff(s) => staff_focus(s),
+        .Data(s) => data_focus(s),
         .Catalog(s) => catalog_focus(s, m),
         .Sales(s) => sales_focus(s, m),
         .Buying(s) => buying_focus(s, m),
@@ -265,6 +293,7 @@ pub fn panel_id(dialog: Dialog) -> ui.Id { ui.key("app").child(dialog.key()).chi
 pub fn screen_dialog(state: ScreenState) -> Option<Dialog> {
     match state {
         .Staff(s) => staff_dialog(s),
+        .Data(s) => data_dialog(s),
         .Catalog(s) => catalog_dialog(s),
         .Sales(s) => sales_dialog(s),
         .Buying(s) => buying_dialog(s),
@@ -276,6 +305,7 @@ pub fn screen_dialog(state: ScreenState) -> Option<Dialog> {
 pub fn draw_overlay(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
     match state {
         .Staff(s) => staff_overlay(s, m, mut v),
+        .Data(s) => data_overlay(s, m, mut v),
         .Catalog(s) => catalog_overlay(s, m, mut v),
         .Sales(s) => sales_overlay(s, m, mut v),
         .Buying(s) => buying_overlay(s, m, mut v),

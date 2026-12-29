@@ -15,6 +15,8 @@ pub struct ButtonSpec {
     icon: Option<Icon> = .None
     disabled: bool = false
     fill: bool = false
+    /// Where the label sits in a button wider than it.
+    align: ui.TextAlign = .Center
 }
 
 pub fn Size.height(s: Size) -> f32 {
@@ -48,11 +50,11 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
     let h = spec.size.height()
     let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let icon_w: f32 = if spec.icon is .Some(_) { 24.0 } else { 0.0 }
-    let side: f32 = if spec.size == .Sm { 10.0 } else { 12.0 }
+    let side: f32 = if spec.align is .Left { 8.0 } else if spec.size == .Sm { 10.0 } else { 12.0 }
     v.stack(key, ui.Box { w, h: .Fixed { pt: h } }) { mut v =>
         let id = v.scope_id().child("action")
         let st = ui.Style {
-            font: ui.Font.aligned(TEXT_SM, font(TEXT_SM, .Medium).face, .Center)
+            font: ui.Font.aligned(TEXT_SM, font(TEXT_SM, .Medium).face, spec.align)
             bg: .Some(p.bg)
             hover_bg: if spec.disabled { .None } else { .Some(p.hover) }
             pressed_bg: if spec.disabled { .None } else { .Some(p.hover) }
@@ -67,7 +69,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
         if spec.disabled {
             let _ = move msg
             let off = v.style(st)
-            v.row("action", ui.Box { w, h: .Fill, justify: .Center, style: off }) { mut v =>
+            v.row("action", ui.Box { w, h: .Fill, justify: if spec.align is .Left { .Start } else { .Center }, style: off }) { mut v =>
                 v.describe(ui.DISABLED, "")
                 text(mut v, "label", label, TEXT_SM, .Medium, p.fg)
             }

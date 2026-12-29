@@ -18,12 +18,6 @@ priv struct FileEntry {
     size: Option<u64>
 }
 
-@derive(Copy, Eq, Show)
-pub struct NsisOptions {
-    pub silent: bool = false
-    pub force_run: bool = false
-}
-
 pub fn is_newer(current: semver.Version, candidate: semver.Version) -> bool {
     candidate.cmp_precedence(current) == .Greater
 }
@@ -224,10 +218,7 @@ pub fn version_from_filename(name: str) -> Option<semver.Version> {
     .Some(v)
 }
 
-/// Arguments for the installer, which finds the folder of the last install by itself.
-pub fn nsis_install_args(options: NsisOptions) -> Vec<str> {
-    let args: Vec<str> = ["--updated"]
-    if options.silent { args.push("/S") }
-    if options.force_run { args.push("--force-run") }
-    args
+/// Arguments for the silent installer, which finds the folder of the last install by itself.
+pub fn installer_args(reopen: bool) -> Vec<str> {
+    if reopen { ["--updated", "/S", "--force-run"] } else { ["--updated", "/S"] }
 }

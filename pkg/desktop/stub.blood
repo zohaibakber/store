@@ -1,13 +1,30 @@
 namespace desktop
 
-priv fn issued() -> remote.IssuedSession needs { std.sys.Clock } {
+/// The organization is the address's domain, so two addresses at one domain share a shop. An address
+/// starting `member` is not the owner.
+priv fn issued(email: str) -> remote.IssuedSession needs { std.sys.Clock } {
     let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let at = email.find("@") catch { std.NotFound { .. } => 0 }
+    let head: view str = email[0..at]
+    let user = head.to_owned().replace(".", "-")
+    let tail: view str = email[at..]
+    let domain = tail.to_owned().replace("@", "").replace(".", "-")
+    let org = if domain.is_empty() { "stub" } else { domain }
+    let person = if user.is_empty() { "person" } else { user }
+    let role: access.Role = if email.starts_with("member") { .Member } else { .Owner }
+    let here = access.Workspace.Organization { id: shop.Id.new(org), name: "Pharmacy $org", role }
     remote.IssuedSession {
-        access_token: "stub-access"
-        access_expires_at: now + 900_000
+        access_token: "stub.$org.$person"
+        access_expires_at: now + 2_592_000_000
         refresh_token: "stub-refresh"
         refresh_expires_at: now + 2_592_000_000
-        workspace: .None
+        workspace: .Some(access.Workspace {
+            status: .Authenticated
+            user: .Some(access.Workspace.User { id: shop.Id.new(person), name: person, email: email.clone(), image: .None })
+            active_organization: .Some(here.clone())
+            organizations: [here]
+            is_online: true
+        })
     }
 }
 
@@ -30,29 +47,34 @@ pub layer StubAccounts: remote.Accounts needs { std.sys.Clock } {
     fn password(input: account.PasswordLogin) -> remote.IssuedSession fails { remote.Failure } {
         let password: str = input.password
         if password == "wrong-password" { fail wrong("Email or password is incorrect.") }
-        issued()
+        let email: str = input.email
+        issued(email)
     }
 
     fn code(input: account.CodeLogin) -> remote.IssuedSession fails { remote.Failure } {
         let code: str = input.code
         if code != "123456" { fail wrong("That code is not correct.") }
-        issued()
+        issued("code@stub")
     }
 
-    fn register(_input: account.Registration) -> remote.IssuedSession fails { remote.Failure } { issued() }
+    fn register(input: account.Registration) -> remote.IssuedSession fails { remote.Failure } {
+        let email: str = input.email
+        issued(email)
+    }
 
     fn begin_google(_input: account.BeginGoogle) -> account.GoogleAuthorization fails { remote.Failure } {
         account.GoogleAuthorization { url: "https://accounts.example.invalid/o/oauth2" }
     }
 
-    fn exchange_google(_input: account.ExchangeGoogle) -> remote.IssuedSession fails { remote.Failure } { issued() }
+    fn exchange_google(_input: account.ExchangeGoogle) -> remote.IssuedSession fails { remote.Failure } { issued("google@stub.test") }
 
     fn refresh(_token: account.RefreshToken) -> account.SignedIn fails { remote.Failure } {
         fail wrong("The stub does not refresh.")
     }
 
-    fn rename(_access_token: str, _input: account.Rename) -> access.Workspace.Organization fails { remote.Failure } {
-        fail wrong("The stub does not rename.")
+    fn rename(_access_token: str, input: account.Rename) -> access.Workspace.Organization fails { remote.Failure } {
+        let name: str = input.name
+        access.Workspace.Organization { id: input.organization_id.clone(), name: name.clone(), role: .Owner }
     }
 
     fn sign_out(_token: account.RefreshToken) fails { remote.Failure } {}

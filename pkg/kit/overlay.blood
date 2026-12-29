@@ -125,7 +125,7 @@ pub fn toasts<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, items: [Toast], 
                 }
                 v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                     paragraph(mut v, "title", items[i].title, TEXT_SM, .Medium, t.fg, .Start)
-                    clipped(mut v, "detail", items[i].detail, 260.0, TEXT_XS, .Regular, t.muted_fg)
+                    if !items[i].detail.is_empty() { paragraph(mut v, "detail", items[i].detail, TEXT_XS, .Regular, t.muted_fg, .Start) }
                 }
                 icon_button(mut v, "close", "Dismiss", .Cancel01, .Sm, .Ghost, t, dismiss(items[i].id))
             }

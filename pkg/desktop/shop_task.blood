@@ -1,0 +1,923 @@
+namespace desktop
+
+priv const ARCHIVE_MARK: str = ".published-"
+priv const ARCHIVE_KEPT_MS: i64 = 2_592_000_000
+priv const REFRESH_WAIT_STEPS: u64 = 100
+priv const BUSY_MS: u64 = 30_000
+
+/// What the shop task needs that outlives any one shop.
+pub struct ShopIo {
+    pub requests: view std.sync.Channel<ShopRequest>,
+    pub reads: view std.sync.Channel<Job>,
+    pub out: view Outbox,
+    pub files: Files,
+    pub old: Vec<str>,
+    /// Where today's files are copied to while they are read.
+    pub temp_dir: str,
+    pub remote: Remote,
+}
+
+/// The servers and the sign-in, shared with the network lane.
+pub struct Remote {
+    pub auth: remote.BaseUrl,
+    pub api: remote.BaseUrl,
+    pub session: remote.SessionState,
+    pub vault: remote.MemoryVaultStore,
+    /// Where Windows keeps the sealed refresh token.
+    pub vault_path: str,
+    /// The folder of the pretend server, when there is no real one.
+    pub stub: Option<str>,
+}
+
+/// What to do once a shop is closed.
+priv enum Next {
+    Open(ShopKind)
+    Restore { intent: backup.RestoreIntent, file_name: str }
+    Quit
+}
+
+/// Tracks a restore waiting for confirmation, or verifying after swap.
+priv struct PendingRestore {
+    priv intent: backup.RestoreIntent
+    priv file_name: str
+}
+
+/// The shop being served.
+priv struct Serving {
+    priv number: u64,
+    priv kind: ShopKind,
+    priv membership: Option<Membership>,
+    priv stocked: bool,
+    priv local: LocalRecords,
+    priv acknowledged: str,
+    priv first_sync: bool = false,
+}
+
+/// What this device's own shop holds.
+priv struct LocalRecords {
+    priv rows: u64 = 0,
+    priv products: u64 = 0,
+    priv sales: u64 = 0,
+    priv orders: u64 = 0,
+    priv moving_to: Option<str> = .None,
+}
+
+priv struct Move { priv member: shop.Member }
+
+/// Opens one shop at a time and runs every write to it, until the window closes the requests.
+/// Everything that reads or writes the shop ends before another file is opened.
+pub fn shop_task(io: ShopIo)
+    needs { staff.Gate, kit.WindowInbox, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    let files = io.files
+    if files.must_adopt() && !io.old.is_empty() { tell(io, .Adopting) }
+    let map = std.sys.EnvMap.from([("TMPDIR", io.temp_dir.clone())]) catch { std.Malformed => std.sys.EnvMap.empty() }
+    let moved = Moved { problems: [], blocked: [] }
+    provide { std.sys.Env.Fixed(move map) } { moved = adopt_today(files, io.old) }
+    remove_old_archives(files)
+    remove_orphan_staged(files)
+    let number: u64 = 0
+    let profile = files.profile()
+    let membership = membership_of(profile)
+    let first = opening(membership is .Some(_), files.chosen(), is_stocked(files))
+    let kind = first.kind
+    let sign_in = first.sign_in
+    let toast = ""
+    let verifying: Option<PendingRestore> = .None
+    loop {
+        number += 1
+        staff.lock()
+        match run_shop(io, kind, number, sign_in, toast, moved, verifying) {
+            .Ok(next) => {
+                verifying = .None
+                match next {
+                    .Quit => return
+                    .Open(wanted) => {
+                        kind = wanted
+                        sign_in = opening(membership_of(files.profile()) is .Some(_), files.chosen(), is_stocked(files)).sign_in
+                        toast = ""
+                    }
+                    .Restore { intent, file_name } => {
+                        let swapped: Result<(), backup.Error> = try backup.swap_files(intent)
+                        match swapped {
+                            .Ok(_) => {
+                                verifying = .Some(PendingRestore { intent, file_name })
+                                sign_in = false
+                                toast = ""
+                            }
+                            .Err(err) => {
+                                backup.discard_staged(intent)
+                                tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(err, .Unchanged)) }))
+                                sign_in = false
+                                toast = ""
+                            }
+                        }
+                    }
+                }
+            }
+            .Err(message) => {
+                verifying = .None
+                if kind == .Organization {
+                    kind = .Local
+                    toast = message.clone()
+                } else {
+                    tell(io, .Unavailable(message.clone()))
+                    while (try io.requests.recv()) is .Ok(_) {}
+                    return
+                }
+            }
+        }
+    }
+}
+
+priv fn tell(io: ShopIo, move news: ShopNews) needs { kit.WindowInbox } {
+    post(io.out, .Shop(move news))
+}
+
+priv fn membership_of(profile: Option<Profile>) -> Option<Membership> {
+    let .Some(p) = profile else { return .None }
+    match p.organization {
+        .Some(m) => .Some(m.clone())
+        .None => .None
+    }
+}
+
+priv fn shop_path(files: Files, kind: ShopKind, membership: Option<Membership>) -> Option<str> {
+    match kind {
+        .Local => .Some(files.local_shop())
+        .Organization => match membership {
+            .Some(m) => files.organization_shop(m)
+            .None => .None
+        }
+    }
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
+
+priv fn file_of(path: str) -> str {
+    let os = std.path.OsPath.from_str(path)
+    let .Some(bytes) = os.file_name() else { return path.clone() }
+    std.bytes.to_str(bytes) ?? path.clone()
+}
+
+/// Opens the shop of `kind` and serves it. The error is what to tell the person.
+priv fn run_shop(io: ShopIo, kind: ShopKind, number: u64, sign_in: bool, toast: str, moved: Moved, verifying: Option<PendingRestore>) -> Result<Next, str>
+    needs { staff.Gate, kit.WindowInbox, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    let files = io.files
+    let membership = membership_of(files.profile())
+    let .Some(path) = shop_path(files, kind, membership) else { return .Err("That organization's shop can't be opened on this device.") }
+    let name = file_of(path)
+    if moved.blocked.contains(name) && !holds_a_shop(path) {
+        let why = std.text.join(moved.problems.clone(), " ")
+        return .Err("Your records have not been moved over yet, so this shop is not opened. $why Close Tabaaq and open it again.")
+    }
+    let settled: Result<backup.ReconcileOutcome, backup.Error> = try backup.reconcile(path)
+    let active_verify: Option<PendingRestore> = verifying.clone()
+    match settled {
+        .Err(_) => return .Err("A restore of this shop did not finish and could not be undone.")
+        .Ok(.NeedsVerify { intent }) => {
+            if active_verify is .None {
+                active_verify = .Some(PendingRestore { intent: intent.clone(), file_name: "the backup" })
+            }
+        }
+        .Ok(.Clean) | .Ok(.RolledBack) => {}
+    }
+    try { std.sys.Fs.make_dir_all(files.shops())? } catch { std.sys.IoError { .. } => return .Err("Could not prepare the folder for your shops.") }
+    if kind == .Organization { let _ = set_aside_if_moved(files, files.local_shop()) }
+    if kind == .Local && !set_aside_if_moved(files, path) { return .Err("Could not set aside the copy of the records that were moved.") }
+    if active_verify is .Some(pending) {
+        let verified: Option<()> = try {
+            provide { sql.sqlite.Open(path, .{ readers: 2, busy_ms: BUSY_MS }) } {
+                let _ = sql.migrate(migrations())?
+                match kind {
+                    .Local => { let _ = replica.open_local()? }
+                    .Organization => if membership is .Some(m) { let _ = replica.open(m.member())? }
+                }
+            }
+        }
+        if verified is .Some(_) {
+            let _ = try backup.mark_committed(pending.intent)
+            let _ = try backup.finish_restore(pending.intent)
+            tell(io, .Backup(.Restored { file_name: pending.file_name.clone() }))
+        } else {
+            let put_back_res: Result<(), backup.Error> = try backup.put_back(pending.intent)
+            if put_back_res is .Ok(_) {
+                tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(.UnopenableBackup, .Unchanged)) }))
+            } else {
+                let saved_as = backup.file_name_of(pending.intent.backup_path)
+                return .Err(backup.message(backup.refusal_with(.BackupNotOpened, .PreviousSaved { saved_as })))
+            }
+        }
+    }
+    let next: Next = .Quit
+    let opened: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{ readers: 2, busy_ms: BUSY_MS }) } {
+            let _ = sql.migrate(migrations())?
+            match kind {
+                .Local => { let _ = replica.open_local()? }
+                .Organization => if membership is .Some(m) { let _ = replica.open(m.member())? }
+            }
+            next = serve(io, path, kind, number, sign_in, toast, moved)
+        }
+    }
+    match opened {
+        .Some(_) => .Ok(next)
+        .None => {
+            let _ = record(files.logs, "shop $number did not open")
+            .Err("Tabaaq could not open this shop's records.")
+        }
+    }
+}
+
+/// Whether the file at `path` already holds a shop's state.
+priv fn holds_a_shop(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !there(path) { return false }
+    let held = false
+    let _ = try { provide { sql.sqlite.Open(path, .{}) } { held = replica.member()? is .Some(_) } }
+    held
+}
+
+priv fn archives(files: Files) -> Vec<str> needs { std.sys.Fs } {
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(files.shops())
+    let .Ok(entries) = listed else { return [] }
+    let found: Vec<str> = []
+    for entry in entries {
+        if !(entry.name.contains(ARCHIVE_MARK)) || entry.name.ends_with("-wal") || entry.name.ends_with("-shm") { continue }
+        found.push(std.path.join(files.shops(), entry.name))
+    }
+    found
+}
+
+/// The commands the moved file at `path` still owes `organization`. `.None` if it can't be read.
+priv fn owed_by(path: str, organization: str) -> Option<Vec<shop.Command>> needs { std.sys.Fs, std.sys.Clock } {
+    let owed: Vec<shop.Command> = []
+    let looked: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{ busy_ms: BUSY_MS }) } {
+            if replica.member()? is .Some(member) && "${member.organization_id}" == organization {
+                owed = replica.kept_commands()?
+            }
+        }
+    }
+    if looked is .None { return .None }
+    .Some(owed)
+}
+
+/// Queues in the open organization's shop what was sold here while its records were being moved.
+/// Returns whether any is still waiting.
+priv fn hand_over(io: ShopIo, membership: Option<Membership>, control: sync.Control)
+    -> bool needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock }
+{
+    let .Some(m) = membership else { return false }
+    // Before the moved records are down, the commands have nothing to apply to.
+    let ready = false
+    let _: Option<()> = try {
+        let at = replica.position()?
+        ready = at.coverage == .Downloaded && at.cursor.n > 0
+    }
+    if !ready { return true }
+    let waiting = false
+    let by = m.member()
+    for path in archives(io.files) {
+        let .Some(owed) = owed_by(path, m.organization_id) else {
+            waiting = true
+            continue
+        }
+        for command in owed {
+            let taken: Option<()> = try {
+                let notice = replica.take_over(by, command)?
+                provide { sql.sqlite.Open(path, .{ busy_ms: BUSY_MS }) } { replica.handed_over(command.id())? }
+                post(io.out, .Changed(tags_of(notice)))
+                control.queued()
+            }
+            if taken is .None {
+                let _ = record(io.files.logs, "could not hand a kept sale to the organization")
+                waiting = true
+                break
+            }
+        }
+    }
+    waiting
+}
+
+/// A file that was moved into an organization is kept under another name for 30 days, with any log
+/// that still holds its records, so the device starts an empty shop of its own again. Stopping between
+/// the move and this is finished here.
+priv fn set_aside_if_moved(files: Files, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !there(path) { return true }
+    let moved_away = false
+    let looked: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{}) } {
+            moved_away = replica.member()? is .Some(_) && !(replica.is_local()?)
+        }
+    }
+    if looked is .None || !moved_away { return true }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    try {
+        for suffix in ["-wal", "-shm"] {
+            if there("$path$suffix") { std.sys.Fs.rename("$path$suffix", "$path$ARCHIVE_MARK$now$suffix")? }
+        }
+        std.sys.Fs.rename(path, "$path$ARCHIVE_MARK$now")?
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = record(files.logs, "could not set the moved shop aside")
+            false
+        }
+    }
+}
+
+priv fn remove_orphan_staged(files: Files) needs { std.sys.Fs } {
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(files.shops())
+    let .Ok(entries) = listed else { return }
+    let has_journal = false
+    for entry in entries {
+        if entry.name.ends_with(".restore.json") {
+            has_journal = true
+            break
+        }
+    }
+    if has_journal { return }
+    for entry in entries {
+        if entry.name.starts_with("restore-") {
+            let _ = try std.sys.Fs.remove(std.path.join(files.shops(), entry.name))
+        }
+    }
+}
+
+priv fn remove_old_archives(files: Files) needs { std.sys.Fs, std.sys.Clock } {
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(files.shops())
+    let .Ok(entries) = listed else { return }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    for entry in entries {
+        let at = entry.name.find(ARCHIVE_MARK) catch { std.NotFound { .. } => continue }
+        let stamp: view str = entry.name[at + ARCHIVE_MARK.len()..]
+        let digits = stamp.to_owned().split("-")
+        if digits.len() == 0 { continue }
+        let moved_at = (try std.num.parse_i64(digits[0].clone())).ok()
+        if moved_at is .Some(ms) && now - ms > ARCHIVE_KEPT_MS && !owes(std.path.join(files.shops(), entry.name)) {
+            let _ = try std.sys.Fs.remove(std.path.join(files.shops(), entry.name))
+        }
+    }
+}
+
+priv fn owes(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if path.ends_with("-wal") || path.ends_with("-shm") { return false }
+    let waiting = true
+    let _: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{}) } { waiting = !(replica.kept_commands()?.is_empty()) }
+    }
+    waiting
+}
+
+priv fn count(table: str) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.ident(table)}".scalar<u64>()?
+}
+
+priv fn all_rows() -> u64 needs { sql.Db } fails { sql.Error } {
+    let total: u64 = 0
+    for entity in shop.Entity.values() { total += count(entity.table())? }
+    total
+}
+
+priv fn local_records(files: Files) -> LocalRecords needs { std.sys.Fs, std.sys.Clock } {
+    let records = LocalRecords {}
+    let path = files.local_shop()
+    if !there(path) { return records }
+    let _: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{}) } {
+            if replica.is_local()? {
+                records.rows = all_rows()?
+                records.products = count(shop.Entity.Product.table())?
+                records.sales = count(shop.Entity.Invoice.table())?
+                records.orders = count(shop.Entity.PurchaseOrder.table())?
+                let moving = replica.publishing()?
+                if moving is .Some(organization) { records.moving_to = .Some("$organization") }
+            }
+        }
+    }
+    records
+}
+
+priv fn is_stocked(files: Files) -> bool needs { std.sys.Fs, std.sys.Clock } { local_records(files).rows > 0 }
+
+/// `catalogContents` of today's app.
+priv fn contents(records: LocalRecords) -> str {
+    let products = counted(records.products, "product")
+    let sales = counted(records.sales, "sale")
+    if records.orders == 0 {
+        "$products and $sales"
+    } else {
+        "$products, $sales and ${counted(records.orders, "purchase order")}"
+    }
+}
+
+/// The offer only goes to an owner, and only into an organization that holds nothing yet.
+priv fn offer_for(serving: Serving, dismissed: Vec<str>) -> Offer needs { sql.Db } {
+    let .Some(m) = serving.membership else { return .None }
+    if serving.kind != .Organization || m.role != .Owner || serving.local.rows == 0 || serving.first_sync { return .None }
+    let empty = false
+    let _: Option<()> = try { empty = count(shop.Entity.Product.table())? == 0 && count(shop.Entity.Supplier.table())? == 0 }
+    if !empty || dismissed.contains(m.organization_id) { return .None }
+    match serving.local.moving_to {
+        .Some(target) => {
+            if target == m.organization_id { .None } else { .Elsewhere { destination: "another organization", counts: contents(serving.local) } }
+        }
+        .None => .Available { counts: contents(serving.local) }
+    }
+}
+
+priv fn dismissed_offers(files: Files) -> Vec<str> needs { std.sys.Fs } {
+    try {
+        std.json.decode<Vec<str>>(files.read("offers.json") ?? "[]")?
+    } catch {
+        std.json.Bad { .. } => []
+    }
+}
+
+priv fn switchable(serving: Serving) -> bool {
+    serving.membership is .Some(_) && (serving.kind == .Local || serving.stocked)
+}
+
+priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool, toast: str, moved: Moved) -> Next
+    needs { sql.Db, staff.Gate, kit.WindowInbox, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    let files = io.files
+    let membership = membership_of(files.profile())
+    let local = if kind == .Local { LocalRecords {} } else { local_records(files) }
+    let stocked = if kind == .Local { ((try all_rows()).ok() ?? 0) > 0 } else { local.rows > 0 }
+    let first_sync = false
+    if kind == .Organization {
+        let _: Option<()> = try { first_sync = replica.position()?.coverage is .Empty }
+    }
+    let seen: Option<str> = (try kept("rejections-seen")).ok() ?? Option<str>.None
+    let serving = Serving {
+        number
+        kind
+        membership
+        stocked
+        local
+        acknowledged: seen ?? ""
+        first_sync
+    }
+    let forecasts = Forecasts.new()
+    let control = sync.Control.new()
+    let moves = std.sync.Channel<Move>.new(1)
+    let next: Next = .Quit
+    let label: Option<str> = .None
+    scope {
+        let reader = fork { read_lane(io.reads, io.out, files, forecasts) }
+        let forecaster = fork { run_forecast_lane(path, io.out, forecasts, files.logs) }
+        let syncer = fork { if kind == .Organization { run_sync(io.remote, io.requests, control, label) } }
+        let mover = fork { move_lane(io.remote, io.requests, files, moves) }
+        announce(io, serving, sign_in, toast, moved)
+        next = take_requests(io, path, mut serving, control, forecasts, moves)
+        // A refresh token exchanged now and not saved would sign the person out.
+        for _ in 0..REFRESH_WAIT_STEPS {
+            if !io.remote.session.renewing() { break }
+            std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled => break }
+        }
+        control.cancel()
+        moves.close()
+        mover.cancel()
+        forecasts.close()
+        let _ = io.reads.try_send(.StopReading)
+        syncer.join_ok()
+        forecaster.join_ok()
+        reader.join_ok()
+    }
+    control.release()
+    moves.release()
+    forecasts.release()
+    next
+}
+
+priv fn announce(io: ShopIo, serving: Serving, sign_in: bool, toast: str, moved: Moved)
+    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock }
+{
+    let drafts = SaleDrafts.kept() catch {
+        e => {
+            let _ = record(io.files.logs, "drafts failed to load: $e")
+            SaleDrafts.default()
+        }
+    }
+    let problems: Vec<str> = if io.files.adoption() is .Some(a) {
+        if a.dismissed { [] } else { a.problems.clone() }
+    } else {
+        moved.problems.clone()
+    }
+    tell(io, .Opened(Opened {
+        number: serving.number
+        kind: serving.kind
+        switchable: switchable(serving)
+        sign_in
+        drafts
+        acknowledged: serving.acknowledged.clone()
+        problems
+        toast: toast.clone()
+    }))
+}
+
+priv fn offer_news(io: ShopIo, serving: Serving) needs { sql.Db, kit.WindowInbox, std.sys.Fs } {
+    tell(io, .Offer(offer_for(serving, dismissed_offers(io.files))))
+}
+
+/// Starts the move, or goes on with one that was stopped.
+priv fn start_move(io: ShopIo, serving: Serving, moves: std.sync.Channel<Move>) needs { kit.WindowInbox } {
+    let .Some(m) = serving.membership else { return }
+    if serving.kind != .Organization || m.role != .Owner { return }
+    tell(io, .Move(.Moving { sent: 0, total: serving.local.rows }))
+    let _ = moves.try_send(Move { member: m.member() })
+}
+
+priv fn backup_role() -> backup.Role needs { sql.Db, staff.Gate, std.sys.Clock } {
+    match (try staff.staff_state()).ok() {
+        .Some(.Disabled) | .Some(.Solo) => .Owner
+        .Some(.Unlocked { actor, .. }) if actor.role == .Owner => .Owner
+        _ => .Staff
+    }
+}
+
+priv fn workspace_kind(kind: ShopKind) -> backup.WorkspaceKind {
+    match kind {
+        .Local => .Local
+        .Organization => .Organization
+    }
+}
+
+priv fn stage_backup_file(io: ShopIo, path: str, source_path: str) -> Result<PendingRestore, backup.Error>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
+{
+    let known = migrations()
+    let staged_res: Result<backup.Staged, backup.Error> = try backup.stage(path, source_path, replica.LOCAL_ORGANIZATION, replica.LOCAL_USER, known.view_of())
+    match staged_res {
+        .Ok(staged) => .Ok(PendingRestore { intent: staged.intent.clone(), file_name: staged.source_name.clone() })
+        .Err(.OldFormat) => {
+            let uuid = match (try std.Uuid.v4()).ok() {
+                .Some(u) => u
+                .None => return .Err(.Storage { detail: "A backup identifier could not be created." })
+            }
+            let intent = backup.new_intent(path, uuid.text().replace("-", ""))
+            let map = std.sys.EnvMap.from([("TMPDIR", io.temp_dir.clone())]) catch { std.Malformed => std.sys.EnvMap.empty() }
+            let adopted: Result<adopt.Written, adopt.Error> = provide { std.sys.Env.Fixed(move map) } {
+                try adopt.adopt_backup(source_path, intent.staged_path)
+            }
+            if adopted is .Err(err) {
+                backup.discard_staged(intent)
+                return .Err(.Storage { detail: err.message() })
+            }
+            let summary_res: Result<backup.Summary, backup.Error> = try backup.inspect(intent.staged_path, known.view_of())
+            match summary_res {
+                .Ok(summary) => {
+                    if summary.organization_id != replica.LOCAL_ORGANIZATION || summary.user_id != replica.LOCAL_USER {
+                        backup.discard_staged(intent)
+                        return .Err(.OrganizationBackup)
+                    }
+                    .Ok(PendingRestore { intent, file_name: backup.file_name_of(source_path) })
+                }
+                .Err(err) => {
+                    backup.discard_staged(intent)
+                    .Err(err)
+                }
+            }
+        }
+        .Err(err) => .Err(err)
+    }
+}
+
+/// Serves writes and news in the order they arrive, until another shop is wanted.
+priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync.Control, forecasts: Forecasts, moves: std.sync.Channel<Move>) -> Next
+    needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+{
+    let files = io.files
+    let moving = false
+    let sent: u64 = 0
+    let staged_restore: Option<PendingRestore> = .None
+    if serving.local.moving_to is .Some(target) && serving.membership is .Some(m) && target == m.organization_id {
+        moving = true
+        start_move(io, serving, moves)
+    }
+    offer_news(io, serving)
+    let owed = serving.kind == .Organization && hand_over(io, serving.membership, control)
+    loop {
+        let .Ok(request) = try io.requests.recv() else {
+            if staged_restore is .Some(old) { backup.discard_staged(old.intent) }
+            return .Quit
+        }
+        match move request {
+            .Run { epoch, command } => {
+                let writes_records = command is .Catalog(_) || command is .Sales(_) || command is .Buying(_)
+                let Ran { outcome, changed } = run_command(command, files)
+                if writes_records { control.queued() }
+                let msg = Msg.Done { epoch, outcome: move outcome, changed: move changed }
+                forecasts.heard(msg)
+                post(io.out, move msg)
+                if writes_records { offer_news(io, serving) }
+            }
+            .Select(wanted) => {
+                if moving || wanted == serving.kind {
+                    announce(io, serving, false, "", Moved { problems: [], blocked: [] })
+                } else {
+                    if staged_restore is .Some(old) { backup.discard_staged(old.intent) }
+                    let _ = files.choose(wanted)
+                    return .Open(wanted)
+                }
+            }
+            .Session => {
+                let membership = membership_of(files.profile())
+                let was = serving.membership is .Some(_)
+                let is_now = membership is .Some(_)
+                let stocked = if serving.kind == .Local { ((try all_rows()).ok() ?? 0) > 0 } else { serving.stocked }
+                if is_now && !was { let _ = files.choose(.Organization) }
+                if was && !is_now && stocked { let _ = files.choose(.Local) }
+                let wanted = opening(is_now, files.chosen(), stocked)
+                if wanted.kind != serving.kind || (serving.kind == .Organization && membership != serving.membership) {
+                    return .Open(wanted.kind)
+                }
+                serving.membership = match membership {
+                    .Some(m) => .Some(m.clone())
+                    .None => .None
+                }
+                serving.stocked = stocked
+                control.changed()
+                announce(io, serving, wanted.sign_in, "", Moved { problems: [], blocked: [] })
+            }
+            .Focused(focused) => control.visible(focused)
+            .Retry => control.changed()
+            .Asked => forecasts.ask()
+            .Move => {
+                if !moving {
+                    serving.local = local_records(files)
+                    if serving.local.rows > 0 {
+                        moving = true
+                        sent = 0
+                        start_move(io, serving, moves)
+                    }
+                }
+            }
+            .CancelMove => {
+                if !moving {
+                    let cancelled: Option<bool> = try { provide { sql.sqlite.Open(files.local_shop(), .{ busy_ms: BUSY_MS }) } { replica.discard_publish()? } }
+                    serving.local = local_records(files)
+                    offer_news(io, serving)
+                    if cancelled == .Some(false) {
+                        tell(io, .Move(.Failed("That move may already have finished. Open that organization to check.")))
+                    }
+                }
+            }
+            .DismissOffer => {
+                if serving.membership is .Some(m) {
+                    let dismissed = dismissed_offers(files)
+                    if !dismissed.contains(m.organization_id) { dismissed.push(m.organization_id.clone()) }
+                    let _ = files.write("offers.json", std.json.encode(dismissed))
+                    offer_news(io, serving)
+                }
+            }
+            .DismissProblems => {
+                if files.adoption() is .Some(a) {
+                    let _ = files.keep_adoption(Adoption { problems: a.problems.clone(), dismissed: true })
+                }
+            }
+            .BackUp { destination_path } => {
+                let allowed: Result<(), backup.Error> = try backup.require_backup(workspace_kind(serving.kind), backup_role())
+                match allowed {
+                    .Err(err) => tell(io, .Backup(.BackupFailed { message: backup.error_message(err) }))
+                    .Ok(_) => {
+                        let res: Result<backup.Saved, backup.Error> = try backup.back_up(path, destination_path)
+                        match res {
+                            .Ok(saved) => tell(io, .Backup(.Saved { file_name: saved.file_name, bytes: saved.bytes }))
+                            .Err(err) => tell(io, .Backup(.BackupFailed { message: backup.error_message(err) }))
+                        }
+                    }
+                }
+            }
+            .StageRestore { source_path } => {
+                if staged_restore is .Some(old) {
+                    backup.discard_staged(old.intent)
+                    staged_restore = .None
+                }
+                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                match allowed {
+                    .Err(err) => tell(io, .Backup(.RestoreRefused { message: backup.error_message(err) }))
+                    .Ok(_) => {
+                        match stage_backup_file(io, path, source_path) {
+                            .Ok(pending) => {
+                                let cur = try backup.read_summary(path)
+                                let bak = try backup.read_summary(pending.intent.staged_path)
+                                match (cur, bak) {
+                                    (.Ok(c), .Ok(b)) => {
+                                        let preview = RestorePreview { file_name: pending.file_name.clone(), current: c.counts, backup: b.counts }
+                                        staged_restore = .Some(pending)
+                                        tell(io, .Backup(.Staged(preview)))
+                                    }
+                                    _ => {
+                                        backup.discard_staged(pending.intent)
+                                        tell(io, .Backup(.RestoreRefused { message: backup.error_message(.Damaged) }))
+                                    }
+                                }
+                            }
+                            .Err(err) => tell(io, .Backup(.RestoreRefused { message: backup.error_message(err) }))
+                        }
+                    }
+                }
+            }
+            .DiscardRestore => {
+                if staged_restore is .Some(old) {
+                    backup.discard_staged(old.intent)
+                    staged_restore = .None
+                }
+            }
+            .ApplyRestore => {
+                let .Some(pending) = std.mem.take(mut staged_restore) else {
+                    tell(io, .Backup(.RestoreFailed { message: backup.error_message(.NoStagedRestore) }))
+                    continue
+                }
+                let allowed: Result<(), backup.Error> = try backup.require_restore(workspace_kind(serving.kind), backup_role())
+                if allowed is .Err(err) {
+                    backup.discard_staged(pending.intent)
+                    tell(io, .Backup(.RestoreFailed { message: backup.error_message(err) }))
+                    continue
+                }
+                let floor: u64 = match (try backup.read_summary(path)) {
+                    .Ok(cur) => cur.version
+                    .Err(_) => 0
+                }
+                let prep: Result<(), backup.Error> = try backup.prepare_swap(pending.intent, floor)
+                match prep {
+                    .Ok(_) => return .Restore { intent: pending.intent.clone(), file_name: pending.file_name.clone() }
+                    .Err(err) => {
+                        backup.discard_staged(pending.intent)
+                        tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(err, .Unchanged)) }))
+                    }
+                }
+            }
+            .Synced(tags) => {
+                let msg = Msg.Changed(tags.clone())
+                forecasts.heard(msg)
+                post(io.out, move msg)
+                if owed { owed = hand_over(io, serving.membership, control) }
+            }
+            .Status(now) => {
+                if owed { owed = hand_over(io, serving.membership, control) }
+                let activity = replica.Activity { unsent: now.pending, accepted: 0, rejected_count: 0, rejected: .None }
+                let _: Option<()> = try { activity = replica.activity()? }
+                let first_sync = now.first_sync_pending
+                tell(io, .Sync(SyncView { state: sync_state(now.health, activity), first_sync, transfer: match now.health {
+                    .Running { transfer, .. } => transfer
+                    _ => .None
+                } }))
+                if first_sync != serving.first_sync {
+                    serving.first_sync = first_sync
+                    offer_news(io, serving)
+                }
+            }
+            .Sent { rows } => {
+                sent += rows
+                tell(io, .Move(.Moving { sent, total: serving.local.rows }))
+            }
+            .Moved(end) => {
+                moving = false
+                match end {
+                    .Published => {
+                        tell(io, .MovedIn(contents(serving.local)))
+                        // Nothing may be sold into a file that has moved, so its shop is left.
+                        if serving.kind == .Local {
+                            let _ = files.choose(.Organization)
+                            return .Open(.Organization)
+                        }
+                        let _ = set_aside_if_moved(files, files.local_shop())
+                        owed = hand_over(io, serving.membership, control)
+                        serving.local = local_records(files)
+                        serving.stocked = serving.local.rows > 0
+                        tell(io, .Move(.Idle))
+                        offer_news(io, serving)
+                        tell(io, .Switchable(switchable(serving)))
+                        control.changed()
+                    }
+                    .Failed(message) => {
+                        serving.local = local_records(files)
+                        tell(io, .Move(.Failed(message.clone())))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// [[sync.Publishing]], telling the window how many records have gone.
+priv layer Counted(requests: std.sync.Channel<ShopRequest>): replica.PublishTarget needs { replica.PublishTarget } {
+    fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { replica.PublishError } {
+        let receipt = replica.PublishTarget.stage_part(id, number, payload)?
+        let part: Result<authority.Snapshot.Part, std.json.Bad> = try std.json.decode<authority.Snapshot.Part>(payload)
+        if part is .Ok(sent) { let _ = requests.try_send(.Sent { rows: sent.rows.items.len() }) }
+        receipt
+    }
+
+    fn commit_import(id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { replica.PublishError } {
+        replica.PublishTarget.commit_import(id, input)?
+    }
+
+    fn import_status(id: shop.Id<authority.Import>) -> authority.Import.Status fails { replica.PublishError } {
+        replica.PublishTarget.import_status(id)?
+    }
+}
+
+priv layer Watching(requests: std.sync.Channel<ShopRequest>): sync.Observer {
+    fn changed(notice: replica.Notice) {
+        let _ = requests.try_send(.Synced(tags_of(notice)))
+    }
+
+    fn status(status: sync.Status) {
+        let _ = requests.try_send(.Status(status.clone()))
+    }
+}
+
+priv fn run_sync(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, label: Option<str>)
+    needs { sql.Db, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    if servers.stub is .Some(server) {
+        provide { StubAccounts, StubSync(server), remote.Vault.Memory(servers.vault), remote.Session.Live(servers.session), Watching(requests), http.DnsLookup } {
+            sync.run(control, servers.api, label)
+        }
+    } else if servers.api.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()) } { sync_over(servers, requests, control, label) }
+    } else {
+        provide { http.DnsLookup, http.Client.Live } { sync_over(servers, requests, control, label) }
+    }
+}
+
+priv fn sync_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, label: Option<str>)
+    needs { sql.Db, remote.DpapiSys, http.Client, http.HostLookup, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.tasks.Tasks }
+{
+    provide { remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api), Watching(requests) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
+        }
+    }
+}
+
+priv fn move_lane(servers: Remote, requests: std.sync.Channel<ShopRequest>, files: Files, moves: std.sync.Channel<Move>)
+    needs { remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    loop {
+        let .Ok(ask) = try moves.recv() else { return }
+        let end = if servers.stub is .Some(server) {
+            provide { StubAccounts, StubSync(server), remote.Vault.Memory(servers.vault), remote.Session.Live(servers.session) } {
+                publish_local(requests, files, ask.member)
+            }
+        } else if servers.api.is_loopback_http() {
+            provide { http.DnsLookup, http.ClientFetch(local_server()) } { publish_over(servers, requests, files, ask.member) }
+        } else {
+            provide { http.DnsLookup, http.Client.Live } { publish_over(servers, requests, files, ask.member) }
+        }
+        if std.tasks.scope_cancelled() { return }
+        let _ = requests.try_send(.Moved(move end))
+    }
+}
+
+priv fn publish_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, files: Files, target: shop.Member) -> MoveEnd
+    needs { remote.DpapiSys, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    provide { remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
+        }
+    }
+}
+
+/// Moves this device's own shop into `target`'s organization, and sets the file aside.
+priv fn publish_local(requests: std.sync.Channel<ShopRequest>, files: Files, target: shop.Member) -> MoveEnd
+    needs { remote.Session, remote.Sync, std.sys.Fs, std.sys.Clock }
+{
+    let path = files.local_shop()
+    let outcome: Option<replica.PublishOutcome> = .None
+    let ran: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{ busy_ms: BUSY_MS }), sync.Publishing(), Counted(requests) } {
+            outcome = .Some(replica.publish(target)?)
+        }
+    }
+    if ran is .None {
+        let _ = record(files.logs, "move failed")
+        return .Failed("The move did not finish.")
+    }
+    let .Some(end) = outcome else { return .Failed("The move did not finish.") }
+    match end {
+        .Published { .. } | .NotLocal => .Published
+        .Empty => .Failed("This device has no data to move.")
+        .MovingElsewhere { .. } => .Failed("This device's data is already being moved to another organization. Open that organization to finish, or cancel that move.")
+        .Refused { message } => .Failed(message.clone())
+        .TooLarge { message } => .Failed(message.clone())
+        .Unconfirmed { message } => .Failed(message.clone())
+    }
+}
+
+pub fn ShopIo.release(move io: ShopIo) {
+    let ShopIo { remote, .. } = move io
+    let Remote { session, vault, .. } = move remote
+    session.release()
+    vault.release()
+}

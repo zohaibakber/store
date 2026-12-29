@@ -1,0 +1,136 @@
+namespace desktop
+
+priv const ADOPTED: str = "adopted.json"
+
+/// What bringing today's records over left to say. It is kept once every file is either over or found
+/// damaged, and its presence is what stops this running again.
+@derive(std.Json)
+pub struct Adoption {
+    pub problems: Vec<str>
+    pub dismissed: bool
+}
+
+/// How one start's attempt went.
+pub struct Moved {
+    /// Messages for the person.
+    pub problems: Vec<str>
+    /// Shop files that must not be opened yet, because opening one would start a new shop where
+    /// today's records belong.
+    pub blocked: Vec<str>
+}
+
+/// Where today's app may have kept its records. With `STORE_DATA_DIR` set, only `STORE_OLD_DIR` is
+/// looked at, so a trial run never reads the real ones.
+pub fn old_folders() -> Vec<str> needs { std.sys.Env } {
+    if std.sys.Env.var("STORE_OLD_DIR") is .Some(dir) { return [dir.clone()] }
+    if std.sys.Env.var("STORE_DATA_DIR") is .Some(_) { return [] }
+    let os: adopt.HostOs = if std.os.windows() {
+        .Windows
+    } else if std.os.target() is .MacOs {
+        .MacOs
+    } else {
+        .Linux
+    }
+    adopt.old_app_dirs(os, std.sys.Env.var("HOME"), std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("APPDATA"))
+}
+
+pub fn Files.adoption(f: Files) -> Option<Adoption> needs { std.sys.Fs } {
+    try {
+        .Some(std.json.decode<Adoption>(f.read(ADOPTED) ?? "")?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Files.keep_adoption(f: Files, adoption: Adoption) -> bool needs { std.sys.Fs } {
+    f.write(ADOPTED, std.json.encode(adoption))
+}
+
+/// True while today's app has records this device has not finished taking over.
+pub fn Files.must_adopt(f: Files) -> bool needs { std.sys.Fs } {
+    !((try std.sys.Fs.exists(f.path(ADOPTED))).ok() ?? false)
+}
+
+/// The first folder that holds a shop.
+priv fn source(folders: [str]) -> Option<adopt.Discovered> needs { std.sys.Fs } {
+    for folder in folders {
+        let found: Result<adopt.Discovered, adopt.Error> = try adopt.discover(folder)
+        if found is .Ok(d) && !d.replicas.is_empty() { return .Some(d.clone()) }
+    }
+    .None
+}
+
+priv fn base_name(path: str) -> str {
+    let os = std.path.OsPath.from_str(path)
+    let .Some(bytes) = os.file_name() else { return path.clone() }
+    std.bytes.to_str(bytes) ?? path.clone()
+}
+
+priv fn may_get_better(e: adopt.Error) -> bool {
+    match e {
+        .Busy { .. } | .Storage { .. } | .NewerVersion { .. } | .UnknownVersion { .. } | .HalfMigrated { .. } => true
+        .NotFound { .. } | .NotReplica { .. } | .Damaged { .. } | .InvalidData { .. } => false
+    }
+}
+
+priv fn modified(path: str) -> i64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// The member of an adopted organization shop.
+priv fn owner_of(path: str) -> Option<shop.Member> needs { std.sys.Fs, std.sys.Clock } {
+    let found: Option<shop.Member> = .None
+    let _: Option<()> = try {
+        provide { sql.sqlite.Open(path, .{}) } {
+            if !(replica.is_local()?) { found = replica.member()? }
+        }
+    }
+    found
+}
+
+/// Today's session can't be read, so a shop that had an organization opens as that organization's,
+/// with nobody's name until they sign in again.
+priv fn remember_member(files: Files, member: shop.Member) needs { std.sys.Fs } {
+    let membership = Membership { organization_id: "${member.organization_id}", organization_name: "", user_id: "${member.user_id}", role: .Member }
+    let _ = files.save_profile(Profile { name: "", email: "", organization: .Some(membership) })
+    let _ = files.choose(.Organization)
+}
+
+/// Brings today's shops and theme over. Safe to run again after being stopped anywhere.
+pub fn adopt_today(files: Files, folders: [str]) -> Moved
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random }
+{
+    let moved = Moved { problems: [], blocked: [] }
+    if !files.must_adopt() { return moved }
+    let .Some(folder) = source(folders) else { return moved }
+    let latest: Option<shop.Member> = .None
+    let latest_at: i64 = 0
+    for path in folder.replicas {
+        let name = base_name(path)
+        let target = std.path.join(files.shops(), name)
+        match (try adopt.adopt_file(path, target)) {
+            .Ok(written) => {
+                if !written.is_local && (latest is .None || modified(path) > latest_at) {
+                    if owner_of(target) is .Some(member) {
+                        latest = .Some(member.clone())
+                        latest_at = modified(path)
+                    }
+                }
+            }
+            .Err(e) => {
+                let why = e.message()
+                let _ = record(files.logs, "not adopted: $name")
+                moved.problems.push("$name could not be moved. $why")
+                if may_get_better(e) { moved.blocked.push(name) }
+            }
+        }
+    }
+    if folder.theme_source is .Some(theme) && files.read("settings.json") is .None {
+        let _ = files.save_appearance(appearance_of(theme))
+    }
+    if latest is .Some(member) && files.profile() is .None { remember_member(files, member.clone()) }
+    if moved.blocked.is_empty() {
+        let _ = files.keep_adoption(Adoption { problems: moved.problems.clone(), dismissed: false })
+    }
+    moved
+}

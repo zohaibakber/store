@@ -1,0 +1,109 @@
+namespace desktop
+
+pub struct OrganizationSettings {
+    pub name: Option<str> = .None
+    pub touched: bool = false
+    pub saving: bool = false
+}
+
+pub enum OrganizationMsg {
+    Name(str)
+    Save
+}
+
+pub fn organization_name_error(s: str) -> Option<str> {
+    let n = shop.utf16_len(s.trim())
+    if n < 2 {
+        .Some("Give the store a name.")
+    } else if n > 60 {
+        .Some("Use 60 characters or fewer.")
+    } else {
+        .None
+    }
+}
+
+priv fn access_role_label(role: access.Role) -> str {
+    match role {
+        .Owner => "owner"
+        .Admin => "admin"
+        .Member => "member"
+    }
+}
+
+pub fn organization_start() -> OrganizationSettings { OrganizationSettings {} }
+
+priv fn current_org(m: Model) -> Option<Membership> {
+    let .Some(p) = m.profile else { return .None }
+    match p.organization {
+        .Some(o) => .Some(o.clone())
+        .None => .None
+    }
+}
+
+pub fn organization_draw(s: OrganizationSettings, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let .Some(org) = current_org(m) else { return }
+    let role_text = access_role_label(org.role)
+    kit.section(mut v, "organization", "Organization", "", t, { mut v =>
+        kit.badge(mut v, "role", role_text, .Neutral, t)
+    }) { mut v =>
+        if org.role != .Owner && org.role != .Admin {
+            v.col("readonly", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(kit.PAGE_PAD, 12.0) }) { mut v =>
+                kit.clipped(mut v, "name", org.organization_name, 640.0, kit.TEXT_SM, .Medium, t.fg)
+                kit.paragraph(mut v, "why", "Only an owner or admin can change these details.", kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+            }
+            return
+        }
+        let shown_name = match s.name {
+            .Some(n) => n.clone()
+            .None => org.organization_name.clone()
+        }
+        let err: Option<str> = if s.touched { organization_name_error(shown_name) } else { .None }
+        v.col("form", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.xy(kit.PAGE_PAD, 16.0) }) { mut v =>
+            field(mut v, t, "name", "Name", shown_name, { move value => .Screen(.Organization(.Name(move value))) })
+            if err is .Some(msg) {
+                problem(mut v, t, "error", msg)
+            }
+            v.row("actions", ui.Box { h: .Hug, justify: .End }) { mut v =>
+                let label = if s.saving { "Saving\u{2026}" } else { "Save changes" }
+                kit.button(mut v, "save", label, kit.ButtonSpec { kind: .Default, disabled: s.saving }, t, .Screen(.Organization(.Save)))
+            }
+        }
+    }
+}
+
+pub fn organization_update(mut s: OrganizationSettings, move msg: OrganizationMsg, m: Model, mut t: Turn) {
+    match move msg {
+        .Name(name) => s.name = .Some(move name)
+        .Save => {
+            let .Some(org) = current_org(m) else { return }
+            if org.role != .Owner && org.role != .Admin { return }
+            s.touched = true
+            if s.saving { return }
+            let raw = match s.name {
+                .Some(n) => n.clone()
+                .None => org.organization_name.clone()
+            }
+            let trimmed = raw.trim()
+            if organization_name_error(trimmed) is .Some(_) { return }
+            s.saving = true
+            t.request(.RenameOrganization { organization_id: org.organization_id.clone(), name: trimmed })
+        }
+    }
+}
+
+pub fn organization_done(mut s: OrganizationSettings, outcome: Outcome, mut t: Turn) {
+    match outcome {
+        .Renamed { name, .. } => {
+            s.saving = false
+            s.name = .Some(name.clone())
+            s.touched = false
+            t.toast("Organization updated")
+        }
+        .Failed { message, .. } => {
+            s.saving = false
+            t.toast(message)
+        }
+        _ => {}
+    }
+}

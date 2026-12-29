@@ -68,10 +68,6 @@ pub fn clamp_percent(downloaded: u64, total: Option<u64>) -> u8 {
     if pct > 100 { 100 } else { pct.to_u8() }
 }
 
-pub fn can_install(sale_in_flight: bool, phase: Phase) -> bool {
-    !sale_in_flight && phase == .Downloaded
-}
-
 pub fn classify_error(err: Error) -> FailureKind {
     match err {
         .Network { .. } | .Truncated => .Network,

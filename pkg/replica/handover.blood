@@ -1,0 +1,48 @@
+namespace replica
+
+/// The commands a published shop still owes its organization, oldest first. A shop that is still
+/// local owes nothing yet.
+pub fn kept_commands() -> Vec<shop.Command> needs { sql.Db } fails { Error, sql.Error } {
+    if state_is_local(load_state()?) { return [] }
+    let rows = sql"""
+        SELECT operation_id, command FROM outbox WHERE status = 'pending' ORDER BY client_sequence
+        """.query_as<Queued>()?
+    let commands: Vec<shop.Command> = []
+    for q in rows {
+        commands.push(std.json.decode<shop.Command>(q.command) catch { std.json.Bad { .. } => fail sql.Error.Decode })
+    }
+    commands
+}
+
+/// Forgets a kept command once [[take_over]] has it.
+pub fn handed_over(operation: shop.Id<shop.Operation>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM outbox WHERE operation_id = $operation".exec()?
+}
+
+/// [[enqueue]] for a command that already happened on the counter: one that no longer applies is
+/// recorded as rejected instead of being turned away. Repeating it changes nothing.
+pub fn take_over(by: shop.Member, c: shop.Command) -> Notice needs { sql.Db } fails { Error, shop.Refusal, sql.Error } {
+    enqueue(by, c) catch {
+        shop.Refusal { code, message } => {
+            if code is .OrganizationMismatch || code is .ReplicaOwnedByOther || code is .OperationIdReused {
+                fail shop.Refusal { code, message: message.clone() }
+            }
+            keep_rejected(c, code, message)?
+        },
+        _ => ?,
+    }
+}
+
+priv fn keep_rejected(c: shop.Command, code: shop.Refusal.Code, message: str) -> Notice needs { sql.Db } fails { Error, sql.Error } {
+    let outcome: shop.Outcome = .Rejected { code, message: message.clone() }
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            let _ = sql"""
+                INSERT OR IGNORE INTO outbox VALUES(${c.id()}, ${s.next_client_sequence}, 'rejected',
+                    ${authority.payload_hash(c)}, ${std.json.encode(c)}, 0, NULL, ${std.json.encode(outcome)}, '')
+                """.exec()?
+            notice([])?
+        }
+    }?
+}
