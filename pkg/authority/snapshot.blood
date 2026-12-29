@@ -68,8 +68,13 @@ pub struct Manifest {
 pub struct Acquire {
     pub epoch: str
     pub subscription: Subscription
+    @std.Json(omit_empty)
     pub replica_id: Option<shop.Id<Replica>>
 }
+
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all: "snake_case")
+pub enum Acquisition { Ready { manifest: Manifest } }
 
 /// A manifest of a snapshot fresh enough to start from, built now if there is none. The commits after
 /// it stay in the log while the replica downloads.

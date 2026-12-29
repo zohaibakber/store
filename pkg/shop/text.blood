@@ -20,6 +20,7 @@ priv fn is_phone(s: str) -> bool {
     s.len() > 0 && s.len() <= 20
 }
 
+priv type Identifier = str where !self.is_empty()
 priv type Label = str where is_label(self)
 priv type NoteText = str where utf16_len(self) <= 500
 priv type Digits = str where is_phone(self)
@@ -27,7 +28,7 @@ priv type Digits = str where is_phone(self)
 /// Names one `T`, so a batch's id cannot stand in for a product's.
 @derive(Eq, Ord, Hash, std.Json)
 @std.Json(transparent)
-pub struct Id<T> { pub text: Label }
+pub struct Id<T> { pub text: Identifier }
 
 /// What the shop calls a category, product or supplier.
 @derive(Eq, std.Json)
@@ -42,8 +43,8 @@ pub struct Note { pub text: NoteText }
 @std.Json(transparent)
 pub struct Phone { pub digits: Digits }
 
-/// Traps on text that is empty or longer than 200 characters.
-pub fn Id.new<T>(text: str) -> Id<T> { Id { text: Label(text.clone()) } }
+/// Traps on empty text.
+pub fn Id.new<T>(text: str) -> Id<T> { Id { text: Identifier(text.clone()) } }
 
 /// Traps on text that is empty or longer than 200 characters.
 pub fn Name.new(text: str) -> Name { Name { text: Label(text.clone()) } }
@@ -59,8 +60,8 @@ impl Show for Name {
 impl<T> sql.FromVal for Id<T> {
     fn from_val(v: sql.Val) -> Id<T> fails { sql.Error } {
         let text = sql.FromVal.from_val<str>(v)?
-        if !is_label(text) { fail .Decode }
-        Id { text: Label(text) }
+        if text.is_empty() { fail .Decode }
+        Id { text: Identifier(text) }
     }
 }
 

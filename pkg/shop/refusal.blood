@@ -18,6 +18,7 @@ pub enum Refusal.Code {
     InvoiceIdentityConflict
     EntityConflict
     EntityRelationInvalid
+    EntityWriteFailed
     ReplicaSequenceGap
     EpochMismatch
     ReplicaUnknown

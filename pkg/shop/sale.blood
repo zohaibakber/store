@@ -82,11 +82,24 @@ pub fn Sale.total(s: Sale) -> Money fails { std.Overflow } {
     Money { paisa }
 }
 
+/// ECMAScript trim includes the byte order mark and excludes next line.
+priv fn customer_name(name: Option<str>) -> Option<str> {
+    let .Some(text) = name else { return .None }
+    let start = text.len()
+    let end: u64 = 0
+    for (i, c) in text.char_indices() {
+        if c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c)) { continue }
+        if start == text.len() { start = i }
+        end = i + std.text.scalar_len(text.byte(i))
+    }
+    if start < end { .Some(text[start..end]) } else { .None }
+}
+
 /// A take whose batch has been read and drawn down.
 priv struct Drawn {
     priv take: Sale.Take
     priv product: Product
-    priv batch_number: Option<str>
+    priv batch: Saved<Batch>
     priv packs_opened: u64
 }
 
@@ -106,14 +119,12 @@ priv fn sell(s: Sale, mut c: Commit) -> Positive needs { sql.Db } fails { Refusa
     let number = free_number(.Invoice, "invoice_number", s.invoice_number)?
     c.create(s.invoice_id, Invoice {
         invoice_number: number
-        customer_name: match s.input.customer_name {
-            .Some(name) if !name.trim().is_empty() => .Some(name.trim()),
-            _ => .None,
-        }
+        customer_name: customer_name(s.input.customer_name)
         total
     })?
-    for (_, batch) in move batches.into_entries() { c.update(move batch)? }
-    for d in drawn { record_take(d, s.invoice_id, number, mut c)? }
+    for d in move drawn {
+        record_take(move d, s.invoice_id, number, mut c)?
+    }
     number
 }
 
@@ -136,31 +147,32 @@ priv fn draw(take: Sale.Take, mut batches: Map<Id<Batch>, Saved<Batch>>) -> Draw
     }
     batch.entity.pack_quantity = taken.left.packs
     batch.entity.unit_quantity = taken.left.units
-    let batch_number = batch.entity.batch_number.clone()
-    batches.insert(take.batch_id.clone(), move batch)
-    Drawn { take: take.clone(), product: product.entity, batch_number, packs_opened: taken.packs_opened }
+    batches.insert(take.batch_id.clone(), batch.clone())
+    Drawn { take: take.clone(), product: product.entity, batch, packs_opened: taken.packs_opened }
 }
 
 priv fn gone(product: Name) -> Refusal {
     Refusal { code: .InsufficientStock, message: "The selected batch for $product is gone." }
 }
 
-priv fn record_take(d: Drawn, invoice: Id<Invoice>, number: Positive, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
-    let take = d.take
-    let units_per_pack = d.product.units_per_pack
+priv fn record_take(move d: Drawn, invoice: Id<Invoice>, number: Positive, mut c: Commit) needs { sql.Db } fails { Refusal, sql.Error } {
+    let Drawn { take, product, batch, packs_opened } = d
+    let units_per_pack = product.units_per_pack
+    let batch_number = batch.entity.batch_number.clone()
+    c.update(move batch)?
     c.create(take.invoice_item_id, Invoice.Item {
         invoice_id: invoice.clone()
         product_id: take.product_id.clone()
         batch_id: take.batch_id.clone()
-        product_name: d.product.name.clone()
-        batch_number: d.batch_number.clone()
+        product_name: product.name
+        batch_number
         quantity: take.quantity
         quantity_type: take.quantity_type
         base_unit_quantity: Positive.new(take.quantity_type.base_units(take.quantity.n, units_per_pack))
         sale_price: take.sale_price
     })?
-    if d.packs_opened > 0 {
-        let opened = d.packs_opened.to_i64()
+    if packs_opened > 0 {
+        let opened = packs_opened.to_i64()
         let id = take.open_pack_movement_id.clone() ?? Id.new<Movement>("${take.sale_movement_id}:open-pack")
         move_stock(mut c, Movement {
             invoice_id: .Some(invoice.clone())

@@ -87,15 +87,20 @@ test "purchases wait for devices that cannot hold them" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let _ = sql.migrate([shop.schema(), schema()])?
         std.sys.Clock.Test.advance(std.time.seconds(100 * 86_400))
-        assert registered("old", 1)?.lowest_active_schema_version == 1
-        assert registered("till", 2)?.lowest_active_schema_version == 1
+        assert registered("old", 1)?.lowest_active_schema_version == .Some(1)
+        assert registered("till", 2)?.lowest_active_schema_version == .Some(1)
 
         let held = sent(cashier(), submission("till", 1, 0, categories("op-1", [a_supplier("acme")])))?
         assert held.answer.receipt.result.contains("Update Tabaaq on The old before using suppliers and purchase orders.")
 
         std.sys.Clock.Test.advance(std.time.seconds(15 * 86_400))
-        assert registered("till", 2)?.lowest_active_schema_version == 2
+        assert registered("till", 2)?.lowest_active_schema_version == .Some(2)
         let free = sent(cashier(), submission("till", 2, 1, categories("op-2", [a_supplier("acme")])))?
         assert free.answer.receipt.decision == .Accepted
     }
+}
+
+test "a registration without a label omits the key" {
+    let request = Register { replica_id: shop.Id.new("till"), device_label: .None, schema_version: shop.Positive.new(2) }
+    assert std.json.encode(request) == r#"{"replicaId":"till","schemaVersion":2}"#
 }
