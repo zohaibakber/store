@@ -10,7 +10,8 @@ priv const LINE_H: f32 = 48.0
 priv const DAY_MS: i64 = 86_400_000
 
 priv struct BatchChoice {
-    priv id: str
+    /// `.None` is the automatic choice.
+    priv id: Option<str>
     priv label: str
 }
 
@@ -18,11 +19,15 @@ priv fn sale_stock_of(batch: shop.Batch, line: SaleLine, product: inventory.Prod
     batch.stock().available(sale_measure(line), product.product.entity.units_per_pack)
 }
 
+priv fn sale_names(line: SaleLine, batch: str) -> bool {
+    if line.batch is .Some(id) { id == batch } else { false }
+}
+
 /// The batches a line may be taken from: those with stock, and the one it names.
 priv fn sale_batches(product: inventory.Product, line: SaleLine) -> Vec<shop.Saved<shop.Batch>> {
     let out: Vec<shop.Saved<shop.Batch>> = []
     for batch in product.batches {
-        if sale_stock_of(batch.entity, line, product) > 0 || batch.id.text == line.batch { out.push(batch.clone()) }
+        if sale_stock_of(batch.entity, line, product) > 0 || sale_names(line, batch.id.text) { out.push(batch.clone()) }
     }
     out
 }
@@ -48,11 +53,11 @@ priv fn sale_batch_label(batch: shop.Batch, offset_minutes: i64) -> str {
 }
 
 priv fn sale_batch_choices(product: inventory.Product, line: SaleLine) -> Vec<BatchChoice> {
-    let out: Vec<BatchChoice> = [BatchChoice { id: "", label: "Auto" }]
-    let found = line.batch.is_empty()
+    let out: Vec<BatchChoice> = [BatchChoice { id: .None, label: "Auto" }]
+    let found = line.batch is .None
     for batch in sale_batches(product, line) {
-        if batch.id.text == line.batch { found = true }
-        out.push(BatchChoice { id: batch.id.text.clone(), label: sale_batch_label(batch.entity, 0) })
+        if sale_names(line, batch.id.text) { found = true }
+        out.push(BatchChoice { id: .Some(batch.id.text.clone()), label: sale_batch_label(batch.entity, 0) })
     }
     if !found { out.push(BatchChoice { id: line.batch.clone(), label: "Unavailable" }) }
     out
@@ -123,9 +128,9 @@ priv fn sale_elsewhere(book: SaleBook, draft: str, product: inventory.Product) -
 
 priv fn sale_batch_cell(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, row: SaleRow, product: inventory.Product, today: u64, offset: i64) {
     let batches = sale_batches(product, row.line)
-    let chosen = row.line.batch.is_empty()
+    let chosen = row.line.batch is .None
     for batch in batches {
-        if batch.id.text == row.line.batch { chosen = true }
+        if sale_names(row.line, batch.id.text) { chosen = true }
     }
     if batches.len() <= 1 && chosen {
         v.col("batch", ui.Box { w: .Fixed { pt: COL_BATCH }, h: .Hug }) { mut v =>
@@ -156,7 +161,7 @@ priv fn sale_batch_cell(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, row: Sale
 
 priv fn sale_batch_text(choice: BatchChoice, batches: Vec<shop.Saved<shop.Batch>>, offset: i64) -> str {
     for batch in batches {
-        if batch.id.text == choice.id { return sale_batch_label(batch.entity, offset) }
+        if choice.id is .Some(id) && batch.id.text == id { return sale_batch_label(batch.entity, offset) }
     }
     choice.label.clone()
 }

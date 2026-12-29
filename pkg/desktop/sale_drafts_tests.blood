@@ -2,14 +2,14 @@ namespace desktop
 
 test "a begun sale survives being stored, moved between people and discarding the others" {
     let drafts = SaleDrafts { used: 0, books: [] }
-    assert(drafts.ensure("cashier", "one"))
+    assert(drafts.ensure(.Some("cashier"), "one"))
     drafts.add(0, "p1", 2)
     assert(drafts.open(0, "two"))
     drafts.add(0, "p2", 1)
-    assert(drafts.ensure("", "three"))
-    assert(drafts.reclaim("", false))
+    assert(drafts.ensure(.None, "three"))
+    assert(drafts.reclaim(.None, false))
     let stored = std.json.decode<SaleDrafts>(std.json.encode(drafts)) catch { std.json.Bad { .. } => SaleDrafts.default() }
-    let .Some(mine) = stored.book_of("") else { return assert(false) }
+    let .Some(mine) = stored.book_of(.None) else { return assert(false) }
     assert(stored.books[mine].held() == 2)
     stored.close(mine, "one", "four")
     assert(stored.books[mine].held() == 1)

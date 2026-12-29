@@ -19,7 +19,7 @@ pub enum SalesMsg {
 
 pub fn sales_start(route: Route) -> SalesScreen {
     match route {
-        .NewInvoice { add } => .New(NewSale { add: add.clone() })
+        .NewInvoice { add } => .New(NewSale { add: if add.is_empty() { .None } else { .Some(add.clone()) } })
         .Invoices { q, .. } => .List(invoices_start(q))
         .Invoice { invoice_id } => .One(InvoicePage { id: invoice_id.clone() })
         .SettingsSection { section: .Receipts } => .Receipts(ReceiptForm {})
