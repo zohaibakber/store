@@ -71,7 +71,7 @@ jobs:
 
       - name: Test
         if: matrix.kind == 'test' && !cancelled()
-        run: blood test
+        run: blood test --timeout 180 --slowest 8
 
       - name: Build the widget gallery
         if: matrix.kind == 'window'
