@@ -12,7 +12,7 @@ priv fn legend(mut v: ui.View<Msg>, days: u64, t: kit.Theme) {
     kit.text(mut v, "before", "Previous period", kit.TEXT_XS, .Regular, t.muted_fg)
 }
 
-priv fn revenue_card(period: insights.SalesPeriod, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+priv fn revenue_card(period: insights.SalesPeriod, over: Option<BarAt>, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
     let inner = w - 2.0
     let silent = true
     for day in period.series {
@@ -22,12 +22,12 @@ priv fn revenue_card(period: insights.SalesPeriod, offset: i64, w: f32, mut v: u
         if silent {
             dash_blank(mut v, "none", .ChartLineData02, "No sales in the last ${period.days} days", "Revenue shows up here once you record sales.", t)
         } else {
-            v.row("chart", ui.Box { h: .Hug, pad: ui.Insets.xy(16.0, 12.0) }) { mut v => revenue_chart(period, offset, inner - 32.0, mut v, t) }
+            v.row("chart", ui.Box { h: .Hug, pad: ui.Insets.xy(16.0, 12.0) }) { mut v => revenue_chart(period, over, offset, inner - 32.0, mut v, t) }
         }
     }
 }
 
-priv fn revenue_chart(period: insights.SalesPeriod, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+priv fn revenue_chart(period: insights.SalesPeriod, over: Option<BarAt>, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
     let count = period.series.len()
     let step: u64 = if count <= 7 { 1 } else if count <= 31 { 7 } else { 14 }
     let first_far = (count - 1) % step >= (step + 1) / 2
@@ -44,7 +44,7 @@ priv fn revenue_chart(period: insights.SalesPeriod, offset: i64, w: f32, mut v: 
         })
         before.push(day.previous_revenue.paisa.to_f64())
     }
-    kit.bar_chart(mut v, "revenue", "Daily revenue over the last ${period.days} days compared with the period before", bars.view_of(), before.view_of(), w, 176.0, t, true, { value => money_of(value) })
+    kit.bar_chart(mut v, "revenue", "Daily revenue over the last ${period.days} days compared with the period before", bars.view_of(), before.view_of(), w, 176.0, t, true, { value => money_of(value) }, bar_over(over, .Revenue), { bar => hover_bar(.Revenue, bar) })
 }
 
 priv fn top_sellers_card(period: insights.SalesPeriod, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
@@ -85,7 +85,7 @@ priv fn top_sellers_card(period: insights.SalesPeriod, w: f32, mut v: ui.View<Ms
     }
 }
 
-priv fn rhythm_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+priv fn rhythm_card(summary: insights.Summary, over: Option<BarAt>, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
     let inner = w - 2.0
     let peak: Option<u64> = .None
     let best: f64 = 0.0
@@ -114,7 +114,7 @@ priv fn rhythm_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: k
                         strong: day.weekday == best_day
                     })
                 }
-                kit.bar_chart(mut v, "weekdays", "Average revenue by weekday over the last eight weeks", bars.view_of(), [], inner - 32.0, 128.0, t, false, { _value => "" })
+                kit.bar_chart(mut v, "weekdays", "Average revenue by weekday over the last eight weeks", bars.view_of(), [], inner - 32.0, 128.0, t, false, { _value => "" }, bar_over(over, .Weekdays), { bar => hover_bar(.Weekdays, bar) })
                 busiest_hours(summary, inner - 32.0, mut v, t)
             }
         } else {

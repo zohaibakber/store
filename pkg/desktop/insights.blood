@@ -3,13 +3,33 @@ namespace desktop
 /// Home. The stock plan on a product's page is drawn by [[stock_plan_draw]] and holds no state.
 pub struct InsightsScreen {
     priv range: u64
+    priv over: Option<BarAt> = .None
     priv planning: Option<Planning>
 }
 
 pub enum InsightsMsg { Home(HomeMsg), Planning(PlanningMsg) }
 
 @derive(Copy)
-pub enum HomeMsg { Range(u64), OpenPlanning }
+pub enum HomeMsg { Range(u64), OpenPlanning, Over(Option<BarAt>) }
+
+@derive(Copy, Eq)
+pub enum HomeChart { Revenue, Weekdays }
+
+/// The bar the pointer is on.
+@derive(Copy, Eq)
+pub struct BarAt {
+    pub chart: HomeChart
+    pub bar: u64
+}
+
+priv fn bar_over(over: Option<BarAt>, chart: HomeChart) -> Option<u64> {
+    match over { .Some(at) => if at.chart == chart { .Some(at.bar) } else { .None }, .None => .None }
+}
+
+priv fn hover_bar(chart: HomeChart, bar: Option<u64>) -> Msg {
+    let at: Option<BarAt> = match bar { .Some(i) => .Some(BarAt { chart, bar: i }), .None => .None }
+    .Screen(.Insights(.Home(.Over(at))))
+}
 
 priv const RECENT_INVOICES: u64 = 5
 
@@ -18,15 +38,17 @@ pub fn insights_start(route: Route) -> InsightsScreen {
     InsightsScreen { range: if range == 7 || range == 30 || range == 90 { range } else { 30 }, planning: .None }
 }
 
-pub fn insights_draw(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { home_draw(s.range, m, mut v) }
+pub fn insights_draw(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { home_draw(s.range, s.over, m, mut v) }
 
 pub fn insights_update(mut s: InsightsScreen, msg: InsightsMsg, m: Model, mut t: Turn) {
     match msg {
         .Home(own) => match own {
             .Range(days) => {
                 s.range = days
+                s.over = .None
                 t.replace(.Home { range: days })
             }
+            .Over(at) => s.over = at
             .OpenPlanning => s.planning = .Some(planning_start(saved_policy(m)))
         }
         .Planning(own) => {

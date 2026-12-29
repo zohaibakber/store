@@ -1,0 +1,193 @@
+namespace desktop
+
+priv const CATALOG_WIDE: f32 = 1280.0
+
+priv fn to_product(move msg: ProductPageMsg) -> Msg { .Screen(.Catalog(.Product(move msg))) }
+
+priv fn shown_product(s: ProductPage, m: Model) -> Option<str> {
+    if m.answer(.Catalog(.Product { id: s.id.clone() })) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
+        return .Some(product.name.clone())
+    }
+    .None
+}
+
+pub fn product_page_title(s: ProductPage, m: Model) -> Option<str> { .Some(shown_product(s, m) ?? "Product") }
+
+pub fn product_page_actions(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
+    if !m.permits(.ManageStock) || shown_product(s, m) is .None { return }
+    let t = m.theme()
+    kit.button(mut v, "edit", "Edit", kit.ButtonSpec { icon: .Some(.PencilEdit02) }, t, to_product(.Edit))
+    kit.button(mut v, "add", "Add stock", kit.ButtonSpec { kind: .Default, icon: .Some(.PlusSign) }, t, to_product(.AddStock))
+    kit.menu(mut v, "more", "More actions", .MoreHorizontal, 1, s.actions, 180.0, t, { _i => "Delete product" }, { msg => to_product(.Actions(msg)) })
+    v.key(.Char { ch: 'e' }, ui.Mods {}, to_product(.Edit))
+    v.key(.Char { ch: 'a' }, ui.Mods {}, to_product(.AddStock))
+}
+
+pub fn product_page_draw(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let read: Read = .Catalog(.Product { id: s.id.clone() })
+    let w = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
+    let wide = v.width() >= CATALOG_WIDE
+    if m.answer(read) is .Some(.Catalog(.Product(found))) {
+        if found is .Some(product) {
+            product_body(s, m, product, mut v, t, w, wide)
+        } else {
+            kit.empty(mut v, "missing", .Package, "Product not found", "", t) { mut v =>
+                kit.button(mut v, "back", "Back to products", kit.ButtonSpec {}, t, to_product(.Back))
+            }
+        }
+    } else if m.answer(read) is .Some(.Failed(message)) {
+        kit.empty(mut v, "failed", .InformationCircle, message, "", t) { mut _v => {} }
+    } else {
+        v.col("loading", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+            for i in 0u64..3 {
+                v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "block", .Fill, 96.0, t) }
+            }
+        }
+    }
+}
+
+priv fn product_body(s: ProductPage, m: Model, product: ProductShown, mut v: ui.View<Msg>, t: kit.Theme, w: f32, wide: bool) {
+    let manage = m.permits(.ManageStock)
+    let left = if wide { (w - 16.0) * 0.62 } else { w }
+    let right = if wide { w - 16.0 - left } else { w }
+    v.col("product", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        kit.paragraph(mut v, "summary", product.summary, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        details_card(s, m, product, mut v, t, w)
+        if wide {
+            v.row("columns", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+                v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 16.0 }) { mut v =>
+                    batches_card(s, m, product, mut v, t, left)
+                    if manage { stock_plan_draw(shop.Id.new(s.id), m, mut v) }
+                }
+                v.col("right", ui.Box { w: .Fixed { pt: right }, h: .Hug }) { mut v => movements_card(s, m, mut v, t, right) }
+            }
+        } else {
+            batches_card(s, m, product, mut v, t, w)
+            if manage { stock_plan_draw(shop.Id.new(s.id), m, mut v) }
+            movements_card(s, m, mut v, t, w)
+        }
+    }
+}
+
+priv fn facts(mut v: ui.View<Msg>, t: kit.Theme, key: str, title: str, w: f32, rows: [(str, str)]) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0 }) { mut v =>
+        kit.text(mut v, "title", title, kit.TEXT_XS, .Medium, t.muted_fg)
+        for i in 0..rows.len {
+            v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                kit.text(mut v, "label", rows[i].0, kit.TEXT_SM, .Regular, t.muted_fg)
+                v.space()
+                kit.clipped(mut v, "value", rows[i].1, w * 0.6, kit.TEXT_SM, .Regular, t.fg)
+            }
+        }
+    }
+}
+
+priv fn details_card(s: ProductPage, m: Model, product: ProductShown, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let manage = m.permits(.ManageStock)
+    let inner = w - 2.0 * kit.PAGE_PAD - 2.0
+    let each = (inner - 48.0) / 3.0
+    let stock: Vec<(str, str)> = [("On hand", product.stock.clone())]
+    if product.tracks_packs { stock.push(("Units per pack", product.units_per_pack.clone())) }
+    stock.push(("Aisle", product.aisle.clone()))
+    let pricing: Vec<(str, str)> = []
+    if product.tracks_packs {
+        pricing.push(("Retail price", product.retail_price.clone()))
+        pricing.push(("Unit price", product.unit_price.clone()))
+    } else {
+        pricing.push(("Retail price", product.unit_price.clone()))
+    }
+    if manage { pricing.push(("Purchase price", product.purchase_price.clone())) }
+    let about: Vec<(str, str)> = [("Category", product.category.clone()), ("Composition", product.composition.clone()), ("Strength", product.strength.clone())]
+    kit.card(mut v, "details", "", t) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: kit.CONTROL }, align: .Center }) { mut v =>
+            kit.text(mut v, "title", "Details", kit.TEXT_BASE, .Medium, t.fg)
+            v.space()
+            if manage {
+                kit.select(mut v, "visibility", "Visibility", 2, .Some(if product.visible { 0 } else { 1 }), s.visibility, 232.0, t,
+                    { i => if i == 0 { "Visible to customers" } else { "Hidden from customers" } },
+                    { msg => to_product(.Visibility(msg)) })
+            }
+        }
+        v.row("facts", ui.Box { h: .Hug, gap: 24.0, align: .Start }) { mut v =>
+            facts(mut v, t, "stock", "Stock", each, stock.view_of())
+            facts(mut v, t, "pricing", "Pricing", each, pricing.view_of())
+            facts(mut v, t, "about", "Product", each, about.view_of())
+        }
+    }
+}
+
+priv fn card_head(mut v: ui.View<Msg>, t: kit.Theme, title: str, detail: str) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) })
+    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 8.0, style: pad }) { mut v =>
+        kit.text(mut v, "title", title, kit.TEXT_BASE, .Medium, t.fg)
+        kit.text(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg)
+    }
+    kit.rule(mut v, "line", t)
+}
+
+priv fn table_height(rows: u64) -> f32 { kit.TABLE_HEAD_H + 1.0 + rows.to_f32() * 40.0 }
+
+priv fn batches_card(s: ProductPage, m: Model, product: ProductShown, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let manage = m.permits(.ManageStock)
+    let count = product.batches.len()
+    let body = if count == 0 { 112.0 } else { table_height(std.num.min(count, 8)) }
+    let detail = "${product.stock} on hand · ${catalog_count(count, "batch", "batches")}"
+    catalog_surface(mut v, "batches", .Fixed { pt: 49.0 + body + 2.0 }, t) { mut v =>
+        card_head(mut v, t, "Stock batches", detail)
+        if count == 0 {
+            let lead = if manage { "Press A to add stock. " } else { "" }
+            kit.empty(mut v, "none", .Package, "Nothing in stock yet", "${lead}Sales draw from the earliest expiry first.", t) { mut _v => {} }
+        } else {
+            let cols: Vec<kit.Column> = []
+            if product.tracks_packs { cols.push(kit.Column { title: "Batch" }) }
+            cols.push(kit.Column { title: "Expiry", width: 232.0 })
+            cols.push(kit.Column { title: "Quantity", width: 168.0, numeric: true })
+            cols.push(kit.Column { title: "Added", width: 120.0, numeric: true, hide_below: 600.0 })
+            if manage { cols.push(kit.Column { title: "", width: 64.0, numeric: true }) }
+            let skip: u64 = if product.tracks_packs { 0 } else { 1 }
+            kit.table(mut v, "table", "Stock batches", kit.Blank { icon: .Package, title: "", detail: "" }, cols.view_of(), count, s.batches, w - 2.0, t,
+                { _row => false },
+                { row, c =>
+                    let batch: view BatchShown = product.batches[row]
+                    match c + skip {
+                        0 => kit.Cell { text: batch.number.clone() }
+                        1 => kit.Cell { text: batch.expiry.clone(), tone: batch.tone }
+                        2 => kit.Cell { text: batch.quantity.clone() }
+                        3 => kit.Cell { text: batch.added.clone() }
+                        _ => kit.Cell { text: "Edit" }
+                    }
+                },
+                { msg => to_product(.Batches(msg)) })
+        }
+    }
+}
+
+pub fn product_page_overlay(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let read: Read = .Catalog(.Product { id: s.id.clone() })
+    let .Some(.Catalog(.Product(found))) = m.answer(read) else { return }
+    let .Some(product) = found else { return }
+    match s.dialog {
+        .Closed | .WantStock => {}
+        .Delete => {
+            kit.dialog(mut v, Dialog.Confirm.key(), "Delete product?", t, to_product(.Close)) { mut v =>
+                let detail = if product.has_stock {
+                    "Sell or adjust remaining stock for ${product.name} before deleting it."
+                } else {
+                    "Delete ${product.name} from the catalog?"
+                }
+                note(mut v, t, "detail", detail)
+                kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.busy }, t, to_product(.Delete))
+                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_product(.Close))
+            }
+        }
+        .Stock(sheet) => stock_panel(sheet, s.busy, mut v, t)
+    }
+}
+
+priv fn stock_panel(sheet: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme) {
+    kit.sheet(mut v, Dialog.Form.key(), stock_title(sheet), t, to_product(.Close)) { mut v =>
+        stock_draw(sheet, busy, mut v, t, { move msg => to_product(.Stock(msg)) }, to_product(.Save), to_product(.Close))
+    }
+}

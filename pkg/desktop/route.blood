@@ -8,7 +8,7 @@ pub enum Route {
     Categories
     Suppliers
     Restock { view: str }
-    Products { q: str, category: str, aisle: str, composition: str, strength: str }
+    Products { q: str, category: str, aisle: str, composition: str, strength: str, sort: str, desc: bool, page: u64 }
     NewProduct
     Product { product_id: str, add_stock: bool }
     EditProduct { product_id: str }
@@ -25,7 +25,7 @@ pub enum Route {
 pub enum Section { Account, Organization, Receipts, Data, General, Staff }
 
 pub fn home() -> Route { .Home { range: 30 } }
-pub fn products() -> Route { .Products { q: "", category: "", aisle: "", composition: "", strength: "" } }
+pub fn products() -> Route { .Products { q: "", category: "", aisle: "", composition: "", strength: "", sort: "", desc: false, page: 0 } }
 pub fn restock() -> Route { .Restock { view: "" } }
 pub fn invoices() -> Route { .Invoices { q: "", by_number: false, ascending: false, page: 0 } }
 pub fn new_sale() -> Route { .NewInvoice { add: "" } }

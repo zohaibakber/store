@@ -50,11 +50,10 @@ priv const NAMES: [str; 6] = [
     "Cetirizine 10mg"
 ]
 
-priv fn modal(s: State) -> Option<kit.Modal> {
-    let opener = ui.key("root").child("shell").child("page").child("header").child("new").child("action")
+priv fn modal(s: State) -> Option<ui.Id> {
     match s.page {
-        .Dialog => .Some(kit.Modal.dialog(ui.key("root").child("dialog"), opener))
-        .Sheet => .Some(kit.Modal.sheet(ui.key("root").child("sheet"), opener))
+        .Dialog => .Some(kit.dialog_close(ui.key("root").child("dialog")))
+        .Sheet => .Some(kit.sheet_close(ui.key("root").child("sheet")))
         _ => .None
     }
 }

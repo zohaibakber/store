@@ -54,7 +54,6 @@ pub fn sorted_table<Msg>(mut v: ui.View<Msg>, key: str, label: str, blank: Blank
         }
         v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
         sorted_body(mut v, label, blank, cols, cw.view_of(), count, state, t, line, cell)
-        v.on_click(send(.Open))
         v.on_input({ move e => table_input(e, send) })
     }
 }

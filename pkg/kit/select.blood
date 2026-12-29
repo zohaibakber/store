@@ -38,7 +38,7 @@ pub fn select<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, chosen
     }
 }
 
-/// A button that opens a list of actions.
+/// A button that opens a list of actions, the list's right edge under the button's.
 pub fn menu<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, send: |ListMsg| -> Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: CONTROL }, h: .Fixed { pt: CONTROL } }) { mut v =>
         if state.open { away(mut v, send(.Close)) }
@@ -47,8 +47,10 @@ pub fn menu<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str, which:
         }
         if state.open {
             let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
-            v.col("menu", ui.Box { w: .Fixed { pt: w }, style: below }) { mut v =>
-                popup(mut v, "list", w, state, count, .None, t, item, send)
+            v.row("menu", ui.Box { w: .Fill, justify: .End, style: below }) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
+                    popup(mut v, "list", w, state, count, .None, t, item, send)
+                }
             }
         }
     }
