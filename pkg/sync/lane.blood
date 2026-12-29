@@ -69,6 +69,12 @@ priv fn drive(c: Control, label: Option<str>, ready: std.sync.Channel<str>)
     let d = Device.new(label)
     let listening = false
     while !std.tasks.scope_cancelled() {
+        // A shop that has not signed in has nothing to sync until it is published.
+        let local: Option<bool> = try replica.is_local()
+        if local == .Some(true) {
+            let _ = try c.events.recv()
+            continue
+        }
         let step = tick(mut d)
         if !listening && d.incarnation.is_some() {
             let position: Option<replica.Position> = try replica.position()
