@@ -44,7 +44,7 @@ pub enum EditorText { Name, Composition, Strength, UnitsPerPack, PurchasePrice, 
 pub struct ProductEditor {
     /// Empty for a new product.
     pub id: str
-    pub form: inventory.ProductForm = inventory.ProductForm { units_per_pack: "1" }
+    pub form: inventory.ProductForm = inventory.ProductForm {}
     pub filled: bool = false
     pub submitted: bool = false
     pub busy: bool = false

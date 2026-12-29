@@ -87,7 +87,7 @@ pub fn nav_link<Msg>(mut v: ui.View<Msg>, key: str, item: NavItem, on: bool, t: 
 }
 
 /// The page's top row: title first, actions last, and a way back on a page opened from a list.
-pub fn page_header<Msg>(mut v: ui.View<Msg>, key: str, title: str, w: f32, move back: Option<Msg>, t: Theme, actions: |mut ui.View<Msg>| -> ()) {
+pub fn page_header<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, w: f32, move back: Option<Msg>, t: Theme, actions: |mut ui.View<Msg>| -> ()) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(PAGE_PAD, 0.0) })
     v.row(key, ui.Box { h: .Fixed { pt: HEADER_H - 1.0 }, align: .Center, gap: 8.0, style: pad }) { mut v =>
         match move back {

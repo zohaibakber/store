@@ -5,13 +5,14 @@ priv const TRACK_W: f32 = 36.0
 priv const TRACK_H: f32 = 20.0
 
 /// A checkbox at `key/action`; the message is what pressing it asks for.
-pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, t: Theme, move msg: Msg) {
+pub fn checkbox<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, t: Theme, move msg: Msg) {
     let w = BOX + 8.0 + measure(mut v, label, TEXT_SM, .Regular) + 6.0
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_SM } }) { mut v =>
         let id = v.scope_id().child("action")
         let st = ui.Style { font: font(TEXT_SM, .Regular), color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: BOX + 8.0, top: 4.0, right: 4.0, bottom: 4.0 }, focus_for: id }
         let look = v.style(st)
-        v.button_box("action", label, .Fill, .Fill, look, move msg)
+        v.button_box("action", label, .Fill, .Fill, look, msg.clone())
+        v.on_key(.Enter, ui.Mods {}, move msg)
         v.describe_switch(checked)
         v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
             v.decorative()
@@ -38,14 +39,15 @@ priv fn tick<Msg>(mut v: ui.View<Msg>, color: ui.Color) {
 }
 
 /// A switch at `key/action`, its label first.
-pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: Theme, move msg: Msg) {
+pub fn switch<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: Theme, move msg: Msg) {
     let f = font(TEXT_SM, .Regular)
     let w = measure(mut v, label, TEXT_SM, .Regular) + 8.0 + TRACK_W + 4.0
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_SM } }) { mut v =>
         let id = v.scope_id().child("action")
         let st = ui.Style { font: f, color: .Some(t.fg), bg: .Some(ui.Color.clear()), radius: RADIUS_SM, pad: ui.Insets { left: 0.0, top: 4.0, right: TRACK_W + 4.0, bottom: 4.0 }, focus_for: id }
         let look = v.style(st)
-        v.button_box("action", label, .Fill, .Fill, look, move msg)
+        v.button_box("action", label, .Fill, .Fill, look, msg.clone())
+        v.on_key(.Enter, ui.Mods {}, move msg)
         v.describe_switch(on)
         v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             v.decorative()
@@ -80,6 +82,7 @@ pub fn tabs<Msg>(mut v: ui.View<Msg>, key: str, count: u64, chosen: u64, t: Them
                         }
                         let look = v.style(st)
                         v.button_box("item", text_value, .Fill, .Fill, look, send(i))
+                        v.on_key(.Enter, ui.Mods {}, send(i))
                         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                         if i > 0 { v.on_key(.Left, ui.Mods {}, send(i - 1)) }
                         if i + 1 < count { v.on_key(.Right, ui.Mods {}, send(i + 1)) }

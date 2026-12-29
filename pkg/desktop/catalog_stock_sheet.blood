@@ -129,6 +129,13 @@ priv fn stock_packs(s: StockSheet, mut v: ui.View<Msg>, t: kit.Theme, errors: [i
     }
 }
 
+/// The button beside the date, which takes the keyboard back once a day is picked.
+pub fn stock_calendar(s: StockSheet) -> ui.Id {
+    let body = ui.key("app").child(Dialog.Form.key()).child("edge").child("panel")
+    let col = if s.tracks_packs { body.child("packs").child("date").child("field") } else { body.child("first").child("date") }
+    col.child("expiry").child("control").child("calendar").child("trigger")
+}
+
 priv fn stock_date(expiry: ExpiryField, mut v: ui.View<Msg>, t: kit.Theme, send: |move StockMsg| -> Msg) {
     v.row("date", ui.Box { h: .Hug, pad: ui.Insets { left: STOCK_HALF + 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("field", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>

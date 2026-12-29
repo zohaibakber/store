@@ -23,6 +23,7 @@ pub fn select<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, chosen
         v.button_box("trigger", shown, .Fill, .Fill, look, send(if state.open { .Pick(state.cursor) } else { .Open }))
         v.describe(if state.open { ui.EXPANDED } else { 0 }, "")
         list_keys(mut v, state, send)
+        v.on_key(.Enter, ui.Mods {}, send(if state.open { .Pick(state.cursor) } else { .Open }))
         let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 0.0 } })
         v.row("mark", ui.Box { h: .Fill, justify: .End, style: inset }) { mut v =>
             v.decorative()
@@ -39,7 +40,7 @@ pub fn select<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, chosen
 }
 
 /// A button that opens a list of actions, the list's right edge under the button's.
-pub fn menu<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, send: |ListMsg| -> Msg) {
+pub fn menu<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, send: |ListMsg| -> Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: CONTROL }, h: .Fixed { pt: CONTROL } }) { mut v =>
         if state.open { away(mut v, send(.Close)) }
         icon_button_keyed(mut v, "trigger", label, which, .Md, .Ghost, t, send(if state.open { .Pick(state.cursor) } else { .Open })) { mut v =>

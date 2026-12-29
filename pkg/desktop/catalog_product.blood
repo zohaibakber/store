@@ -154,7 +154,9 @@ pub fn product_page_update(mut s: ProductPage, msg: ProductPageMsg, m: Model, mu
             match std.mem.replace(mut s.dialog, .Closed) {
                 .Stock(sheet) => {
                     let sheet = move sheet
+                    let picked = own is .Expiry(.Calendar(.Pick(_)))
                     stock_update(mut sheet, own)
+                    if picked && !sheet.expiry.calendar.open { t.focus(stock_calendar(sheet)) }
                     s.dialog = .Stock(move sheet)
                 }
                 other => s.dialog = move other

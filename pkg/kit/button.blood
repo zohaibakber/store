@@ -44,8 +44,9 @@ priv fn paint(t: Theme, kind: Kind) -> Paint {
     }
 }
 
-/// A button, at `key/action`. A disabled one sends nothing.
-pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, t: Theme, move msg: Msg) {
+/// A button, at `key/action`. A disabled one sends nothing. Enter on a focused button presses it,
+/// ahead of a form's own Enter.
+pub fn button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, t: Theme, move msg: Msg) {
     let p = paint(t, spec.kind)
     let h = spec.size.height()
     let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
@@ -75,7 +76,8 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
             }
         } else {
             let look = v.style(st)
-            v.button_box("action", label, w, .Fill, look, move msg)
+            v.button_box("action", label, w, .Fill, look, msg.clone())
+            v.on_key(.Enter, ui.Mods {}, move msg)
         }
         if spec.icon is .Some(which) {
             let inset = v.style(ui.Style { pad: ui.Insets { left: side, top: (h - 16.0) / 2.0, right: 0.0, bottom: 0.0 }, opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })
@@ -88,11 +90,11 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
 }
 
 /// A square button that shows only an icon; `label` is what a screen reader says and the tooltip shows.
-pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg) {
+pub fn icon_button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg) {
     icon_button_keyed(mut v, key, label, which, size, kind, t, move msg) { mut _v => {} }
 }
 
-priv fn icon_button_keyed<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg, keys: |mut ui.View<Msg>| -> ()) {
+priv fn icon_button_keyed<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: Size, kind: Kind, t: Theme, move msg: Msg, keys: |mut ui.View<Msg>| -> ()) {
     let p = paint(t, kind)
     let h = size.height()
     v.stack(key, ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h } }) { mut v =>
@@ -108,8 +110,9 @@ priv fn icon_button_keyed<Msg>(mut v: ui.View<Msg>, key: str, label: str, which:
             pad: ui.Insets.zero()
             focus_for: id
         })
-        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        v.button_box("action", label, .Fill, .Fill, st, msg.clone())
         keys(mut v)
+        v.on_key(.Enter, ui.Mods {}, move msg)
         let inset = v.style(ui.Style { pad: ui.Insets.all((h - 16.0) / 2.0) })
         v.col("mark", ui.Box { h: .Fill, style: inset }) { mut v =>
             v.decorative()
