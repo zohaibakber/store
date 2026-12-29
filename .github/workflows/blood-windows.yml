@@ -1,0 +1,108 @@
+name: Blood on Windows
+
+on:
+  push:
+    branches: [blood]
+    paths:
+      - "pkg/**"
+      - "package.lock"
+      - "workspace.blood"
+      - ".github/workflows/blood-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: blood-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  BLOOD_SHA256: "5A1B0C39C73243F5371D05E60F9F9880255F1D8E3B5069A86C4C77F4BF81B914"
+  BLOOD_CPU: "x86-64"
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Tests
+            kind: test
+          - name: Window
+            kind: window
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:BLOOD_SHA256) { throw "The Blood download has the wrong checksum" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" | Out-File $env:GITHUB_PATH -Append
+          "C:\Program Files\LLVM\bin" | Out-File $env:GITHUB_PATH -Append
+
+      - name: Versions
+        run: |
+          blood --version
+          clang --version
+
+      - name: Fetch packages
+        run: blood pkg fetch
+
+      - name: Check
+        if: matrix.kind == 'test'
+        run: blood check
+
+      - name: Test
+        if: matrix.kind == 'test' && !cancelled()
+        run: blood test
+
+      - name: Build the widget gallery
+        if: matrix.kind == 'window'
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          blood build kit.gallery.main -o out\gallery.exe
+
+      - name: Open it and take pictures
+        if: matrix.kind == 'window'
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $env:STORE_FONTS = (Resolve-Path pkg\kit\fonts).Path
+          $env:KIT_THEME = "light"
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $failed = @()
+          foreach ($page in "controls", "popups", "data", "dialog", "sheet") {
+            $env:KIT_PAGE = $page
+            $app = Start-Process out\gallery.exe -PassThru -RedirectStandardError "out\$page.log"
+            Start-Sleep 6
+            $picture = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $canvas = [System.Drawing.Graphics]::FromImage($picture)
+            $canvas.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $picture.Save("$PWD\out\$page.png")
+            if ($app.HasExited) { $failed += "$page exited with $($app.ExitCode)" } else { Stop-Process $app }
+            Get-Content "out\$page.log"
+          }
+          if ($failed) { throw ($failed -join "; ") }
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.kind == 'window' && !cancelled()
+        with:
+          name: gallery
+          path: out
+          retention-days: 7

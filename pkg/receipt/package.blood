@@ -1,31 +1,9 @@
-/// Receipt formatting, pure page layout, HarfBuzz Urdu shaping, and PDF 1.4 writer for A4
-/// invoices and thermal rolls.
+/// Receipt formatting, page layout, and a PDF 1.4 writer for A4 invoices and thermal rolls.
 Package {
     name: "receipt"
     version: "0.1.0"
     caps: [.Clock]
-    test_caps: [.Fs]
     deps: [
-        Dep { name: "bidi" }
         Dep { name: "shop", caps: [.Clock] }
     ]
-    ffi: Ffi {
-        symbols: ["receipt_urdu_*"]
-        common: Link {
-            c_sources: ["urdu_shape.c"]
-            c_flags: ["-std=c11", "-Wall", "-Wextra"]
-            libs: ["harfbuzz", "freetype"]
-        }
-        linux: Link {
-            c_flags: ["-I/usr/include/harfbuzz", "-I/usr/include/freetype2"]
-        }
-        macos: Link {
-            c_flags: ["-I/opt/homebrew/include/harfbuzz", "-I/opt/homebrew/include/freetype2", "-I/usr/local/include/harfbuzz", "-I/usr/local/include/freetype2"]
-            ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"]
-        }
-        windows: Link {
-            include_dirs: ["vendor/include/harfbuzz", "vendor/include/freetype2"]
-            ld_flags: ["-Lvendor/lib"]
-        }
-    }
 }

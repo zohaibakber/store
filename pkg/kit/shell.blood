@@ -42,9 +42,9 @@ priv fn nav_item<Msg>(mut v: ui.View<Msg>, i: u64, item: NavItem, on: bool, t: T
             pad: ui.Insets { left: 32.0, top: 6.0, right: 8.0, bottom: 6.0 }
             focus_for: id
         }
-        control(mut v, "action", item.label, item.label, .Fill, .Fill, st, TEXT_SM, weight, move msg)
+        let look = v.style(st)
+        v.button_box("action", item.label, .Fill, .Fill, look, move msg)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        control_ink(mut v, item.label, item.label, st, TEXT_SM, weight, false)
         v.row("mark", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             v.decorative()
             icon(mut v, "icon", item.icon, 16.0, if on { t.fg } else { t.muted_fg })
