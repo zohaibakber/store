@@ -97,15 +97,25 @@ priv fn answer(r: Request) -> Answer needs { sql.Db, std.sys.Clock, std.sys.Rand
         },
         .StageImportPart { import_id, part_number, body } => stage(by, import_id, part_number, body)?,
         .CommitImport { import_id, request } => {
-            let result = authority.commit_import(by, import_id, request)?
+            let result = import_reply(authority.commit_import(by, import_id, request)?)
             let s = authority.state(by)?
             let publish = Fanout { epoch: s.epoch, horizon: s.horizon, group: "", byte_length: 0, origin_replica_id: "" }
             .Ok { json: std.json.encode(result), publish: .Some(publish), delay: .Some(SOON) }
         },
-        .ImportStatus { import_id } => read(authority.import_status(by, import_id)?),
+        .ImportStatus { import_id } => match authority.import_status(by, import_id)? {
+            .Committed { result } => read(authority.Import.Status.Committed { result: import_reply(result) }),
+            status => read(status),
+        },
         .Maintain => maintain()?,
         .Digest => read(authority.digest()?),
     }
+}
+
+/// The import response lists movements last, unlike a snapshot.
+priv fn import_reply(result: authority.Import.Result) -> authority.Import.Result {
+    let entity_counts = [c for c in result.entity_counts if c.entity != shop.Entity.StockMovement]
+    for c in result.entity_counts { if c.entity is .StockMovement { entity_counts.push(c) } }
+    authority.Import.Result { entity_counts, ..result.clone() }
 }
 
 priv fn stage(by: shop.Member, id: shop.Id<authority.Import>, number: shop.Positive, body: str) -> Answer needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
@@ -122,20 +132,21 @@ priv fn stage(by: shop.Member, id: shop.Id<authority.Import>, number: shop.Posit
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
-priv fn handled(request: [u8]) -> Answer needs { Host } {
+priv fn handled(request: [u8]) -> Answer needs { Host } fails { sql.Error } {
     provide { HostDb(), HostClock(), HostRandom() } {
-        let text = request.to_str() catch { _ => return .Broken }
+        let text = request.to_str() catch { std.Malformed { .. } => return .Broken }
         let r = std.json.decode<Request>(text) catch { std.json.Bad { .. } => return .Malformed }
         try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(r)? } }? } catch {
             shop.Refusal { code, message } => .Refused { error: shop.Refusal { code, message } },
-            _ => .Broken,
+            std.os.Errno { .. } => .Broken,
+            _ => ?,
         }
     }
 }
 
 @export("edge_call")
 pub fn call(request: [u8]) needs { Host, HostReply } {
-    HostReply.reply(std.bytes.of_str(std.json.encode(handled(request))).view_of())
+    HostReply.reply(std.bytes.of_str(std.json.encode(handled(request) ?? Answer.Broken)).view_of())
 }
 
 @export("edge_schema")
