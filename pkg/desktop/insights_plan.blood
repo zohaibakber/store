@@ -38,7 +38,7 @@ priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> Stoc
     let runs_out: Option<str> = .None
     if insight is .Some(known) {
         service_level = insights.service_level_for(kept_policy()?, known.abc)
-        if known.stockout_at is .Some(at) {
+        if known.stockout_at is .Some(at) && at >= 0.0 && at <= MAX_DATE_MS.to_f64() {
             runs_out = .Some(date_text(std.f64.floor(at).to_i64(), utc_offset_minutes(std.sys.Clock.wall())))
         }
     }
