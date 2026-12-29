@@ -51,7 +51,11 @@ priv fn builder_group(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: Draf
             }
         }
         kit.rule(mut v, "line", t)
-        for i in group.lines { builder_line(s, mut v, t, s.lines[i], i, suppliers, w) }
+        if group.supplier.is_none() { supplier_room(s, mut v, "", suppliers) }
+        for i in group.lines {
+            builder_line(s, mut v, t, s.lines[i], i, suppliers, w)
+            supplier_room(s, mut v, s.lines[i].product, suppliers)
+        }
     }
 }
 
@@ -83,6 +87,15 @@ priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftL
         v.col("supplier", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, line.product, "Choose a supplier…", suppliers, 176.0) }
         kit.icon_button(mut v, "remove", "Remove ${fact.name}", .Cancel01, .Sm, .Ghost, t, builder_msg(.Remove(line.product.clone())))
     }
+}
+
+/// The next card is painted over an open supplier list, so this one grows to hold it.
+priv fn supplier_room(s: Builder, mut v: ui.View<Msg>, key: str, suppliers: [shop.Saved<shop.Supplier>]) {
+    let .Some(pick) = s.pick else { return }
+    if pick.key != key || !pick.list.open { return }
+    let choices = supplier_choices(pick.typed, pick_selected(s, key, suppliers), suppliers, true)
+    let rows = std.num.clamp(choices.names.len(), 1, 8)
+    v.row("room-$key", ui.Box { h: .Fixed { pt: rows.to_f32() * kit.CONTROL + 8.0 } }) { mut _v => {} }
 }
 
 priv fn supplier_field(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, key: str, placeholder: str, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
