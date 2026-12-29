@@ -1,0 +1,133 @@
+namespace inventory
+
+priv const MAX_BATCH_NUMBER: u64 = 64
+
+/// A batch as the stock sheet holds it. A blank quantity is none.
+pub struct BatchForm {
+    pub batch_number: str = ""
+    /// Milliseconds since 1970.
+    pub expires_at: Option<u64> = .None
+    pub packs: str = ""
+    pub units: str = ""
+}
+
+/// A new batch must bring some stock; a correction may empty one.
+@derive(Copy, Eq)
+pub enum BatchUse { Adding, Correcting }
+
+priv struct CheckedBatch {
+    priv packs: u64
+    priv units: u64
+    priv expires_at: Option<shop.Positive>
+    priv errors: Vec<FieldError>
+}
+
+priv fn quantity_field(text: str, field: Field, mut errors: Vec<FieldError>) -> u64 {
+    if text.trim().is_empty() { return 0 }
+    match parse_count(text) {
+        .Some(n) if n <= shop.MAX_AMOUNT => n,
+        _ => {
+            errors.push(wrong(field, "Enter a non-negative whole number."))
+            0
+        },
+    }
+}
+
+priv fn expiry(at: Option<u64>, mut errors: Vec<FieldError>) -> Option<shop.Positive> {
+    let .Some(ms) = at else { return .None }
+    if ms == 0 {
+        errors.push(wrong(.Expiry, "The expiry date is not a valid date."))
+        return .None
+    }
+    .Some(shop.Positive.new(ms))
+}
+
+priv fn read_batch(form: BatchForm, tracks_packs: bool, entry: BatchUse) -> CheckedBatch {
+    let errors: Vec<FieldError> = []
+    if shop.utf16_len(form.batch_number) > MAX_BATCH_NUMBER {
+        errors.push(wrong(.BatchNumber, "Batch number can be at most 64 characters."))
+    }
+    let packs = quantity_field(form.packs, .PackQuantity, mut errors)
+    let units = quantity_field(form.units, .UnitQuantity, mut errors)
+    let expires_at = expiry(form.expires_at, mut errors)
+    let held = if tracks_packs { packs + units } else { units }
+    if entry == .Adding && errors.is_empty() && held < 1 {
+        errors.push(if tracks_packs {
+            wrong(.PackQuantity, "Add at least one pack or loose unit.")
+        } else {
+            wrong(.UnitQuantity, "Add at least one unit.")
+        })
+    }
+    CheckedBatch { packs, units, expires_at, errors }
+}
+
+pub fn BatchForm.check(form: BatchForm, tracks_packs: bool, entry: BatchUse) -> Vec<FieldError> {
+    read_batch(form, tracks_packs, entry).errors.clone()
+}
+
+priv fn tracks_packs(product: shop.Id<shop.Product>) -> bool needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let owner = required(product, "This product")?
+    match shop.find(owner.entity.category_id)? {
+        .Some(category) => category.entity.tracks_packs,
+        .None => true,
+    }
+}
+
+priv fn batch_write(id: shop.Id<shop.Batch>, expected: Option<shop.Positive>, row: shop.Batch, note: Option<shop.Note>, receipt: Option<shop.Delivery>) -> shop.Write
+    needs { std.sys.Random } fails { std.os.Errno } {
+    .Batch(.Upsert {
+        id: id.clone()
+        expected_row_version: expected
+        movement_id: fresh<shop.Movement>()?
+        row: row.clone()
+        note: note.clone()
+        receipt: receipt.clone()
+    })
+}
+
+pub fn create_batch(by: shop.Member, product: shop.Id<shop.Product>, form: BatchForm) -> Change<shop.Batch>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let checked = read_batch(form, tracks_packs(product)?, .Adding)
+            if checked.errors.get_view(0) is .Some(first) { fail shop.Refusal.invalid(first.message) }
+            let id = fresh<shop.Batch>()?
+            let row = shop.Batch {
+                product_id: product.clone()
+                batch_number: optional(form.batch_number)
+                expires_at: checked.expires_at
+                pack_quantity: checked.packs
+                unit_quantity: checked.units
+            }
+            let notice = submit(actor, by, now(), [batch_write(id, .None, row, .None, .None)?])?
+            Change { id, notice }
+        }
+    }?
+}
+
+/// Corrects what a batch holds. One of a category that does not count packs keeps its batch number
+/// and packs.
+pub fn update_batch(by: shop.Member, id: shop.Id<shop.Batch>, form: BatchForm) -> Change<shop.Batch>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This batch")?
+            let packs = tracks_packs(current.entity.product_id)?
+            let checked = read_batch(form, packs, .Correcting)
+            if checked.errors.get_view(0) is .Some(first) { fail shop.Refusal.invalid(first.message) }
+            let row = current.entity.clone()
+            row.expires_at = checked.expires_at
+            row.unit_quantity = checked.units
+            if packs {
+                row.batch_number = optional(form.batch_number)
+                row.pack_quantity = checked.packs
+            }
+            let write = batch_write(id, .Some(version(current)), row, .None, .None)?
+            Change { id: id.clone(), notice: submit(actor, by, now(), [write])? }
+        }
+    }?
+}

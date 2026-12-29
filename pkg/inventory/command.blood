@@ -1,0 +1,50 @@
+namespace inventory
+
+/// The record a command made or changed, and what to reread.
+pub struct Change<T> { pub id: shop.Id<T>, pub notice: replica.Notice }
+
+/// Runs one command at a time, as one transaction: what it read cannot change before it writes.
+priv fn atomically<T>(body: |mut sql.Tx| -> T from { body } fails E) -> T
+    needs { sql.Db, staff.Gate } fails { sql.Error, E } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    sql.tx_write(body)?
+}
+
+priv fn fresh<T>() -> shop.Id<T> needs { std.sys.Random } fails { std.os.Errno } {
+    shop.Id.new(std.Uuid.v4()?.text())
+}
+
+priv fn now() -> shop.Positive needs { std.sys.Clock } {
+    shop.Positive.new(std.num.max((std.sys.Clock.wall().ns / 1_000_000).to_u64(), 1))
+}
+
+priv fn required<T: shop.Record + sql.Row>(id: shop.Id<T>, label: str) -> shop.Saved<T> needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    shop.find(id)? ?? fail shop.Refusal { code: .EntityRelationInvalid, message: "$label no longer exists." }
+}
+
+priv fn version<T>(row: shop.Saved<T>) -> shop.Positive { shop.Positive.new(row.stamp.row_version) }
+
+priv fn unchanged() -> replica.Notice needs { sql.Db } fails { replica.Error, sql.Error } {
+    replica.Notice { version: replica.position()?.version, changed: .Records { keys: [] } }
+}
+
+priv fn submit(actor: Option<staff.Id>, by: shop.Member, at: shop.Positive, move writes: Vec<shop.Write>) -> replica.Notice
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno } {
+    if writes.is_empty() { return unchanged()? }
+    let payload = shop.CatalogWrite {
+        command_id: fresh<shop.Operation>()?
+        device_id: shop.Id.new(replica.position()?.replica_id.text)
+        occurred_at: at
+        writes
+    }
+    enqueue(actor, by, .CatalogWrite { payload })?
+}
+
+priv fn enqueue(actor: Option<staff.Id>, by: shop.Member, command: shop.Command) -> replica.Notice
+    needs { sql.Db, std.sys.Clock } fails { staff.Error, shop.Refusal, replica.Error, sql.Error } {
+    let notice = replica.enqueue(by, command)?
+    if actor is .Some(id) { staff.record_command_staff(command.id().text, id)? }
+    notice
+}
