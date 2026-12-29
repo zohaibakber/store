@@ -105,11 +105,14 @@ pub fn Machine.wake(mut m: Machine, wake: Wake, now: u64) {
 
 pub fn Machine.connection(mut m: Machine, live: bool, visible: bool, t: Sample) {
     if m.live == live && m.visible == visible { return }
+    let back = live && !m.live
     m.live = live
     m.visible = visible
     if m.step is .Rest { until: .Some(_) } && t.now >= m.cooling && m.problem.is_none() && !m.failed {
         m.rest(t, false)
     }
+    // The network is back, so what failed is tried now rather than when its wait ends.
+    if back && m.failed { m.wake(.Live, t.now) }
 }
 
 pub fn Machine.begin(mut m: Machine, p: replica.Position) {
