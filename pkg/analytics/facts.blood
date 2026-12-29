@@ -35,7 +35,7 @@ priv struct InvoiceRow { priv id: str, priv created_at: i64, priv total: shop.Mo
 
 @derive(sql.Row)
 priv struct LineRow {
-    priv at: i64
+    priv id: str
     priv invoice_id: str
     priv product_id: shop.Id<shop.Product>
     priv base_unit_quantity: u64
@@ -165,11 +165,11 @@ priv fn read_takings(window: insights.Window, products: [insights.ProductFact]) 
     for product in products { let _ = sold.insert(product.id.clone()) }
 
     let sales: Vec<insights.SaleFact> = []
-    let after: i64 = 0
+    let after = ""
     loop {
         let lines = sql"""
-            SELECT rowid AS at, invoice_id, product_id, base_unit_quantity, quantity, sale_price
-            FROM invoice_items WHERE rowid > $after ORDER BY rowid LIMIT $LINE_PAGE
+            SELECT id, invoice_id, product_id, base_unit_quantity, quantity, sale_price
+            FROM invoice_items WHERE id > $after ORDER BY id LIMIT $LINE_PAGE
             """.query_as<LineRow>()?
         if lines.is_empty() { break }
         for line in lines {
@@ -178,7 +178,7 @@ priv fn read_takings(window: insights.Window, products: [insights.ProductFact]) 
             let revenue = shop.Money { paisa: line.quantity * line.sale_price }
             sales.push(insights.SaleFact { product_id: line.product_id.clone(), day, units: line.base_unit_quantity, revenue })
         }
-        after = lines[lines.len() - 1].at
+        after = lines[lines.len() - 1].id.clone()
     }
 
     let day_facts: Vec<insights.DayFact> = []
