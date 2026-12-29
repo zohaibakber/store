@@ -1,0 +1,702 @@
+namespace remote
+
+priv fn base() -> BaseUrl fails { UrlError } {
+    BaseUrl.parse("https://api.tabaaq.test/")?
+}
+
+priv fn stub_with_route(move route: http.StubRoute) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_route(move route)
+}
+
+priv fn headers_with(name: str, value: str) -> http.ClientHeaders fails { http.InvalidHeader } {
+    let h = http.ClientHeaders.new()
+    h.set(name, value)?
+    h
+}
+
+priv fn signed_in_json(access: str, access_exp: u64, refresh: str, refresh_exp: u64) -> str {
+    let w = access_workspace_json()
+    "{\"accessToken\":\"$access\",\"accessExpiresAt\":$access_exp,\"refreshToken\":\"$refresh\",\"refreshExpiresAt\":$refresh_exp,\"workspace\":$w}"
+}
+
+priv fn access_workspace_json() -> str {
+    "{\"status\":\"authenticated\",\"user\":{\"id\":\"u-1\",\"email\":\"a@b.test\",\"name\":\"Ali\",\"image\":null},\"activeOrganization\":{\"id\":\"org-1\",\"name\":\"Ali's Shop\",\"role\":\"owner\"},\"organizations\":[{\"id\":\"org-1\",\"name\":\"Ali's Shop\",\"role\":\"owner\"}],\"isOnline\":true}"
+}
+
+/// Counting wrapper over `http.Client` so tests can verify how many requests fired and inspect bodies.
+priv struct Recorder {
+    priv inner: std.sync.Shared<std.sync.Mutex<Vec<str>>>
+}
+
+priv fn Recorder.new() -> Recorder {
+    Recorder { inner: std.sync.Shared.new_mutex<Vec<str>>([]) }
+}
+
+priv fn Recorder.share(r: Recorder) -> Recorder {
+    Recorder { inner: r.inner.share() }
+}
+
+priv fn Recorder.release(move r: Recorder) {
+    let Recorder { inner } = move r
+    std.sync.Shared.release_mutex(move inner)
+}
+
+priv fn Recorder.count(r: Recorder) -> u64 {
+    r.inner.with_mutex { mut log => log.len() }
+}
+
+priv fn Recorder.bodies(r: Recorder) -> Vec<str> {
+    r.inner.with_mutex { mut log => log.clone() }
+}
+
+priv layer RecordingClient(rec: Recorder): http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let body = match req.body {
+            .Json { data } => data.clone(),
+            .Text { data } => data.clone(),
+            _ => "",
+        }
+        rec.inner.with_mutex { mut log => log.push(body) }
+        http.Client.open(req)?
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        http.Client.close_body(move handle)?
+    }
+
+    fn execute_all(
+        reqs: [http.ClientRequest],
+        max_in_flight: u64,
+    ) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+/// A `Vault` that reports every save so crash-safety tests can verify ordering.
+priv layer ObservingVault(store: MemoryVaultStore, log: Recorder): Vault {
+    fn load() -> Option<str> fails { VaultError } {
+        store.peek()
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let copy = token.clone()
+        store.inner.with_mutex { mut slot => slot = .Some(copy) }
+        log.inner.with_mutex { mut items => items.push("vault:saved") }
+    }
+
+    fn clear() fails { VaultError } {
+        store.inner.with_mutex { mut slot => slot = .None }
+        log.inner.with_mutex { mut items => items.push("vault:cleared") }
+    }
+}
+
+test "base_url accepts https and loopback only" {
+    let https = BaseUrl.parse("https://api.tabaaq.test/")?
+    assert(https.as_str() == "https://api.tabaaq.test")
+    assert(https.join("/v1/identify") == "https://api.tabaaq.test/v1/identify")
+
+    let lh = BaseUrl.parse("http://localhost:8787/")?
+    assert(lh.as_str() == "http://localhost:8787")
+
+    let v4 = BaseUrl.parse("http://127.0.0.1:8787")?
+    assert(v4.as_str() == "http://127.0.0.1:8787")
+
+    let v4_sub = BaseUrl.parse("http://127.4.5.6")?
+    assert(v4_sub.as_str() == "http://127.4.5.6")
+
+    let v6 = BaseUrl.parse("http://[::1]:8787")?
+    assert(v6.as_str() == "http://[::1]:8787")
+
+    let bad_http = try { let _ = BaseUrl.parse("http://api.tabaaq.test")?; false } catch {
+        UrlError.InsecureHost {} => true,
+        UrlError.BadScheme {} | UrlError.InvalidUrl {} => false,
+    }
+    assert(bad_http)
+
+    let bad_scheme = try { let _ = BaseUrl.parse("ftp://api.tabaaq.test")?; false } catch {
+        UrlError.BadScheme {} => true,
+        UrlError.InsecureHost {} | UrlError.InvalidUrl {} => false,
+    }
+    assert(bad_scheme)
+
+    let bad_userinfo = try { let _ = BaseUrl.parse("https://user:pass@api.tabaaq.test")?; false } catch {
+        UrlError.InvalidUrl {} => true,
+        UrlError.BadScheme {} | UrlError.InsecureHost {} => false,
+    }
+    assert(bad_userinfo)
+}
+
+test "tokens never appear in show output" {
+    let tokens = Tokens {
+        access_token: Secret.new("eyJ.super-secret-access")
+        access_expires_at: 100
+        refresh_token: Secret.new("rt.super-secret-refresh")
+        refresh_expires_at: 200
+    }
+    let shown = "$tokens"
+    assert(!shown.contains("super-secret-access"))
+    assert(!shown.contains("super-secret-refresh"))
+    assert(shown.contains("<redacted>"))
+}
+
+test "failure kinds cover every transport and server error" {
+    let b = base()?
+    let pull_req = authority.Pull {
+        epoch: "1"
+        subscription: .Operational
+        after_commit_sequence: authority.Sequence { n: 0 }
+        digest_version: .None
+        max_bytes: .None
+    }
+
+    // Unreachable
+    let cfg_unreachable = stub_with_route(http.StubRoute.err(.Post, .Exact { path: "/api/sync/pull" }, .Connect { detail: "down" }))
+    let got_unreachable = provide { http.Client.Stub(cfg_unreachable), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.Unreachable { .. } => true,
+            Failure.TimedOut { .. } | Failure.SignedOut { .. } | Failure.Refused { .. }
+                | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_unreachable)
+
+    // TimedOut
+    let cfg_timeout = stub_with_route(http.StubRoute.err(.Post, .Exact { path: "/api/sync/pull" }, .Timeout { phase: .Total }))
+    let got_timeout = provide { http.Client.Stub(cfg_timeout), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.TimedOut { .. } => true,
+            Failure.Unreachable { .. } | Failure.SignedOut { .. } | Failure.Refused { .. }
+                | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_timeout)
+
+    // Bare 401 without a session-ending code (e.g., captive portal) is retryable Unavailable, not SignedOut.
+    let cfg_bare_401 = stub_with_route(http.StubRoute.text(
+        .Post,
+        .Exact { path: "/api/sync/pull" },
+        401,
+        "{\"error\":\"unauthorized\"}",
+    ))
+    let got_bare_401 = provide { http.Client.Stub(cfg_bare_401), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.Unavailable { status: .Some(401), .. } => true,
+            Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_bare_401)
+
+    // SignedOut only when the server returns a session-ending code.
+    let cfg_signed_out = stub_with_route(http.StubRoute.text(
+        .Post,
+        .Exact { path: "/v1/session/refresh" },
+        401,
+        "{\"error\":{\"code\":\"INVALID_REFRESH_TOKEN\",\"message\":\"The session has expired.\"}}",
+    ))
+    let got_signed_out = provide { http.Client.Stub(cfg_signed_out), Accounts.Live(b) } {
+        try { let _ = Accounts.refresh(account.RefreshToken("rt-old"))?; false } catch {
+            Failure.SignedOut { .. } => true,
+            Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.Refused { .. }
+                | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_signed_out)
+
+    // Refused with shop.Refusal.Code
+    let cfg_refused = stub_with_route(http.StubRoute.text(
+        .Post,
+        .Exact { path: "/api/sync/pull" },
+        409,
+        "{\"error\":{\"code\":\"INSUFFICIENT_STOCK\",\"message\":\"Not enough\"}}",
+    ))
+    let got_refused = provide { http.Client.Stub(cfg_refused), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            e => e.shop_code() == .Some(.InsufficientStock),
+        }
+    }
+    assert(got_refused)
+
+    // Malformed (bad JSON on 200)
+    let cfg_malformed = stub_with_route(http.StubRoute.text(
+        .Post,
+        .Exact { path: "/api/sync/pull" },
+        200,
+        "not json",
+    ))
+    let got_malformed = provide { http.Client.Stub(cfg_malformed), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.Malformed { .. } => true,
+            Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                | Failure.Refused { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_malformed)
+
+    // Unavailable with Retry-After
+    let cfg_unavail = stub_with_route(http.StubRoute.ok(
+        .Post,
+        .Exact { path: "/api/sync/pull" },
+        429,
+        headers_with("retry-after", "42")?,
+        std.bytes.of_str("{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"Slow down\"}}"),
+    ))
+    let got_unavail = provide { http.Client.Stub(cfg_unavail), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.Unavailable { retry_after_secs: .Some(42), .. } => true,
+            Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_unavail)
+
+    // Redirect refused
+    let cfg_redirect = stub_with_route(http.StubRoute.ok(
+        .Post,
+        .Exact { path: "/api/sync/pull" },
+        302,
+        headers_with("location", "https://evil.test/")?,
+        [],
+    ))
+    let got_redirect = provide { http.Client.Stub(cfg_redirect), Sync.Live(b) } {
+        try { let _ = Sync.pull("tok", pull_req)?; false } catch {
+            Failure.Refused { status: 302, .. } => true,
+            Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+        }
+    }
+    assert(got_redirect)
+}
+
+test "concurrent refresh sends one request" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let vault_store = MemoryVaultStore.new()
+        defer { vault_store.release() }
+        let state = SessionState.new()
+        defer { state.release() }
+        let rec = Recorder.new()
+        defer { rec.release() }
+
+        let now = now_ms()
+        let cfg = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/refresh" },
+            200,
+            signed_in_json("access-2", now + 600_000, "refresh-2", now + 86_400_000),
+        ))
+        let ws = std.json.decode<access.Workspace>(access_workspace_json())?
+
+        provide {
+            std.tasks.PoolTasks,
+            http.Client.Stub(cfg),
+            RecordingClient(rec),
+            Accounts.Live(b),
+            Vault.Memory(vault_store),
+            Session.Live(state),
+        } {
+            let initial = IssuedSession {
+                access_token: "access-1"
+                access_expires_at: now
+                refresh_token: "refresh-1"
+                refresh_expires_at: now + 86_400_000
+                workspace: .Some(ws)
+            }
+            Session.adopt(initial)?
+
+            let t1 = scope {
+                let f1 = fork { Session.access_token()? }
+                let f2 = fork { Session.access_token()? }
+                let f3 = fork { Session.access_token()? }
+                let r1 = std.tasks.Task.join(move f1)
+                let r2 = std.tasks.Task.join(move f2)
+                let r3 = std.tasks.Task.join(move f3)
+                (r1, r2, r3)
+            }
+            assert(t1.0? == "access-2")
+            assert(t1.1? == "access-2")
+            assert(t1.2? == "access-2")
+            assert(rec.count() == 1)
+            assert(vault_store.peek() == .Some("refresh-2"))
+        }
+    }
+}
+
+test "rotated token survives crash between save and use" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let vault_store = MemoryVaultStore.new()
+        defer { vault_store.release() }
+        let vault_log = Recorder.new()
+        defer { vault_log.release() }
+        let now = now_ms()
+        let ws = std.json.decode<access.Workspace>(access_workspace_json())?
+
+        // First process refreshes r1 -> r2, saves r2 to vault, then "crashes" (drops SessionState).
+        let state1 = SessionState.new()
+        defer { state1.release() }
+        let cfg1 = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/refresh" },
+            200,
+            signed_in_json("access-2", now + 600_000, "refresh-2", now + 86_400_000),
+        ))
+        provide {
+            http.Client.Stub(cfg1),
+            Accounts.Live(b),
+            ObservingVault(vault_store, vault_log),
+            Session.Live(state1),
+        } {
+            let initial = IssuedSession {
+                access_token: "access-1"
+                access_expires_at: now
+                refresh_token: "refresh-1"
+                refresh_expires_at: now + 86_400_000
+                workspace: .Some(ws)
+            }
+            Session.adopt(initial)?
+            let _ = Session.access_token()?
+        }
+        assert(vault_store.peek() == .Some("refresh-2"))
+        assert(vault_log.count() >= 2)
+
+        // Second process starts with empty memory state but the same vault; it must send refresh-2.
+        let state2 = SessionState.new()
+        defer { state2.release() }
+        let rec2 = Recorder.new()
+        defer { rec2.release() }
+        let cfg2 = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/refresh" },
+            200,
+            signed_in_json("access-3", now + 600_000, "refresh-3", now + 86_400_000),
+        ))
+        provide {
+            http.Client.Stub(cfg2),
+            RecordingClient(rec2),
+            Accounts.Live(b),
+            Vault.Memory(vault_store),
+            Session.Live(state2),
+        } {
+            let token = Session.access_token()?
+            assert(token == "access-3")
+        }
+        let bodies = rec2.bodies()
+        assert(bodies.len() == 1)
+        assert(bodies[0] == "{\"refreshToken\":\"refresh-2\"}")
+        assert(vault_store.peek() == .Some("refresh-3"))
+    }
+}
+
+test "secret service vault fails cleanly when tool is missing" {
+    provide { std.sys.Host } {
+        provide { Vault.SecretService("tabaaq-nonexistent-test", "no-such-account") } {
+            let loaded = Vault.load()?
+            assert(loaded is .None)
+            Vault.clear()?
+        }
+    }
+}
+
+test "sync request json matches typescript vectors" {
+    let b = base()?
+    let rec = Recorder.new()
+    defer { rec.release() }
+
+    let reg = authority.Register {
+        replica_id: shop.Id.new("rep-1")
+        device_label: .Some("Front Counter")
+        schema_version: shop.Positive.new(2)
+    }
+    let sub = authority.Submission {
+        organization_id: shop.Id.new("org-1")
+        epoch: "1"
+        replica_id: shop.Id.new("rep-1")
+        client_sequence: authority.Sequence { n: 1 }
+        operation_id: shop.Id.new("op-1")
+        payload_hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        command: .CatalogWrite {
+            payload: shop.CatalogWrite {
+                command_id: shop.Id.new("op-1")
+                device_id: shop.Id.new("dev-1")
+                occurred_at: shop.Positive.new(1700000000000)
+                writes: [
+                    shop.Write.Category(.Delete {
+                        id: shop.Id.new("cat-1")
+                        expected_row_version: shop.Positive.new(1)
+                    })
+                ]
+            }
+        }
+        after_commit_sequence: authority.Sequence { n: 0 }
+        max_bytes: .Some(65536)
+    }
+    let pull = authority.Pull {
+        epoch: "1"
+        subscription: .Operational
+        after_commit_sequence: authority.Sequence { n: 0 }
+        digest_version: .Some(4)
+        max_bytes: .Some(65536)
+    }
+
+    let cfg = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/api/sync/replicas" },
+            200,
+            "{\"replicaId\":\"rep-1\",\"nextClientSequence\":\"1\",\"epoch\":\"1\",\"incarnation\":\"inc-1\",\"retentionFloor\":\"0\",\"horizon\":\"0\",\"schemaVersion\":1,\"lowestActiveSchemaVersion\":2}",
+        ))
+        .with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/api/sync/commands" },
+            200,
+            "{\"operationId\":\"op-1\",\"replicaId\":\"rep-1\",\"clientSequence\":\"1\",\"payloadHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"decision\":\"accepted\",\"commitSequence\":\"1\",\"result\":{\"_tag\":\"catalogWrite\",\"rowsWritten\":1}}",
+        ))
+        .with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/api/sync/pull" },
+            200,
+            "{\"epoch\":\"1\",\"incarnation\":\"inc-1\",\"subscription\":\"operational\",\"schemaVersion\":1,\"transactions\":[],\"nextCommitSequence\":\"0\",\"horizon\":\"0\",\"retentionFloor\":\"0\"}",
+        ))
+
+    provide { http.Client.Stub(cfg), RecordingClient(rec), Sync.Live(b) } {
+        let _ = Sync.register_replica("tok", reg)?
+        let _ = Sync.submit_command("tok", sub)?
+        let _ = Sync.pull("tok", pull)?
+    }
+
+    let bodies = rec.bodies()
+    assert(bodies.len() == 3)
+    assert(bodies[0] == "{\"replicaId\":\"rep-1\",\"deviceLabel\":\"Front Counter\",\"schemaVersion\":2}")
+    assert(bodies[1] == "{\"organizationId\":\"org-1\",\"epoch\":\"1\",\"replicaId\":\"rep-1\",\"clientSequence\":\"1\",\"operationId\":\"op-1\",\"payloadHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"command\":{\"_tag\":\"catalogWrite\",\"payload\":{\"commandId\":\"op-1\",\"deviceId\":\"dev-1\",\"occurredAt\":1700000000000,\"writes\":[{\"entity\":\"category\",\"action\":\"delete\",\"id\":\"cat-1\",\"expectedRowVersion\":1}]}},\"afterCommitSequence\":\"0\",\"maxBytes\":65536}")
+    assert(bodies[2] == "{\"epoch\":\"1\",\"subscription\":\"operational\",\"afterCommitSequence\":\"0\",\"digestVersion\":4,\"maxBytes\":65536}")
+}
+
+priv layer GatedRefreshAccounts(
+    entered: std.sync.Channel<()>,
+    release: std.sync.Channel<()>,
+    reply: account.SignedIn,
+): Accounts needs { Accounts } {
+    fn identify(input: account.Identify) -> account.Route fails { Failure } { Accounts.identify(input)? }
+    fn password(input: account.PasswordLogin) -> IssuedSession fails { Failure } { Accounts.password(input)? }
+    fn code(input: account.CodeLogin) -> IssuedSession fails { Failure } { Accounts.code(input)? }
+    fn register(input: account.Registration) -> IssuedSession fails { Failure } { Accounts.register(input)? }
+    fn begin_google(input: account.BeginGoogle) -> account.GoogleAuthorization fails { Failure } { Accounts.begin_google(input)? }
+    fn exchange_google(input: account.ExchangeGoogle) -> IssuedSession fails { Failure } { Accounts.exchange_google(input)? }
+    fn refresh(_token: account.RefreshToken) -> account.SignedIn fails { Failure } {
+        let _ = entered.try_send(())
+        let _ = try { release.recv()?; true } catch { std.sync.ChannelClosed {} => false }
+        reply.clone()
+    }
+    fn rename(access_token: str, input: account.Rename) -> access.Workspace.Organization fails { Failure } { Accounts.rename(access_token, input)? }
+    fn sign_out(token: account.RefreshToken) fails { Failure } { Accounts.sign_out(token)? }
+}
+
+priv layer FlakyVault(store: MemoryVaultStore, fail_saves: std.sync.Shared<std.sync.Mutex<bool>>): Vault {
+    fn load() -> Option<str> fails { VaultError } { store.peek() }
+    fn save(token: str) fails { VaultError } {
+        let should_fail = fail_saves.with_mutex { mut flag => flag }
+        if should_fail {
+            fail .WriteFailed { detail: "keyring locked" }
+        }
+        let copy = token.clone()
+        store.inner.with_mutex { mut slot => slot = .Some(copy) }
+    }
+    fn clear() fails { VaultError } {
+        store.inner.with_mutex { mut slot => slot = .None }
+    }
+}
+
+test "late refresh is dropped after sign out and after adopt" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let now = now_ms()
+        let ws = std.json.decode<access.Workspace>(access_workspace_json())?
+        let late_reply = account.SignedIn {
+            access_token: "user-a-late-access"
+            access_expires_at: now + 600_000
+            refresh_token: "user-a-late-refresh"
+            refresh_expires_at: now + 86_400_000
+            workspace: ws.clone()
+        }
+        let cfg = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/logout" },
+            200,
+            "{\"ok\":true}",
+        ))
+
+        // Case A: sign out while refresh is in flight.
+        let vault1 = MemoryVaultStore.new()
+        defer { vault1.release() }
+        let state1 = SessionState.new()
+        defer { state1.release() }
+        let entered1 = std.sync.Channel.new<()>(1)
+        defer { std.sync.Channel.release(move entered1) }
+        let release1 = std.sync.Channel.new<()>(1)
+        defer { std.sync.Channel.release(move release1) }
+        provide {
+            std.tasks.PoolTasks,
+            http.Client.Stub(cfg.clone()),
+            Accounts.Live(b),
+            GatedRefreshAccounts(entered1, release1, late_reply.clone()),
+            Vault.Memory(vault1),
+            Session.Live(state1),
+        } {
+            Session.adopt(IssuedSession {
+                access_token: "user-a-old"
+                access_expires_at: now
+                refresh_token: "user-a-rt1"
+                refresh_expires_at: now + 86_400_000
+                workspace: .Some(ws.clone())
+            })?
+            let res = scope {
+                let f = fork { Session.access_token()? }
+                let _ = try { entered1.recv()?; true } catch { std.sync.ChannelClosed {} => false }
+                let _ = try { Session.sign_out()?; true } catch {
+                    Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+                }
+                release1.send(())
+                std.tasks.Task.join(move f)
+            }
+            assert(res is .Err(_))
+            assert(!Session.is_signed_in())
+            assert(vault1.peek() is .None)
+        }
+
+        // Case B: adopt user B while user A's refresh is in flight.
+        let vault2 = MemoryVaultStore.new()
+        defer { vault2.release() }
+        let state2 = SessionState.new()
+        defer { state2.release() }
+        let entered2 = std.sync.Channel.new<()>(1)
+        defer { std.sync.Channel.release(move entered2) }
+        let release2 = std.sync.Channel.new<()>(1)
+        defer { std.sync.Channel.release(move release2) }
+        provide {
+            std.tasks.PoolTasks,
+            http.Client.Stub(cfg),
+            Accounts.Live(b),
+            GatedRefreshAccounts(entered2, release2, late_reply),
+            Vault.Memory(vault2),
+            Session.Live(state2),
+        } {
+            Session.adopt(IssuedSession {
+                access_token: "user-a-old"
+                access_expires_at: now
+                refresh_token: "user-a-rt1"
+                refresh_expires_at: now + 86_400_000
+                workspace: .Some(ws.clone())
+            })?
+            let res = scope {
+                let f = fork { Session.access_token()? }
+                let _ = try { entered2.recv()?; true } catch { std.sync.ChannelClosed {} => false }
+                let _ = try {
+                    Session.adopt(IssuedSession {
+                        access_token: "user-b-access"
+                        access_expires_at: now + 600_000
+                        refresh_token: "user-b-rt"
+                        refresh_expires_at: now + 86_400_000
+                        workspace: .Some(ws)
+                    })?
+                    true
+                } catch {
+                    Failure.Unreachable { .. } | Failure.TimedOut { .. } | Failure.SignedOut { .. }
+                        | Failure.Refused { .. } | Failure.Malformed { .. } | Failure.Unavailable { .. } => false,
+                }
+                release2.send(())
+                std.tasks.Task.join(move f)
+            }
+            assert(res is .Err(_))
+            assert(Session.access_token()? == "user-b-access")
+            assert(vault2.peek() == .Some("user-b-rt"))
+        }
+    }
+}
+
+test "vault save failure keeps rotated tokens and retries save" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let now = now_ms()
+        let ws = std.json.decode<access.Workspace>(access_workspace_json())?
+        let store = MemoryVaultStore.new()
+        defer { store.release() }
+        let state = SessionState.new()
+        defer { state.release() }
+        let fail_saves = std.sync.Shared.new_mutex<bool>(true)
+        defer { std.sync.Shared.release_mutex(move fail_saves) }
+        let rec = Recorder.new()
+        defer { rec.release() }
+
+        let cfg = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/refresh" },
+            200,
+            signed_in_json("access-2", now + 600_000, "refresh-2", now + 86_400_000),
+        ))
+        provide {
+            http.Client.Stub(cfg),
+            RecordingClient(rec),
+            Accounts.Live(b),
+            FlakyVault(store, fail_saves),
+            Session.Live(state),
+        } {
+            Session.adopt(IssuedSession {
+                access_token: "access-1"
+                access_expires_at: now
+                refresh_token: "refresh-1"
+                refresh_expires_at: now + 86_400_000
+                workspace: .Some(ws)
+            })?
+            // Refresh succeeds, vault save fails: keep rotated token in memory and mark unsaved.
+            let t1 = Session.access_token()?
+            assert(t1 == "access-2")
+            assert(Session.tokens_unsaved())
+            assert(store.peek() is .None)
+            // force_refresh with already-replaced token does not rotate again.
+            let t2 = Session.force_refresh("access-1")?
+            assert(t2 == "access-2")
+            assert(rec.count() == 1)
+            // Once the vault recovers, the next refresh saves what it holds.
+            fail_saves.with_mutex { mut flag => flag = false }
+            assert(Session.force_refresh("access-2")? == "access-2")
+            assert(!Session.tokens_unsaved())
+            assert(store.peek() == .Some("refresh-2"))
+        }
+    }
+}
+
+test "signing out right after a restart tells the server and empties the vault" {
+    provide { std.sys.Host } {
+        let b = base()?
+        let store = MemoryVaultStore.new()
+        defer { store.release() }
+        let state = SessionState.new()
+        defer { state.release() }
+        let rec = Recorder.new()
+        defer { rec.release() }
+        let cfg = stub_with_route(http.StubRoute.text(
+            .Post,
+            .Exact { path: "/v1/session/logout" },
+            200,
+            "{\"ok\":true}",
+        ))
+        provide {
+            http.Client.Stub(cfg),
+            RecordingClient(rec),
+            Accounts.Live(b),
+            Vault.Memory(store),
+            Session.Live(state),
+        } {
+            Vault.save("saved-refresh")?
+            Session.sign_out()?
+        }
+        assert(store.peek() is .None)
+        assert(rec.bodies()[0] == "{\"refreshToken\":\"saved-refresh\"}")
+    }
+}

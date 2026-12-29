@@ -1,0 +1,31 @@
+namespace kit
+
+priv fn paint_path(mut c: ui.canvas.Ctx, ops: [f32], k: f32, st: ui.canvas.StrokeStyle) {
+    let i: u64 = 0
+    while i < ops.len {
+        if ops[i] == 0.0 {
+            c.line(ui.canvas.Pt.new(ops[i + 1] * k, ops[i + 2] * k), ui.canvas.Pt.new(ops[i + 3] * k, ops[i + 4] * k), st)
+            i += 5
+        } else if ops[i] == 1.0 {
+            c.cubic_bezier(
+                ui.canvas.Pt.new(ops[i + 1] * k, ops[i + 2] * k),
+                ui.canvas.Pt.new(ops[i + 3] * k, ops[i + 4] * k),
+                ui.canvas.Pt.new(ops[i + 5] * k, ops[i + 6] * k),
+                ui.canvas.Pt.new(ops[i + 7] * k, ops[i + 8] * k),
+                st,
+            )
+            i += 9
+        } else {
+            c.arc(ui.canvas.Pt.new(ops[i + 1] * k, ops[i + 2] * k), ops[i + 3] * k, 0.0, 6.2831855, st)
+            i += 4
+        }
+    }
+}
+
+/// A Hugeicons glyph on its 24-point grid, drawn `size` points square. It carries no screen reader text.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, color: ui.Color) {
+    let k = size / 24.0
+    let st = ui.canvas.StrokeStyle { width: 1.5 * k, ink: color, caps: ui.CAP_ROUND }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => paint_icon(mut c, which, k, st) }
+    v.decorative()
+}

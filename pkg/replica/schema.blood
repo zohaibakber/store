@@ -1,0 +1,25 @@
+namespace replica
+
+/// Creates a replica's own tables, after [[shop.schema]].
+pub fn schema() -> sql.Migration {
+    sql.Migration { version: 3, name: "replica", up: """
+CREATE TABLE replica(
+    id INTEGER PRIMARY KEY CHECK (id = 1), organization_id TEXT NOT NULL, user_id TEXT NOT NULL,
+    replica_id TEXT NOT NULL, epoch TEXT NOT NULL, incarnation TEXT NOT NULL, applied INTEGER NOT NULL,
+    next_client_sequence INTEGER NOT NULL, version INTEGER NOT NULL, registered INTEGER NOT NULL,
+    announced_schema INTEGER NOT NULL, lowest_active_schema INTEGER NOT NULL, coverage TEXT NOT NULL,
+    verified_at INTEGER);
+
+CREATE TABLE outbox(
+    operation_id TEXT PRIMARY KEY, client_sequence INTEGER NOT NULL, status TEXT NOT NULL,
+    payload_hash TEXT NOT NULL, command TEXT NOT NULL, sent INTEGER NOT NULL, commit_sequence INTEGER,
+    result TEXT);
+CREATE INDEX outbox_by_status ON outbox(status, client_sequence);
+
+CREATE TABLE base(entity TEXT NOT NULL, id TEXT NOT NULL, row_version INTEGER NOT NULL, row TEXT, PRIMARY KEY (entity, id));
+
+CREATE TABLE staged(
+    snapshot_id TEXT NOT NULL, part_number INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, part_number));
+""" }
+}

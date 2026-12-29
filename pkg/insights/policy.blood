@@ -1,0 +1,37 @@
+namespace insights
+
+/// How a shop wants its shelves restocked.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct StockPolicy {
+    pub lead_days: u64
+    pub cover_days: u64
+    pub service_level: f64
+    pub minimum_units: u64
+    pub expiry_warning_days: u64
+    pub dead_stock_days: u64
+    pub overstock_days: u64
+}
+
+pub const DEFAULT_STOCK_POLICY: StockPolicy = StockPolicy {
+    lead_days: 7
+    cover_days: 21
+    service_level: 0.95
+    minimum_units: 10
+    expiry_warning_days: 60
+    dead_stock_days: 60
+    overstock_days: 150
+}
+
+/// A product's share of revenue: `A` earns the first 80%, `B` the next 15%, `C` the rest.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Abc { A, B, C }
+
+pub fn service_level_for(policy: StockPolicy, abc: Abc) -> f64 {
+    let shift = match abc {
+        .A => 0.02,
+        .B => 0.0,
+        .C => -0.05,
+    }
+    std.f64.clamp(policy.service_level + shift, 0.8, 0.995)
+}

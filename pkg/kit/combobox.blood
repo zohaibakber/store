@@ -1,0 +1,22 @@
+namespace kit
+
+/// A search field over a list the app filters. `count` and `item` describe the matches for `query`.
+/// The field is at `key/anchor/field/input`. It keeps focus while arrows move through the matches.
+pub fn combobox<Msg>(mut v: ui.View<Msg>, key: str, label: str, query: str, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, typed: |move str| -> Msg, send: |ListMsg| -> Msg) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 2.0 }) { mut v =>
+        v.stack("anchor", ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+            boxed(mut v, "field", label, query, FieldLook { icon: .Some(.Search01) }, t, typed) { mut v =>
+                list_keys(mut v, state, send)
+                if state.open { v.on_key(.Enter, ui.Mods {}, send(.Pick(state.cursor))) }
+            }
+            if state.open {
+                away(mut v, send(.Close))
+                let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+                v.col("menu", ui.Box { style: below }) { mut v =>
+                    popup(mut v, "list", w, state, count, .None, t, item, send)
+                }
+            }
+        }
+        reading(mut v, query, t)
+    }
+}
