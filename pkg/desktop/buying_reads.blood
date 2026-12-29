@@ -75,6 +75,8 @@ pub struct OrderView {
     pub supplier: Option<shop.Supplier>
     pub lines: Vec<OrderLine>
     pub deliveries: Vec<DeliveryRow>
+    /// The organization the order is sent in the name of.
+    pub sender: Option<str> = .None
 }
 
 pub struct BuilderFact {

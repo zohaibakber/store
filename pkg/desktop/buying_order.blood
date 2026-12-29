@@ -24,10 +24,10 @@ priv fn order_start(id: str, receive: bool) -> OrderPage { OrderPage { id: id.cl
 priv fn order_reads(s: OrderPage) -> Vec<Read> { [.Buying(.Blocked), .Buying(.Order { id: s.id.clone() })] }
 
 priv fn order_found(s: OrderPage, m: Model) -> Option<OrderView> {
-    match m.answer(.Buying(.Order { id: s.id.clone() })) {
-        .Some(.Buying(.Order(found))) => found.clone()
-        _ => .None
-    }
+    let .Some(.Buying(.Order(.Some(found)))) = m.answer(.Buying(.Order { id: s.id.clone() })) else { return .None }
+    let view = found.clone()
+    view.sender = m.organization_named()
+    .Some(view)
 }
 
 /// What may still be done to an order.

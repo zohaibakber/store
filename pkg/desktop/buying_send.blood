@@ -43,7 +43,7 @@ priv fn send_quantity(line: shop.PurchaseOrder.Line) -> str {
 priv fn send_text(view: OrderView) -> str {
     let offset = view.offset_minutes
     purchasing.order_text(
-        .None,
+        view.sender.clone(),
         view.order,
         view.created_at,
         [line.item.line.clone() for line in view.lines].view_of(),
@@ -127,6 +127,12 @@ priv fn send_document(view: OrderView) -> receipt.Document {
     y += 18.0
     if view.order.expected_at is .Some(at) {
         ops.push(.Text { x: right, y, size: 10.0, font: .Regular, color: .Black, align: .Right, text: "Expected ${date_text(at.n.to_i64(), view.offset_minutes)}" })
+    }
+    if view.sender is .Some(name) {
+        for part in receipt.wrap_text(name, 280.0, 11.0, .Regular) {
+            ops.push(.Text { x: margin, y, size: 11.0, font: .Regular, color: .Black, align: .Left, text: part.clone() })
+            y += 14.0
+        }
     }
     y += 14.0
     ops.push(.Text { x: margin, y, size: 11.0, font: .Regular, color: .Black, align: .Left, text: "To $supplier$phone" })
