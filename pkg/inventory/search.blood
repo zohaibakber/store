@@ -1,12 +1,5 @@
 namespace inventory
 
-@derive(std.Json)
-pub struct StockMatches {
-    pub products: Vec<shop.Saved<shop.Product>>
-    pub categories: Vec<shop.Saved<shop.Category>>
-    pub batches: Vec<shop.Saved<shop.Batch>>
-}
-
 priv fn normalized(text: str) -> str {
     let out: str = ""
     let space = false
@@ -80,14 +73,14 @@ priv fn sort_key(text: str) -> str {
 
 priv struct Candidate { priv row: shop.Saved<shop.Product>, priv rank: u64, priv name: str, priv id: str }
 
-priv fn matches(query: Search, limit: u64) -> Vec<shop.Saved<shop.Product>> needs { sql.Db } fails { sql.Error } {
+priv fn matches(query: str, limit: u64) -> Vec<shop.Saved<shop.Product>> needs { sql.Db } fails { sql.Error } {
     let words = tokens(query)
     let phrase = std.text.join(words, " ")
     let prefix = if words.is_empty() { sql"1" } else { sql"instr(lower(name), $phrase) = 1" }
-    let found = sql"SELECT * FROM products WHERE $prefix ORDER BY lower(name), id LIMIT $limit".query_as<shop.Saved<shop.Product>>()?
+    let found = sql"SELECT * FROM products WHERE $prefix ORDER BY name COLLATE NOCASE, id LIMIT $limit".query_as<shop.Saved<shop.Product>>()?
     if !words.is_empty() {
         let bound = std.num.min(limit * 4, 500)
-        let more = sql"SELECT * FROM products WHERE ${contains_every(words)} ORDER BY lower(name), id LIMIT $bound".query_as<shop.Saved<shop.Product>>()?
+        let more = sql"SELECT * FROM products WHERE ${contains_every(words)} ORDER BY name COLLATE NOCASE, id LIMIT $bound".query_as<shop.Saved<shop.Product>>()?
         found.append_move(move more)
     }
     let seen = Set.new<shop.Id<shop.Product>>()
@@ -110,15 +103,14 @@ priv fn matches(query: Search, limit: u64) -> Vec<shop.Saved<shop.Product>> need
     rows
 }
 
-pub fn search_product_stock(query: Search, limit: SearchLimit) -> StockMatches needs { sql.Db } fails { sql.Error } {
+priv const MAX_RESULTS: u64 = 200
+
+/// The best matches for what was typed: names that start with it first, then words, then anything in
+/// the name, composition or strength. No text gives the first products by name.
+pub fn search_products(query: str, limit: u64) -> Vec<Product> needs { sql.Db } fails { sql.Error } {
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
-            let products = matches(query, limit)?
-            let ids = [row.id.clone() for row in products]
-            let batches = if ids.is_empty() { [] } else {
-                sql"SELECT * FROM batches WHERE product_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Batch>>()?
-            }
-            StockMatches { products, categories: categories()?, batches }
+            detailed(matches(bounded_search(query), std.num.clamp(limit, 1, MAX_RESULTS))?)?
         }
     }?
 }

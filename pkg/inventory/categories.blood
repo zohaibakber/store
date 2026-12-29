@@ -1,0 +1,64 @@
+namespace inventory
+
+@derive(sql.Row, std.Json)
+pub struct CategoryCount { pub category_id: shop.Id<shop.Category>, pub count: u64 }
+
+pub fn categories() -> Vec<shop.Saved<shop.Category>> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM categories ORDER BY id".query_as<shop.Saved<shop.Category>>()?
+}
+
+pub fn category_product_counts() -> Vec<CategoryCount> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT category_id, count(*) AS count FROM products GROUP BY category_id ORDER BY category_id".query_as<CategoryCount>()?
+}
+
+/// A name that is taken gives back the category that has it.
+pub fn create_category(by: shop.Member, name: str, tracks_packs: bool) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let wanted = name_of(name, "category")?
+            for row in categories()? {
+                if name_key(row.entity.name) == name_key(wanted) { return Change { id: row.id.clone(), notice: unchanged()? } }
+            }
+            let id = fresh<shop.Category>()?
+            let row = shop.Category { name: wanted, tracks_packs }
+            let notice = submit(actor, by, now(), [.Category(.Upsert { id: id.clone(), expected_row_version: .None, row })])?
+            Change { id, notice }
+        }
+    }?
+}
+
+pub fn update_category(by: shop.Member, id: shop.Id<shop.Category>, name: str, tracks_packs: bool) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This category")?
+            let wanted = name_of(name, "category")?
+            for other in categories()? {
+                if other.id != id && name_key(other.entity.name) == name_key(wanted) {
+                    fail shop.Refusal.conflict("A category named “$wanted” already exists.")
+                }
+            }
+            let row = shop.Category { name: wanted, tracks_packs }
+            let edit = shop.Edit.Upsert { id: id.clone(), expected_row_version: .Some(version(current)), row }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Category(edit)])? }
+        }
+    }?
+}
+
+pub fn delete_category(by: shop.Member, id: shop.Id<shop.Category>) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This category")?
+            let edit = shop.Edit.Delete { id: id.clone(), expected_row_version: version(current) }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Category(edit)])? }
+        }
+    }?
+}

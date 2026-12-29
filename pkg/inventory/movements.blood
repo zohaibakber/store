@@ -1,0 +1,16 @@
+namespace inventory
+
+pub fn stock_movement_history(product: shop.Id<shop.Product>, limit: u64, before: Option<Cursor>) -> History<shop.Movement> needs { sql.Db } fails { sql.Error } {
+    let size = history_limit(limit)
+    let rows = sql"""
+        SELECT * FROM stock_movements WHERE product_id = $product AND ${older(before)}
+        ORDER BY created_at DESC, id DESC LIMIT ${size + 1}
+        """.query_as<shop.Movement>()?
+    let next: Option<Cursor> = .None
+    if rows.len() > size {
+        rows.truncate(size)
+        let last = rows[size - 1]
+        next = .Some(Cursor { created_at: last.created_at, id: last.id.text.clone() })
+    }
+    History { rows, next }
+}

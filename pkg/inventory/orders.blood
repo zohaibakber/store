@@ -1,6 +1,8 @@
 namespace inventory
 
+@derive(Copy, Eq)
 pub enum OrderTab { Open, Drafts, Closed }
+@derive(Copy, Eq)
 pub enum OrderSort { CreatedAt, OrderNumber }
 pub struct OrderFilter {
     pub tab: OrderTab
@@ -25,14 +27,6 @@ pub struct OpenLines {
 @derive(sql.Row, std.Json)
 pub struct LearnedSupplier { pub product_id: shop.Id<shop.Product>, pub supplier_id: shop.Id<shop.Supplier> }
 
-pub fn suppliers() -> Vec<shop.Saved<shop.Supplier>> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT * FROM suppliers ORDER BY id".query_as<shop.Saved<shop.Supplier>>()?
-}
-
-pub fn supplier_count() -> u64 needs { sql.Db } fails { sql.Error } {
-    sql"SELECT count(*) FROM suppliers".scalar<u64>()?
-}
-
 priv fn order_filter(filter: OrderFilter) -> sql.Query {
     let status = match filter.tab {
         .Open => sql"status = 'sent'",
@@ -48,12 +42,28 @@ priv fn lines_of(id: shop.Id<shop.PurchaseOrder>) -> Vec<shop.Saved<shop.Purchas
     sql"SELECT * FROM purchase_order_items WHERE purchase_order_id = $id ORDER BY id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
 }
 
+priv fn with_lines(found: [shop.Saved<shop.PurchaseOrder>]) -> Vec<Order> needs { sql.Db } fails { sql.Error } {
+    if found.is_empty() { return [] }
+    let ids = [row.id.clone() for row in found]
+    let rows = sql"SELECT * FROM purchase_order_items WHERE purchase_order_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+    let lines = Map.new<shop.Id<shop.PurchaseOrder>, Vec<shop.Saved<shop.PurchaseOrder.Item>>>()
+    for line in move rows {
+        let owner = line.entity.line.purchase_order_id.clone()
+        let held = lines.remove(owner) ?? []
+        held.push(move line)
+        lines.insert(move owner, move held)
+    }
+    let out: Vec<Order> = []
+    for row in found { out.push(Order { order: row.clone(), items: lines.remove(row.id) ?? [] }) }
+    out
+}
+
 pub fn purchase_order_page(filter: OrderFilter, page: Page<OrderSort>) -> Vec<Order> needs { sql.Db } fails { sql.Error } {
     let column = match page.column { .CreatedAt => sql"created_at", .OrderNumber => sql"order_number" }
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
             let found = sql"SELECT * FROM purchase_orders WHERE ${order_filter(filter)} ${window(page, column)}".query_as<shop.Saved<shop.PurchaseOrder>>()?
-            [Order { order: row.clone(), items: lines_of(row.id)? } for row in found]
+            with_lines(found)?
         }
     }?
 }
@@ -66,7 +76,10 @@ pub fn purchase_order_detail(id: shop.Id<shop.PurchaseOrder>) -> OrderDetail nee
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
             let order: Option<Order> = match shop.find(id)? {
-                .Some(row) => .Some(Order { order: row.clone(), items: lines_of(id)? }),
+                .Some(row) => {
+                    let found = with_lines([row.clone()])?
+                    (try found.pop()).ok()
+                },
                 .None => .None,
             }
             let deliveries = sql"SELECT * FROM stock_movements WHERE purchase_order_id = $id ORDER BY created_at DESC, id DESC".query_as<shop.Movement>()?
@@ -75,8 +88,8 @@ pub fn purchase_order_detail(id: shop.Id<shop.PurchaseOrder>) -> OrderDetail nee
     }?
 }
 
+/// The draft and sent orders that hold any of these products, and their lines for them.
 pub fn open_order_lines(ids: [shop.Id<shop.Product>]) -> OpenLines needs { sql.Db } fails { sql.Error } {
-    if ids.len() > 200 { fail .Usage }
     if ids.is_empty() { return OpenLines { orders: [], lines: [] } }
     let products = sql.list(ids)
     sql.tx() { tx =>
@@ -96,8 +109,8 @@ pub fn open_order_lines(ids: [shop.Id<shop.Product>]) -> OpenLines needs { sql.D
     }?
 }
 
-pub fn learned_supplier_ids(ids: [shop.Id<shop.Product>]) -> Vec<LearnedSupplier> needs { sql.Db } fails { sql.Error } {
-    if ids.len() > 200 { fail .Usage }
+/// The supplier each product was last ordered from.
+pub fn learned_suppliers(ids: [shop.Id<shop.Product>]) -> Vec<LearnedSupplier> needs { sql.Db } fails { sql.Error } {
     if ids.is_empty() { return [] }
     sql"""
         SELECT latest.product_id AS product_id, o.supplier_id AS supplier_id

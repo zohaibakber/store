@@ -1,14 +1,22 @@
 namespace inventory
 
-/// The record to open and the notice to publish. The record is already visible to reads.
+/// The record a command made or changed, and what to reread.
 pub struct Change<T> { pub id: shop.Id<T>, pub notice: replica.Notice }
+
+/// Runs one command at a time, as one transaction: what it read cannot change before it writes.
+priv fn atomically<T>(body: |mut sql.Tx| -> T from { body } fails E) -> T
+    needs { sql.Db, staff.Gate } fails { sql.Error, E } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    sql.tx_write(body)?
+}
 
 priv fn fresh<T>() -> shop.Id<T> needs { std.sys.Random } fails { std.os.Errno } {
     shop.Id.new(std.Uuid.v4()?.text())
 }
 
 priv fn now() -> shop.Positive needs { std.sys.Clock } {
-    shop.Positive.new((std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    shop.Positive.new(std.num.max((std.sys.Clock.wall().ns / 1_000_000).to_u64(), 1))
 }
 
 priv fn required<T: shop.Record + sql.Row>(id: shop.Id<T>, label: str) -> shop.Saved<T> needs { sql.Db } fails { shop.Refusal, sql.Error } {
@@ -21,43 +29,17 @@ priv fn unchanged() -> replica.Notice needs { sql.Db } fails { replica.Error, sq
     replica.Notice { version: replica.position()?.version, changed: .Records { keys: [] } }
 }
 
-priv fn submit<T>(actor: Option<staff.Id>, by: shop.Member, id: shop.Id<T>, at: shop.Positive, move writes: Vec<shop.Write>) -> Change<T>
+priv fn submit(actor: Option<staff.Id>, by: shop.Member, at: shop.Positive, move writes: Vec<shop.Write>) -> replica.Notice
     needs { sql.Db, std.sys.Clock, std.sys.Random }
     fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno } {
-    if writes.is_empty() { return Change { id: id.clone(), notice: unchanged()? } }
-    let position = replica.position()?
+    if writes.is_empty() { return unchanged()? }
     let payload = shop.CatalogWrite {
         command_id: fresh<shop.Operation>()?
-        device_id: shop.Id.new(position.replica_id.text)
+        device_id: shop.Id.new(replica.position()?.replica_id.text)
         occurred_at: at
         writes
     }
-    let notice = enqueue(actor, by, .CatalogWrite { payload })?
-    Change { id: id.clone(), notice }
-}
-
-priv fn optional(text: Option<str>) -> Option<str> {
-    let .Some(value) = text else { return .None }
-    let trimmed = value.trim()
-    if trimmed.is_empty() { .None } else { .Some(trimmed) }
-}
-
-priv fn name_of(text: str, label: str) -> shop.Name fails { shop.Refusal } {
-    let name = text.trim()
-    if name.is_empty() { fail shop.Refusal.invalid("Enter a $label name.") }
-    if shop.utf16_len(name) > 200 {
-        if label == "supplier" { fail shop.Refusal.invalid("Keep the supplier name under 200 characters.") }
-        fail shop.Refusal.invalid("Expected a value with a length of at most 200, got ${std.json.encode(name)}")
-    }
-    shop.Name.new(name)
-}
-
-priv fn note_of(text: Option<str>) -> Option<shop.Note> fails { shop.Refusal } {
-    let .Some(value) = optional(text) else { return .None }
-    let .Some(note) = (try std.json.decode<shop.Note>(std.json.encode(value))).ok() else {
-        fail shop.Refusal.invalid("Keep the note under 500 characters.")
-    }
-    .Some(note)
+    enqueue(actor, by, .CatalogWrite { payload })?
 }
 
 priv fn enqueue(actor: Option<staff.Id>, by: shop.Member, command: shop.Command) -> replica.Notice

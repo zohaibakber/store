@@ -1,0 +1,222 @@
+namespace inventory
+
+@derive(Copy, Eq, std.Name, std.Variants)
+pub enum StrengthUnit {
+    @std.Name(text: "mg")
+    Mg
+    @std.Name(text: "mcg")
+    Mcg
+    @std.Name(text: "g")
+    G
+    @std.Name(text: "ml")
+    Ml
+    @std.Name(text: "l")
+    L
+}
+
+/// A product as its form holds it.
+pub struct ProductForm {
+    pub name: str = ""
+    pub category_id: Option<shop.Id<shop.Category>> = .None
+    pub aisle: str = ""
+    pub composition: str = ""
+    pub strength: str = ""
+    pub strength_unit: StrengthUnit = .Mg
+    pub units_per_pack: str = ""
+    pub purchase_price: str = ""
+    pub retail_price: str = ""
+    pub unit_price: str = ""
+}
+
+/// What a form makes of a product, but for what only the database knows.
+priv struct Checked {
+    priv name: Option<shop.Name>
+    priv units_per_pack: shop.Positive
+    priv purchase_price: Option<shop.Money>
+    priv retail_price: Option<shop.Money>
+    priv unit_price: Option<shop.Money>
+    priv errors: Vec<FieldError>
+}
+
+priv fn longer(text: str, limit: u64) -> bool { shop.utf16_len(text) > limit }
+
+priv fn read_price(text: str, field: Field, mut errors: Vec<FieldError>) -> Option<shop.Money> {
+    match price_field(text, field) {
+        .Ok(price) => price,
+        .Err(e) => {
+            errors.push(e.clone())
+            .None
+        },
+    }
+}
+
+priv fn read_product(form: ProductForm) -> Checked {
+    let errors: Vec<FieldError> = []
+    let name: Option<shop.Name> = .None
+    if form.name.trim().is_empty() {
+        errors.push(wrong(.Name, "Product name is required."))
+    } else {
+        name = parse_name(form.name.trim())
+        if name is .None { errors.push(wrong(.Name, "Product name can be at most 200 characters.")) }
+    }
+    if form.category_id is .None { errors.push(wrong(.Category, "Category is required.")) }
+    if longer(form.aisle, 64) { errors.push(wrong(.Aisle, "Aisle can be at most 64 characters.")) }
+    if longer(form.composition, 160) { errors.push(wrong(.Composition, "Composition can be at most 160 characters.")) }
+    if longer(form.strength, 20) { errors.push(wrong(.Strength, "Strength can be at most 20 characters.")) }
+    let units_per_pack = shop.Positive.new(1)
+    if !form.units_per_pack.trim().is_empty() {
+        match parse_count(form.units_per_pack) {
+            .Some(n) if n >= 1 && n <= shop.MAX_AMOUNT => { units_per_pack = shop.Positive.new(n) },
+            _ => errors.push(wrong(.UnitsPerPack, "Units per pack must be a whole number of 1 or more.")),
+        }
+    }
+    let purchase_price = read_price(form.purchase_price, .PurchasePrice, mut errors)
+    let retail_price = read_price(form.retail_price, .RetailPrice, mut errors)
+    let unit_price = read_price(form.unit_price, .UnitPrice, mut errors)
+    Checked { name, units_per_pack, purchase_price, retail_price, unit_price, errors }
+}
+
+pub fn ProductForm.check(form: ProductForm) -> Vec<FieldError> { read_product(form).errors.clone() }
+
+/// A category that does not count packs keeps one unit to the pack and no pack price.
+priv fn product_of(form: ProductForm, visible: bool) -> shop.Product needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let checked = read_product(form)
+    if checked.errors.get_view(0) is .Some(first) { fail shop.Refusal.invalid(first.message) }
+    let .Some(category_id) = form.category_id else { fail shop.Refusal.invalid("Category is required.") }
+    let .Some(category) = shop.find(category_id)? else { fail shop.Refusal.invalid("Select an active category.") }
+    let .Some(name) = checked.name else { fail shop.Refusal.invalid("Product name is required.") }
+    let packs = category.entity.tracks_packs
+    let strength: Option<str> = .None
+    if optional(form.strength) is .Some(amount) { strength = .Some("$amount${form.strength_unit.name()}") }
+    shop.Product {
+        name: name.clone()
+        category_id: category_id.clone()
+        aisle: optional(form.aisle)
+        composition: optional(form.composition)
+        strength
+        units_per_pack: if packs { checked.units_per_pack } else { shop.Positive.new(1) }
+        purchase_price: checked.purchase_price
+        retail_price: if packs { checked.retail_price } else { .None }
+        unit_price: checked.unit_price
+        visible
+    }
+}
+
+priv fn split_strength(strength: str) -> (str, StrengthUnit) {
+    let lower = std.text.lower(strength)
+    let found: Option<StrengthUnit> = .None
+    let cut: u64 = 0
+    for unit in StrengthUnit.values() {
+        let suffix = unit.name()
+        if !lower.ends_with(suffix) || suffix.len() <= cut { continue }
+        let number = strength[0..strength.len() - suffix.len()].trim()
+        if is_digits_and_points(number) {
+            found = .Some(unit)
+            cut = suffix.len()
+        }
+    }
+    match found {
+        .Some(unit) => (strength[0..strength.len() - cut].trim().clone(), unit),
+        .None => (strength.clone(), .Mg),
+    }
+}
+
+priv fn is_digits_and_points(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b < '0' || b > '9') && b != '.' { return false }
+    }
+    !text.is_empty()
+}
+
+/// The form filled with what the shop holds, for editing.
+pub fn ProductForm.of(p: shop.Product) -> ProductForm {
+    let (strength, strength_unit) = split_strength(p.strength.clone() ?? "")
+    let units: str = ""
+    units.push_u64(p.units_per_pack.n)
+    ProductForm {
+        name: p.name.text.clone()
+        category_id: .Some(p.category_id.clone())
+        aisle: p.aisle.clone() ?? ""
+        composition: p.composition.clone() ?? ""
+        strength
+        strength_unit
+        units_per_pack: units
+        purchase_price: price_text(p.purchase_price)
+        retail_price: price_text(p.retail_price)
+        unit_price: price_text(p.unit_price)
+    }
+}
+
+priv fn price_text(price: Option<shop.Money>) -> str {
+    match price {
+        .Some(amount) => rupees_text(amount),
+        .None => "",
+    }
+}
+
+/// The price of one unit that the form offers once a pack's price and size are typed.
+pub fn unit_price_for(retail_price: str, units_per_pack: str) -> Option<str> {
+    let .Some(retail) = parse_rupees(retail_price) else { return .None }
+    let .Some(units) = parse_count(units_per_pack) else { return .None }
+    if units == 0 { return .None }
+    let out: str = ""
+    out.push_u64((retail.paisa + units * 50) / (units * 100))
+    .Some(out)
+}
+
+pub fn create_product(by: shop.Member, form: ProductForm) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let row = product_of(form, true)?
+            let id = fresh<shop.Product>()?
+            let notice = submit(actor, by, now(), [.Product(.Upsert { id: id.clone(), expected_row_version: .None, row })])?
+            Change { id, notice }
+        }
+    }?
+}
+
+pub fn update_product(by: shop.Member, id: shop.Id<shop.Product>, form: ProductForm) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This product")?
+            let row = product_of(form, current.entity.visible)?
+            let edit = shop.Edit.Upsert { id: id.clone(), expected_row_version: .Some(version(current)), row }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Product(edit)])? }
+        }
+    }?
+}
+
+pub fn set_product_visible(by: shop.Member, id: shop.Id<shop.Product>, visible: bool) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This product")?
+            let row = current.entity.clone()
+            row.visible = visible
+            let edit = shop.Edit.Upsert { id: id.clone(), expected_row_version: .Some(version(current)), row }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Product(edit)])? }
+        }
+    }?
+}
+
+pub fn delete_product(by: shop.Member, id: shop.Id<shop.Product>) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This product")?
+            let edit = shop.Edit.Delete { id: id.clone(), expected_row_version: version(current) }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Product(edit)])? }
+        }
+    }?
+}

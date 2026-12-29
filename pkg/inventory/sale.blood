@@ -1,6 +1,95 @@
 namespace inventory
 
-priv fn allocate(line: shop.Sale.Line, mut left: Map<shop.Id<shop.Batch>, shop.Stock>, mut takes: Vec<shop.Sale.Take>)
+/// One line of a sale as the sale screen holds it.
+pub struct SaleEntry {
+    pub product_id: shop.Id<shop.Product>
+    /// The batch the cashier picked, or `.None` to take the first to expire.
+    pub batch_id: Option<shop.Id<shop.Batch>> = .None
+    pub quantity: str
+    pub measure: shop.Measure
+    /// Rupees for one of `measure`.
+    pub price: str
+}
+
+/// What the price field of a new line shows.
+pub fn suggested_price(product: shop.Product, measure: shop.Measure) -> Option<shop.Money> {
+    match measure {
+        .Pack => product.retail_price,
+        .Unit => product.unit_price,
+    }
+}
+
+/// The whole-sale discount typed, from 0 to 100 percent. Anything else is no discount.
+priv fn discount_of(text: str) -> f64 {
+    let typed = text.trim()
+    if !is_decimal(typed) { return 0.0 }
+    let percent = (try std.num.parse_f64(typed)).ok() ?? 0.0
+    if percent > 100.0 { 0.0 } else { percent }
+}
+
+priv fn discounted(price: shop.Money, percent: f64) -> shop.Money {
+    let kept = price.paisa.to_f64() * (1.0 - percent / 100.0)
+    shop.Money { paisa: (kept + 0.5).to_u64() }
+}
+
+/// What a line charges after the discount, or `.None` while it is unfinished or too large.
+pub fn SaleEntry.total(line: SaleEntry, discount: str) -> Option<shop.Money> {
+    let .Some(quantity) = parse_count(line.quantity) else { return .None }
+    let .Some(price) = parse_rupees(line.price) else { return .None }
+    if quantity == 0 || quantity > shop.MAX_AMOUNT { return .None }
+    let paisa = quantity * discounted(price, discount_of(discount)).paisa
+    if paisa > shop.MAX_AMOUNT { return .None }
+    .Some(shop.Money { paisa })
+}
+
+priv fn stock_of(batch: shop.Batch, measure: shop.Measure, units_per_pack: shop.Positive) -> u64 {
+    batch.stock().available(measure, units_per_pack)
+}
+
+/// What is wrong with a line, given the product as read now. `.None` when it can be sold.
+pub fn SaleEntry.error(line: SaleEntry, product: Product) -> Option<str> {
+    let quantity = parse_count(line.quantity) ?? 0
+    if quantity == 0 { return .Some("Enter a quantity") }
+    let available: u64 = 0
+    let found = false
+    for batch in product.batches {
+        if line.batch_id is .Some(id) && id != batch.id { continue }
+        found = true
+        available += stock_of(batch.entity, line.measure, product.product.entity.units_per_pack)
+    }
+    if !found && line.batch_id is .Some(_) { return .Some("Batch no longer available") }
+    if quantity > available {
+        if available == 0 { return .Some("Out of stock") }
+        return .Some("Only ${shop.format_count(available.to_i64())} in stock")
+    }
+    if parse_rupees(line.price) is .None { return .Some("Enter a price") }
+    .None
+}
+
+priv struct Wanted {
+    priv product_id: shop.Id<shop.Product>
+    priv batch_id: Option<shop.Id<shop.Batch>>
+    priv quantity: shop.Positive
+    priv measure: shop.Measure
+    priv price: shop.Money
+}
+
+priv fn wanted(line: SaleEntry, percent: f64) -> Wanted fails { shop.Refusal } {
+    let quantity = parse_count(line.quantity) ?? 0
+    if quantity == 0 { fail shop.Refusal.invalid("Enter a quantity") }
+    if quantity > shop.MAX_AMOUNT { fail shop.Refusal.out_of_range() }
+    let price = parse_rupees(line.price) ?? fail shop.Refusal.invalid("Enter a price")
+    Wanted {
+        product_id: line.product_id.clone()
+        batch_id: line.batch_id.clone()
+        quantity: shop.Positive.new(quantity)
+        measure: line.measure
+        price: discounted(price, percent)
+    }
+}
+
+/// Takes a line from the batches, earliest expiry first. `left` holds what earlier lines left.
+priv fn allocate(line: Wanted, mut left: Map<shop.Id<shop.Batch>, shop.Stock>, mut takes: Vec<shop.Sale.Take>)
     needs { sql.Db, std.sys.Random } fails { sql.Error, shop.Refusal, std.os.Errno } {
     let product = required(line.product_id, "One of the products")?.entity
     let batches = sql"""
@@ -13,9 +102,9 @@ priv fn allocate(line: shop.Sale.Line, mut left: Map<shop.Id<shop.Batch>, shop.S
         if line.batch_id is .Some(id) && id != batch.id { continue }
         matched = true
         let stock = left.lookup(batch.id) ?? batch.entity.stock()
-        let n = std.num.min(remaining, stock.available(line.quantity_type, product.units_per_pack))
+        let n = std.num.min(remaining, stock.available(line.measure, product.units_per_pack))
         if n == 0 { continue }
-        let .Some(taken) = stock.take(n, line.quantity_type, product.units_per_pack) else {
+        let .Some(taken) = stock.take(n, line.measure, product.units_per_pack) else {
             fail shop.Refusal.conflict("The sale could not be allocated.")
         }
         left.insert(batch.id.clone(), taken.left)
@@ -26,8 +115,8 @@ priv fn allocate(line: shop.Sale.Line, mut left: Map<shop.Id<shop.Batch>, shop.S
             product_id: line.product_id.clone()
             batch_id: batch.id.clone()
             quantity: shop.Positive.new(n)
-            quantity_type: line.quantity_type
-            sale_price: line.sale_price
+            quantity_type: line.measure
+            sale_price: line.price
             packs_opened: taken.packs_opened
         })
         remaining -= n
@@ -36,37 +125,44 @@ priv fn allocate(line: shop.Sale.Line, mut left: Map<shop.Id<shop.Batch>, shop.S
     if !matched && line.batch_id.is_some() {
         fail shop.Refusal { code: .EntityRelationInvalid, message: "The selected batch for ${product.name} is gone." }
     }
-    let available = line.quantity.n - remaining
-    fail shop.Refusal { code: .InsufficientStock, message: "Not enough stock for ${product.name}: $available available, ${line.quantity} requested." }
+    fail shop.Refusal {
+        code: .InsufficientStock
+        message: "Not enough stock for ${product.name}: ${line.quantity.n - remaining} available, ${line.quantity} requested."
+    }
 }
 
-pub fn issue_invoice(by: shop.Member, draft: Option<shop.Id<shop.Invoice>>, cart: shop.Sale.Cart) -> Change<shop.Invoice>
+/// Sells `lines` and writes the invoice. A sale saved as a draft keeps the draft's id, so saving it
+/// twice issues one invoice.
+pub fn issue_invoice(by: shop.Member, draft: Option<shop.Id<shop.Invoice>>, customer: str, discount: str, lines: [SaleEntry]) -> Change<shop.Invoice>
     needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
     fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
-    staff.Gate.acquire()
-    defer { staff.Gate.release() }
-    let actor = staff.authorize(.Sell)?
-    if cart.items.is_empty() { fail shop.Refusal.invalid("Add at least one item to the sale.") }
-    let id = draft ?? fresh<shop.Invoice>()?
-    let left = Map.new<shop.Id<shop.Batch>, shop.Stock>()
-    let allocations: Vec<shop.Sale.Take> = []
-    for line in cart.items { allocate(line, mut left, mut allocations)? }
-    let items = [shop.Sale.Line {
-        product_id: take.product_id.clone()
-        batch_id: .Some(take.batch_id.clone())
-        quantity: take.quantity
-        quantity_type: take.quantity_type
-        sale_price: take.sale_price
-    } for take in allocations]
-    let number = sql"SELECT coalesce(max(invoice_number), 0) + 1 FROM invoices".scalar<shop.Positive>()?
-    let payload = shop.Sale {
-        command_id: shop.Id.new(id.text)
-        device_id: shop.Id.new(replica.position()?.replica_id.text)
-        occurred_at: now()
-        invoice_id: id.clone()
-        invoice_number: number
-        input: shop.Sale.Cart { customer_name: optional(cart.customer_name), items }
-        allocations
-    }
-    Change { id, notice: enqueue(actor, by, .IssueInvoice { payload })? }
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.Sell)?
+            if lines.is_empty() { fail shop.Refusal.invalid("Add at least one item to the sale.") }
+            let percent = discount_of(discount)
+            let id = draft ?? fresh<shop.Invoice>()?
+            let left = Map.new<shop.Id<shop.Batch>, shop.Stock>()
+            let allocations: Vec<shop.Sale.Take> = []
+            for line in lines { allocate(wanted(line, percent)?, mut left, mut allocations)? }
+            let items = [shop.Sale.Line {
+                product_id: take.product_id.clone()
+                batch_id: .Some(take.batch_id.clone())
+                quantity: take.quantity
+                quantity_type: take.quantity_type
+                sale_price: take.sale_price
+            } for take in allocations]
+            let number = sql"SELECT coalesce(max(invoice_number), 0) + 1 FROM invoices".scalar<shop.Positive>()?
+            let payload = shop.Sale {
+                command_id: shop.Id.new(id.text)
+                device_id: shop.Id.new(replica.position()?.replica_id.text)
+                occurred_at: now()
+                invoice_id: id.clone()
+                invoice_number: number
+                input: shop.Sale.Cart { customer_name: optional(customer), items }
+                allocations
+            }
+            Change { id: id.clone(), notice: enqueue(actor, by, .IssueInvoice { payload })? }
+        }
+    }?
 }

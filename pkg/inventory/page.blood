@@ -1,51 +1,50 @@
 namespace inventory
 
-pub type PageSize = u64 where self > 0 && self <= 100
-pub type HistoryLimit = u64 where self > 0 && self <= 500
-pub type SearchLimit = u64 where self > 0 && self <= 200
-pub type Search = str where shop.utf16_len(self) <= 120
-
+@derive(Copy, Eq)
 pub enum Direction { Asc, Desc }
+
+/// One numbered page of a list. A size outside 1 to 100 is brought within it.
 pub struct Page<T> {
     pub column: T
     pub direction: Direction
     pub index: u64
-    pub size: PageSize
+    pub size: u64
 }
 
 pub struct Cursor { pub created_at: u64, pub id: str }
 
+/// The newest rows before a cursor. `next` is where the older ones start.
 pub struct History<T> { pub rows: Vec<T>, pub next: Option<Cursor> }
+
+priv const MAX_PAGE: u64 = 100
+priv const MAX_HISTORY: u64 = 500
+priv const MAX_SEARCH: u64 = 120
 
 priv fn window<T>(page: Page<T>, target: sql.Query) -> sql.Query {
     let dir = match page.direction { .Asc => sql"ASC", .Desc => sql"DESC" }
-    let size: u64 = page.size
+    let size = std.num.clamp(page.size, 1, MAX_PAGE)
     let offset = std.num.min(page.index, std.i64.MAX.to_u64() / size) * size
     sql"ORDER BY $target $dir, id $dir LIMIT $size OFFSET $offset"
 }
 
+priv fn history_limit(limit: u64) -> u64 { std.num.clamp(limit, 1, MAX_HISTORY) }
+
 priv fn older(before: Option<Cursor>) -> sql.Query {
     match before {
         .None => sql"1",
-        .Some(c) => sql"(created_at < ${c.created_at} OR (created_at = ${c.created_at} AND id < ${c.id}))",
+        .Some(c) => sql"created_at <= ${c.created_at} AND (created_at < ${c.created_at} OR id < ${c.id})",
     }
 }
 
-pub fn stock_movement_history(product: shop.Id<shop.Product>, limit: HistoryLimit, before: Option<Cursor>) -> History<shop.Movement> needs { sql.Db } fails { sql.Error } {
-    let rows = sql"""
-        SELECT * FROM stock_movements WHERE product_id = $product AND ${older(before)}
-        ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}
-        """.query_as<shop.Movement>()?
-    let next: Option<Cursor> = .None
-    if rows.len() > limit {
-        rows.truncate(limit)
-        let last = rows[limit - 1]
-        next = .Some(Cursor { created_at: last.created_at, id: last.id.text.clone() })
+/// `text` cut to the length a search may have.
+priv fn bounded_search(text: str) -> str {
+    if shop.utf16_len(text) <= MAX_SEARCH { return text.clone() }
+    let out: str = ""
+    let length: u64 = 0
+    for c in text.chars() {
+        length += if c >= 0x10000 { 2 } else { 1 }
+        if length > MAX_SEARCH { break }
+        out.push_char(c)
     }
-    History { rows, next }
-}
-
-pub fn search(text: str) -> Option<Search> {
-    if shop.utf16_len(text) > 120 { return .None }
-    .Some(Search(text.clone()))
+    out
 }

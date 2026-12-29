@@ -1,42 +1,35 @@
 namespace inventory
 
-/// Reads sharing the same dependencies can listen together. Child rows can move between parents,
-/// so a change to any line refreshes the whole family of details.
-pub enum Read {
-    Products
-    ProductStock
-    Categories
-    CategoryCounts
-    Movements
-    Invoices
-    Orders
-    OrderDetail
-    Suppliers
+/// What a read's answer can depend on. Each read lists its kinds:
+///
+/// - [[inventory.categories]], [[inventory.category_product_counts]], [[inventory.product_page]],
+///   [[inventory.product_count]], [[inventory.product_facets]]: `Catalog`
+/// - [[inventory.products_by_id]], [[inventory.product_by_id]], [[inventory.search_products]]:
+///   `Catalog`, `Stock`
+/// - [[inventory.stock_movement_history]]: `Stock`
+/// - every invoice read: `Sales`
+/// - suppliers, order pages and counts, [[inventory.open_order_lines]],
+///   [[inventory.learned_suppliers]]: `Purchases`
+/// - [[inventory.purchase_order_detail]]: `Purchases`, `Stock`
+@derive(Copy, Eq, Show, std.Variants)
+pub enum Kind { Catalog, Stock, Sales, Purchases }
+
+priv fn kind_of(entity: shop.Entity) -> Kind {
+    match entity {
+        .Category | .Product => .Catalog,
+        .Batch | .StockMovement => .Stock,
+        .Invoice | .InvoiceItem => .Sales,
+        .Supplier | .PurchaseOrder | .PurchaseOrderItem => .Purchases,
+    }
 }
 
-pub fn changed(read: Read, notice: replica.Notice) -> bool {
-    let .Records { keys } = notice.changed else { return true }
+/// The kinds to read again after `notice`.
+pub fn changed(notice: replica.Notice) -> Vec<Kind> {
+    let .Records { keys } = notice.changed else { return Kind.values() }
+    let kinds: Vec<Kind> = []
     for key in keys {
-        let relevant = match read {
-            .Products | .CategoryCounts => key.entity is .Product,
-            .ProductStock => key.entity is .Product | .Category | .Batch,
-            .Categories => key.entity is .Category,
-            .Movements => key.entity is .StockMovement,
-            .Invoices => key.entity is .Invoice | .InvoiceItem,
-            .Orders => key.entity is .PurchaseOrder | .PurchaseOrderItem,
-            .OrderDetail => key.entity is .PurchaseOrder | .PurchaseOrderItem | .StockMovement,
-            .Suppliers => key.entity is .Supplier,
-        }
-        if relevant { return true }
+        let kind = kind_of(key.entity)
+        if !kinds.contains(kind) { kinds.push(kind) }
     }
-    false
-}
-
-pub fn touched(notice: replica.Notice) -> Vec<shop.Entity> {
-    let .Records { keys } = notice.changed else { return shop.Entity.values() }
-    let entities: Vec<shop.Entity> = []
-    for key in keys {
-        if !entities.contains(key.entity) { entities.push(key.entity) }
-    }
-    entities
+    kinds
 }

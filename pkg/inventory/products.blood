@@ -1,21 +1,21 @@
 namespace inventory
 
+@derive(Copy, Eq)
 pub enum ProductSort { Name, Aisle, UnitsPerPack, PurchasePrice, RetailPrice, UnitPrice, UpdatedAt }
-pub enum Facet { CategoryId, Name, Aisle, Composition, Strength }
 
+@derive(Copy, Eq)
+pub enum Facet { Name, Aisle, Composition, Strength }
+
+/// Which products a list shows. Empty text filters nothing.
 pub struct ProductFilter {
-    pub search: Option<Search> = .None
+    pub search: str = ""
     pub category_id: Option<shop.Id<shop.Category>> = .None
-    pub aisle: Option<Search> = .None
-    pub composition: Option<Search> = .None
-    pub strength: Option<Search> = .None
+    pub aisle: str = ""
+    pub composition: str = ""
+    pub strength: str = ""
 }
 
-pub struct Values { pub column: Facet, pub values: Vec<str> }
-pub struct Summary { pub count: u64, pub distinct: Vec<Values> }
-
-@derive(sql.Row, std.Json)
-pub struct CategoryCount { pub category_id: shop.Id<shop.Category>, pub count: u64 }
+pub struct FacetValues { pub facet: Facet, pub values: Vec<str> }
 
 @derive(std.Json)
 pub struct Product {
@@ -24,37 +24,27 @@ pub struct Product {
     pub batches: Vec<shop.Saved<shop.Batch>>
 }
 
-pub fn categories() -> Vec<shop.Saved<shop.Category>> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT * FROM categories ORDER BY id".query_as<shop.Saved<shop.Category>>()?
-}
-
-pub fn category_product_counts() -> Vec<CategoryCount> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT category_id, count(*) AS count FROM products GROUP BY category_id ORDER BY category_id".query_as<CategoryCount>()?
-}
+priv const MAX_FACET_VALUES: u64 = 500
 
 priv fn product_filter(filter: ProductFilter) -> sql.Query {
-    let conditions = sql"1"
-    if filter.search is .Some(text) { conditions = contains_every(tokens(text)) }
+    let conditions = contains_every(tokens(bounded_search(filter.search)))
     if filter.category_id is .Some(id) { conditions = sql"$conditions AND category_id = $id" }
-    if filter.aisle is .Some(value) {
-        let text: str = value.clone()
-        if !text.is_empty() { conditions = sql"$conditions AND lower(aisle) = lower($text)" }
+    if !filter.aisle.is_empty() {
+        conditions = sql"$conditions AND aisle = ${bounded_search(filter.aisle)} COLLATE NOCASE"
     }
-    if filter.composition is .Some(value) {
-        let text: str = value.clone()
-        if !text.is_empty() { conditions = sql"$conditions AND lower(composition) = lower($text)" }
+    if !filter.composition.is_empty() {
+        conditions = sql"$conditions AND composition = ${bounded_search(filter.composition)} COLLATE NOCASE"
     }
-    if filter.strength is .Some(value) {
-        let text: str = value.clone()
-        if !text.is_empty() { conditions = sql"$conditions AND lower(strength) = lower($text)" }
+    if !filter.strength.is_empty() {
+        conditions = sql"$conditions AND strength = ${bounded_search(filter.strength)} COLLATE NOCASE"
     }
     conditions
 }
 
 pub fn product_page(filter: ProductFilter, page: Page<ProductSort>) -> Vec<shop.Saved<shop.Product>> needs { sql.Db } fails { sql.Error } {
     let target = match page.column {
-        .Name => sql"lower(name)",
-        .Aisle => sql"lower(aisle)",
+        .Name => sql"name COLLATE NOCASE",
+        .Aisle => sql"aisle COLLATE NOCASE",
         .UnitsPerPack => sql"units_per_pack",
         .PurchasePrice => sql"purchase_price",
         .RetailPrice => sql"retail_price",
@@ -64,12 +54,15 @@ pub fn product_page(filter: ProductFilter, page: Page<ProductSort>) -> Vec<shop.
     sql"SELECT * FROM products WHERE ${product_filter(filter)} ${window(page, target)}".query_as<shop.Saved<shop.Product>>()?
 }
 
-@derive(sql.Row)
-priv struct Value { priv value: str }
+pub fn product_count(filter: ProductFilter) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM products WHERE ${product_filter(filter)}".scalar<u64>()?
+}
 
-priv fn distinct_values(column: Facet, conditions: sql.Query) -> Values needs { sql.Db } fails { sql.Error } {
-    let target = match column {
-        .CategoryId => sql"category_id",
+@derive(sql.Row)
+priv struct Text { priv value: str }
+
+priv fn distinct_values(facet: Facet, conditions: sql.Query) -> FacetValues needs { sql.Db } fails { sql.Error } {
+    let target = match facet {
         .Name => sql"name",
         .Aisle => sql"aisle",
         .Composition => sql"composition",
@@ -78,18 +71,18 @@ priv fn distinct_values(column: Facet, conditions: sql.Query) -> Values needs { 
     let rows = sql"""
         SELECT min(trim($target)) AS value FROM products
         WHERE $conditions AND $target IS NOT NULL AND trim($target) <> ''
-        GROUP BY lower(trim($target)) ORDER BY lower(trim($target)) LIMIT 500
-        """.query_as<Value>()?
-    Values { column: column.clone(), values: [row.value.clone() for row in rows] }
+        GROUP BY lower(trim($target)) ORDER BY lower(trim($target)) LIMIT $MAX_FACET_VALUES
+        """.query_as<Text>()?
+    FacetValues { facet, values: [row.value.clone() for row in rows] }
 }
 
-pub fn product_summary(filter: ProductFilter, distinct: [Facet]) -> Summary needs { sql.Db } fails { sql.Error } {
-    if distinct.len() > 5 { fail .Usage }
+/// The different values each of `facets` takes among the products `filter` keeps, for suggestions
+/// and filter lists.
+pub fn product_facets(filter: ProductFilter, facets: [Facet]) -> Vec<FacetValues> needs { sql.Db } fails { sql.Error } {
     let conditions = product_filter(filter)
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
-            let count = sql"SELECT count(*) FROM products WHERE $conditions".scalar<u64>()?
-            Summary { count, distinct: [distinct_values(column, conditions)? for column in distinct] }
+            [distinct_values(facet, conditions)? for facet in facets]
         }
     }?
 }
@@ -104,19 +97,43 @@ priv fn uncategorized(row: shop.Saved<shop.Product>) -> shop.Saved<shop.Category
     }
 }
 
-priv fn detail(row: shop.Saved<shop.Product>) -> Product needs { sql.Db } fails { sql.Error } {
-    let category = shop.find(row.entity.category_id)? ?? uncategorized(row)
-    let batches = sql"SELECT * FROM batches WHERE product_id = ${row.id} ORDER BY id".query_as<shop.Saved<shop.Batch>>()?
-    Product { product: row.clone(), category, batches }
+/// Each of `rows` with its category and batches, in the order given.
+priv fn detailed(rows: [shop.Saved<shop.Product>]) -> Vec<Product> needs { sql.Db } fails { sql.Error } {
+    if rows.is_empty() { return [] }
+    let known = Map.new<shop.Id<shop.Category>, shop.Saved<shop.Category>>()
+    for category in move categories()? { known.insert(category.id.clone(), move category) }
+    let ids = [row.id.clone() for row in rows]
+    let found = sql"SELECT * FROM batches WHERE product_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Batch>>()?
+    let batches = Map.new<shop.Id<shop.Product>, Vec<shop.Saved<shop.Batch>>>()
+    for batch in move found {
+        let owner = batch.entity.product_id.clone()
+        let held = batches.remove(owner) ?? []
+        held.push(move batch)
+        batches.insert(move owner, move held)
+    }
+    let out: Vec<Product> = []
+    for row in rows {
+        out.push(Product {
+            product: row.clone()
+            category: known.lookup(row.entity.category_id) ?? uncategorized(row)
+            batches: batches.remove(row.id) ?? []
+        })
+    }
+    out
 }
 
+/// The products that still exist among `ids`, ordered by id.
 pub fn products_by_id(ids: [shop.Id<shop.Product>]) -> Vec<Product> needs { sql.Db } fails { sql.Error } {
-    if ids.len() > 200 { fail .Usage }
     if ids.is_empty() { return [] }
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
             let rows = sql"SELECT * FROM products WHERE id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Product>>()?
-            [detail(row)? for row in rows]
+            detailed(rows)?
         }
     }?
+}
+
+pub fn product_by_id(id: shop.Id<shop.Product>) -> Option<Product> needs { sql.Db } fails { sql.Error } {
+    let found = products_by_id([id.clone()])?
+    (try found.pop()).ok()
 }
