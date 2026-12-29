@@ -1,0 +1,86 @@
+namespace insights
+
+pub const DEMAND_HISTORY_DAYS: u64 = 90
+pub const INSIGHTS_HISTORY_DAYS: u64 = 180
+pub const SALES_RANGE_DAYS: [u64; 3] = [7, 30, 90]
+
+/// One product's sales, folded as far as the analysis needs them. The period arrays follow
+/// [[insights.SALES_RANGE_DAYS]].
+@derive(Eq, Show)
+pub struct SalesLedger {
+    /// Units sold on each of the last 90 complete days, oldest first.
+    pub series: [f64; 90]
+    pub units30d: f64
+    pub units90d: f64
+    pub revenue90d: f64
+    pub last_sold_day: Option<i64>
+    pub period_revenue: [f64; 3]
+    pub period_units: [f64; 3]
+    pub previous_revenue: [f64; 3]
+    pub previous_units: [f64; 3]
+}
+
+pub fn SalesLedger.empty() -> SalesLedger {
+    SalesLedger {
+        series: [0.0; 90]
+        units30d: 0.0
+        units90d: 0.0
+        revenue90d: 0.0
+        last_sold_day: .None
+        period_revenue: [0.0; 3]
+        period_units: [0.0; 3]
+        previous_revenue: [0.0; 3]
+        previous_units: [0.0; 3]
+    }
+}
+
+pub fn SalesLedger.add(mut l: SalesLedger, sale: SaleFact, today: i64) {
+    let age = today - sale.day
+    if age < 0 { return }
+    let units = sale.units.to_f64()
+    let revenue = sale.revenue.paisa.to_f64()
+    let history = DEMAND_HISTORY_DAYS.to_i64()
+    if age >= 1 && age <= history { l.series[(history - age).to_u64()] += units }
+    if age < history {
+        l.units90d += units
+        l.revenue90d += revenue
+        if age < 30 { l.units30d += units }
+    }
+    let later = match l.last_sold_day {
+        .Some(day) => sale.day > day,
+        .None => true,
+    }
+    if units > 0.0 && later { l.last_sold_day = .Some(sale.day) }
+    for slot in 0u64..3 {
+        let range = SALES_RANGE_DAYS[slot].to_i64()
+        if age < range {
+            l.period_revenue[slot] += revenue
+            l.period_units[slot] += units
+        } else if age < 2 * range {
+            l.previous_revenue[slot] += revenue
+            l.previous_units[slot] += units
+        }
+    }
+}
+
+/// A product and what it earned, for ranking into classes.
+@derive(Eq, Show, std.Json)
+pub struct Ranked {
+    pub id: shop.Id<shop.Product>
+    pub revenue: f64
+}
+
+/// The class of each product, given them with the largest earner first.
+pub fn classify_revenue_ranking(ranked: [Ranked]) -> Map<shop.Id<shop.Product>, Abc> {
+    let total = 0.0
+    for entry in ranked { total += entry.revenue }
+    let cumulative = 0.0
+    let classes = Map.new()
+    for entry in ranked {
+        let share_before = if total == 0.0 { 1.0 } else { cumulative / total }
+        let abc: Abc = if share_before < 0.8 { .A } else if share_before < 0.95 { .B } else { .C }
+        classes.insert(entry.id.clone(), abc)
+        cumulative += entry.revenue
+    }
+    classes
+}

@@ -1,0 +1,69 @@
+namespace kit
+
+@derive(Copy, Eq)
+pub enum Tone { Neutral, Info, Success, Warning, Danger }
+
+pub fn Tone.dot(tone: Tone, t: Theme) -> ui.Color {
+    match tone {
+        .Neutral => t.muted_fg
+        .Info => t.info
+        .Success => t.success
+        .Warning => t.warning
+        .Danger => t.destructive
+    }
+}
+
+pub fn Tone.ink(tone: Tone, t: Theme) -> ui.Color {
+    match tone {
+        .Neutral => t.muted_fg
+        .Info => t.info_fg
+        .Success => t.success_fg
+        .Warning => t.warning_fg
+        .Danger => t.destructive_fg
+    }
+}
+
+/// Status beside a title: a tinted chip with words in it.
+pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, t: Theme) {
+    let chip = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(t.bg, tone.dot(t), 0.12))
+        radius: RADIUS_SM
+        pad: ui.Insets.xy(8.0, 2.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v =>
+        text(mut v, "label", label, TEXT_XS, .Medium, tone.ink(t))
+    }
+}
+
+/// Status in a row or list: a dot and plain text, so colour is never the only signal.
+pub fn status<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, t: Theme) {
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(tone.dot(t)) })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+        text(mut v, "label", label, TEXT_SM, .Regular, t.fg)
+    }
+}
+
+pub fn kbd<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme) {
+    let cap = v.style(ui.Style { bg: .Some(t.muted), border: .Some(t.border), border_w: 1.0, radius: RADIUS_SM, pad: ui.Insets.xy(6.0, 2.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: cap, min_w: 20.0, justify: .Center }) { mut v =>
+        text(mut v, "label", label, TEXT_XS, .Medium, t.muted_fg)
+    }
+}
+
+/// A resting block standing in for content that is loading.
+pub fn skeleton<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: f32, t: Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.accent), radius: RADIUS_SM })
+    v.rect(key, ui.Box { w, h: .Fixed { pt: h }, style: st })
+}
+
+/// Nothing to show yet, with an optional way out.
+pub fn empty<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, title: str, detail: str, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(16.0, 32.0) })
+    v.col(key, ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: pad }) { mut v =>
+        icon(mut v, "icon", which, 20.0, t.muted_fg)
+        text(mut v, "title", title, TEXT_BASE, .Medium, t.fg)
+        wrapped(mut v, "detail", detail, 200.0, TEXT_SM, .Regular, t.muted_fg)
+        body(mut v)
+    }
+}

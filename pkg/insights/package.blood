@@ -1,0 +1,7 @@
+/// Turns a shop's stock and sales into demand forecasts, stock plans, alerts and sales summaries.
+Package {
+    name: "insights"
+    version: "0.1.0"
+    caps: [.Clock]
+    deps: [Dep { name: "shop", caps: [.Clock] }]
+}

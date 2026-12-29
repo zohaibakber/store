@@ -1,0 +1,14 @@
+/// The pieces every screen of the desktop app is built from, drawn with `ui`.
+Package {
+    name: "kit"
+    version: "0.1.0"
+    entry: "kit.gallery.main"
+    caps: [.Env, .Fs, .Process]
+    test_caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "bidi" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

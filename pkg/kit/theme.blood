@@ -1,0 +1,113 @@
+namespace kit
+
+@derive(Copy, Eq)
+pub enum Appearance { Light, Dark, System }
+
+/// The colours of one appearance. Translucent CSS tokens are already blended over the page.
+pub struct Theme {
+    pub dark: bool
+    pub bg: ui.Color
+    pub fg: ui.Color
+    pub card: ui.Color
+    pub popover: ui.Color
+    pub sidebar: ui.Color
+    pub primary: ui.Color
+    pub primary_fg: ui.Color
+    pub muted: ui.Color
+    pub muted_fg: ui.Color
+    pub accent: ui.Color
+    pub border: ui.Color
+    pub input: ui.Color
+    pub ring: ui.Color
+    pub destructive: ui.Color
+    pub destructive_fg: ui.Color
+    pub warning: ui.Color
+    pub warning_fg: ui.Color
+    pub success: ui.Color
+    pub success_fg: ui.Color
+    pub info: ui.Color
+    pub info_fg: ui.Color
+}
+
+priv fn rgb(x: u32) -> ui.Color { ui.Color.from_rgb(x, 1.0) }
+
+priv fn over(bg: u32, fg: u32, alpha: f32) -> ui.Color { ui.Color.over_srgb(rgb(bg), rgb(fg), alpha) }
+
+pub fn Theme.light() -> Theme {
+    let bg = 0xffffffu32
+    Theme {
+        dark: false
+        bg: rgb(bg)
+        fg: rgb(0x262626)
+        card: rgb(bg)
+        popover: rgb(bg)
+        sidebar: rgb(0xfafafa)
+        primary: rgb(0x262626)
+        primary_fg: rgb(0xfafafa)
+        muted: over(bg, 0, 0.04)
+        muted_fg: rgb(0x676767)
+        accent: over(bg, 0, 0.06)
+        border: over(bg, 0, 0.10)
+        input: over(bg, 0, 0.16)
+        ring: rgb(0x737373)
+        destructive: rgb(0xfb2c36)
+        destructive_fg: rgb(0xc10007)
+        warning: rgb(0xfe9a00)
+        warning_fg: rgb(0xbb4d00)
+        success: rgb(0x00bc7d)
+        success_fg: rgb(0x007a55)
+        info: rgb(0x2b7fff)
+        info_fg: rgb(0x1447e6)
+    }
+}
+
+pub fn Theme.dark() -> Theme {
+    let bg = 0x161616u32
+    Theme {
+        dark: true
+        bg: rgb(bg)
+        fg: rgb(0xf5f5f5)
+        card: rgb(0x1e1e1e)
+        popover: rgb(0x222222)
+        sidebar: rgb(0x111111)
+        primary: rgb(0xf5f5f5)
+        primary_fg: rgb(0x262626)
+        muted: over(bg, 0xffffff, 0.05)
+        muted_fg: rgb(0x919191)
+        accent: over(bg, 0xffffff, 0.08)
+        border: over(bg, 0xffffff, 0.10)
+        input: over(bg, 0xffffff, 0.16)
+        ring: rgb(0x737373)
+        destructive: rgb(0xfb414a)
+        destructive_fg: rgb(0xff6467)
+        warning: rgb(0xfe9a00)
+        warning_fg: rgb(0xffb900)
+        success: rgb(0x00bc7d)
+        success_fg: rgb(0x00d492)
+        info: rgb(0x2b7fff)
+        info_fg: rgb(0x51a2ff)
+    }
+}
+
+/// `system_dark` is what the desktop reports; see [[system_dark]].
+pub fn Theme.of(a: Appearance, system_dark: bool) -> Theme {
+    match a {
+        .Light => Theme.light()
+        .Dark => Theme.dark()
+        .System => if system_dark { Theme.dark() } else { Theme.light() }
+    }
+}
+
+/// Whether the Linux desktop asks for dark: `GTK_THEME`, then the GNOME colour scheme.
+pub fn system_dark() -> bool needs { std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var("GTK_THEME") is .Some(name) && name.ends_with(":dark") { return true }
+    let cmd = std.sys.command("gsettings")
+    std.sys.arg(mut cmd, "get")
+    std.sys.arg(mut cmd, "org.gnome.desktop.interface")
+    std.sys.arg(mut cmd, "color-scheme")
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return false
+        std.sys.Nonzero { .. } => return false
+    }
+    out.stdout.contains("prefer-dark")
+}

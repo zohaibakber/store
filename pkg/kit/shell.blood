@@ -1,0 +1,78 @@
+namespace kit
+
+pub const SIDEBAR_W: f32 = 224.0
+
+/// The width a page has beside the sidebar.
+pub fn page_width(window_w: f32) -> f32 { std.num.max(window_w - SIDEBAR_W, 0.0) }
+
+pub struct NavItem {
+    pub label: str
+    pub icon: Icon
+}
+
+/// The sidebar at `key` and the page beside it. Items are at `key/nav/<index>/action`.
+pub fn shell<Msg>(mut v: ui.View<Msg>, key: str, title: str, items: [NavItem], current: u64, t: Theme, pick: |u64| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.fg) })
+    v.row(key, ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        let side = v.style(ui.Style { bg: .Some(t.sidebar), pad: ui.Insets.all(8.0) })
+        v.col("nav", ui.Box { w: .Fixed { pt: SIDEBAR_W - 1.0 }, h: .Fill, gap: 4.0, style: side }) { mut v =>
+            v.row("brand", ui.Box { h: .Fixed { pt: CONTROL }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                clipped(mut v, "title", title, SIDEBAR_W - 40.0, TEXT_SM, .Medium, t.fg)
+            }
+            for i in 0..items.len {
+                nav_item(mut v, i, items[i], i == current, t, pick(i))
+            }
+        }
+        let edge = v.style(ui.Style { bg: .Some(t.border) })
+        v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: edge })
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v => body(mut v) }
+    }
+}
+
+priv fn nav_item<Msg>(mut v: ui.View<Msg>, i: u64, item: NavItem, on: bool, t: Theme, move msg: Msg) {
+    v.stack_ix(i, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+        let id = v.scope_id().child("action")
+        let weight: Weight = if on { .Medium } else { .Regular }
+        let st = ui.Style {
+            font: font(TEXT_SM, weight)
+            color: .Some(t.fg)
+            bg: .Some(if on { t.accent } else { ui.Color.clear() })
+            hover_bg: .Some(t.accent)
+            radius: RADIUS_MD
+            pad: ui.Insets { left: 32.0, top: 6.0, right: 8.0, bottom: 6.0 }
+            focus_for: id
+        }
+        control(mut v, "action", item.label, item.label, .Fill, .Fill, st, TEXT_SM, weight, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        control_ink(mut v, item.label, item.label, st, TEXT_SM, weight, false)
+        v.row("mark", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", item.icon, 16.0, if on { t.fg } else { t.muted_fg })
+        }
+    }
+}
+
+/// The page's top row: title first, actions last, and a way back on a page opened from a list.
+pub fn page_header<Msg>(mut v: ui.View<Msg>, key: str, title: str, w: f32, move back: Option<Msg>, t: Theme, actions: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(PAGE_PAD, 0.0) })
+    v.row(key, ui.Box { h: .Fixed { pt: HEADER_H - 1.0 }, align: .Center, gap: 8.0, style: pad }) { mut v =>
+        match move back {
+            .Some(msg) => icon_button(mut v, "back", "Back", .ArrowLeft01, .Md, .Ghost, t, move msg)
+            .None => {}
+        }
+        clipped(mut v, "title", title, w * 0.5, TEXT_LG, .Medium, t.fg)
+        v.space()
+        actions(mut v)
+    }
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect("headline", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+}
+
+/// The one container: a border, 12-point corners and a 16-point inset.
+pub fn card<Msg>(mut v: ui.View<Msg>, key: str, title: str, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: RADIUS_LG, pad: ui.Insets.all(PAGE_PAD) })
+    v.col(key, ui.Box { h: .Hug, gap: 12.0, style: st }) { mut v =>
+        if !title.is_empty() { text(mut v, "title", title, TEXT_BASE, .Medium, t.fg) }
+        body(mut v)
+    }
+}

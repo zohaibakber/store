@@ -1,0 +1,108 @@
+namespace replica
+
+@derive(Eq, Show)
+pub struct Integrated { pub notice: Notice, pub outcome: Outcome }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Applied
+    /// There was nothing new.
+    Current
+    /// The commits do not follow on from the cursor. Pull from there.
+    Gap
+    NeedsSnapshot
+}
+
+/// Takes in the server's commits. The pending commands' effects come off, the commits go on, and the
+/// commands still pending are applied again. A digest that comes with the last page is checked.
+pub fn integrate(page: authority.Page) -> Integrated needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            require_history(s, page.epoch, page.incarnation)?
+            let due = [c.clone() for c in page.transactions if c.sequence > s.applied]
+            let unchanged = Notice { version: s.version, changed: .Records { keys: [] } }
+            if s.coverage is .NeedsSnapshot {
+                Integrated { notice: unchanged, outcome: .NeedsSnapshot }
+            } else if !follows_on(s.applied, due, page) {
+                Integrated { notice: unchanged, outcome: .Gap }
+            } else if due.is_empty() && !is_last(s.applied, page) {
+                Integrated { notice: unchanged, outcome: .Current }
+            } else {
+                take_in(s, due, page)?
+            }
+        }
+    }?
+}
+
+priv fn follows_on(applied: authority.Sequence, due: [authority.Commit], page: authority.Page) -> bool {
+    if page.horizon < page.next_commit_sequence { return false }
+    let next = applied.n
+    for c in due {
+        next += 1
+        if c.sequence.n != next { return false }
+    }
+    due.is_empty() || next == page.next_commit_sequence.n
+}
+
+/// Whether the page leaves a replica at `cursor` with everything, so that its digest applies.
+priv fn is_last(cursor: authority.Sequence, page: authority.Page) -> bool {
+    page.digest is .Some(_) && cursor == page.next_commit_sequence && cursor == page.horizon
+}
+
+priv fn take_in(s: State, due: [authority.Commit], page: authority.Page) -> Integrated needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let cursor = if due.is_empty() { s.applied } else { page.next_commit_sequence }
+    let touched: Vec<Key> = []
+    // Rows that cannot be written mean the copy is no longer the server's, so all of this comes back.
+    let sound: Option<bool> = try {
+        sql.savepoint() {
+            undo(mut touched)?
+            for c in due { take_commit(c, mut touched)? }
+            let _ = sql"UPDATE replica SET applied = $cursor".exec()?
+            let sound = true
+            if is_last(cursor, page) && page.digest is .Some(digest) { sound = verify(digest)? }
+            forget_old()?
+            redo(member_of(s), mut touched)?
+            .Some(sound)
+        }?
+    } catch {
+        sql.Error.UniqueViolation => .None,
+        std.json.Bad { .. } => .None,
+        _ => ?,
+    }
+    if sound != .Some(true) {
+        set_coverage(.NeedsSnapshot)?
+    } else if cursor == page.horizon {
+        set_coverage(.Downloaded)?
+    }
+    let outcome: Outcome = if sound != .Some(true) {
+        .NeedsSnapshot
+    } else if due.is_empty() {
+        .Current
+    } else {
+        .Applied
+    }
+    let kept: Vec<Key> = if sound is .Some(_) { touched } else { [] }
+    Integrated { notice: notice(kept)?, outcome }
+}
+
+priv fn take_commit(c: authority.Commit, mut touched: Vec<Key>) needs { sql.Db } fails { std.json.Bad, sql.Error } {
+    for change in known_items<shop.Change>(c.changes)? {
+        let image: Option<shop.Image> = match change.action {
+            .Upsert => .Some(shop.Image {
+                entity: change.entity
+                entity_id: change.entity_id.clone()
+                row_version: change.row_version
+                row: change.row.clone()
+            }),
+            .Delete => .None,
+        }
+        put_row(change.entity, change.entity_id, image)?
+        touched.push(Key { entity: change.entity, id: change.entity_id.clone() })
+    }
+    let status: Status = if c.decision is .Rejected { .Rejected } else { .Integrated }
+    let _ = sql"""
+        UPDATE outbox SET status = $status, commit_sequence = ${c.sequence}
+        WHERE operation_id = ${c.operation_id} AND status IN (${Status.Pending}, ${Status.Accepted})
+        """.exec()?
+}

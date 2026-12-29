@@ -1,0 +1,258 @@
+namespace remote
+
+/// Refresh an access token this many milliseconds before it expires, matching `session-http.ts`.
+pub const ACCESS_TOKEN_REFRESH_SKEW_MS: u64 = 30_000
+
+/// Keeps the device's access token fresh, coalescing concurrent refreshes per session owner, and
+/// saving the rotated refresh token to [[Vault]] atomically with the memory update.
+pub service Session {
+    fn access_token() -> str fails { Failure }
+    fn force_refresh(refused_access_token: str) -> str fails { Failure }
+    fn adopt(issued: IssuedSession) fails { Failure }
+    /// Forgets the session here first, then tells the server. A failure means the server was not
+    /// told, or the vault still holds a token the server has ended.
+    fn sign_out() fails { Failure }
+    fn is_signed_in() -> bool
+    fn tokens_unsaved() -> bool
+}
+
+priv struct SessionInner {
+    owner: u64
+    tokens: Option<Tokens>
+    unsaved: bool
+}
+
+/// Shared state handle for `Session.Live`.
+pub struct SessionState {
+    priv inner: std.sync.Shared<std.sync.Mutex<SessionInner>>
+    priv flight: std.sync.SingleFlight<u64, Tokens, Failure>
+}
+
+pub fn SessionState.new() -> SessionState {
+    SessionState {
+        inner: std.sync.Shared.new_mutex(SessionInner { owner: 0, tokens: .None, unsaved: false })
+        flight: std.sync.SingleFlight.new<u64, Tokens, Failure>()
+    }
+}
+
+pub fn SessionState.share(s: SessionState) -> SessionState {
+    SessionState {
+        inner: s.inner.share()
+        flight: s.flight.share()
+    }
+}
+
+pub fn SessionState.release(move s: SessionState) {
+    let SessionState { inner, flight } = move s
+    std.sync.Shared.release_mutex(move inner)
+    flight.release()
+}
+
+/// Runs a sync call with a fresh access token, renewing once and retrying once on HTTP 401.
+pub fn with_session<T: std.Clone>(call: str -> Result<T, Failure>) -> T needs { Session } fails { Failure } {
+    let token = Session.access_token()?
+    let first = call(token)
+    match first {
+        .Ok(value) => value.clone(),
+        .Err(Failure.Unavailable { status: .Some(401), .. })
+            | .Err(Failure.Refused { status: 401, .. }) => {
+            let renewed = Session.force_refresh(token)?
+            match call(renewed) {
+                .Ok(value) => value.clone(),
+                .Err(e) => fail e.clone(),
+            }
+        },
+        .Err(e) => fail e.clone(),
+    }
+}
+
+/// Live `Session` layer backed by `Accounts`, `Vault`, and `std.sys.Clock`.
+pub layer Session.Live(state: SessionState): Session needs { Accounts, Vault, std.sys.Clock } {
+    fn access_token() -> str fails { Failure } {
+        let now = now_ms()
+        let cached: Option<str> = state.inner.with_mutex { mut inner =>
+            if inner.tokens is .Some(t) && t.access_expires_at > now + ACCESS_TOKEN_REFRESH_SKEW_MS {
+                .Some(t.access_token.expose())
+            } else {
+                .None
+            }
+        }
+        if cached is .Some(access) { return access }
+        refresh_once(state, .None)?
+    }
+
+    fn force_refresh(refused_access_token: str) -> str fails { Failure } {
+        refresh_once(state, .Some(refused_access_token.clone()))?
+    }
+
+    fn adopt(issued: IssuedSession) fails { Failure } {
+        let next = Tokens.from_issued(issued)
+        let old_owner: u64 = state.inner.with_mutex { mut inner =>
+            let prev = inner.owner
+            inner.owner += 1
+            let saved = try { Vault.save(issued.refresh_token)?; true } catch {
+                VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
+            }
+            inner.tokens = .Some(next)
+            inner.unsaved = !saved
+            prev
+        }
+        let _ = state.flight.forget(old_owner)
+    }
+
+    fn sign_out() fails { Failure } {
+        let (old_owner, refresh, forgotten): (u64, Option<str>, bool) = state.inner.with_mutex { mut inner =>
+            let prev_owner = inner.owner
+            let held: Option<str> = match inner.tokens {
+                .Some(t) => .Some(t.refresh_token.expose()),
+                .None => Vault.load() catch {
+                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => .None,
+                },
+            }
+            inner.owner += 1
+            inner.unsaved = false
+            inner.tokens = .None
+            let cleared = try { Vault.clear()?; true } catch {
+                VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
+            }
+            (prev_owner, held, cleared)
+        }
+        let _ = state.flight.forget(old_owner)
+        if refresh is .Some(text) && account.read_refresh_token(text) is .Some(token) {
+            Accounts.sign_out(token)?
+        }
+        if !forgotten {
+            fail .Unavailable { retry_after_secs: .None, status: .None, message: "This computer could not forget the sign-in." }
+        }
+    }
+
+    fn is_signed_in() -> bool {
+        let has_mem = state.inner.with_mutex { mut inner => inner.tokens.is_some() }
+        if has_mem { return true }
+        let saved: Option<str> = Vault.load() catch {
+            VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => .None,
+        }
+        saved.is_some()
+    }
+
+    fn tokens_unsaved() -> bool {
+        state.inner.with_mutex { mut inner => inner.unsaved }
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+}
+
+priv fn refresh_once(state: SessionState, refused_token: Option<str>) -> str needs { Accounts, Vault, std.sys.Clock } fails { Failure } {
+    let (owner, current_access): (u64, Option<str>) = state.inner.with_mutex { mut inner =>
+        let access: Option<str> = match inner.tokens {
+            .Some(t) => .Some(t.access_token.expose()),
+            .None => .None,
+        }
+        (inner.owner, access)
+    }
+    if refused_token is .Some(refused) && current_access is .Some(cur) && cur != refused {
+        return cur
+    }
+    let outcome = state.flight.run_shared(owner) { =>
+        do_refresh(state, owner, refused_token.clone())
+    } catch {
+        std.tasks.Cancelled {} => fail .Unreachable { detail: "The token refresh was cancelled." },
+    }
+    match move outcome {
+        .Ok(shared_tokens) => {
+            let token = shared_tokens.with { t => t.access_token.expose() }
+            std.sync.Shared.release(move shared_tokens)
+            token
+        },
+        .Err(shared_err) => {
+            let err = shared_err.with { e => e.clone() }
+            std.sync.Shared.release(move shared_err)
+            fail err
+        },
+    }
+}
+
+priv fn session_changed() -> Failure {
+    .Unavailable { retry_after_secs: .None, status: .None, message: "The session changed while refreshing." }
+}
+
+priv fn do_refresh(state: SessionState, owner: u64, refused_token: Option<str>) -> Result<Tokens, Failure> needs { Accounts, Vault, std.sys.Clock } {
+    let now = now_ms()
+    let prep: Result<str, Result<Tokens, Failure>> = state.inner.with_mutex { mut inner =>
+        if inner.owner != owner {
+            return .Err(.Err(session_changed()))
+        }
+        if inner.tokens is .Some(t) {
+            let cur_access = t.access_token.expose()
+            if refused_token is .Some(refused) && cur_access != refused {
+                return .Err(.Ok(t.clone()))
+            }
+            if refused_token is .None && t.access_expires_at > now + ACCESS_TOKEN_REFRESH_SKEW_MS {
+                return .Err(.Ok(t.clone()))
+            }
+            return .Ok(t.refresh_token.expose())
+        }
+        .Ok("")
+    }
+    let refresh_token = match prep {
+        .Err(done) => return done,
+        .Ok(from_mem) => {
+            if !from_mem.is_empty() {
+                from_mem
+            } else {
+                let loaded = Vault.load() catch {
+                    e => return .Err(.Unavailable { retry_after_secs: .None, status: .None, message: "$e" }),
+                }
+                loaded ?? return .Err(.SignedOut { message: "Sign in to continue." })
+            }
+        },
+    }
+    let .Some(presented) = account.read_refresh_token(refresh_token) else {
+        state.inner.with_mutex { mut inner =>
+            if inner.owner == owner {
+                inner.owner += 1
+                inner.tokens = .None
+                inner.unsaved = false
+                let cleared = try { Vault.clear()?; true } catch {
+                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
+                }
+                let _ = cleared
+            }
+        }
+        return .Err(.SignedOut { message: "The session has expired." })
+    }
+    let refreshed: Result<account.SignedIn, Failure> = try {
+        .Ok(Accounts.refresh(presented)?)
+    } catch {
+        e => .Err(e),
+    }
+    state.inner.with_mutex { mut inner =>
+        if inner.owner != owner {
+            return .Err(session_changed())
+        }
+        match move refreshed {
+            .Err(Failure.SignedOut { message }) => {
+                inner.owner += 1
+                inner.tokens = .None
+                inner.unsaved = false
+                let cleared = try { Vault.clear()?; true } catch {
+                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
+                }
+                let _ = cleared
+                .Err(.SignedOut { message })
+            },
+            .Err(e) => .Err(e),
+            .Ok(signed_in) => {
+                let saved = try { Vault.save(signed_in.refresh_token)?; true } catch {
+                    VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
+                }
+                let next = Tokens.from_signed_in(signed_in)
+                inner.tokens = .Some(next.clone())
+                inner.unsaved = !saved
+                .Ok(next)
+            },
+        }
+    }
+}

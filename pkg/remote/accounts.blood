@@ -1,0 +1,207 @@
+namespace remote
+
+priv const ACCOUNTS_TIMEOUT_MS: u64 = 30_000
+
+/// Tokens returned by sign-in, registration and Google exchange. Unlike [[account.SignedIn]], the
+/// TypeScript server leaves `workspace` optional on these endpoints.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct IssuedSession {
+    pub access_token: str
+    pub access_expires_at: u64
+    pub refresh_token: str
+    pub refresh_expires_at: u64
+    @std.Json(omit_empty)
+    pub workspace: Option<access.Workspace>
+}
+
+impl std.Show for IssuedSession {
+    fn show(s: IssuedSession, mut out: str) {
+        out.push("IssuedSession { access_token: <redacted>, access_expires_at: ${s.access_expires_at}, refresh_token: <redacted>, refresh_expires_at: ${s.refresh_expires_at} }")
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WireClient {
+    @std.Json(rename: "_tag")
+    tag: str
+    device_name: str
+}
+
+priv fn native_client(c: account.Client) -> WireClient {
+    let name: str = c.device_name
+    WireClient { tag: "Native", device_name: name.clone() }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WirePasswordLogin {
+    @std.Json(rename: "_tag")
+    tag: str
+    email: str
+    password: str
+    client: WireClient
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WireCodeLogin {
+    @std.Json(rename: "_tag")
+    tag: str
+    challenge_id: str
+    code: str
+    client: WireClient
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WireRegistration {
+    @std.Json(rename: "_tag")
+    tag: str
+    email: str
+    name: str
+    password: str
+    client: WireClient
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WireBeginGoogle {
+    redirect_uri: str
+    code_challenge: str
+    client: WireClient
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WireExchangeGoogle {
+    code: str
+    code_verifier: str
+    client: WireClient
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct RefreshBody {
+    refresh_token: str
+}
+
+@derive(Copy, std.Json)
+priv struct OkBody {
+    ok: bool
+}
+
+/// Client for the TypeScript accounts HTTP API (`packages/auth/src/http-api.ts`).
+pub service Accounts {
+    fn identify(input: account.Identify) -> account.Route fails { Failure }
+    fn password(input: account.PasswordLogin) -> IssuedSession fails { Failure }
+    fn code(input: account.CodeLogin) -> IssuedSession fails { Failure }
+    fn register(input: account.Registration) -> IssuedSession fails { Failure }
+    fn begin_google(input: account.BeginGoogle) -> account.GoogleAuthorization fails { Failure }
+    fn exchange_google(input: account.ExchangeGoogle) -> IssuedSession fails { Failure }
+    fn refresh(token: account.RefreshToken) -> account.SignedIn fails { Failure }
+    fn rename(access_token: str, input: account.Rename) -> access.Workspace.Organization fails { Failure }
+    fn sign_out(token: account.RefreshToken) fails { Failure }
+}
+
+/// Live `Accounts` implementation over `http.Client`.
+pub layer Accounts.Live(base: BaseUrl): Accounts needs { http.Client } {
+    fn identify(input: account.Identify) -> account.Route fails { Failure } {
+        post_json<account.Identify, account.Route>(base, "/v1/identify", .None, input, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn password(input: account.PasswordLogin) -> IssuedSession fails { Failure } {
+        let email: str = input.email
+        let password: str = input.password
+        let wire = WirePasswordLogin {
+            tag: "Password"
+            email: email.clone()
+            password: password.clone()
+            client: native_client(input.client)
+        }
+        post_json<WirePasswordLogin, IssuedSession>(base, "/v1/sign-in/password", .None, wire, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn code(input: account.CodeLogin) -> IssuedSession fails { Failure } {
+        let code: str = input.code
+        let wire = WireCodeLogin {
+            tag: "Otp"
+            challenge_id: input.challenge_id.clone()
+            code: code.clone()
+            client: native_client(input.client)
+        }
+        post_json<WireCodeLogin, IssuedSession>(base, "/v1/sign-in/otp", .None, wire, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn register(input: account.Registration) -> IssuedSession fails { Failure } {
+        let email: str = input.email
+        let name: str = input.name
+        let password: str = input.password
+        let wire = WireRegistration {
+            tag: "RegisterPassword"
+            email: email.clone()
+            name: name.clone()
+            password: password.clone()
+            client: native_client(input.client)
+        }
+        post_json<WireRegistration, IssuedSession>(base, "/v1/sign-up/password", .None, wire, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn begin_google(input: account.BeginGoogle) -> account.GoogleAuthorization fails { Failure } {
+        let challenge: str = input.code_challenge
+        let wire = WireBeginGoogle {
+            redirect_uri: input.redirect_uri.clone()
+            code_challenge: challenge.clone()
+            client: native_client(input.client)
+        }
+        post_json<WireBeginGoogle, account.GoogleAuthorization>(base, "/v1/oauth/google/start", .None, wire, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn exchange_google(input: account.ExchangeGoogle) -> IssuedSession fails { Failure } {
+        let verifier: str = input.code_verifier
+        let wire = WireExchangeGoogle {
+            code: input.code.clone()
+            code_verifier: verifier.clone()
+            client: native_client(input.client)
+        }
+        post_json<WireExchangeGoogle, IssuedSession>(base, "/v1/oauth/google/exchange", .None, wire, ACCOUNTS_TIMEOUT_MS)?
+    }
+
+    fn refresh(token: account.RefreshToken) -> account.SignedIn fails { Failure } {
+        let body = RefreshBody { refresh_token: token.clone() }
+        try {
+            post_json<RefreshBody, account.SignedIn>(base, "/v1/session/refresh", .None, body, ACCOUNTS_TIMEOUT_MS)?
+        } catch {
+            e => fail session_ending_as_signed_out(move e),
+        }
+    }
+
+    fn rename(access_token: str, input: account.Rename) -> access.Workspace.Organization fails { Failure } {
+        try {
+            post_json<account.Rename, access.Workspace.Organization>(
+                base,
+                "/v1/organization",
+                .Some(access_token.clone()),
+                input,
+                ACCOUNTS_TIMEOUT_MS,
+            )?
+        } catch {
+            e => fail session_ending_as_signed_out(move e),
+        }
+    }
+
+    fn sign_out(token: account.RefreshToken) fails { Failure } {
+        let body = RefreshBody { refresh_token: token.clone() }
+        let _ = post_json<RefreshBody, OkBody>(base, "/v1/session/logout", .None, body, ACCOUNTS_TIMEOUT_MS)?
+    }
+}
+
+priv fn session_ending_as_signed_out(move f: Failure) -> Failure {
+    match f {
+        .Refused { code: .Account { code }, message, .. } if is_session_ending_code(code) => {
+            .SignedOut { message: message.clone() }
+        },
+        other => other.clone(),
+    }
+}

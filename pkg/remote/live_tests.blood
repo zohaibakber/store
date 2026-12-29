@@ -1,0 +1,26 @@
+namespace remote
+
+test "live socket url and frame decoding match contract" {
+    let https = BaseUrl.parse("https://api.tabaaq.test/api/")?
+    assert(live_socket_url(https, "rep-1", .None) == "wss://api.tabaaq.test/api/sync/live?replicaId=rep-1")
+    assert(live_socket_url(https, "rep 1", .Some(65_536)) == "wss://api.tabaaq.test/api/sync/live?replicaId=rep%201&maxBytes=65536")
+
+    let http_local = BaseUrl.parse("http://127.0.0.1:8787")?
+    assert(live_socket_url(http_local, "rep-2", .None) == "ws://127.0.0.1:8787/api/sync/live?replicaId=rep-2")
+
+    assert(decode_live_frame("not json") is .None)
+
+    let hello = decode_live_frame("{\"_tag\":\"hello\",\"epoch\":\"1\",\"horizon\":\"5\"}")
+    assert(hello == .Some(.Hello { epoch: "1", horizon: authority.Sequence { n: 5 } }))
+
+    let wake = decode_live_frame("{\"_tag\":\"wake\",\"epoch\":\"1\",\"horizon\":\"6\"}")
+    assert(wake == .Some(.Wake { epoch: "1", horizon: authority.Sequence { n: 6 } }))
+
+    let resume = decode_live_frame("{\"_tag\":\"resume\",\"epoch\":\"2\",\"reason\":\"epoch_changed\",\"fromCommitSequence\":\"0\"}")
+    assert(resume == .Some(.Resume { epoch: "2", reason: .EpochChanged, from_commit_sequence: authority.Sequence { n: 0 } }))
+
+    assert(classify_live_close(.Abnormal) == .Abnormal)
+    assert(classify_live_close(.Clean(.Status { code: 4001, reason: "token expired" })) == .TokenExpired)
+    assert(classify_live_close(.Clean(.Status { code: 4003, reason: "revoked" })) == .Revoked)
+    assert(classify_live_close(.Clean(.Status { code: 1000, reason: "bye" })) == .Normal { code: 1000, reason: "bye" })
+}

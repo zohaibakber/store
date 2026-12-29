@@ -1,0 +1,425 @@
+namespace staff
+
+pub const MAX_NAME_LENGTH: u64 = 40
+pub const MAX_MEMBERS: u64 = 50
+pub const MIN_PIN_LENGTH: u64 = 4
+pub const MAX_PIN_LENGTH: u64 = 6
+pub const DEFAULT_AUTO_LOCK_MINUTES: u64 = 15
+pub const MAX_AUTO_LOCK_MINUTES: u64 = 240
+pub const MAX_EVENTS: u64 = 100
+pub const MAX_RECOVERY_CODE_INPUT_LENGTH: u64 = 64
+
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xC0 { n += 1 }
+        if b >= 0xF0 { n += 1 }
+    }
+    n
+}
+
+priv fn names_match(left: str, right: str) -> bool {
+    std.text.eq_fold(left.trim(), right.trim())
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Role {
+    Owner
+    Manager
+    Cashier
+}
+
+pub fn Role.rank(role: Role) -> u64 {
+    match role {
+        .Cashier => 0,
+        .Manager => 1,
+        .Owner => 2,
+    }
+}
+
+pub fn Role.sql_text(role: Role) -> str {
+    match role {
+        .Owner => "owner",
+        .Manager => "manager",
+        .Cashier => "cashier",
+    }
+}
+
+pub fn Role.from_sql_text(text: str) -> Role fails { sql.Error } {
+    match text {
+        "owner" => .Owner,
+        "manager" => .Manager,
+        "cashier" => .Cashier,
+        _ => fail .Decode,
+    }
+}
+
+impl sql.FromVal for Role {
+    fn from_val(v: sql.Val) -> Role fails { sql.Error } {
+        Role.from_sql_text(sql.FromVal.from_val<str>(v)?)?
+    }
+}
+
+impl sql.ToVal for Role {
+    fn to_val(role: Role) -> sql.Val fails { sql.Error } { sql.text(role.sql_text()) }
+}
+
+impl sql.Param for Role {
+    fn write_sql(role: Role, mut b: sql.QueryBuilder) { b.push_to_val(role) }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum AssignableRole {
+    Manager
+    Cashier
+}
+
+pub fn AssignableRole.to_role(role: AssignableRole) -> Role {
+    match role {
+        .Manager => .Manager,
+        .Cashier => .Cashier,
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Permission {
+    Sell
+    ManageStock
+    ViewReports
+    ManageShop
+}
+
+pub fn lowest_role(permission: Permission) -> Role {
+    match permission {
+        .Sell => .Cashier,
+        .ManageStock => .Manager,
+        .ViewReports => .Manager,
+        .ManageShop => .Owner,
+    }
+}
+
+pub fn role_allows(role: Role, permission: Permission) -> bool {
+    role.rank() >= lowest_role(permission).rank()
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum EventKind {
+    OwnerSetUp
+    StaffAdded
+    StaffUpdated
+    PinChanged
+    StaffRemoved
+    OwnerRecovered
+    RecoveryCodeRenewed
+    AutoLockChanged
+    DraftHandedOver
+    UnlockThrottled
+    StaffTurnedOff
+}
+
+pub fn EventKind.sql_text(kind: EventKind) -> str {
+    match kind {
+        .OwnerSetUp => "ownerSetUp",
+        .StaffAdded => "staffAdded",
+        .StaffUpdated => "staffUpdated",
+        .PinChanged => "pinChanged",
+        .StaffRemoved => "staffRemoved",
+        .OwnerRecovered => "ownerRecovered",
+        .RecoveryCodeRenewed => "recoveryCodeRenewed",
+        .AutoLockChanged => "autoLockChanged",
+        .DraftHandedOver => "draftHandedOver",
+        .UnlockThrottled => "unlockThrottled",
+        .StaffTurnedOff => "staffTurnedOff",
+    }
+}
+
+pub fn EventKind.from_sql_text(text: str) -> EventKind fails { sql.Error } {
+    match text {
+        "ownerSetUp" => .OwnerSetUp,
+        "staffAdded" => .StaffAdded,
+        "staffUpdated" => .StaffUpdated,
+        "pinChanged" => .PinChanged,
+        "staffRemoved" => .StaffRemoved,
+        "ownerRecovered" => .OwnerRecovered,
+        "recoveryCodeRenewed" => .RecoveryCodeRenewed,
+        "autoLockChanged" => .AutoLockChanged,
+        "draftHandedOver" => .DraftHandedOver,
+        "unlockThrottled" => .UnlockThrottled,
+        "staffTurnedOff" => .StaffTurnedOff,
+        _ => fail .Decode,
+    }
+}
+
+impl sql.FromVal for EventKind {
+    fn from_val(v: sql.Val) -> EventKind fails { sql.Error } {
+        EventKind.from_sql_text(sql.FromVal.from_val<str>(v)?)?
+    }
+}
+
+impl sql.ToVal for EventKind {
+    fn to_val(kind: EventKind) -> sql.Val fails { sql.Error } { sql.text(kind.sql_text()) }
+}
+
+impl sql.Param for EventKind {
+    fn write_sql(kind: EventKind, mut b: sql.QueryBuilder) { b.push_to_val(kind) }
+}
+
+@derive(Eq, Ord, Hash, std.Json)
+@std.Json(transparent)
+pub struct Id {
+    pub text: str
+}
+
+pub fn Id.new(text: str) -> Id { Id { text: text.clone() } }
+
+impl Show for Id {
+    fn show(id: Id, mut s: str) { s.push(id.text) }
+}
+
+impl sql.FromVal for Id {
+    fn from_val(v: sql.Val) -> Id fails { sql.Error } {
+        Id { text: sql.FromVal.from_val<str>(v)? }
+    }
+}
+
+impl sql.ToVal for Id {
+    fn to_val(id: Id) -> sql.Val fails { sql.Error } { sql.text(id.text) }
+}
+
+impl sql.Param for Id {
+    fn write_sql(id: Id, mut b: sql.QueryBuilder) { b.push_to_val(id) }
+}
+
+priv fn decode_scalar_at(s: str, at: u64) -> u32 {
+    let b0 = s.byte(at).to_u32()
+    if b0 < 0x80 { return b0 }
+    if b0 >= 0xC0 && b0 < 0xE0 && at + 1 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        return ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+    }
+    if b0 >= 0xE0 && b0 < 0xF0 && at + 2 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        let b2 = s.byte(at + 2).to_u32()
+        return ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+    }
+    if b0 >= 0xF0 && at + 3 < s.len() {
+        let b1 = s.byte(at + 1).to_u32()
+        let b2 = s.byte(at + 2).to_u32()
+        let b3 = s.byte(at + 3).to_u32()
+        return ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
+    }
+    b0
+}
+
+/// Matches JavaScript's `String.prototype.trim()` (Effect's `Schema.Trimmed`).
+priv fn is_trimmed_name(s: str) -> bool {
+    let n = utf16_len(s)
+    if n < 1 || n > MAX_NAME_LENGTH { return false }
+    if is_js_space(decode_scalar_at(s, 0)) { return false }
+    let last_start: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xC0 { last_start = i }
+    }
+    !is_js_space(decode_scalar_at(s, last_start))
+}
+
+priv fn is_pin_text(s: str) -> bool {
+    let n = s.len()
+    if n < MIN_PIN_LENGTH || n > MAX_PIN_LENGTH { return false }
+    for i in 0..n {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv type ValidName = str where is_trimmed_name(self)
+priv type ValidPin = str where is_pin_text(self)
+priv type ValidRecoveryInput = str where utf16_len(self) <= MAX_RECOVERY_CODE_INPUT_LENGTH
+priv type ValidAutoLock = u64 where self >= 1 && self <= MAX_AUTO_LOCK_MINUTES
+
+@derive(Eq)
+pub struct Name {
+    priv text: ValidName
+}
+
+pub fn Name.parse(text: str) -> Option<Name> {
+    if is_trimmed_name(text) { .Some(Name { text: ValidName(text.clone()) }) } else { .None }
+}
+
+pub fn Name.text(name: Name) -> str { name.text.clone() }
+
+impl Show for Name {
+    fn show(name: Name, mut s: str) { s.push(name.text) }
+}
+
+@derive(Eq)
+pub struct Pin {
+    priv digits: ValidPin
+}
+
+pub fn Pin.parse(digits: str) -> Option<Pin> {
+    if is_pin_text(digits) { .Some(Pin { digits: ValidPin(digits.clone()) }) } else { .None }
+}
+
+pub fn Pin.digits(pin: Pin) -> str { pin.digits.clone() }
+
+impl Show for Pin {
+    fn show(_pin: Pin, mut s: str) { s.push("<redacted>") }
+}
+
+@derive(Eq)
+pub struct RecoveryCode {
+    priv text: ValidRecoveryInput
+}
+
+pub fn RecoveryCode.parse(text: str) -> Option<RecoveryCode> {
+    if utf16_len(text) <= MAX_RECOVERY_CODE_INPUT_LENGTH {
+        .Some(RecoveryCode { text: ValidRecoveryInput(text.clone()) })
+    } else {
+        .None
+    }
+}
+
+pub fn RecoveryCode.text(code: RecoveryCode) -> str { code.text.clone() }
+
+impl Show for RecoveryCode {
+    fn show(_code: RecoveryCode, mut s: str) { s.push("<redacted>") }
+}
+
+@derive(Copy, Eq, Show)
+pub struct AutoLockMinutes {
+    priv minutes: ValidAutoLock
+}
+
+pub fn AutoLockMinutes.parse(minutes: u64) -> Option<AutoLockMinutes> {
+    if minutes >= 1 && minutes <= MAX_AUTO_LOCK_MINUTES {
+        .Some(AutoLockMinutes { minutes: ValidAutoLock(minutes) })
+    } else {
+        .None
+    }
+}
+
+pub fn AutoLockMinutes.value(a: AutoLockMinutes) -> u64 { a.minutes }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Member {
+    pub id: Id
+    pub name: str
+    pub role: Role
+}
+
+@derive(Eq, Show)
+pub enum State {
+    Disabled
+    Solo
+    Locked { staff: Vec<Member> }
+    Unlocked { actor: Member, staff: Vec<Member>, auto_lock_minutes: u64 }
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Event {
+    pub id: i64
+    pub at: u64
+    pub kind: EventKind
+    pub actor: Option<str>
+    pub subject: Option<str>
+}
+
+pub fn permits(state: State, permission: Permission) -> bool {
+    match state {
+        .Disabled => true,
+        .Solo => true,
+        .Locked { .. } => false,
+        .Unlocked { actor, .. } => role_allows(actor.role, permission),
+    }
+}
+
+pub fn lock_state(state: State) -> State {
+    match state {
+        .Unlocked { staff, .. } => .Locked { staff: staff.clone() },
+        other => other.clone(),
+    }
+}
+
+pub fn require_actor(state: State, permission: Permission) -> Member fails { Refusal } {
+    match state {
+        .Unlocked { actor, .. } => {
+            if role_allows(actor.role, permission) {
+                actor.clone()
+            } else {
+                fail Refusal.of(.Forbidden)
+            }
+        },
+        _ => fail Refusal.of(.Locked),
+    }
+}
+
+pub fn decide_set_up_owner(has_active_staff: bool) fails { Refusal } {
+    if has_active_staff { fail Refusal.of(.AlreadySetUp) }
+}
+
+pub fn decide_add_staff(active: [Member], name: str) fails { Refusal } {
+    if active.len() >= MAX_MEMBERS { fail Refusal.of(.TooManyStaff) }
+    for i in 0..active.len() {
+        if names_match(active[i].name, name) { fail Refusal.of(.NameTaken) }
+    }
+}
+
+pub fn decide_update_staff(active: [Member], id: Id, name: str, role: Role) -> Member
+    fails { Refusal }
+{
+    let found: Option<Member> = .None
+    for i in 0..active.len() {
+        if active[i].id == id {
+            found = .Some(active[i].clone())
+            break
+        }
+    }
+    let .Some(member) = found else { fail Refusal.of(.UnknownStaff) }
+    if (member.role is .Owner) != (role is .Owner) { fail Refusal.of(.OwnerIsFixed) }
+    for i in 0..active.len() {
+        if active[i].id != id && names_match(active[i].name, name) {
+            fail Refusal.of(.NameTaken)
+        }
+    }
+    member
+}
+
+pub fn decide_remove_staff(member: Option<Member>) -> Member fails { Refusal } {
+    let .Some(found) = member else { fail Refusal.of(.UnknownStaff) }
+    if found.role is .Owner { fail Refusal.of(.OwnerIsFixed) }
+    found.clone()
+}
+
+pub fn decide_hand_over_draft(roster_ids: [Id], from: Id, actor_id: Id)
+    fails { Refusal }
+{
+    if from == actor_id { fail Refusal.of(.UnknownStaff) }
+    for i in 0..roster_ids.len() {
+        if roster_ids[i] == from { return }
+    }
+    fail Refusal.of(.UnknownStaff)
+}
+
+priv fn compare_members(left: Member, right: Member) -> Ordering {
+    let left_owner = left.role is .Owner
+    let right_owner = right.role is .Owner
+    if left_owner && !right_owner { return .Less }
+    if !left_owner && right_owner { return .Greater }
+    let l = std.text.lower(left.name)
+    let r = std.text.lower(right.name)
+    if l < r { .Less } else if l > r { .Greater } else { .Equal }
+}
+
+priv fn sort_members(mut members: Vec<Member>) {
+    members.sort_by({ a, b => compare_members(a, b) })
+}
