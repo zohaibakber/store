@@ -96,7 +96,7 @@ pub layer Session.Live(state: SessionState): Session needs { Accounts, Vault, st
     }
 
     fn adopt(issued: IssuedSession) fails { Failure } {
-        let next = Tokens.from_issued(issued)
+        let next = Tokens.from_issued(issued, now_ms())
         let old_owner: u64 = state.inner.with_mutex { mut inner =>
             let prev = inner.owner
             inner.owner += 1
@@ -260,7 +260,7 @@ priv fn do_refresh(state: SessionState, owner: u64, refused_token: Option<str>) 
                 let saved = try { Vault.save(signed_in.refresh_token)?; true } catch {
                     VaultError.ReadFailed { .. } | VaultError.WriteFailed { .. } => false,
                 }
-                let next = Tokens.from_signed_in(signed_in)
+                let next = Tokens.from_signed_in(signed_in, now_ms())
                 inner.tokens = .Some(next.clone())
                 inner.unsaved = !saved
                 .Ok(next)

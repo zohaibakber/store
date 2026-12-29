@@ -9,6 +9,9 @@ pub struct Bearer {
     pub role: access.Role
     pub email: str
     pub name: str
+    /// Seconds, on the server's clock.
+    pub iat: Option<u64> = .None
+    pub exp: Option<u64> = .None
 }
 
 pub fn bearer_of(token: str) -> Option<Bearer> {

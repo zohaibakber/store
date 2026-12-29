@@ -706,6 +706,17 @@ priv fn token_for(org: str, user: str) -> str {
     "h.${std.enc.base64_str(std.json.encode(bearer), .UrlNoPad)}.s"
 }
 
+test "a token lasts its hour on a computer whose clock is wrong" {
+    let hour_from = 1_700_000_000u64
+    let token = "h.${std.enc.base64_str(std.json.encode(Bearer {
+        sub: "u", org: "o", org_name: "Shop", role: .Owner, email: "a@b.test", name: "Ali"
+        iat: .Some(hour_from), exp: .Some(hour_from + 3_600)
+    }), .UrlNoPad)}.s"
+    let days_ahead: u64 = (hour_from + 400_000) * 1_000
+    let issued = IssuedSession { access_token: token, access_expires_at: (hour_from + 3_600) * 1_000, refresh_token: "r", refresh_expires_at: 0, workspace: .None }
+    assert(Tokens.from_issued(issued, days_ahead).access_expires_at == days_ahead + 3_600_000)
+}
+
 test "a shop never gets another member's token" {
     provide { std.sys.Host } {
         let vault_store = MemoryVaultStore.new()
