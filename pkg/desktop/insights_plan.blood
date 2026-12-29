@@ -18,15 +18,20 @@ pub struct OnOrderLine {
     priv line_id: str
 }
 
-/// Every line of each order on the way, so an order's progress counts its other products too.
-priv fn all_lines(found: inventory.OpenLines) -> Vec<shop.Saved<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
-    let lines: Vec<shop.Saved<shop.PurchaseOrder.Item>> = []
-    for order in found.orders {
-        if inventory.purchase_order_detail(order.id)?.order is .Some(detail) {
-            for item in detail.items { lines.push(item.clone()) }
-        }
+/// Every line of each order on the way, by order, so an order's progress counts its other products too.
+priv fn all_lines(orders: [shop.Saved<shop.PurchaseOrder>]) -> Map<str, Vec<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, Vec<shop.PurchaseOrder.Item>> = Map.new()
+    let ids: Vec<shop.Id<shop.PurchaseOrder>> = []
+    for i in 0..orders.len { ids.push(orders[i].id.clone()) }
+    if ids.is_empty() { return out }
+    let rows = sql"SELECT * FROM purchase_order_items WHERE purchase_order_id IN ${sql.list(ids)}".query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+    for row in rows {
+        let order: str = row.entity.line.purchase_order_id.text.clone()
+        let held = out.lookup(order) ?? []
+        held.push(row.entity.clone())
+        out.insert(order, move held)
     }
-    lines
+    out
 }
 
 priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> StockPlan needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -43,29 +48,34 @@ priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> Stoc
         }
     }
     let found = inventory.open_order_lines([product.clone()])?
-    let everything = all_lines(found)?
-    let suppliers = inventory.suppliers()?
+    let everything = all_lines(found.orders.view_of())?
+    let suppliers: Map<str, str> = Map.new()
+    for one in inventory.suppliers()? {
+        let id: str = one.id.text.clone()
+        suppliers.insert(id, name_of(one.entity.name))
+    }
+    let orders: Map<str, u64> = Map.new()
+    for i in 0..found.orders.len() {
+        let id: str = found.orders[i].id.text.clone()
+        orders.insert(id, i)
+    }
     let lines: Vec<OnOrderLine> = []
     let on_order: u64 = 0
     for item in found.lines {
-        for order in found.orders {
-            if order.id != item.entity.line.purchase_order_id { continue }
-            let remaining = purchasing.remaining(item.entity)
-            on_order += remaining
-            let supplier: str = "Unknown supplier"
-            for one in suppliers {
-                if one.id == order.entity.supplier_id { supplier = name_of(one.entity.name) }
-            }
-            let ordered: Vec<shop.PurchaseOrder.Item> = [line.entity.clone() for line in everything if line.entity.line.purchase_order_id == order.id]
-            let progress = purchasing.progress(order.entity.status, ordered.view_of()).label()
-            lines.push(OnOrderLine {
-                order_id: order.id.text.clone()
-                order_number: order.entity.order_number.n
-                title: "Order ${shop.format_order_number(order.entity.order_number)} · $supplier"
-                due: "$progress · ${counted(remaining, "unit")} due"
-                line_id: item.id.text.clone()
-            })
-        }
+        let .Some(i) = orders.lookup(item.entity.line.purchase_order_id.text) else { continue }
+        let order: view shop.Saved<shop.PurchaseOrder> = found.orders[i]
+        let remaining = purchasing.remaining(item.entity)
+        on_order += remaining
+        let supplier = suppliers.lookup(order.entity.supplier_id.text) ?? "Unknown supplier"
+        let ordered = everything.lookup(order.id.text) ?? []
+        let progress = purchasing.progress(order.entity.status, ordered.view_of()).label()
+        lines.push(OnOrderLine {
+            order_id: order.id.text.clone()
+            order_number: order.entity.order_number.n
+            title: "Order ${shop.format_order_number(order.entity.order_number)} · $supplier"
+            due: "$progress · ${counted(remaining, "unit")} due"
+            line_id: item.id.text.clone()
+        })
     }
     lines.sort_by { a, b =>
         if a.order_number < b.order_number { .Less } else if a.order_number > b.order_number { .Greater } else { std.text.cmp(a.line_id, b.line_id) }

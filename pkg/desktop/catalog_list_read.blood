@@ -54,11 +54,14 @@ pub fn products_found(q: ProductsQuery) -> ProductsFound needs { sql.Db, std.sys
         size: LIST_PAGE
     })?
     let found = inventory.products_by_id([row.id.clone() for row in rows])?
+    let at: Map<str, u64> = Map.new()
+    for i in 0..found.len() {
+        let id: str = found[i].product.id.text.clone()
+        at.insert(id, i)
+    }
     let lines: Vec<ProductRow> = []
     for row in rows {
-        for p in found {
-            if p.product.id == row.id { lines.push(product_row(p)) }
-        }
+        if at.lookup(row.id.text) is .Some(i) { lines.push(product_row(found[i])) }
     }
     ProductsFound { lines, total, page }
 }
