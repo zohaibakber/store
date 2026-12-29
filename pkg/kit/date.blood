@@ -149,7 +149,7 @@ pub fn date_picker<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str,
     }
 }
 
-priv fn month_grid<Msg: std.Storable>(mut v: ui.View<Msg>, cursor: Day, chosen: Option<Day>, t: Theme, send: |DateMsg| -> Msg) {
+priv fn month_grid<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, cursor: Day, chosen: Option<Day>, t: Theme, send: |DateMsg| -> Msg) {
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.popover), border: .Some(t.border), border_w: 1.0, radius: RADIUS_LG, pad: ui.Insets.all(8.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.12 })
     v.col("month", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug, gap: 4.0, style: panel }) { mut v =>
         v.row("title", ui.Box { h: .Fixed { pt: CONTROL_SM }, align: .Center }) { mut v =>
@@ -187,6 +187,7 @@ priv fn month_grid<Msg: std.Storable>(mut v: ui.View<Msg>, cursor: Day, chosen: 
                                 focus_for: id
                             })
                             v.button_box("day", "${d.day}", .Fill, .Fill, st, send(.Pick(d)))
+                            v.on_key(.Enter, ui.Mods {}, send(.Pick(d)))
                             v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                         }
                     }
