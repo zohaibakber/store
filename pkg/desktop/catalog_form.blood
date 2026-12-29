@@ -232,9 +232,9 @@ pub fn editor_update(mut s: ProductEditor, msg: ProductEditorMsg, m: Model, mut 
                 }
             }
         }
-        .List { field, msg } => {
+        .List { field, msg: own } => {
             let choices = editor_choices(s, m, field)
-            if editor_list(mut s, field, msg, choices.len()) is .Some(at) && at < choices.len() {
+            if editor_list(mut s, field, own, choices.len()) is .Some(at) && at < choices.len() {
                 editor_set(mut s, field, choices[at])
             }
         }

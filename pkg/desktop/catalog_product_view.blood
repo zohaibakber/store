@@ -18,7 +18,7 @@ pub fn product_page_actions(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     kit.button(mut v, "edit", "Edit", kit.ButtonSpec { icon: .Some(.PencilEdit02) }, t, to_product(.Edit))
     kit.button(mut v, "add", "Add stock", kit.ButtonSpec { kind: .Default, icon: .Some(.PlusSign) }, t, to_product(.AddStock))
-    kit.menu(mut v, "more", "More actions", .MoreHorizontal, 1, s.actions, 180.0, t, { _i => "Delete product".clone() }, { msg => to_product(.Actions(msg)) })
+    kit.menu(mut v, "more", "More actions", .MoreHorizontal, 1, s.actions, 180.0, t, { _i => "Delete product" }, { msg => to_product(.Actions(msg)) })
     v.key(.Char { ch: 'e' }, ui.Mods {}, to_product(.Edit))
     v.key(.Char { ch: 'a' }, ui.Mods {}, to_product(.AddStock))
 }
@@ -105,7 +105,7 @@ priv fn details_card(s: ProductPage, m: Model, product: ProductShown, mut v: ui.
             v.space()
             if manage {
                 kit.select(mut v, "visibility", "Visibility", 2, .Some(if product.visible { 0 } else { 1 }), s.visibility, 232.0, t,
-                    { i => if i == 0 { "Visible to customers".clone() } else { "Hidden from customers".clone() } },
+                    { i => if i == 0 { "Visible to customers" } else { "Hidden from customers" } },
                     { msg => to_product(.Visibility(msg)) })
             }
         }

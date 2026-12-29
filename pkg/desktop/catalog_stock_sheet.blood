@@ -82,10 +82,15 @@ priv fn stock_about(s: StockSheet) -> str {
     }
 }
 
-priv fn quantity(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, error: str, width: f32, send: |move str| -> Msg) {
-    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 4.0 }) { mut v =>
-        kit.labelled(mut v, "field", label, t) { mut v =>
-            kit.input(mut v, "control", label, value, kit.FieldLook { invalid: !error.is_empty() }, t, send)
+priv struct CountText {
+    key: str
+    label: str
+}
+
+priv fn quantity(mut v: ui.View<Msg>, t: kit.Theme, words: CountText, value: str, error: str, width: f32, send: |move str| -> Msg) {
+    v.col(words.key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.labelled(mut v, "field", words.label, t) { mut v =>
+            kit.input(mut v, "control", words.label, value, kit.FieldLook { invalid: !error.is_empty() }, t, send)
         }
         problem(mut v, t, "error", error)
     }
@@ -117,7 +122,7 @@ pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, 
                 problem(mut v, t, "error", number_error)
             }
         } else {
-            quantity(mut v, t, "units", units_label, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
         }
         v.col("date", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>
             expiry_draw(mut v, t, s.expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
@@ -129,8 +134,8 @@ pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, 
     }
     if s.tracks_packs {
         v.row("second", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
-            quantity(mut v, t, "packs", "Sealed packs", s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })
-            quantity(mut v, t, "units", units_label, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+            quantity(mut v, t, CountText { key: "packs", label: "Sealed packs" }, s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })
+            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
         }
     }
     v.space()

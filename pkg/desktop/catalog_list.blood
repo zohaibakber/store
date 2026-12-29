@@ -69,42 +69,6 @@ pub fn filter_index(column: FilterColumn) -> u64 {
     }
 }
 
-pub fn sort_of_column(column: ProductColumn) -> Option<inventory.ProductSort> {
-    match column {
-        .Name => .Some(.Name)
-        .UnitPrice => .Some(.UnitPrice)
-        .RetailPrice => .Some(.RetailPrice)
-        .PurchasePrice => .Some(.PurchasePrice)
-        .Aisle => .Some(.Aisle)
-        .UnitsPerPack => .Some(.UnitsPerPack)
-        .Updated => .Some(.UpdatedAt)
-        .Category | .Stock | .Status | .Composition => .None
-    }
-}
-
-priv fn sort_name(sort: inventory.ProductSort) -> str {
-    match sort {
-        .Name => ""
-        .Aisle => "aisle"
-        .UnitsPerPack => "unitsPerPack"
-        .PurchasePrice => "purchasePrice"
-        .RetailPrice => "retailPrice"
-        .UnitPrice => "unitPrice"
-        .UpdatedAt => "updatedAt"
-    }
-}
-
-priv fn sort_named(name: str) -> inventory.ProductSort {
-    for sort in product_sorts() {
-        if sort_name(sort) == name { return sort }
-    }
-    .Name
-}
-
-priv fn product_sorts() -> [inventory.ProductSort; 7] {
-    [.Name, .Aisle, .UnitsPerPack, .PurchasePrice, .RetailPrice, .UnitPrice, .UpdatedAt]
-}
-
 pub fn ProductList.start(route: Route) -> ProductList {
     let query = ProductsQuery { search: "", category: "", aisle: "", composition: "", strength: "", sort: .Name, descending: false, page: 0 }
     if route is .Products { q, category, aisle, composition, strength, sort, desc, page } {
@@ -120,19 +84,6 @@ pub fn ProductList.start(route: Route) -> ProductList {
         }
     }
     ProductList { query, prior: .None, draft: .None, filters: [FilterBox {}, FilterBox {}, FilterBox {}, FilterBox {}], chosen: [] }
-}
-
-priv fn route_of(q: ProductsQuery) -> Route {
-    .Products {
-        q: q.search.clone()
-        category: q.category.clone()
-        aisle: q.aisle.clone()
-        composition: q.composition.clone()
-        strength: q.strength.clone()
-        sort: sort_name(q.sort)
-        desc: q.descending
-        page: q.page
-    }
 }
 
 priv fn copy_query(q: ProductsQuery) -> ProductsQuery {
@@ -172,58 +123,6 @@ priv fn catalog_again(mut s: ProductList, m: Model, mut t: Turn, change: |mut Pr
     next.page = 0
     change(mut next)
     catalog_ask(mut s, move next, m, mut t)
-}
-
-pub fn filter_value(q: ProductsQuery, column: FilterColumn) -> view str {
-    match column {
-        .Category => q.category
-        .Composition => q.composition
-        .Aisle => q.aisle
-        .Strength => q.strength
-    }
-}
-
-/// The choices a filter offers for what is typed in it; "Any" comes first when nothing is.
-pub fn filter_choices(s: ProductList, m: Model, column: FilterColumn) -> Vec<(str, str)> {
-    let typed = s.filters[filter_index(column)].typed
-    let needle = match typed {
-        .Some(text) => std.text.lower(text.trim())
-        .None => ""
-    }
-    let out: Vec<(str, str)> = []
-    if needle.is_empty() { out.push(("Any", "")) }
-    if column == .Category {
-        if m.answer(.Categories) is .Some(.Categories(rows)) {
-            for row in rows {
-                let name: str = row.entity.name.text.clone()
-                let id: str = row.id.text.clone()
-                if std.text.lower(name).contains(needle) { out.push((name, id)) }
-            }
-        }
-        return out
-    }
-    if m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) {
-        let list: view Vec<str> = match column {
-            .Composition => values.compositions
-            .Aisle => values.aisles
-            _ => values.strengths
-        }
-        for value in list {
-            if std.text.lower(value).contains(needle) { out.push((value.clone(), value.clone())) }
-        }
-    }
-    out
-}
-
-pub fn column_shown(s: ProductList, column: ProductColumn, has_aisles: bool) -> bool {
-    for i in 0..s.chosen.len() {
-        if s.chosen[i].0 == column { return s.chosen[i].1 }
-    }
-    match column {
-        .Aisle => has_aisles
-        .UnitPrice | .PurchasePrice | .UnitsPerPack | .Updated => false
-        _ => true
-    }
 }
 
 pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t: Turn) {
@@ -300,10 +199,10 @@ pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t:
             s.filters[i].list.restart()
             s.filters[i].list.open = true
         }
-        .FilterList { column, msg } => {
+        .FilterList { column, msg: own } => {
             let choices = filter_choices(s, m, column)
             let i = filter_index(column)
-            let picked = s.filters[i].list.apply(msg, choices.len())
+            let picked = s.filters[i].list.apply(own, choices.len())
             if !s.filters[i].list.open { s.filters[i].typed = .None }
             if picked is .Some(at) {
                 let value = choices[at].1.clone()

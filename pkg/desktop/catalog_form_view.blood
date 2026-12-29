@@ -47,17 +47,25 @@ priv fn suggest(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, m: Model, f
     }
 }
 
-priv fn plain(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, field: EditorText, key: str, label: str, hint: str, about: str, price: bool, w: f32, error: str) {
-    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
-        kit.text(mut v, "label", label, kit.TEXT_SM, .Medium, t.fg)
+/// What a plain field says around its box.
+priv struct PlainText {
+    key: str
+    label: str
+    hint: str = ""
+    about: str = ""
+}
+
+priv fn plain(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, field: EditorText, words: PlainText, price: bool, w: f32, error: str) {
+    v.col(words.key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.text(mut v, "label", words.label, kit.TEXT_SM, .Medium, t.fg)
         v.row("line", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             let room = if price { w - 40.0 } else { w }
-            kit.input(mut v, "control", hint, editor_value(s, field), kit.FieldLook { w: .Fixed { pt: room }, invalid: !error.is_empty(), numeric: price }, t,
+            kit.input(mut v, "control", words.hint, editor_value(s, field), kit.FieldLook { w: .Fixed { pt: room }, invalid: !error.is_empty(), numeric: price }, t,
                 { move text => to_editor(.Text { field, text }) })
             if price { kit.text(mut v, "currency", "PKR", kit.TEXT_SM, .Regular, t.muted_fg) }
         }
         if error.is_empty() {
-            if !about.is_empty() { note(mut v, t, "about", about) }
+            if !words.about.is_empty() { note(mut v, t, "about", words.about) }
         } else {
             problem(mut v, t, "error", error)
         }
@@ -135,18 +143,18 @@ pub fn editor_draw(s: ProductEditor, m: Model, mut v: ui.View<Msg>) {
         v.row("size", ui.Box { h: .Hug, gap: GAP, align: .Start }) { mut v =>
             strength_field(mut v, t, s, half, error_for(errors, .Strength))
             if packs {
-                plain(mut v, t, s, .UnitsPerPack, "per-pack", "Units per pack", "1", "", false, half, error_for(errors, .UnitsPerPack))
+                plain(mut v, t, s, .UnitsPerPack, PlainText { key: "per-pack", label: "Units per pack", hint: "1" }, false, half, error_for(errors, .UnitsPerPack))
             }
         }
         kit.rule(mut v, "line", t)
         v.row("prices", ui.Box { h: .Hug, gap: GAP, align: .Start }) { mut v =>
             if packs {
-                plain(mut v, t, s, .PurchasePrice, "purchase", "Purchase price", "", "Cost of one pack", true, third, error_for(errors, .PurchasePrice))
-                plain(mut v, t, s, .RetailPrice, "retail", "Retail price", "", "Price of one pack", true, third, error_for(errors, .RetailPrice))
-                plain(mut v, t, s, .UnitPrice, "unit", "Unit price", "", "Retail ÷ units per pack", true, third, error_for(errors, .UnitPrice))
+                plain(mut v, t, s, .PurchasePrice, PlainText { key: "purchase", label: "Purchase price", about: "Cost of one pack" }, true, third, error_for(errors, .PurchasePrice))
+                plain(mut v, t, s, .RetailPrice, PlainText { key: "retail", label: "Retail price", about: "Price of one pack" }, true, third, error_for(errors, .RetailPrice))
+                plain(mut v, t, s, .UnitPrice, PlainText { key: "unit", label: "Unit price", about: "Retail ÷ units per pack" }, true, third, error_for(errors, .UnitPrice))
             } else {
-                plain(mut v, t, s, .PurchasePrice, "purchase", "Purchase price", "", "", true, third, error_for(errors, .PurchasePrice))
-                plain(mut v, t, s, .UnitPrice, "unit", "Retail price", "", "", true, third, error_for(errors, .UnitPrice))
+                plain(mut v, t, s, .PurchasePrice, PlainText { key: "purchase", label: "Purchase price" }, true, third, error_for(errors, .PurchasePrice))
+                plain(mut v, t, s, .UnitPrice, PlainText { key: "unit", label: "Retail price" }, true, third, error_for(errors, .UnitPrice))
             }
         }
         suggest(mut v, t, s, m, .Aisle, "aisle", "Aisle", s.aisles, third, error_for(errors, .Aisle))
