@@ -17,6 +17,7 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`receipt`**: invoices as PDF, on A4 and on 80 mm and 58 mm rolls.
 - **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
 - **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A long queue of unsent commands is still slow to catch up.
+- **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
 - **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
 
 ## The remote server
@@ -52,7 +53,10 @@ A person at a Windows computer still has to try printing on a real roll printer,
 
 ## Worth knowing about Blood 0.0.25
 
+- 0.0.26 is out and breaks many APIs. Move to it once the packages being written now are merged, before the screens.
+- Two desktop apps by Blood's makers are worth reading: [`switchblade`](https://github.com/anomalyco/switchblade), MIT, for services, updates and a Windows installer, and [`crypt`](https://github.com/anomalyco/crypt), which has no licence, so read it and copy nothing.
 - Statements in a transaction must run under `provide { sql.InTx(tx.id()) }`, or they wait for the transaction and fail `Busy`.
+- `std.path.parent`, `file_name` and `extension` split on `/` only. For a path that may be a Windows one, use `std.path.OsPath`.
 - `bsqlite` has no correlated subqueries in `WHERE` and no `json_group_array`.
 - `r#"..."#` strings don't interpolate, and a value the `html"..."` template can't place safely is left out without an error. In a script, wrap it in `html.json(value)`.
 - A `priv` method can only be called in its own file. A `priv` function works across the package.

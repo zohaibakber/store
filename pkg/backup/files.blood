@@ -39,6 +39,15 @@ priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
     }
 }
 
+priv fn same_file(a: str, b: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !(file_exists(a)?) || !(file_exists(b)?) { return false }
+    try {
+        std.sys.Fs.resolve(a)? == std.sys.Fs.resolve(b)?
+    } catch {
+        std.sys.IoError { .. } => fail .Storage { detail: "The workspace file could not be checked." },
+    }
+}
+
 /// Returns `Some(size)` for a regular file, `None` when absent, or fails for non-files.
 priv fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } fails { Error } {
     let exists = file_exists(path)?

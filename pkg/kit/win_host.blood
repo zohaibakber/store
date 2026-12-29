@@ -1,12 +1,5 @@
 namespace kit
 
-/// Locates the `fonts` folder beside the running Windows executable via `GetModuleFileNameW`.
-priv fn win_fonts_dir() -> str needs { std.sys.Process } {
-    let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "fonts" }
-    let parent = std.path.parent(exe) catch { std.NotFound => return "fonts" }
-    std.path.join(parent, "fonts")
-}
-
 /// Parses `reg query ... /v AppsUseLightTheme` output. `0x0` means Windows dark mode for apps.
 priv fn parse_win_apps_use_light_theme(stdout: str) -> bool {
     for raw in stdout.lines() {

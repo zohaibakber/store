@@ -8,9 +8,8 @@ test "Windows AppsUseLightTheme registry output parses dark and light" {
     assert !parse_win_apps_use_light_theme("")
 }
 
-@target(os: "windows")
-test "Windows fonts_dir locates the fonts folder beside the executable" {
-    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.SystemProcess } {
+test "the fonts are looked for beside the program" {
+    provide { std.sys.Env.Test, std.sys.SystemProcess } {
         let dir = fonts_dir()
         assert dir.ends_with("fonts")
         assert dir != "fonts"

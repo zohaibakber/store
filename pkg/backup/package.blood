@@ -4,6 +4,7 @@ Package {
     name: "backup"
     version: "0.1.0"
     caps: [.Clock, .Fs, .Random, .Stdio]
+    test_caps: [.Env]
     deps: [
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

@@ -122,23 +122,17 @@ pub fn catalog_contents(counts: Counts) -> str {
     }
 }
 
-/// Base file name after the last `/` or `\`.
+/// The last part of `path`, by the system's own separators.
 pub fn file_name_of(path: str) -> str {
-    let n = path.len()
-    let cut: u64 = 0
-    for i in 0..n {
-        let b = path.byte(i)
-        if b == '/' || b == '\\' {
-            cut = i + 1
-        }
-    }
-    if cut >= n { "" } else { path[cut..n].clone() }
+    let p = std.path.OsPath.from_str(path)
+    let .Some(name) = p.file_name() else { return "" }
+    std.text.from_utf8_slice(name) catch { std.Malformed { .. } => "" }
 }
 
-/// Parent directory of `path`, or `.` when it has none.
+/// The folder `path` is in, or `.` when it names none.
 pub fn parent_dir_of(path: str) -> str {
-    match try { std.path.parent(path)? } {
-        .Ok(p) if !p.is_empty() => p,
-        _ => ".",
-    }
+    let p = std.path.OsPath.from_str(path)
+    let .Some(folder) = p.parent() else { return "." }
+    if folder.is_empty() { return "." }
+    std.text.from_utf8_slice(folder) catch { std.Malformed { .. } => "." }
 }
