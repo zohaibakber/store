@@ -78,10 +78,14 @@ pub fn sidebar_head(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 
 pub fn sidebar_foot(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let said = issue(m)
+    let manages = m.permits(.ManageShop)
     if said is .Some(words) && m.shop.kind == .Organization {
         v.col("sync", ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
             v.describe_live_polite()
             kit.paragraph(mut v, "words", words, kit.TEXT_XS, .Regular, t.destructive, .Start)
+            if words.starts_with("Sign in") && manages {
+                row_button(mut v, "sign-in-again", "Sign in", .Login01, t, .SignIn)
+            }
             if m.shop.sync is .Some(view) {
                 if view.state is .Rejected { .. } {
                     row_button(mut v, "act", "Dismiss", .Cancel01, t, .Issue)
@@ -95,7 +99,6 @@ pub fn sidebar_foot(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
         .Some(.Unlocked { actor, .. }) => .Some(actor.clone())
         _ => .None
     }
-    let manages = m.permits(.ManageShop)
     if m.shop.menu == .Some(.Person) {
         if actor is .Some(_) {
             kit.button(mut v, "lock", "Lock", kit.ButtonSpec { kind: .Ghost, size: .Sm, icon: .Some(.SquareLock02), fill: true }, t, .Lock)
