@@ -647,7 +647,9 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
             .Retry => control.changed()
             .Asked => forecasts.ask()
             .Move => {
-                if !moving {
+                if !is_owner() {
+                    tell(io, .Move(.Failed(backup.error_message(.OwnerOnly))))
+                } else if !moving {
                     serving.local = local_records(files)
                     if serving.local.rows > 0 {
                         moving = true
@@ -657,7 +659,9 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                 }
             }
             .CancelMove => {
-                if !moving {
+                if !is_owner() {
+                    tell(io, .Move(.Failed(backup.error_message(.OwnerOnly))))
+                } else if !moving {
                     let cancelled: Option<bool> = try { provide { sql.sqlite.Open(files.local_shop(), .{ busy_ms: BUSY_MS }) } { replica.discard_publish()? } }
                     serving.local = local_records(files)
                     offer_news(io, serving)
