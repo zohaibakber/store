@@ -207,13 +207,24 @@ priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, bas
         provide { StubAccounts, remote.Vault.Memory(vault), remote.Session.Live(session) } {
             net_lane(jobs, out, files)
         }
+    } else if base.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()) } { net_over(jobs, out, files, base, session) }
     } else {
-        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base) } {
-            if std.os.target() is .Windows {
-                provide { remote.Vault.Dpapi(files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
-            } else {
-                provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } { net_lane(jobs, out, files) }
-            }
+        provide { http.DnsLookup, http.Client.Live } { net_over(jobs, out, files, base, session) }
+    }
+}
+
+/// The HTTP client refuses cleartext and private addresses; a server on this computer needs both.
+priv fn local_server() -> http.ClientFetchConfig { http.ClientFetchConfig { allow_http: true, allow_private_ips: true } }
+
+priv fn net_over(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: remote.BaseUrl, session: remote.SessionState)
+    needs { kit.WindowInbox, remote.DpapiSys, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    provide { remote.Accounts.Live(base) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } { net_lane(jobs, out, files) }
         }
     }
 }
@@ -223,6 +234,10 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 {
     if stub {
         provide { StubAccounts, platform.Browser.Live } { browser_lane(jobs, out, stub, waits) }
+    } else if base.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()), remote.Accounts.Live(base), platform.Browser.Live } {
+            browser_lane(jobs, out, stub, waits)
+        }
     } else {
         provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), platform.Browser.Live } {
             browser_lane(jobs, out, stub, waits)

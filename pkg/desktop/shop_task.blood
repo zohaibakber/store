@@ -743,13 +743,21 @@ priv fn run_sync(servers: Remote, requests: std.sync.Channel<ShopRequest>, contr
         provide { StubAccounts, StubSync(server), remote.Vault.Memory(servers.vault), remote.Session.Live(servers.session), Watching(requests), http.DnsLookup } {
             sync.run(control, servers.api, label)
         }
+    } else if servers.api.is_loopback_http() {
+        provide { http.DnsLookup, http.ClientFetch(local_server()) } { sync_over(servers, requests, control, label) }
     } else {
-        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api), Watching(requests) } {
-            if std.os.target() is .Windows {
-                provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
-            } else {
-                provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
-            }
+        provide { http.DnsLookup, http.Client.Live } { sync_over(servers, requests, control, label) }
+    }
+}
+
+priv fn sync_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, label: Option<str>)
+    needs { sql.Db, remote.DpapiSys, http.Client, http.HostLookup, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.tasks.Tasks }
+{
+    provide { remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api), Watching(requests) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
         }
     }
 }
@@ -763,17 +771,25 @@ priv fn move_lane(servers: Remote, requests: std.sync.Channel<ShopRequest>, file
             provide { StubAccounts, StubSync(server), remote.Vault.Memory(servers.vault), remote.Session.Live(servers.session) } {
                 publish_local(requests, files, ask.member)
             }
+        } else if servers.api.is_loopback_http() {
+            provide { http.DnsLookup, http.ClientFetch(local_server()) } { publish_over(servers, requests, files, ask.member) }
         } else {
-            provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api) } {
-                if std.os.target() is .Windows {
-                    provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { publish_local(requests, files, ask.member) }
-                } else {
-                    provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { publish_local(requests, files, ask.member) }
-                }
-            }
+            provide { http.DnsLookup, http.Client.Live } { publish_over(servers, requests, files, ask.member) }
         }
         if std.tasks.scope_cancelled() { return }
         let _ = requests.try_send(.Moved(move end))
+    }
+}
+
+priv fn publish_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, files: Files, target: shop.Member) -> MoveEnd
+    needs { remote.DpapiSys, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    provide { remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api) } {
+        if std.os.target() is .Windows {
+            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
+        } else {
+            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
+        }
     }
 }
 
