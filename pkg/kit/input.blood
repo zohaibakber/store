@@ -32,6 +32,11 @@ pub fn input<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label
     boxed(mut v, key, label, value, look, t, send) { mut _v => {} }
 }
 
+/// [[input]] with key bindings attached directly to its text field while it has focus.
+pub fn input_with_keys<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
+    boxed(mut v, key, label, value, look, t, send, keys)
+}
+
 /// `keys` runs right after the field is declared, so what it binds fires while the field has focus.
 priv fn boxed<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
     let h = look.size.height()
