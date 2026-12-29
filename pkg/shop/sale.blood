@@ -92,7 +92,7 @@ priv fn customer_name(name: Option<str>) -> Option<str> {
         if start == text.len() { start = i }
         end = i + std.text.scalar_len(text.byte(i))
     }
-    if start < end { .Some(text[start..end]) } else { .None }
+    if start < end { .Some(text[start..end].clone()) } else { .None }
 }
 
 /// A take whose batch has been read and drawn down.
