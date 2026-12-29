@@ -94,7 +94,7 @@ priv fn manifest_timeout() -> http.ClientTimeout {
 /// Fetches and parses the feed's manifest, returning `Some(manifest)` only when strictly newer
 /// than `current`. Never returns a downgrade or equal version.
 pub fn check_feed(feed: Feed, current: semver.Version) -> Option<Manifest>
-    needs { http.Client, std.sys.Clock }
+    needs { http.Client }
     fails { Error }
 {
     let url = feed.manifest_url()
@@ -126,7 +126,9 @@ priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
     let raw = opened.header("content-length") ?? return .None
     let trimmed = raw.trim()
     if trimmed.is_empty() { return .None }
-    let n = std.num.parse_u64(trimmed) catch { _ => return .None }
+    let n = std.num.parse_u64(trimmed) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
     .Some(n)
 }
 
@@ -141,7 +143,7 @@ pub fn download_verified(
     max_bytes: u64,
     allow_insecure_http: bool,
     on_progress: |u8| -> (),
-) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { Error } {
+) needs { http.Client, std.sys.Fs } fails { Error } {
     validate_url(url, allow_insecure_http)?
     let req = http.ClientRequest.get(url)
         .with_timeout(fetch_timeout())
@@ -188,7 +190,7 @@ pub fn download_verified(
             }
             let data = chunk.data.view_of()
             temp.write_all(data) catch {
-                _ => {
+                std.sys.IoError { .. } => {
                     stream_err = .Some(.Io { message: "Could not write update data to disk." })
                     break
                 },
@@ -290,7 +292,9 @@ pub fn install_appimage(
         _ => fail .Io { message: "Could not replace AppImage atomically." },
     }
     if dest != current_appimage {
-        std.sys.Fs.remove(current_appimage) catch { _ => () }
+        std.sys.Fs.remove(current_appimage) catch {
+            std.sys.IoError { .. } => (),
+        }
     }
     dest
 }
@@ -305,9 +309,25 @@ pub fn launch_installer(
     if sale_in_flight { fail .BusySale }
     let cmd = std.sys.command(installer_path)
     for arg in args {
-        cmd = cmd.arg(arg)
+        cmd.args.push(arg.clone())
     }
-    let _child = std.sys.spawn_io(cmd) catch {
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = std.sys.spawn_io(cmd, opts) catch {
         _ => fail .LaunchFailed { message: "Could not start the update installer." },
+    }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => (),
+        .Err(d) => {
+            let std.sys.IoDetachError { child: failed, error: _ } = move d
+            std.sys.IoChild.abort(move failed)
+            fail .LaunchFailed { message: "Could not detach the update installer." }
+        },
     }
 }
