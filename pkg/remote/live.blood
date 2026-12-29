@@ -1,25 +1,24 @@
 namespace remote
 
 /// Live sync WebSocket path, matching `packages/contracts/src/sync/live.ts`.
-pub const LIVE_SOCKET_PATH: str = "/api/sync/live"
+priv const LIVE_SOCKET_PATH: str = "/api/sync/live"
 
 /// Subprotocol negotiated with the sync server.
-pub const LIVE_SOCKET_PROTOCOL: str = "tabaaq.sync.v1"
+priv const LIVE_SOCKET_PROTOCOL: str = "tabaaq.sync.v1"
 
 /// Text keepalive messages exchanged on the live socket.
-pub const LIVE_SOCKET_PING: str = "ping"
-pub const LIVE_SOCKET_PONG: str = "pong"
+priv const LIVE_SOCKET_PING: str = "ping"
+priv const LIVE_SOCKET_PONG: str = "pong"
 
 /// Close codes used by the sync server.
-pub const LIVE_CLOSE_NORMAL: u16 = 1000
-pub const LIVE_CLOSE_TOKEN_EXPIRED: u16 = 4001
-pub const LIVE_CLOSE_REVOKED: u16 = 4003
+priv const LIVE_CLOSE_TOKEN_EXPIRED: u16 = 4001
+priv const LIVE_CLOSE_REVOKED: u16 = 4003
 
 /// Client keepalive and framing limits matching `packages/sync/src/live-socket.ts`.
-pub const LIVE_OPEN_TIMEOUT_MS: u64 = 15_000
-pub const LIVE_KEEPALIVE_MS: u64 = 30_000
-pub const LIVE_PONG_TIMEOUT_MS: u64 = 10_000
-pub const LIVE_MAX_MESSAGE_BYTES: u64 = 4_194_304
+priv const LIVE_OPEN_TIMEOUT_MS: u64 = 15_000
+priv const LIVE_KEEPALIVE_MS: u64 = 30_000
+priv const LIVE_PONG_TIMEOUT_MS: u64 = 10_000
+priv const LIVE_MAX_MESSAGE_BYTES: u64 = 4_194_304
 
 priv const CANCEL_POLL_MS: u64 = 250
 priv const PING_SEND_TIMEOUT_MS: u64 = 5_000
@@ -57,7 +56,7 @@ pub enum LiveClose {
 }
 
 /// Builds the `ws://` or `wss://` live socket URL for `replica_id`.
-pub fn live_socket_url(base: BaseUrl, replica_id: str, max_bytes: Option<u64>) -> str {
+priv fn live_socket_url(base: BaseUrl, replica_id: str, max_bytes: Option<u64>) -> str {
     let raw = base.as_str()
     let without_api = if raw.ends_with("/api") {
         let prefix: view str = raw[0..raw.len() - 4]
@@ -82,7 +81,7 @@ pub fn live_socket_url(base: BaseUrl, replica_id: str, max_bytes: Option<u64>) -
 
 /// Decodes one text message from the live socket into an [[authority.Frame]], returning `.None`
 /// for unreadable frames. Callers handle [[LIVE_SOCKET_PONG]] before calling this.
-pub fn decode_live_frame(text: str) -> Option<authority.Frame> {
+priv fn decode_live_frame(text: str) -> Option<authority.Frame> {
     try {
         .Some(std.json.decode<authority.Frame>(text)?)
     } catch {
@@ -91,7 +90,7 @@ pub fn decode_live_frame(text: str) -> Option<authority.Frame> {
 }
 
 /// Classifies an [[http.WsClosed]] event from `http.WsConn` into a [[LiveClose]].
-pub fn classify_live_close(closed: http.WsClosed) -> LiveClose {
+priv fn classify_live_close(closed: http.WsClosed) -> LiveClose {
     match closed {
         .Abnormal => .Abnormal,
         .Clean(close) => match close {

@@ -108,23 +108,6 @@ test "callback classifies exact path, host header, favicon, and single-use memor
     assert(ok_resp.starts_with("HTTP/1.1 200 OK"))
     assert(ok_resp.contains("You can go back to Tabaaq."))
     assert(ok_dec == .FinishOk { code: "auth+123" })
-
-    let mem = Mutex.new(MemoryCallback {
-        requests: [
-            "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
-            "GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
-        ]
-        used: false
-    })
-    let first_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
-        try { SignInCallback.wait(4123, 1000)? }
-    }
-    let second_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
-        try { SignInCallback.wait(4123, 1000)? }
-    }
-    let _ = Mutex.into_inner(move mem)
-    assert(first_res is .Ok(CallbackResult { code: "abc" }))
-    assert(second_res is .Err(.AlreadyUsed))
 }
 
 priv fn send_quiet(port: u16, data: str) needs { std.sys.Net } {

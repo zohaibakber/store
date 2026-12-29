@@ -1,10 +1,10 @@
 namespace remote
 
 /// Maximum request body size sent to either server (1 MiB), matching `pinned-http.ts`.
-pub const MAX_REQUEST_BODY_BYTES: u64 = 1_048_576
+priv const MAX_REQUEST_BODY_BYTES: u64 = 1_048_576
 
 /// Default maximum response body size (8 MiB).
-pub const MAX_RESPONSE_BODY_BYTES: u64 = 8_388_608
+priv const MAX_RESPONSE_BODY_BYTES: u64 = 8_388_608
 
 @derive(std.Json)
 priv struct WireErrorEnvelope {

@@ -78,7 +78,7 @@ pub fn require_restore(is_local: bool, is_owner: bool) fails { Error } {
 }
 
 /// Default backup filename matching the desktop app: `tabaaq-backup-YYYY-MM-DD.sqlite`.
-pub fn backup_file_name(year: i64, month: u64, day: u64) -> str {
+priv fn backup_file_name(year: i64, month: u64, day: u64) -> str {
     let m = if month < 10 { "0$month" } else { "$month" }
     let d = if day < 10 { "0$day" } else { "$day" }
     "tabaaq-backup-$year-$m-$d.sqlite"
@@ -107,7 +107,7 @@ pub fn file_name_of(path: str) -> str {
 }
 
 /// The folder `path` is in, or `.` when it names none.
-pub fn parent_dir_of(path: str) -> str {
+priv fn parent_dir_of(path: str) -> str {
     let p = std.path.OsPath.from_str(path)
     let .Some(folder) = p.parent() else { return "." }
     if folder.is_empty() { return "." }

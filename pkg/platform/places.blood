@@ -34,7 +34,7 @@ priv fn validate_app_name(app: str) fails { Error } {
 /// Resolves XDG directories on Linux (falling back to `$HOME/.local/{share,state}` and
 /// `$HOME/.cache`). macOS uses `~/Library/{Application Support,Caches,Logs}`; Windows uses
 /// `%LOCALAPPDATA%` / `%APPDATA%`.
-pub fn resolve_dirs(
+priv fn resolve_dirs(
     app: str,
     home: Option<str>,
     xdg_data: Option<str>,

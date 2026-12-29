@@ -66,7 +66,7 @@ priv fn is_phone_path(path: str) -> bool {
 }
 
 /// Checks whether `candidate` is a valid, bounded `https://wa.me/<digits>` URL without credentials or hash.
-pub fn is_whatsapp_url(candidate: str) -> bool {
+priv fn is_whatsapp_url(candidate: str) -> bool {
     if shop.utf16_len(candidate) > WHATSAPP_URL_MAX_LENGTH { return false }
     if !candidate.starts_with(WHATSAPP_URL_PREFIX) { return false }
     let .Ok(url) = try std.url.parse(candidate) else { return false }

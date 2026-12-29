@@ -1,6 +1,6 @@
 namespace update
 
-pub const MAX_MANIFEST_BYTES: u64 = 65_536
+priv const MAX_MANIFEST_BYTES: u64 = 65_536
 
 @derive(Copy, Eq, Show)
 pub enum Phase {
@@ -41,8 +41,8 @@ pub struct ToastNotice {
     pub timeout_ms: u64
 }
 
-pub const OFFLINE_DESCRIPTION: str = "Tabaaq will check for updates when you're back online."
-pub const PENDING_RELEASE_MESSAGE: str = "The latest release is still publishing its Linux update details. Tabaaq will retry automatically."
+priv const OFFLINE_DESCRIPTION: str = "Tabaaq will check for updates when you're back online."
+priv const PENDING_RELEASE_MESSAGE: str = "The latest release is still publishing its Linux update details. Tabaaq will retry automatically."
 
 pub fn next_phase(phase: Phase, event: Event) -> Phase {
     match event {
@@ -68,7 +68,7 @@ pub fn clamp_percent(downloaded: u64, total: Option<u64>) -> u8 {
     if pct > 100 { 100 } else { pct.to_u8() }
 }
 
-pub fn classify_error(err: Error) -> FailureKind {
+priv fn classify_error(err: Error) -> FailureKind {
     match err {
         .Network { .. } | .Truncated => .Network,
         .PendingRelease { .. } => .PendingRelease,
@@ -76,7 +76,7 @@ pub fn classify_error(err: Error) -> FailureKind {
     }
 }
 
-pub fn user_message(err: Error) -> str {
+priv fn user_message(err: Error) -> str {
     match classify_error(err) {
         .Network => "You're offline.",
         .PendingRelease => PENDING_RELEASE_MESSAGE.clone(),
@@ -100,7 +100,7 @@ pub fn settles_check(event: Event) -> bool {
     }
 }
 
-pub fn offline_toast() -> ToastNotice {
+priv fn offline_toast() -> ToastNotice {
     ToastNotice {
         title: "You're offline"
         description: OFFLINE_DESCRIPTION.clone()

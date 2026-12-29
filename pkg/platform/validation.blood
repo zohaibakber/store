@@ -14,7 +14,7 @@ priv fn has_ctl_or_nul(s: str) -> bool {
 }
 
 /// Validates an untrusted printer name before passing it to `lp` or `lpstat`.
-pub fn validate_printer_name(name: str) fails { Error } {
+priv fn validate_printer_name(name: str) fails { Error } {
     if name.len() == 0 || name.len() > MAX_PRINTER_BYTES {
         fail .InvalidInput { message: "printer name length is out of range" }
     }
@@ -30,7 +30,7 @@ pub fn validate_printer_name(name: str) fails { Error } {
 }
 
 /// Validates an untrusted file path before passing it to a child process.
-pub fn validate_file_path(path: str) fails { Error } {
+priv fn validate_file_path(path: str) fails { Error } {
     if path.len() == 0 || path.len() > MAX_PATH_BYTES {
         fail .InvalidInput { message: "file path length is out of range" }
     }
@@ -40,7 +40,7 @@ pub fn validate_file_path(path: str) fails { Error } {
 }
 
 /// Validates a suggested filename (no directory separators, leading dash, or control bytes).
-pub fn validate_dialog_name(name: str) fails { Error } {
+priv fn validate_dialog_name(name: str) fails { Error } {
     if name.len() == 0 || name.len() > MAX_NAME_BYTES {
         fail .InvalidInput { message: "file name length is out of range" }
     }
@@ -59,7 +59,7 @@ pub fn validate_dialog_name(name: str) fails { Error } {
 }
 
 /// Validates a URL for external browser launch: strictly `https://` with a non-empty host.
-pub fn validate_https_url(url: str) fails { Error } {
+priv fn validate_https_url(url: str) fails { Error } {
     if url.len() == 0 || url.len() > MAX_URL_BYTES {
         fail .InvalidInput { message: "URL length is out of range" }
     }
@@ -84,7 +84,7 @@ pub fn validate_https_url(url: str) fails { Error } {
 }
 
 /// Validates a bare file extension (no leading dot, separators, whitespace, or controls).
-pub fn validate_extension(ext: str) fails { Error } {
+priv fn validate_extension(ext: str) fails { Error } {
     if ext.len() == 0 || ext.len() > 32 {
         fail .InvalidInput { message: "extension length is out of range" }
     }

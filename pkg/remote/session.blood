@@ -1,7 +1,7 @@
 namespace remote
 
 /// Refresh an access token this many milliseconds before it expires, matching `session-http.ts`.
-pub const ACCESS_TOKEN_REFRESH_SKEW_MS: u64 = 30_000
+priv const ACCESS_TOKEN_REFRESH_SKEW_MS: u64 = 30_000
 
 /// Keeps the device's access token fresh, coalescing concurrent refreshes per session owner, and
 /// saving the rotated refresh token to [[Vault]] atomically with the memory update.

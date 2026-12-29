@@ -4,7 +4,7 @@ priv const INVALID_JOURNAL: str = "The unfinished workspace restore could not be
 priv const JOURNAL_WRITE_ERROR: str = "The workspace restore record could not be updated."
 
 /// Journal file path beside `database_path`.
-pub fn journal_path(database_path: str) -> str {
+priv fn journal_path(database_path: str) -> str {
     "$database_path.restore.json"
 }
 

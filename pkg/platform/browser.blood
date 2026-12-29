@@ -18,16 +18,3 @@ pub layer Browser.Live: Browser needs { std.sys.Process, WinPlatformSys } {
         let _ = run_cmd(cmd)?
     }
 }
-
-pub struct MemoryBrowser {
-    pub opened: Vec<str>
-}
-
-pub layer Browser.Memory(state: view Mutex<MemoryBrowser>): Browser {
-    fn open(url: str) fails { Error } {
-        validate_https_url(url)?
-        state.with { s =>
-            s.opened.push(url.clone())
-        }
-    }
-}

@@ -26,18 +26,7 @@ pub fn Failure.shop_code(f: Failure) -> Option<shop.Refusal.Code> {
     }
 }
 
-pub fn Failure.account_code(f: Failure) -> Option<account.Refusal.Code> {
-    match f {
-        .Refused { code: .Account { code }, .. } => .Some(code),
-        _ => .None,
-    }
-}
-
-pub fn Failure.is_signed_out(f: Failure) -> bool {
-    f is .SignedOut { .. }
-}
-
-pub fn is_session_ending_code(code: account.Refusal.Code) -> bool {
+priv fn is_session_ending_code(code: account.Refusal.Code) -> bool {
     match code {
         .InvalidRefreshToken
             | .RefreshReuseDetected
