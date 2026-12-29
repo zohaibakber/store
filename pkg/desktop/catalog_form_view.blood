@@ -15,6 +15,7 @@ pub fn editor_actions(s: ProductEditor, m: Model, mut v: ui.View<Msg>) {
     kit.button(mut v, "save", label, kit.ButtonSpec { kind: .Default, disabled: s.busy }, t, to_editor(.Save))
     v.key(.Escape, ui.Mods {}, to_editor(.Cancel))
     v.key(.Enter, ui.Mods { cmd: true }, to_editor(.Save))
+    v.key(.Enter, ui.Mods {}, to_editor(.Save))
 }
 
 /// The name field, where the keyboard starts.
