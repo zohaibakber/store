@@ -24,6 +24,7 @@ pub enum CatalogRead {
     Product { id: str }
     Movements { id: str, limit: u64 }
     FormFacets
+    Editing { id: str }
 }
 
 pub enum CatalogAnswer {
@@ -33,11 +34,12 @@ pub enum CatalogAnswer {
     Product(Option<ProductShown>)
     Movements(MovementsShown)
     FormFacets(Suggestions)
+    Editing(Option<inventory.ProductForm>)
 }
 
 pub fn catalog_tags(read: CatalogRead) -> Vec<Tag> {
     match read {
-        .Counts | .FormFacets | .Facets => [.Catalog]
+        .Counts | .FormFacets | .Facets | .Editing { .. } => [.Catalog]
         .Products(_) | .Product { .. } => [.Catalog, .Stock]
         .Movements { .. } => [.Stock, .Sales, .Purchases]
     }
@@ -51,6 +53,7 @@ pub fn catalog_answer(read: CatalogRead) -> CatalogAnswer needs { sql.Db, std.sy
         .Product { id } => .Product(product_shown(shop.Id.new(id))?)
         .Movements { id, limit } => .Movements(movements_shown(shop.Id.new(id), limit)?)
         .FormFacets => .FormFacets(suggestions()?)
+        .Editing { id } => .Editing(product_form_of(shop.Id.new(id))?)
     }
 }
 
@@ -132,6 +135,11 @@ pub fn catalog_answered(mut s: CatalogScreen, m: Model, mut t: Turn) {
             let x = move x
             product_page_answered(mut x, m, mut t)
             .Product(x)
+        }
+        .Form(x) => {
+            let x = move x
+            editor_answered(mut x, m, mut t)
+            .Form(x)
         }
         other => other
     }

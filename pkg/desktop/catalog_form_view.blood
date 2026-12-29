@@ -1,0 +1,154 @@
+namespace desktop
+
+priv const FORM_W: f32 = 720.0
+priv const GAP: f32 = 16.0
+
+priv fn to_editor(move msg: ProductEditorMsg) -> Msg { .Screen(.Catalog(.Form(move msg))) }
+
+pub fn editor_title(s: ProductEditor) -> str { if s.id.is_empty() { "Add product" } else { "Edit product" } }
+
+pub fn editor_actions(s: ProductEditor, m: Model, mut v: ui.View<Msg>) {
+    if !m.permits(.ManageStock) { return }
+    let t = m.theme()
+    let label = if s.id.is_empty() { "Create product" } else { "Save changes" }
+    kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, to_editor(.Cancel))
+    kit.button(mut v, "save", label, kit.ButtonSpec { kind: .Default, disabled: s.busy }, t, to_editor(.Save))
+    v.key(.Escape, ui.Mods {}, to_editor(.Cancel))
+    v.key(.Enter, ui.Mods { cmd: true }, to_editor(.Save))
+}
+
+/// The name field, where the keyboard starts.
+pub fn editor_focus(_s: ProductEditor, _m: Model) -> Option<ui.Id> {
+    .Some(catalog_page_id().child("editor").child("name").child("control").child("field").child("input"))
+}
+
+priv fn error_for(errors: [inventory.FieldError], field: inventory.Field) -> str {
+    for i in 0..errors.len {
+        if errors[i].field == field { return errors[i].message.clone() }
+    }
+    ""
+}
+
+priv fn suggest(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, m: Model, field: EditorText, key: str, label: str, state: kit.ListState, w: f32, error: str) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_SM, .Medium, t.fg)
+        let choices: Vec<str> = []
+        if state.open { choices = editor_choices(s, m, field) }
+        let hint = match field {
+            .Composition => "e.g. Paracetamol"
+            .Aisle => "e.g. A3"
+            _ => "e.g. Panadol"
+        }
+        kit.combobox(mut v, "control", hint, editor_value(s, field), choices.len(), state, w, t,
+            { at => choices[at].clone() },
+            { move text => to_editor(.Text { field, text }) },
+            { msg => to_editor(.List { field, msg }) })
+        problem(mut v, t, "error", error)
+    }
+}
+
+priv fn plain(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, field: EditorText, key: str, label: str, hint: str, about: str, price: bool, w: f32, error: str) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_SM, .Medium, t.fg)
+        v.row("line", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let room = if price { w - 40.0 } else { w }
+            kit.input(mut v, "control", hint, editor_value(s, field), kit.FieldLook { w: .Fixed { pt: room }, invalid: !error.is_empty(), numeric: price }, t,
+                { move text => to_editor(.Text { field, text }) })
+            if price { kit.text(mut v, "currency", "PKR", kit.TEXT_SM, .Regular, t.muted_fg) }
+        }
+        if error.is_empty() {
+            if !about.is_empty() { note(mut v, t, "about", about) }
+        } else {
+            problem(mut v, t, "error", error)
+        }
+    }
+}
+
+priv fn category_field(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, m: Model, w: f32, error: str) {
+    v.col("category", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.text(mut v, "label", "Category", kit.TEXT_SM, .Medium, t.fg)
+        let choices = category_choices(s, m)
+        let (chosen, _packs) = editor_category(s, m)
+        let shown = match s.category_text {
+            .Some(text) => text.clone()
+            .None => chosen
+        }
+        kit.combobox(mut v, "control", "Search or add a category…", shown, choices.len(), s.categories, w, t,
+            { at => choices[at].label.clone() },
+            { move text => to_editor(.CategoryText(text)) },
+            { msg => to_editor(.CategoryList(msg)) })
+        problem(mut v, t, "error", error)
+    }
+}
+
+priv fn strength_field(mut v: ui.View<Msg>, t: kit.Theme, s: ProductEditor, w: f32, error: str) {
+    v.col("strength", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.text(mut v, "label", "Strength", kit.TEXT_SM, .Medium, t.fg)
+        v.row("line", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+            kit.input(mut v, "control", "e.g. 500", s.form.strength, kit.FieldLook { w: .Fixed { pt: w - 104.0 }, invalid: !error.is_empty() }, t,
+                { move text => to_editor(.Text { field: .Strength, text }) })
+            let units = inventory.StrengthUnit.values()
+            let chosen: Option<u64> = .None
+            for i in 0..units.len() {
+                if units[i] == s.form.strength_unit { chosen = .Some(i) }
+            }
+            kit.select(mut v, "unit", "Strength unit", units.len(), chosen, s.units, 96.0, t,
+                { at => units[at].name().clone() },
+                { msg => to_editor(.Unit(msg)) })
+        }
+        problem(mut v, t, "error", error)
+    }
+}
+
+pub fn editor_draw(s: ProductEditor, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = std.num.min(kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD, FORM_W)
+    let half = (w - GAP) / 2.0
+    let third = (w - 2.0 * GAP) / 3.0
+    if !s.id.is_empty() {
+        let read: Read = .Catalog(.Editing { id: s.id.clone() })
+        if m.answer(read) is .Some(.Catalog(.Editing(found))) && found is .None {
+            kit.empty(mut v, "missing", .Package, "Product not found", "", t) { mut v =>
+                kit.button(mut v, "back", "Back to products", kit.ButtonSpec {}, t, to_editor(.Cancel))
+            }
+            return
+        }
+        if !s.filled {
+            v.col("loading", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0 }) { mut v =>
+                for i in 0u64..5 {
+                    v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "line", .Fill, kit.CONTROL, t) }
+                }
+            }
+            return
+        }
+    }
+    let errors: Vec<inventory.FieldError> = []
+    if s.submitted { errors = s.form.check() }
+    let errors = errors.view_of()
+    let (_name, packs) = editor_category(s, m)
+    v.col("editor", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0 }) { mut v =>
+        suggest(mut v, t, s, m, .Name, "name", "Name", s.names, w, error_for(errors, .Name))
+        v.row("kind", ui.Box { h: .Hug, gap: GAP, align: .Start }) { mut v =>
+            category_field(mut v, t, s, m, half, error_for(errors, .Category))
+            suggest(mut v, t, s, m, .Composition, "composition", "Composition", s.compositions, half, error_for(errors, .Composition))
+        }
+        v.row("size", ui.Box { h: .Hug, gap: GAP, align: .Start }) { mut v =>
+            strength_field(mut v, t, s, half, error_for(errors, .Strength))
+            if packs {
+                plain(mut v, t, s, .UnitsPerPack, "per-pack", "Units per pack", "1", "", false, half, error_for(errors, .UnitsPerPack))
+            }
+        }
+        kit.rule(mut v, "line", t)
+        v.row("prices", ui.Box { h: .Hug, gap: GAP, align: .Start }) { mut v =>
+            if packs {
+                plain(mut v, t, s, .PurchasePrice, "purchase", "Purchase price", "", "Cost of one pack", true, third, error_for(errors, .PurchasePrice))
+                plain(mut v, t, s, .RetailPrice, "retail", "Retail price", "", "Price of one pack", true, third, error_for(errors, .RetailPrice))
+                plain(mut v, t, s, .UnitPrice, "unit", "Unit price", "", "Retail ÷ units per pack", true, third, error_for(errors, .UnitPrice))
+            } else {
+                plain(mut v, t, s, .PurchasePrice, "purchase", "Purchase price", "", "", true, third, error_for(errors, .PurchasePrice))
+                plain(mut v, t, s, .UnitPrice, "unit", "Retail price", "", "", true, third, error_for(errors, .UnitPrice))
+            }
+        }
+        suggest(mut v, t, s, m, .Aisle, "aisle", "Aisle", s.aisles, third, error_for(errors, .Aisle))
+    }
+}

@@ -1,0 +1,283 @@
+namespace desktop
+
+priv const MATCHES: u64 = 40
+
+/// A value the shop already holds, with its lower case for matching.
+pub struct Choice {
+    pub shown: str
+    pub low: str
+}
+
+pub struct Suggestions {
+    pub names: Vec<Choice>
+    pub compositions: Vec<Choice>
+    pub aisles: Vec<Choice>
+}
+
+priv fn choices_of(values: [str]) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for i in 0..values.len {
+        out.push(Choice { shown: values[i].clone(), low: std.text.lower(values[i]) })
+    }
+    out
+}
+
+pub fn suggestions() -> Suggestions needs { sql.Db } fails { sql.Error } {
+    let out = Suggestions { names: [], compositions: [], aisles: [] }
+    for found in inventory.product_facets(inventory.ProductFilter {}, [.Name, .Composition, .Aisle])? {
+        match found.facet {
+            .Name => out.names = choices_of(found.values.view_of())
+            .Composition => out.compositions = choices_of(found.values.view_of())
+            .Aisle => out.aisles = choices_of(found.values.view_of())
+            .Strength => {}
+        }
+    }
+    out
+}
+
+pub fn product_form_of(id: shop.Id<shop.Product>) -> Option<inventory.ProductForm> needs { sql.Db } fails { sql.Error } {
+    let .Some(found) = inventory.product_by_id(id)? else { return .None }
+    .Some(inventory.ProductForm.of(found.product.entity))
+}
+
+@derive(Copy, Eq)
+pub enum EditorText { Name, Composition, Strength, UnitsPerPack, PurchasePrice, RetailPrice, UnitPrice, Aisle }
+
+pub struct ProductEditor {
+    /// Empty for a new product.
+    pub id: str
+    pub form: inventory.ProductForm = inventory.ProductForm { units_per_pack: "1" }
+    pub filled: bool = false
+    pub submitted: bool = false
+    pub busy: bool = false
+    pub names: kit.ListState = kit.ListState {}
+    pub compositions: kit.ListState = kit.ListState {}
+    pub aisles: kit.ListState = kit.ListState {}
+    pub categories: kit.ListState = kit.ListState {}
+    pub units: kit.ListState = kit.ListState {}
+    pub category_text: Option<str> = .None
+    /// The category being made, until it answers.
+    pub making: Option<str> = .None
+}
+
+pub enum ProductEditorMsg {
+    Text { field: EditorText, text: str }
+    List { field: EditorText, msg: kit.ListMsg }
+    CategoryText(str)
+    CategoryList(kit.ListMsg)
+    Unit(kit.ListMsg)
+    Save
+    Cancel
+}
+
+pub fn ProductEditor.start(id: str) -> ProductEditor { ProductEditor { id: id.clone() } }
+
+priv fn editing_read(s: ProductEditor) -> Read { .Catalog(.Editing { id: s.id.clone() }) }
+
+pub fn editor_reads(s: ProductEditor) -> Vec<Read> {
+    let out: Vec<Read> = [.Categories, .Catalog(.FormFacets)]
+    if !s.id.is_empty() { out.push(editing_read(s)) }
+    out
+}
+
+pub fn editor_answered(mut s: ProductEditor, m: Model, mut _t: Turn) {
+    if !s.id.is_empty() {
+        if !s.filled && m.answer(editing_read(s)) is .Some(.Catalog(.Editing(found))) && found is .Some(form) {
+            s.form = form.clone()
+            s.filled = true
+        }
+        return
+    }
+    if s.form.category_id is .None && m.answer(.Categories) is .Some(.Categories(rows)) && !rows.is_empty() {
+        s.form.category_id = .Some(rows[0].id.clone())
+    }
+}
+
+pub fn editor_value(s: ProductEditor, field: EditorText) -> str {
+    match field {
+        .Name => s.form.name.clone()
+        .Composition => s.form.composition.clone()
+        .Strength => s.form.strength.clone()
+        .UnitsPerPack => s.form.units_per_pack.clone()
+        .PurchasePrice => s.form.purchase_price.clone()
+        .RetailPrice => s.form.retail_price.clone()
+        .UnitPrice => s.form.unit_price.clone()
+        .Aisle => s.form.aisle.clone()
+    }
+}
+
+priv fn editor_set(mut s: ProductEditor, field: EditorText, text: str) {
+    match field {
+        .Name => s.form.name = text.clone()
+        .Composition => s.form.composition = text.clone()
+        .Strength => s.form.strength = text.clone()
+        .UnitsPerPack => s.form.units_per_pack = text.clone()
+        .PurchasePrice => s.form.purchase_price = text.clone()
+        .RetailPrice => s.form.retail_price = text.clone()
+        .UnitPrice => s.form.unit_price = text.clone()
+        .Aisle => s.form.aisle = text.clone()
+    }
+    if field == .RetailPrice || field == .UnitsPerPack {
+        if inventory.unit_price_for(s.form.retail_price, s.form.units_per_pack) is .Some(price) {
+            s.form.unit_price = price.clone()
+        }
+    }
+}
+
+priv fn suggesting(field: EditorText) -> bool { field == .Name || field == .Composition || field == .Aisle }
+
+priv fn editor_list(mut s: ProductEditor, field: EditorText, msg: kit.ListMsg, count: u64) -> Option<u64> {
+    match field {
+        .Composition => s.compositions.apply(msg, count)
+        .Aisle => s.aisles.apply(msg, count)
+        _ => s.names.apply(msg, count)
+    }
+}
+
+/// What the list under `field` offers. The typed text leads, so Enter keeps a new value as typed.
+pub fn editor_choices(s: ProductEditor, m: Model, field: EditorText) -> Vec<str> {
+    let typed = editor_value(s, field).trim().clone()
+    let out: Vec<str> = []
+    if typed.is_empty() { return out }
+    if m.answer(.Catalog(.FormFacets)) is .Some(.Catalog(.FormFacets(known))) {
+        let held: view Vec<Choice> = match field {
+            .Composition => known.compositions
+            .Aisle => known.aisles
+            _ => known.names
+        }
+        let low = std.text.lower(typed)
+        let exact = false
+        for choice in held {
+            if choice.low == low { exact = true }
+        }
+        if !exact { out.push(typed.clone()) }
+        for choice in held {
+            if out.len() >= MATCHES { break }
+            if choice.low.contains(low) { out.push(choice.shown.clone()) }
+        }
+    }
+    out
+}
+
+pub struct CategoryChoice {
+    pub label: str
+    /// `.None` makes a category of the typed name.
+    pub id: Option<shop.Id<shop.Category>>
+}
+
+pub fn category_choices(s: ProductEditor, m: Model) -> Vec<CategoryChoice> {
+    let term: str = ""
+    if s.category_text is .Some(text) { term = text.trim().clone() }
+    let low = std.text.lower(term)
+    let out: Vec<CategoryChoice> = []
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        let exact = false
+        for row in rows {
+            let name: str = row.entity.name.text.clone()
+            let held = std.text.lower(name)
+            if held == low { exact = true }
+            if held.contains(low) { out.push(CategoryChoice { label: name, id: .Some(row.id.clone()) }) }
+        }
+        if !term.is_empty() && !exact { out.push(CategoryChoice { label: "Create “$term”", id: .None }) }
+    }
+    out
+}
+
+/// The chosen category's name and whether it sells in packs.
+pub fn editor_category(s: ProductEditor, m: Model) -> (str, bool) {
+    let .Some(chosen) = s.form.category_id else { return ("", true) }
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        for row in rows {
+            if row.id == chosen {
+                let name: str = row.entity.name.text.clone()
+                return (name, row.entity.tracks_packs)
+            }
+        }
+    }
+    ("", true)
+}
+
+priv fn pick_category(mut s: ProductEditor, m: Model, msg: kit.ListMsg, mut t: Turn) {
+    let choices = category_choices(s, m)
+    let picked = s.categories.apply(msg, choices.len())
+    if picked is .Some(at) && at < choices.len() {
+        match choices[at].id {
+            .Some(id) => s.form.category_id = .Some(id.clone())
+            .None => {
+                if s.making is .None && s.category_text is .Some(text) {
+                    let name: str = text.trim().clone()
+                    s.making = .Some(name.clone())
+                    t.run(.Catalog(.CreateCategory { name, tracks_packs: true }))
+                }
+            }
+        }
+    }
+    if !s.categories.open { s.category_text = .None }
+}
+
+priv fn editor_leave(s: ProductEditor, mut t: Turn) {
+    if s.id.is_empty() { t.go(products()) } else { t.go(.Product { product_id: s.id.clone(), add_stock: false }) }
+}
+
+pub fn editor_update(mut s: ProductEditor, msg: ProductEditorMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Text { field, text } => {
+            editor_set(mut s, field, text)
+            if suggesting(field) {
+                let open = !text.trim().is_empty()
+                match field {
+                    .Composition => s.compositions = kit.ListState { open }
+                    .Aisle => s.aisles = kit.ListState { open }
+                    _ => s.names = kit.ListState { open }
+                }
+            }
+        }
+        .List { field, msg } => {
+            let choices = editor_choices(s, m, field)
+            if editor_list(mut s, field, msg, choices.len()) is .Some(at) && at < choices.len() {
+                editor_set(mut s, field, choices[at])
+            }
+        }
+        .CategoryText(text) => {
+            s.category_text = .Some(text.clone())
+            s.categories = kit.ListState { open: true }
+        }
+        .CategoryList(own) => pick_category(mut s, m, own, mut t)
+        .Unit(own) => {
+            let units = inventory.StrengthUnit.values()
+            if s.units.apply(own, units.len()) is .Some(at) && at < units.len() { s.form.strength_unit = units[at] }
+        }
+        .Save => {
+            if s.busy || !m.permits(.ManageStock) { return }
+            s.submitted = true
+            if !s.form.check().is_empty() { return }
+            if s.id.is_empty() {
+                t.run(.Catalog(.CreateProduct { form: s.form.clone() }))
+            } else {
+                t.run(.Catalog(.UpdateProduct { id: shop.Id.new(s.id), form: s.form.clone() }))
+            }
+            s.busy = true
+        }
+        .Cancel => editor_leave(s, mut t)
+    }
+}
+
+pub fn editor_done(mut s: ProductEditor, outcome: Outcome, _m: Model, mut t: Turn) {
+    let was_saving = s.busy
+    s.busy = false
+    if outcome is .Failed { message, .. } {
+        t.toast(message)
+        s.making = .None
+        return
+    }
+    let .Saved { id } = outcome else { return }
+    if s.making is .Some(name) {
+        t.toast("$name added")
+        s.form.category_id = .Some(shop.Id.new(id))
+        s.making = .None
+        return
+    }
+    if !was_saving { return }
+    t.toast(if s.id.is_empty() { "Product created" } else { "Product updated" })
+    t.go(.Product { product_id: id.clone(), add_stock: false })
+}
