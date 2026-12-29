@@ -16,6 +16,8 @@ pub struct Lock {
     pub step: LockStep,
     pub busy: bool,
     pub error: str,
+    /// How long the store still refuses a PIN, counted down on screen.
+    pub wait_ms: u64,
 }
 
 pub enum LockMsg {
@@ -27,9 +29,11 @@ pub enum LockMsg {
     Forgot
     Recover
     Unlock(str)
+    /// Carries the wait it was sent for, so a tick from an earlier countdown counts for nothing.
+    Tick(u64)
 }
 
-pub fn Lock.start() -> Lock { Lock { step: .Pin(PinStep { picked: .None, pin: "" }), busy: false, error: "" } }
+pub fn Lock.start() -> Lock { Lock { step: .Pin(PinStep { picked: .None, pin: "" }), busy: false, error: "", wait_ms: 0 } }
 
 priv fn to_lock(move msg: LockMsg) -> Msg { .Screen(.Lock(move msg)) }
 
@@ -58,7 +62,7 @@ pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
             secret(mut v, t, "pin", "New owner PIN", r.pin, { move value => to_lock(.Pin(value)) })
             secret(mut v, t, "again", "New owner PIN again", r.again, { move value => to_lock(.Again(value)) })
             problem(mut v, t, "error", s.error)
-            primary(mut v, t, "submit", "Reset owner PIN", s.busy, to_lock(.Recover))
+            primary(mut v, t, "submit", "Reset owner PIN", s.busy || s.wait_ms > 0, to_lock(.Recover))
             kit.button(mut v, "back", "Back", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, to_lock(.Back))
             v.key(.Escape, ui.Mods {}, to_lock(.Back))
             v.key(.Enter, ui.Mods {}, to_lock(.Recover))
@@ -76,7 +80,7 @@ pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
             heading(mut v, t, all[i].name, role_label(all[i].role))
             secret(mut v, t, "pin", "PIN", typed.pin, { move value => to_lock(.Pin(value)) })
             problem(mut v, t, "error", s.error)
-            primary(mut v, t, "submit", "Unlock", s.busy, to_lock(.Unlock(picked.clone())))
+            primary(mut v, t, "submit", "Unlock", s.busy || s.wait_ms > 0, to_lock(.Unlock(picked.clone())))
             if all.len() > 1 {
                 kit.button(mut v, "back", "Someone else", kit.ButtonSpec { kind: .Ghost, fill: true, icon: .Some(.ArrowLeft01) }, t, to_lock(.Back))
                 v.key(.Escape, ui.Mods {}, to_lock(.Back))
@@ -166,12 +170,25 @@ pub fn lock_update(mut s: Lock, msg: LockMsg, mut t: Turn) {
             s = Lock.start()
             s.step = .Recover(RecoverStep { code: "", pin: "", again: "" })
         }
-        .Recover => recover(mut s, mut t),
-        .Unlock(id) => unlock(mut s, id, mut t),
+        .Recover => if s.wait_ms == 0 { recover(mut s, mut t) },
+        .Unlock(id) => if s.wait_ms == 0 { unlock(mut s, id, mut t) },
+        .Tick(sent) => if sent == s.wait_ms && sent > 0 {
+            s.wait_ms = sent.saturating_sub(1000)
+            if s.wait_ms == 0 {
+                s.error = ""
+            } else {
+                s.error = "Too many wrong attempts. ${wait_copy(.Some(s.wait_ms))}"
+                t.in_a_second = .Some(.Lock(.Tick(s.wait_ms)))
+            }
+        },
     }
 }
 
-pub fn lock_done(mut s: Lock, outcome: Outcome) {
+pub fn lock_done(mut s: Lock, outcome: Outcome, mut t: Turn) {
     s.busy = false
-    if outcome is .Failed { message, .. } { s.error = message.clone() }
+    if outcome is .Failed { message, retry_after_ms } {
+        s.error = message.clone()
+        s.wait_ms = retry_after_ms
+        if retry_after_ms > 0 { t.in_a_second = .Some(.Lock(.Tick(retry_after_ms))) }
+    }
 }

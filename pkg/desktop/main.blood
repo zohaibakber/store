@@ -28,8 +28,8 @@ priv fn start(started_ns: u64) -> u8
     needs { platform.Places, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
     let config = try { configure(started_ns)? } catch {
-        _ => {
-            say("Tabaaq could not prepare its folders.")
+        e => {
+            say("Tabaaq could not prepare its folders. $e")
             return 1
         }
     }
@@ -40,9 +40,9 @@ priv fn start(started_ns: u64) -> u8
             return 1
         }
     }
-    record(config.logs, "start")
+    let _ = record(config.logs, "start")
     let code = with_database(config)
-    record(config.logs, "stop $code")
+    let _ = record(config.logs, "stop $code")
     std.sys.Fs.close_quiet(move lock)
     code
 }
@@ -88,8 +88,8 @@ priv fn with_database(config: Config) -> u8
             with_lanes(config)
         }
     } catch {
-        _ => {
-            record(config.logs, "database failed to open")
+        e => {
+            let _ = record(config.logs, "database failed to open: $e")
             say("Tabaaq could not open its database.")
             1
         }
@@ -103,14 +103,14 @@ priv fn with_lanes(config: Config) -> u8
     needs { sql.Db, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
     let base = try { remote.BaseUrl.parse(config.auth_url)? } catch {
-        _ => {
-            say("STORE_AUTH_URL is not a usable address.")
+        e => {
+            say("STORE_AUTH_URL is not a usable address. $e")
             return 1
         }
     }
     let pair = std.sys.Unix.pair_nonblocking() catch {
         std.sys.IoError { .. } => {
-            record(config.logs, "no wake socket")
+            let _ = record(config.logs, "no wake socket")
             return 1
         }
     }
@@ -152,6 +152,7 @@ priv fn with_lanes(config: Config) -> u8
     code
 }
 
+@derive(Copy)
 priv struct Lanes {
     reads: view std.sync.Channel<Job>
     writes: view std.sync.Channel<Job>
@@ -178,7 +179,7 @@ priv fn run_net_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, bas
 }
 
 priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: remote.BaseUrl, stub: bool, waits: Waits)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+    needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     if stub {
         provide { StubAccounts, platform.Browser.Live } { browser_lane(jobs, out, stub, waits) }
@@ -208,7 +209,7 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
         loop {
             let more = runner.next(
                 mut model,
-                { m, sh =>
+                { _m, sh =>
                     sh.window(ui.app.MAIN, "Tabaaq", WIDTH, HEIGHT)
                     sh.fd(wake_fd, .Woke)
                     if idle_at > 0 { sh.at("idle", idle_at, .IdleExpired) }
@@ -243,6 +244,14 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
                 runner.invalidate(ui.app.MAIN)
                 runner.wake_now()
             }
+            if model.pointer.swap(false, .AcqRel) && model.touch_due {
+                let _ = runner.send(mut model, ui.app.MAIN, .Activity, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+            }
+            if model.stale {
+                model.stale = false
+                runner.invalidate(ui.app.MAIN)
+                runner.wake_now()
+            }
             if model.touched {
                 model.touched = false
                 staff.touch()
@@ -257,6 +266,7 @@ priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let modal_was = modal_of(m)
     let was = focus_of(m)
+    if msg is .Screen(_) || msg is .Dismiss(_) { m.stale = true }
     update(mut m, move msg, mut cmds)
     let modal = modal_of(m)
     if modal_was is .Some(_) || modal is .Some(_) { kit.follow_modal(mut cmds, modal_was, modal) }
@@ -276,9 +286,7 @@ priv fn dispatch(mut m: Model, lanes: Lanes, waits: Waits, mut attempts: u64)
     needs { staff.Gate }
 {
     let queued = std.mem.take(mut m.jobs)
-    queued.reverse()
-    loop {
-        let job = queued.pop() catch { std.NotFound => break }
+    for job in move queued {
         match move job {
             .Read { ticket, read } => {
                 let _ = lanes.reads.try_send(.Read { ticket, read })

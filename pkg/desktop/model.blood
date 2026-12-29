@@ -29,6 +29,10 @@ pub struct Model {
     pub recovery_code: str = "",
     pub owner_was_reset: bool = false,
     pub touch_due: bool = true,
+    /// A message may have changed what is on screen. `ui` does not redraw for one a timer sent.
+    pub stale: bool = false,
+    /// Set while drawing: the pointer moved or scrolled, without taking the event from what is under it.
+    pub pointer: std.sync.Atomic<bool>,
     pub touched: bool = false,
     pub restart_idle: bool = false,
 }
@@ -55,6 +59,7 @@ pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool) ->
     let m = Model {
         history: History.start(route)
         screen: .Placeholder
+        pointer: std.sync.Atomic.new(false)
         generations: Vec.filled<u64>(TAGS, 1)
         appearance
         system_dark

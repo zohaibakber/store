@@ -6,9 +6,15 @@ pub struct Outbox {
     pub wake: std.os.Fd,
 }
 
-priv fn post(out: Outbox, move msg: Msg) needs { std.sys.Net } {
-    let _ = out.queue.try_send(move msg)
-    let _ = try std.sys.Net.send(out.wake, std.bytes.of_str("x"))
+/// False when the window will not be woken for this, which a wake already waiting makes harmless.
+priv fn post(out: Outbox, move msg: Msg) -> bool needs { std.sys.Net } {
+    let queued = out.queue.try_send(move msg) is .Ok(_)
+    try {
+        let _ = std.sys.Net.send(out.wake, std.bytes.of_str("x"))?
+        queued
+    } catch {
+        std.sys.IoError { .. } => false
+    }
 }
 
 /// Answers reads, one at a time, until the queue is closed.
@@ -16,7 +22,7 @@ pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
         if job is .Read { ticket, read } {
-            post(out, .Answered { ticket, answer: answer(read, files) })
+            let _ = post(out, .Answered { ticket, answer: answer(read, files) })
         }
     }
 }
@@ -51,7 +57,7 @@ pub fn write_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs 
         if job is .Run { epoch, command } {
             let changed = command.invalidates()
             let outcome = run_command(command, files)
-            post(out, .Done { epoch, outcome, changed })
+            let _ = post(out, .Done { epoch, outcome, changed })
         }
     }
 }
@@ -136,7 +142,7 @@ pub fn refusal_copy(r: staff.Refusal) -> str {
     }
 }
 
-priv fn wait_copy(retry_after_ms: Option<u64>) -> str {
+pub fn wait_copy(retry_after_ms: Option<u64>) -> str {
     let .Some(ms) = retry_after_ms else { return "Wait a moment, then try again." }
     let seconds = (ms + 999) / 1000
     if seconds < 90 { "Try again in $seconds seconds." } else { "Try again in ${(seconds + 59) / 60} minutes." }

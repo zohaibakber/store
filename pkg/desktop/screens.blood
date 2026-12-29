@@ -109,7 +109,7 @@ pub fn screen_done(move state: ScreenState, outcome: Outcome, mut t: Turn) -> Sc
         }
         .Lock(s) => {
             let s = move s
-            lock_done(mut s, outcome)
+            lock_done(mut s, outcome, mut t)
             .Lock(s)
         }
         .Staff(s) => {

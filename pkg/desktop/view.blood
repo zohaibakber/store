@@ -67,11 +67,19 @@ pub fn settings_sections(m: Model) -> Vec<Section> {
     sections
 }
 
+/// Marks that someone is there without taking the event from what is under the pointer. `on_input`
+/// attaches to the node just closed, so this comes after the app's root.
+priv fn watch_pointer(m: Model, mut v: ui.View<Msg>) {
+    v.on_input({ move e =>
+        if e.kind is .Move || e.kind is .Wheel { m.pointer.store(true, .Release) }
+        .Pass
+    })
+}
+
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let surface = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.fg) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: surface }) { mut v =>
-        v.on_input({ move e => if e.kind is .Move && m.touch_due { .Send(.Activity) } else { .Pass } })
         if m.gate is .None {
             v.rect("blank", ui.Box { w: .Fill, h: .Fill, style: surface })
         } else if m.covered() || m.history.current is .SignIn {
@@ -88,6 +96,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             kit.toasts(mut v, "toasts", m.toasts.view_of(), t, { id => .Dismiss(id) })
         }
     }
+    watch_pointer(m, mut v)
     if !m.covered() {
         v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Search(true))
         v.key(.Left, ui.Mods { opt: true }, .Back)
@@ -145,7 +154,7 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
         kit.page_header(mut v, "header", title, 900.0, back, t) { mut _v => {} }
         let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
-            if !m.allowed() {
+                if !m.allowed() {
                 forbidden(m, mut v, t)
             } else if m.history.current is .SettingsSection { .. } {
                 settings_frame(m, mut v, t)
