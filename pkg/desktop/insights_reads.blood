@@ -1,0 +1,45 @@
+namespace desktop
+
+/// The forecast figures a screen can ask for. All but `RecentInvoices` come from the newest run,
+/// and answer `.None` before the first one.
+@derive(Eq)
+pub enum InsightsRead {
+    RecentInvoices { limit: u64 }
+    Summary
+    /// The stock plans of these products, in this order, leaving out any the run does not have.
+    Products { ids: Vec<shop.Id<shop.Product>> }
+    /// A cursor ends with its run: the page then says `cursor_expired`, so ask again without one.
+    Restock { filter: analytics.Filter, cursor: Option<analytics.Cursor>, limit: u64 }
+    /// Whether a run is being made, and whether making one has failed.
+    Activity
+    /// The restocking settings saved on this device.
+    Policy
+}
+
+pub enum InsightsAnswer {
+    RecentInvoices(inventory.History<inventory.Invoice>)
+    Summary(Option<insights.Summary>)
+    Products(Option<Vec<insights.ProductInsight>>)
+    Restock(Option<analytics.RestockPage>)
+    Activity { activity: analytics.Activity, failed: bool }
+    Policy(insights.StockPolicy)
+}
+
+pub fn insights_tags(read: InsightsRead) -> Vec<Tag> {
+    match read {
+        .RecentInvoices { .. } => [.Sales],
+        .Summary | .Products { .. } | .Restock { .. } | .Activity => [.Insights],
+        .Policy => [.Kept],
+    }
+}
+
+pub fn insights_answer(read: InsightsRead, forecasts: Forecasts) -> InsightsAnswer needs { sql.Db } fails { sql.Error } {
+    match read {
+        .RecentInvoices { limit } => .RecentInvoices(inventory.invoice_history(limit, .None)?),
+        .Summary => .Summary(forecasts.latest.summary()),
+        .Products { ids } => .Products(forecasts.latest.products(ids.view_of())),
+        .Restock { filter, cursor, limit } => .Restock(forecasts.latest.restock_page(filter.clone(), cursor, limit)),
+        .Activity => .Activity { activity: forecasts.activity(), failed: forecasts.failed() },
+        .Policy => .Policy(kept_policy()?),
+    }
+}
