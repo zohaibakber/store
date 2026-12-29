@@ -80,7 +80,7 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
             kit.clipped(mut v, "due", detail, name_w, kit.TEXT_XS, .Regular, if over && !row.extra { t.warning_fg } else { t.muted_fg })
         }
         if packs {
-            receive_field(mut v, t, row, .Batch, "Batch number for $name", row.batch, 96.0, "Optional", false)
+            receive_field(mut v, t, row, .Batch, row.batch, 96.0, "Optional", false)
         } else {
             v.row("batch", ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut _v => {} }
         }
@@ -89,16 +89,16 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
             .None => month_year(row.expiry.day)
         }
         let bad = expiry_unread(row.expiry) && (s.submitted || shown.len() >= 5)
-        receive_field(mut v, t, row, .Expiry, "Expiry for $name", shown, 80.0, "MM/YY", bad)
+        receive_field(mut v, t, row, .Expiry, shown, 80.0, "MM/YY", bad)
         let key = row.key.clone()
         kit.calendar_button(mut v, "calendar", "Pick an expiry date for $name", row.expiry.day, row.expiry.calendar, t, { msg => receive_msg(.Calendar(key.clone(), msg)) })
         if packs {
-            receive_field(mut v, t, row, .Packs, "Packs of $name", row.packs, 64.0, "Packs", receive_count(row.packs).is_none())
+            receive_field(mut v, t, row, .Packs, row.packs, 64.0, "Packs", receive_count(row.packs).is_none())
         } else {
             v.row("packs", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut _v => {} }
         }
-        receive_field(mut v, t, row, .Units, "Units of $name", row.units, 64.0, "Units", receive_count(row.units).is_none())
-        receive_field(mut v, t, row, .Cost, "Cost of $name", row.cost, 96.0, "", receive_cost_bad(row))
+        receive_field(mut v, t, row, .Units, row.units, 64.0, "Units", receive_count(row.units).is_none())
+        receive_field(mut v, t, row, .Cost, row.cost, 96.0, "Cost", receive_cost_bad(row))
         if row.extra {
             kit.icon_button(mut v, "remove", "Remove this batch of $name", .Cancel01, .Sm, .Ghost, t, receive_msg(.Remove(row.key.clone())))
         } else {
@@ -107,10 +107,10 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
     }
 }
 
-priv fn receive_field(mut v: ui.View<Msg>, t: kit.Theme, row: ReceiveRow, cell: ReceiveCell, label: str, value: str, w: f32, blank: str, invalid: bool) {
+priv fn receive_field(mut v: ui.View<Msg>, t: kit.Theme, row: ReceiveRow, cell: ReceiveCell, value: str, w: f32, blank: str, invalid: bool) {
     let key = row.key.clone()
     let numeric = cell == .Packs || cell == .Units || cell == .Cost
     let look = kit.FieldLook { w: .Fixed { pt: w }, invalid, numeric }
     let typed_key = key.clone()
-    kit.cell_field(mut v, receive_cell_key(cell), if blank.is_empty() { label.clone() } else { blank.clone() }, value, look, t, { move text => receive_msg(.Typed(typed_key.clone(), cell, move text)) }, receive_msg(.Move(key.clone(), cell, false)), receive_msg(.Move(key.clone(), cell, true)))
+    kit.cell_field(mut v, receive_cell_key(cell), blank, value, look, t, { move text => receive_msg(.Typed(typed_key.clone(), cell, move text)) }, receive_msg(.Move(key.clone(), cell, false)), receive_msg(.Move(key.clone(), cell, true)))
 }

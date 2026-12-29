@@ -1,10 +1,12 @@
 namespace desktop
 
 priv const BUILDER_W: f32 = 768.0
+priv const BUILDER_ROW_H: f32 = 48.0
+priv const BUILDER_GAP: f32 = 16.0
 
 priv fn builder_base() -> ui.Id { ui.key("app").child(Dialog.Form.key()).child("edge").child("panel") }
 
-priv fn builder_focus() -> ui.Id { builder_base().child("search").child("field").child("input") }
+priv fn builder_focus() -> ui.Id { builder_base().child("body").child("search").child("field").child("input") }
 
 priv fn builder_draw(s: Builder, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
@@ -15,19 +17,62 @@ priv fn builder_draw(s: Builder, m: Model, mut v: ui.View<Msg>) {
         v.key(.Enter, ui.Mods { cmd: true }, builder_msg(.Create))
         kit.paragraph(mut v, "about", "One draft is created per supplier. Nothing is sent until you send it.", kit.TEXT_SM, .Regular, t.muted_fg, .Start)
         blocked_notice(m, mut v)
-        kit.picker(mut v, "search", "Search products to add…", s.query, s.found.len(), s.results, w, "", "No matching products.", t, { mut v, i => builder_result(mut v, t, s.found[i], w) }, { move text => builder_msg(.Query(move text)) }, { sent => builder_msg(.Results(sent)) })
-        v.scroll("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("groups", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 200.0 } }) { mut v =>
-                if s.lines.is_empty() {
-                    v.col("none", ui.Box { h: .Fixed { pt: 200.0 } }) { mut v =>
-                        kit.empty(mut v, "blank", .ShoppingBasket01, "No products yet", "Search above to add products, or select rows on the Restock page and choose Order selected.", t) { mut _v => {} }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if !s.results.open { builder_search(s, mut v, t, w) }
+            v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: kit.CONTROL + BUILDER_GAP, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.scroll("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("groups", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 280.0 } }) { mut v =>
+                        if s.lines.is_empty() {
+                            v.col("none", ui.Box { h: .Fixed { pt: 200.0 } }) { mut v =>
+                                kit.empty(mut v, "blank", .ShoppingBasket01, "No products yet", "Search above to add products, or select rows on the Restock page and choose Order selected.", t) { mut _v => {} }
+                            }
+                        }
+                        let tall = [builder_group_height(group) + BUILDER_GAP for group in groups]
+                        let picking: Option<u64> = .None
+                        for i in 0..groups.len() { if builder_picking(s, groups[i]) is .Some(_) { picking = .Some(i) } }
+                        builder_blocks(mut v, tall.view_of(), picking) { mut v, i => builder_group(s, mut v, t, groups[i], suppliers.view_of(), w) }
                     }
                 }
-                for i in 0..groups.len() { builder_group(s, mut v, t, groups[i], i, suppliers.view_of(), w) }
             }
+            if s.results.open { builder_search(s, mut v, t, w) }
         }
         builder_footer(s, m, mut v, t, groups.view_of())
     }
+}
+
+priv fn builder_search(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    kit.picker(mut v, "search", "Search products to add…", s.query, s.found.len(), s.results, w, "", "No matching products.", t, { mut v, i => builder_result(mut v, t, s.found[i], w) }, { move text => builder_msg(.Query(move text)) }, { sent => builder_msg(.Results(sent)) })
+}
+
+/// Blocks of known height down a column. What is drawn later lies over what is drawn before, so
+/// `last`, which has a list open, is drawn after the others.
+priv fn builder_blocks(mut v: ui.View<Msg>, heights: [f32], last: Option<u64>, block: |mut ui.View<Msg>, u64| -> ()) {
+    let tops: Vec<f32> = []
+    let total: f32 = 0.0
+    for h in heights {
+        tops.push(total)
+        total += h
+    }
+    let order: Vec<u64> = [i for i in 0..heights.len() if last != .Some(i)]
+    if last is .Some(i) { order.push(i) }
+    v.stack("blocks", ui.Box { h: .Fixed { pt: total } }) { mut v =>
+        for i in order {
+            v.col_ix(i, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: tops[i], right: 0.0, bottom: 0.0 } }) { mut v => block(mut v, i) }
+        }
+    }
+}
+
+priv fn builder_group_height(group: DraftGroup) -> f32 { (group.lines.len() + 1).to_f32() * BUILDER_ROW_H + 3.0 }
+
+/// Which block of a group has its supplier list open: its head is 0, and its lines follow.
+priv fn builder_picking(s: Builder, group: DraftGroup) -> Option<u64> {
+    let .Some(pick) = s.pick else { return .None }
+    if !pick.list.open { return .None }
+    if pick.key.is_empty() { return if group.supplier.is_none() { .Some(0) } else { .None } }
+    for at in 0..group.lines.len() {
+        if s.lines[group.lines[at]].product == pick.key { return .Some(at + 1) }
+    }
+    .None
 }
 
 priv fn builder_result(mut v: ui.View<Msg>, t: kit.Theme, found: FoundProduct, w: f32) {
@@ -38,35 +83,42 @@ priv fn builder_result(mut v: ui.View<Msg>, t: kit.Theme, found: FoundProduct, w
     kit.text(mut v, "price", found.price, kit.TEXT_SM, .Regular, t.muted_fg)
 }
 
-priv fn builder_group(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: DraftGroup, index: u64, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
+priv fn builder_group(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: DraftGroup, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
     let frame = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(1.0) })
-    v.col_ix(index, ui.Box { h: .Hug, style: frame }) { mut v =>
-        v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                kit.clipped(mut v, "title", group.title, 360.0, kit.TEXT_SM, .Medium, t.fg)
-                kit.text(mut v, "detail", "${counted(group.lines.len(), "line")} · est. ${money(draft_total(s, group.lines.view_of()))}", kit.TEXT_XS, .Regular, t.muted_fg)
+    v.col("card", ui.Box { h: .Hug, style: frame }) { mut v =>
+        let heights: Vec<f32> = [BUILDER_ROW_H + 1.0]
+        for _ in group.lines { heights.push(BUILDER_ROW_H) }
+        builder_blocks(mut v, heights.view_of(), builder_picking(s, group)) { mut v, i =>
+            if i == 0 {
+                builder_group_head(s, mut v, t, group, suppliers)
+            } else {
+                builder_line(s, mut v, t, s.lines[group.lines[i - 1]], suppliers, w)
             }
-            if group.supplier.is_none() {
-                v.col("assign", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, "", "Assign all to…", suppliers, 224.0) }
-            }
-        }
-        kit.rule(mut v, "line", t)
-        if group.supplier.is_none() { supplier_room(s, mut v, "", suppliers) }
-        for i in group.lines {
-            builder_line(s, mut v, t, s.lines[i], i, suppliers, w)
-            supplier_room(s, mut v, s.lines[i].product, suppliers)
         }
     }
 }
 
-priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftLine, index: u64, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
+priv fn builder_group_head(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: DraftGroup, suppliers: [shop.Saved<shop.Supplier>]) {
+    v.row("head", ui.Box { h: .Fixed { pt: BUILDER_ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            kit.clipped(mut v, "title", group.title, 360.0, kit.TEXT_SM, .Medium, t.fg)
+            kit.text(mut v, "detail", "${counted(group.lines.len(), "line")} · est. ${money(draft_total(s, group.lines.view_of()))}", kit.TEXT_XS, .Regular, t.muted_fg)
+        }
+        if group.supplier.is_none() {
+            v.col("assign", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, "", "Assign all to…", suppliers, 224.0) }
+        }
+    }
+    kit.rule(mut v, "line", t)
+}
+
+priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftLine, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
     let .Some(fact) = builder_fact(s, line.product) else { return }
     let parts: Vec<str> = []
     if fact.tracks_packs && fact.units_per_pack > 1 { parts.push("${fact.units_per_pack} per pack") }
     if fact.on_order_units > 0 { parts.push("${counted(fact.on_order_units, "unit")} already on order") }
     let details: str = std.text.join(parts, " · ")
     let product = line.product.clone()
-    v.row_ix(index, ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row("cells", ui.Box { h: .Fixed { pt: BUILDER_ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         let name_w = w - 24.0 - 64.0 - 104.0 - 120.0 - 176.0 - 28.0 - 40.0 - 2.0
         v.col("product", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
             kit.clipped(mut v, "name", fact.name, name_w, kit.TEXT_SM, .Medium, t.fg)
@@ -87,15 +139,6 @@ priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftL
         v.col("supplier", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, line.product, "Choose a supplier…", suppliers, 176.0) }
         kit.icon_button(mut v, "remove", "Remove ${fact.name}", .Cancel01, .Sm, .Ghost, t, builder_msg(.Remove(line.product.clone())))
     }
-}
-
-/// The next card is painted over an open supplier list, so this one grows to hold it.
-priv fn supplier_room(s: Builder, mut v: ui.View<Msg>, key: str, suppliers: [shop.Saved<shop.Supplier>]) {
-    let .Some(pick) = s.pick else { return }
-    if pick.key != key || !pick.list.open { return }
-    let choices = supplier_choices(pick.typed, pick_selected(s, key, suppliers), suppliers, true)
-    let rows = std.num.clamp(choices.names.len(), 1, 8)
-    v.row("room-$key", ui.Box { h: .Fixed { pt: rows.to_f32() * kit.CONTROL + 8.0 } }) { mut _v => {} }
 }
 
 priv fn supplier_field(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, key: str, placeholder: str, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
