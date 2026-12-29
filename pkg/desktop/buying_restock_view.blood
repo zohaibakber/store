@@ -45,9 +45,9 @@ priv fn restock_empty_text(view: analytics.View) -> str {
     }
 }
 
-priv fn restock_tab(i: u64, counts: Option<[u64; 7]>) -> str {
+priv fn restock_tab(i: u64, counts: Option<[u64; 7]>, narrow: bool, chosen: u64) -> str {
     let name = ["Needs action", "Out of stock", "Running out", "Reorder", "Overstocked", "Not selling", "All"][i].clone()
-    match counts { .Some(all) => "$name ${count_of(all[i])}", .None => name }
+    match counts { .Some(all) => if narrow && i != chosen { name } else { "$name ${count_of(all[i])}" }, .None => name }
 }
 
 priv fn restock_draw(s: RestockList, m: Model, mut v: ui.View<Msg>) {
@@ -63,7 +63,7 @@ priv fn restock_draw(s: RestockList, m: Model, mut v: ui.View<Msg>) {
         let counts: Option<[u64; 7]> = match summary { .Some(found) => .Some(restock_counts(found)), .None => .None }
         let chosen: u64 = 0
         for i in 0u64..7 { if restock_views()[i] == s.view { chosen = i } }
-        kit.tabs(mut v, "views", 7, chosen, t, { i => restock_tab(i, counts) }, { i => restock_msg(.Tab(i)) })
+        kit.tabs(mut v, "views", 7, chosen, t, { i => restock_tab(i, counts, w < 960.0, chosen) }, { i => restock_msg(.Tab(i)) })
         match m.answer(restock_page_read(s)) {
             .Some(.Failed(message)) => buying_failed(mut v, t, message)
             _ => match restock_page(s, m) {

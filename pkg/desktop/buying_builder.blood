@@ -340,6 +340,7 @@ priv fn builder_update(mut s: Builder, msg: BuilderMsg, m: Model, mut t: Turn) -
             if serial == s.serial { s.settled = s.query.trim().clone() }
         }
         .Results(own) => {
+            if own is .Close && !s.results.open { return .Close }
             if s.results.apply(own, s.found.len()) is .Some(at) { builder_add(mut s, at, mut t) }
         }
         .Quantity(product, text) => {

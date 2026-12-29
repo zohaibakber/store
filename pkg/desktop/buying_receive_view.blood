@@ -93,11 +93,11 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
         let key = row.key.clone()
         kit.calendar_button(mut v, "calendar", "Pick an expiry date for $name", row.expiry.day, row.expiry.calendar, t, { msg => receive_msg(.Calendar(key.clone(), msg)) })
         if packs {
-            receive_field(mut v, t, row, .Packs, "Packs of $name", row.packs, 64.0, "", receive_count(row.packs).is_none())
+            receive_field(mut v, t, row, .Packs, "Packs of $name", row.packs, 64.0, "Packs", receive_count(row.packs).is_none())
         } else {
             v.row("packs", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut _v => {} }
         }
-        receive_field(mut v, t, row, .Units, "Units of $name", row.units, 64.0, "", receive_count(row.units).is_none())
+        receive_field(mut v, t, row, .Units, "Units of $name", row.units, 64.0, "Units", receive_count(row.units).is_none())
         receive_field(mut v, t, row, .Cost, "Cost of $name", row.cost, 96.0, "", receive_cost_bad(row))
         if row.extra {
             kit.icon_button(mut v, "remove", "Remove this batch of $name", .Cancel01, .Sm, .Ghost, t, receive_msg(.Remove(row.key.clone())))
