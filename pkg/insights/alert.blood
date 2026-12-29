@@ -15,24 +15,26 @@ pub fn Severity.rank(s: Severity) -> u64 {
     }
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, std.Name)
 @std.Json(rename_all: "camelCase")
-pub enum AlertKind { Stockout, RunningOut, Reorder, Expired, ExpiryRisk, DeadStock, Overstock, RisingDemand, FallingDemand, MissingCosts, Truncated }
-
-pub fn AlertKind.name(k: AlertKind) -> str from {} {
-    match k {
-        .Stockout => "stockout",
-        .RunningOut => "runningOut",
-        .Reorder => "reorder",
-        .Expired => "expired",
-        .ExpiryRisk => "expiryRisk",
-        .DeadStock => "deadStock",
-        .Overstock => "overstock",
-        .RisingDemand => "risingDemand",
-        .FallingDemand => "fallingDemand",
-        .MissingCosts => "missingCosts",
-        .Truncated => "truncated",
-    }
+pub enum AlertKind {
+    Stockout
+    @std.Name(text: "runningOut")
+    RunningOut
+    Reorder
+    Expired
+    @std.Name(text: "expiryRisk")
+    ExpiryRisk
+    @std.Name(text: "deadStock")
+    DeadStock
+    Overstock
+    @std.Name(text: "risingDemand")
+    RisingDemand
+    @std.Name(text: "fallingDemand")
+    FallingDemand
+    @std.Name(text: "missingCosts")
+    MissingCosts
+    Truncated
 }
 
 @derive(Show, std.Json)
@@ -83,7 +85,7 @@ priv fn money_of(value: Option<shop.Money>) -> f64 {
 }
 
 /// What the owner should hear about one product.
-pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert> {
+priv fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert> {
     let alerts: Vec<Alert> = []
     let name = ""
     name.push(insight.name.text)
@@ -183,7 +185,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
     alerts
 }
 
-pub fn missing_costs_alert(count: u64) -> Alert {
+priv fn missing_costs_alert(count: u64) -> Alert {
     Alert {
         id: "missingCosts"
         kind: .MissingCosts
@@ -218,7 +220,7 @@ pub struct InventoryTotals {
     pub missing_cost_count: u64
 }
 
-pub fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
+priv fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
     let none = shop.Money { paisa: 0 }
     let at_cost = insight.stock_value_at_cost ?? none
     let reorder_cost = none

@@ -15,7 +15,7 @@ pub struct SalesDay {
 /// The last `range` days, ending today, beside the `range` days before them.
 @derive(Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
-pub struct PeriodDays {
+priv struct PeriodDays {
     pub series: Vec<SalesDay>
     pub revenue: shop.Money
     pub invoices: u64
@@ -23,7 +23,7 @@ pub struct PeriodDays {
     pub previous_invoices: u64
 }
 
-pub fn sales_period_series(days: [DayFact], range: u64, today: i64, utc_offset_minutes: i64) -> PeriodDays {
+priv fn sales_period_series(days: [DayFact], range: u64, today: i64, utc_offset_minutes: i64) -> PeriodDays {
     let by_day: Map<i64, DayFact> = Map.new()
     for fact in days { by_day.insert(fact.day, fact) }
     let none = DayFact { day: 0, invoices: 0, revenue: shop.Money { paisa: 0 } }
@@ -73,7 +73,7 @@ pub struct PeriodProduct {
 /// A period's products summed, with the best earners.
 @derive(Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
-pub struct PeriodProducts {
+priv struct PeriodProducts {
     pub product_revenue: f64
     /// The revenue of the products that have a purchase price, and what they cost.
     pub costed_revenue: f64
@@ -81,7 +81,7 @@ pub struct PeriodProducts {
     pub top: Vec<PeriodProduct>
 }
 
-pub fn summarize_period_products(entries: [PeriodProduct]) -> PeriodProducts {
+priv fn summarize_period_products(entries: [PeriodProduct]) -> PeriodProducts {
     let summary = PeriodProducts { product_revenue: 0.0, costed_revenue: 0.0, cost: 0.0, top: [] }
     for entry in entries {
         if entry.revenue.paisa == 0 && entry.units == 0 { continue }
@@ -135,28 +135,25 @@ priv fn change(current: u64, previous: u64) -> Option<f64> {
     if previous == 0 { .None } else { .Some(current.to_f64() / previous.to_f64() - 1.0) }
 }
 
-pub fn assemble_sales_period(range: u64, move days: PeriodDays, products: PeriodProducts) -> SalesPeriod {
-    let top_products: Vec<TopProduct> = []
-    for entry in products.top {
-        top_products.push(TopProduct {
+priv fn assemble_sales_period(range: u64, move days: PeriodDays, products: PeriodProducts) -> SalesPeriod {
+    let top_products = [
+        TopProduct {
             product_id: entry.product_id.clone()
             name: entry.name.clone()
             revenue: entry.revenue
             units: entry.units
             share: if products.product_revenue == 0.0 { 0.0 } else { entry.revenue.paisa.to_f64() / products.product_revenue }
             trend: entry.trend
-        })
-    }
+        }
+        for entry in products.top
+    ]
     let cost_coverage = if products.product_revenue == 0.0 { 0.0 } else { products.costed_revenue / products.product_revenue }
     let gross_profit: Option<f64> = if products.costed_revenue == 0.0 {
         .None
     } else {
         .Some(round_half_up(products.costed_revenue - products.cost))
     }
-    let margin: Option<f64> = match gross_profit {
-        .Some(profit) => .Some(profit / products.costed_revenue),
-        .None => .None,
-    }
+    let margin = gross_profit.map { move profit => profit / products.costed_revenue }
     let average_basket: Option<shop.Money> = if days.invoices == 0 {
         .None
     } else {

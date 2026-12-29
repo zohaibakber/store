@@ -1,0 +1,52 @@
+namespace account
+
+@derive(Eq, Show, std.Json)
+pub struct Identify { pub email: Email }
+
+/// How the person with this email signs in.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "_tag", rename_all_fields: "camelCase")
+pub enum Route {
+    Password { email: str }
+    Otp { email: str, challenge_id: str, @std.Json(omit_empty) development_code: Option<str> }
+    Registration { email: str }
+}
+
+@derive(Eq, std.Json)
+pub struct PasswordLogin { pub email: Email, pub password: GivenPassword, pub client: Client }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CodeLogin { pub challenge_id: str, pub code: Code, pub client: Client }
+
+@derive(Eq, std.Json)
+pub struct Registration { pub email: Email, pub name: PersonName, pub password: NewPassword, pub client: Client }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct BeginGoogle { pub redirect_uri: str, pub code_challenge: Challenge, pub client: Client }
+
+@derive(Eq, Show, std.Json)
+pub struct GoogleAuthorization { pub url: str }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ExchangeGoogle { pub code: str, pub code_verifier: Verifier, pub client: Client }
+
+/// What a device holds while it is signed in.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SignedIn {
+    pub access_token: str
+    pub access_expires_at: u64
+    pub refresh_token: str
+    pub refresh_expires_at: u64
+    pub workspace: access.Workspace
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Rename {
+    pub organization_id: shop.Id<shop.Organization>
+    pub name: OrganizationName
+}

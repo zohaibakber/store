@@ -44,9 +44,10 @@ priv fn owned_to_val(v: bsqlite.OwnedVal) -> sql.Val fails { sql.Error } {
 priv fn query_ro(mut db: bsqlite.Database, s: str, params: [sql.Val]) -> sql.Rows needs { std.sys.Fs } fails { sql.Error } {
     let bound = [val_to_owned(param)? for param in params]
     let found = db.query_params(s, bound) catch { e => fail map_bs_err(e) }
-    let items: Vec<sql.Record> = []
-    for row in found.rows { items.push(sql.Record { vals: [owned_to_val(cell)? for cell in row.vals] }) }
-    sql.Rows { columns: [column.name.clone() for column in found.columns], items }
+    sql.Rows {
+        columns: [column.name.clone() for column in found.columns]
+        items: [sql.Record { vals: [owned_to_val(cell)? for cell in row.vals] } for row in found.rows]
+    }
 }
 
 priv fn check_integrity(mut db: bsqlite.Database) needs { std.sys.Fs } fails { sql.Error } {
@@ -66,8 +67,9 @@ priv fn check_integrity(mut db: bsqlite.Database) needs { std.sys.Fs } fails { s
     if text != "ok" { fail .Internal }
 }
 
-priv fn open_ro_mu(path: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fails { sql.Error } {
-    let raw = bsqlite.Database.open(path) catch { e => fail map_bs_err(e) }
+priv fn open_ro_mu(path: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs, std.sys.Random } fails { sql.Error } {
+    let key = std.crypto.SipKey.random() catch { std.os.Errno { .. } => fail sql.Error.Internal }
+    let raw = bsqlite.Database.open_with_key(path, key) catch { e => fail map_bs_err(e) }
     if (try check_integrity(mut raw)) is .Err(e) {
         bsqlite.Database.close(move raw)
         fail e
@@ -79,9 +81,9 @@ priv fn close_ro_mu(move mu: std.sync.Mutex<bsqlite.Database>) needs { std.sys.F
     bsqlite.Database.close(std.sync.Mutex.into_inner<bsqlite.Database>(move mu))
 }
 
-/// Read-only `sql.Db` layer backed by `bsqlite.Database.open`, so old TypeScript databases
+/// Read-only `sql.Db` layer backed by `bsqlite.Database.open_with_key`, so old TypeScript databases
 /// containing FTS5 virtual tables or partial indexes can be read without writer-mode restrictions.
-priv layer ReadOnlySqlite(path: str): sql.Db needs { std.sys.Fs } fails { sql.Error } {
+priv layer ReadOnlySqlite(path: str): sql.Db needs { std.sys.Fs, std.sys.Random } fails { sql.Error } {
     let mu: std.sync.Mutex<bsqlite.Database> = open_ro_mu(path)?
     defer close_ro_mu(move mu)
 

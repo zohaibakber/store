@@ -1,0 +1,35 @@
+namespace access
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Role { Owner, Admin, Member }
+
+/// Who is signed in and where, in the shape the desktop app keeps.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Workspace {
+    pub status: Workspace.Status
+    pub user: Option<Workspace.User>
+    pub active_organization: Option<Workspace.Organization>
+    pub organizations: Vec<Workspace.Organization>
+    pub is_online: bool
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Workspace.Status { Authenticated, Unauthenticated }
+
+@derive(Eq, Show, std.Json)
+pub struct Workspace.User {
+    pub id: shop.Id<shop.User>
+    pub name: str
+    pub email: str
+    pub image: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Workspace.Organization {
+    pub id: shop.Id<shop.Organization>
+    pub name: str
+    pub role: Role
+}

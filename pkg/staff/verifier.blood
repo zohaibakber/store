@@ -10,17 +10,15 @@ priv const MAX_COST: u64 = 1_048_576
 
 /// Stored JSON verifier compatible with TypeScript's `packages/client-db/src/staff/verifier.ts`.
 @derive(Eq)
-pub struct Verifier {
-    priv text: str
+priv struct Verifier {
+    text: str
 }
 
 impl Show for Verifier {
     fn show(_v: Verifier, mut s: str) { s.push("<redacted>") }
 }
 
-pub fn Verifier.text(v: Verifier) -> str { v.text.clone() }
-
-pub fn Verifier.from_stored(text: str) -> Verifier { Verifier { text: text.clone() } }
+priv fn verifier_from_stored(text: str) -> Verifier { Verifier { text: text.clone() } }
 
 @derive(std.Json)
 priv struct StoredVerifier {
@@ -38,7 +36,7 @@ priv fn scrypt_params(cost: u64) -> std.crypto.ScryptParams fails { Error } {
     std.crypto.ScryptParams.new(log_n, BLOCK_SIZE, 1, max_mem) catch { _ => fail .UnreadableVerifier }
 }
 
-pub fn seal_secret(secret: str, cost: u64 = KDF_COST) -> Verifier
+priv fn seal_secret(secret: str, cost: u64 = KDF_COST) -> Verifier
     needs { std.sys.Random } fails { Error }
 {
     let params = scrypt_params(cost)?
@@ -52,7 +50,7 @@ pub fn seal_secret(secret: str, cost: u64 = KDF_COST) -> Verifier
     Verifier { text: std.json.encode(payload) }
 }
 
-pub fn verify_secret(verifier: Verifier, secret: str) -> bool fails { Error } {
+priv fn verify_secret(verifier: Verifier, secret: str) -> bool fails { Error } {
     let parsed = std.json.decode<StoredVerifier>(verifier.text) catch { _ => fail .UnreadableVerifier }
     let params = scrypt_params(parsed.cost)?
     let salt = std.enc.base64_decode_vec(parsed.salt, .Standard) catch { _ => fail .UnreadableVerifier }

@@ -5,7 +5,7 @@ priv const COPY_ATTEMPTS: u64 = 3
 
 /// A private copy of an old SQLite database (and its WAL, if present) inside a temporary directory.
 /// The original files are never written to, moved, locked, or opened by SQLite.
-pub struct Snapshot {
+priv struct Snapshot {
     pub dir: str
     pub db_path: str
 }
@@ -59,23 +59,18 @@ priv fn make_private_temp_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.
     fail .Storage { detail: "Could not create a temporary directory to inspect the old file." }
 }
 
-priv fn remove_temp_dir(dir: str) -> bool needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.remove_tree(dir)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
-    }
+priv fn cleanup_dir(dir: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove_tree(dir)
 }
 
 /// Removes the private snapshot directory and everything inside it.
-pub fn Snapshot.cleanup(s: Snapshot) needs { std.sys.Fs } {
-    let _ = remove_temp_dir(s.dir)
+priv fn cleanup_snapshot(s: Snapshot) needs { std.sys.Fs } {
+    cleanup_dir(s.dir)
 }
 
 /// Copies `source_path` and its `-wal` sibling (if present) as plain bytes into a private temp
 /// directory, checking that neither source file changed while being read.
-pub fn copy_readonly(source_path: str) -> Snapshot needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+priv fn copy_readonly(source_path: str) -> Snapshot needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
     let wal_path = "${source_path}-wal"
     for _ in 0..COPY_ATTEMPTS {
         let .Some(db_before) = stat_opt(source_path)? else {
@@ -102,17 +97,16 @@ pub fn copy_readonly(source_path: str) -> Snapshot needs { std.sys.Env, std.sys.
         }
 
         let dir = make_private_temp_dir()?
+        errdefer cleanup_dir(dir)
         let dest_db = std.path.join(dir, "source.sqlite")
         let dest_wal = "${dest_db}-wal"
-        let wrote = try {
-            std.sys.Fs.write(dest_db, db_bytes)?
-            if wal_bytes is .Some(wb) && !wb.is_empty() {
-                std.sys.Fs.write(dest_wal, wb)?
-            }
+        std.sys.Fs.write(dest_db, db_bytes) catch {
+            std.sys.IoError { .. } => fail .Storage { detail: "Could not write the private copy of the old database." },
         }
-        if wrote is .Err(_) {
-            let _ = remove_temp_dir(dir)
-            fail .Storage { detail: "Could not write the private copy of the old database." }
+        if wal_bytes is .Some(wb) && !wb.is_empty() {
+            std.sys.Fs.write(dest_wal, wb) catch {
+                std.sys.IoError { .. } => fail .Storage { detail: "Could not write the private copy of the old database." },
+            }
         }
         return Snapshot { dir, db_path: dest_db }
     }

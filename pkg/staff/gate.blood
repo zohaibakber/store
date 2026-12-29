@@ -365,9 +365,9 @@ pub fn set_up_owner(name: Name, pin: Pin) -> str
         decide_set_up_owner(has_active_staff(rows)) catch { r => fail .Refused(r) }
         let id = new_staff_id()?
         let cost = Gate.kdf_cost()
-        let pin_verifier = seal_secret(pin.digits(), cost)?.text()
+        let pin_verifier = seal_secret(pin.digits(), cost)?.text
         let recovery = issue_recovery_code(cost)?
-        let recovery_verifier = recovery.verifier.text()
+        let recovery_verifier = recovery.verifier.text
         let now = now_ms().to_i64()
         let owner_name = name.text()
         let auto_lock = DEFAULT_AUTO_LOCK_MINUTES.to_i64()
@@ -406,7 +406,7 @@ pub fn unlock(staff_id: Id, pin: Pin) -> Member
         check_secret_attempt(
             .Pin { staff_id: member.id.clone() },
             counters,
-            Verifier.from_stored(member.pinVerifier),
+            verifier_from_stored(member.pinVerifier),
             pin.digits(),
         )?
         if member.failedAttempts > 0 {
@@ -433,7 +433,7 @@ pub fn add_staff(name: Name, role: AssignableRole, pin: Pin) -> Member
         decide_add_staff(active, staff_name) catch { r => fail .Refused(r) }
         let id = new_staff_id()?
         let staff_role = role.to_role()
-        let pin_verifier = seal_secret(pin.digits(), Gate.kdf_cost())?.text()
+        let pin_verifier = seal_secret(pin.digits(), Gate.kdf_cost())?.text
         let now = now_ms().to_i64()
         sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
             let _ = sql"INSERT INTO staff(id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt) VALUES($id, $staff_name, $staff_role, $pin_verifier, 0, 0, 1, $now, $now)".exec()?
@@ -453,7 +453,7 @@ pub fn update_staff(id: Id, name: Name, role: Role, pin: Option<Pin>) -> Member
         let member = decide_update_staff(active, id, staff_name, role) catch { r => fail .Refused(r) }
         let renamed_or_moved = member.name != staff_name || member.role != role
         let new_pin_verifier: Option<str> = match pin {
-            .Some(p) => .Some(seal_secret(p.digits(), Gate.kdf_cost())?.text()),
+            .Some(p) => .Some(seal_secret(p.digits(), Gate.kdf_cost())?.text),
             .None => .None,
         }
         if !renamed_or_moved && new_pin_verifier is .None {
@@ -529,13 +529,13 @@ pub fn recover_owner(recovery_code: RecoveryCode, pin: Pin) -> str
         check_secret_attempt(
             .Recovery { owner_id: owner.id.clone() },
             counters,
-            Verifier.from_stored(settings.recoveryVerifier),
+            verifier_from_stored(settings.recoveryVerifier),
             normalized,
         )?
         let cost = Gate.kdf_cost()
-        let pin_verifier = seal_secret(pin.digits(), cost)?.text()
+        let pin_verifier = seal_secret(pin.digits(), cost)?.text
         let recovery = issue_recovery_code(cost)?
-        let recovery_verifier = recovery.verifier.text()
+        let recovery_verifier = recovery.verifier.text
         let now = now_ms().to_i64()
         sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
             let _ = sql"UPDATE staff SET pinVerifier = $pin_verifier, failedAttempts = 0, lockedUntil = 0, updatedAt = $now WHERE id = ${owner.id}".exec()?
@@ -553,7 +553,7 @@ pub fn renew_recovery_code() -> str
     one_at_a_time() {
         let actor = actor_allowed(.ManageShop)?
         let recovery = issue_recovery_code(Gate.kdf_cost())?
-        let recovery_verifier = recovery.verifier.text()
+        let recovery_verifier = recovery.verifier.text
         sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
             let _ = sql"UPDATE staff_settings SET recoveryVerifier = $recovery_verifier, recoveryFailedAttempts = 0, recoveryLockedUntil = 0 WHERE id = $SETTINGS_ID".exec()?
             record_event(.RecoveryCodeRenewed, .Some(actor.id.clone()), .Some(actor.id.text.clone()), .None)?
@@ -616,10 +616,7 @@ pub fn hand_over_draft(draft_id: str, from: Id)
     one_at_a_time() {
         let actor = actor_allowed(.ManageStock)?
         let rows = read_rows()?
-        let ids: Vec<Id> = []
-        for i in 0..rows.len() {
-            ids.push(rows[i].id.clone())
-        }
+        let ids = [row.id.clone() for row in rows]
         decide_hand_over_draft(ids, from, actor.id) catch { r => fail .Refused(r) }
         record_event(.DraftHandedOver, .Some(actor.id.clone()), .Some(draft_id.clone()), .Some(from.clone())) catch { e => fail .Storage(e) }
     }?

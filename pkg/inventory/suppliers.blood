@@ -10,10 +10,6 @@ pub fn suppliers() -> Vec<shop.Saved<shop.Supplier>> needs { sql.Db } fails { sq
     sql"SELECT * FROM suppliers ORDER BY id".query_as<shop.Saved<shop.Supplier>>()?
 }
 
-pub fn supplier_count() -> u64 needs { sql.Db } fails { sql.Error } {
-    sql"SELECT count(*) FROM suppliers".scalar<u64>()?
-}
-
 priv fn supplier_of(form: SupplierForm) -> Result<shop.Supplier, FieldError> {
     let name = form.name.trim()
     if name.is_empty() { return .Err(wrong(.Name, "Enter a supplier name.")) }

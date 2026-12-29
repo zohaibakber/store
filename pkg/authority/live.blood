@@ -22,15 +22,6 @@ pub enum Frame {
 @std.Json(rename_all: "snake_case")
 pub enum Frame.Reason { EpochChanged }
 
-/// Hears of each new decision, once its transaction has committed.
-pub shareable service Commits {
-    fn committed(organization_id: shop.Id<shop.Organization>, epoch: str, origin: shop.Id<Replica>, c: Commit)
-}
-
-pub layer Commits.Unheard: Commits {
-    fn committed(_organization_id: shop.Id<shop.Organization>, _epoch: str, _origin: shop.Id<Replica>, _c: Commit) {}
-}
-
 /// The frame that brings `c` to a replica that has everything before it.
 pub fn Frame.of_commit(epoch: str, c: Commit) -> Frame {
     .Transactions {
