@@ -145,10 +145,10 @@ pub fn catalog_answered(mut s: CatalogScreen, m: Model, mut t: Turn) {
     }
 }
 
-pub fn catalog_reads(s: CatalogScreen) -> Vec<Read> {
+pub fn catalog_reads(s: CatalogScreen, m: Model) -> Vec<Read> {
     match s {
         .Gone => []
-        .List(x) => products_reads(x)
+        .List(x) => products_reads(x, m)
         .Product(x) => product_page_reads(x)
         .Form(x) => editor_reads(x)
         .Categories(_) => [.Categories, .Catalog(.Counts)]

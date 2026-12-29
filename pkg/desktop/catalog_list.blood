@@ -16,7 +16,7 @@ pub struct ProductsQuery {
 }
 
 @derive(Copy, Eq)
-pub enum ProductColumn { Name, Category, Stock, UnitPrice, RetailPrice, PurchasePrice, Aisle, Composition, UnitsPerPack, Updated }
+pub enum ProductColumn { Name, Category, Stock, Status, UnitPrice, RetailPrice, PurchasePrice, Aisle, Composition, UnitsPerPack, Updated }
 
 @derive(Copy, Eq)
 pub enum FilterColumn { Category, Composition, Aisle, Strength }
@@ -37,9 +37,12 @@ pub struct ProductList {
     pub columns_open: bool = false
     /// Columns the person turned on or off, over the defaults.
     pub chosen: Vec<(ProductColumn, bool)>
+    pub value_shown: bool = false
 }
 
 pub enum ProductListMsg {
+    Restock(str)
+    ToggleValue
     Search(str)
     Commit(u64)
     ClearSearch
@@ -75,7 +78,7 @@ pub fn sort_of_column(column: ProductColumn) -> Option<inventory.ProductSort> {
         .Aisle => .Some(.Aisle)
         .UnitsPerPack => .Some(.UnitsPerPack)
         .Updated => .Some(.UpdatedAt)
-        .Category | .Stock | .Composition => .None
+        .Category | .Stock | .Status | .Composition => .None
     }
 }
 
@@ -225,6 +228,8 @@ pub fn column_shown(s: ProductList, column: ProductColumn, has_aisles: bool) -> 
 
 pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t: Turn) {
     match msg {
+        .Restock(view) => t.go(.Restock { view: view.clone() })
+        .ToggleValue => s.value_shown = !s.value_shown
         .Search(text) => {
             s.draft = .Some(text.clone())
             s.keystrokes += 1
@@ -337,8 +342,18 @@ pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t:
     }
 }
 
-pub fn products_reads(s: ProductList) -> Vec<Read> {
+/// The stock plans of the products on the page.
+pub fn plans_read(found: ProductsFound) -> Read {
+    let ids: Vec<shop.Id<shop.Product>> = [shop.Id.new(line.id) for line in found.lines]
+    .Insights(.Products { ids })
+}
+
+pub fn products_reads(s: ProductList, m: Model) -> Vec<Read> {
     let out: Vec<Read> = [.Categories, .Catalog(.Facets), .Catalog(.Products(copy_query(s.query)))]
     if s.prior is .Some(q) { out.push(.Catalog(.Products(copy_query(q)))) }
+    if m.permits(.ViewReports) { out.push(.Insights(.Summary)) }
+    if m.answer(products_shown_read(s, m)) is .Some(.Catalog(.Products(found))) && !found.lines.is_empty() {
+        out.push(plans_read(found))
+    }
     out
 }

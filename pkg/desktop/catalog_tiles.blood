@@ -1,0 +1,76 @@
+namespace desktop
+
+pub const TILES_H: f32 = 64.0
+
+priv fn to_tiles(move msg: ProductListMsg) -> Msg { .Screen(.Catalog(.List(move msg))) }
+
+pub fn stock_status(status: insights.Status) -> (str, kit.Tone) {
+    match status {
+        .Out => ("Out of stock", .Danger)
+        .Critical => ("Running out", .Danger)
+        .Low => ("Reorder", .Warning)
+        .Dead => ("Not selling", .Neutral)
+        .Overstock => ("Overstocked", .Info)
+        .Healthy => ("Healthy", .Success)
+        .Inactive => ("Not stocked", .Neutral)
+    }
+}
+
+priv fn tile(mut v: ui.View<Msg>, t: kit.Theme, index: u64, label: str, value: str, ink: ui.Color, w: f32, move msg: Msg) {
+    v.stack_ix(index, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        let id = v.scope_id().child("action")
+        let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.accent), radius: kit.RADIUS_SM, pad: ui.Insets.zero(), focus_for: id })
+        v.button_box("action", "", .Fill, .Fill, st, move msg)
+        v.describe(0, "$label $value")
+        v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.decorative()
+            kit.text(mut v, "label", label, kit.TEXT_XS, .Regular, t.muted_fg)
+            kit.text(mut v, "value", value, kit.TEXT_BASE, .Medium, ink)
+        }
+    }
+}
+
+priv fn counted(count: Option<u64>) -> str {
+    match count {
+        .Some(n) => shop.format_count(n.to_i64())
+        .None => "—"
+    }
+}
+
+/// The restock counts and the stock value, each count opening its part of Restock.
+pub fn stock_tiles(s: ProductList, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let out: Option<u64> = .None
+    let critical: Option<u64> = .None
+    let low: Option<u64> = .None
+    let overstock: Option<u64> = .None
+    let dead: Option<u64> = .None
+    let value: str = "—"
+    if m.answer(.Insights(.Summary)) is .Some(.Insights(.Summary(found))) && found is .Some(summary) {
+        out = .Some(summary.counts.out)
+        critical = .Some(summary.counts.critical)
+        low = .Some(summary.counts.low)
+        overstock = .Some(summary.counts.overstock)
+        dead = .Some(summary.counts.dead)
+        value = shop.format_price(.Some(summary.inventory.value_at_cost))
+    }
+    let each = (w - 2.0) / 6.5
+    catalog_surface(mut v, "tiles", .Fixed { pt: TILES_H }, t) { mut v =>
+        v.row("row", ui.Box { h: .Fill }) { mut v =>
+            let danger = t.destructive_fg
+            let warning = t.warning_fg
+            tile(mut v, t, 0, "Out of stock", counted(out), if (out ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("out")))
+            tile(mut v, t, 1, "Running out", counted(critical), if (critical ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("critical")))
+            tile(mut v, t, 2, "Reorder", counted(low), if (low ?? 0) > 0 { warning } else { t.fg }, each, to_tiles(.Restock("low")))
+            tile(mut v, t, 3, "Overstocked", counted(overstock), t.fg, each, to_tiles(.Restock("overstock")))
+            tile(mut v, t, 4, "Not selling", counted(dead), t.fg, each, to_tiles(.Restock("dead")))
+            v.row("value", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    kit.text(mut v, "label", "Stock value", kit.TEXT_XS, .Regular, t.muted_fg)
+                    kit.text(mut v, "amount", if s.value_shown { value } else { "••••••" }, kit.TEXT_BASE, .Medium, t.fg)
+                }
+                let action = if s.value_shown { "Hide stock value" } else { "Show stock value" }
+                kit.icon_button(mut v, "toggle", action, if s.value_shown { .EyeClosed } else { .Eye }, .Sm, .Ghost, t, to_tiles(.ToggleValue))
+            }
+        }
+    }
+}

@@ -4,8 +4,8 @@ priv const FOOTER_H: f32 = 40.0
 
 priv fn to_list(move msg: ProductListMsg) -> Msg { .Screen(.Catalog(.List(move msg))) }
 
-priv fn product_columns() -> [ProductColumn; 10] {
-    [.Name, .Category, .Stock, .UnitPrice, .RetailPrice, .PurchasePrice, .Aisle, .Composition, .UnitsPerPack, .Updated]
+priv fn product_columns() -> [ProductColumn; 11] {
+    [.Name, .Category, .Stock, .Status, .UnitPrice, .RetailPrice, .PurchasePrice, .Aisle, .Composition, .UnitsPerPack, .Updated]
 }
 
 priv fn column_title(column: ProductColumn) -> str {
@@ -13,6 +13,7 @@ priv fn column_title(column: ProductColumn) -> str {
         .Name => "Name"
         .Category => "Category"
         .Stock => "Stock"
+        .Status => "Status"
         .UnitPrice => "Unit price"
         .RetailPrice => "Retail price"
         .PurchasePrice => "Purchase price"
@@ -30,6 +31,7 @@ priv fn column_of(s: ProductList, column: ProductColumn) -> kit.Column {
         .Name => kit.Column { title }
         .Category => kit.Column { title, width: 136.0, hide_below: if asked { 0.0 } else { 768.0 } }
         .Stock => kit.Column { title, width: 152.0, numeric: true }
+        .Status => kit.Column { title, width: 136.0, hide_below: if asked { 0.0 } else { 720.0 } }
         .UnitPrice => kit.Column { title, width: 112.0, numeric: true }
         .RetailPrice => kit.Column { title, width: 128.0, numeric: true }
         .PurchasePrice => kit.Column { title, width: 144.0, numeric: true }
@@ -45,6 +47,7 @@ priv fn cell_text(row: ProductRow, column: ProductColumn) -> view str {
         .Name => row.name
         .Category => row.category
         .Stock => row.stock
+        .Status => ""
         .UnitPrice => row.unit_price
         .RetailPrice => row.retail_price
         .PurchasePrice => row.purchase_price
@@ -53,6 +56,19 @@ priv fn cell_text(row: ProductRow, column: ProductColumn) -> view str {
         .UnitsPerPack => row.units_per_pack
         .Updated => row.updated
     }
+}
+
+/// The plan's verdict on a product of the page, or a dash until the run answers.
+priv fn status_cell(m: Model, plans: Read, id: str) -> kit.Cell {
+    if m.answer(plans) is .Some(.Insights(.Products(found))) && found is .Some(rows) {
+        for plan in rows {
+            if plan.product_id.text == id {
+                let (label, tone) = stock_status(plan.status)
+                return kit.Cell { text: label, tone: .Some(tone) }
+            }
+        }
+    }
+    kit.Cell { text: "—" }
 }
 
 priv fn visible_columns(s: ProductList, m: Model) -> Vec<ProductColumn> {
@@ -125,8 +141,11 @@ priv fn category_name(m: Model, id: str) -> str {
 pub fn products_draw(s: ProductList, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let outer = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
-    let height = std.num.max(v.height() - kit.HEADER_H - 2.0 * kit.PAGE_PAD - kit.CONTROL - 16.0, 240.0)
+    let reports = m.permits(.ViewReports)
+    let above = if reports { TILES_H + 16.0 } else { 0.0 }
+    let height = std.num.max(v.height() - kit.HEADER_H - 2.0 * kit.PAGE_PAD - kit.CONTROL - 16.0 - above, 240.0)
     v.col("products", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        if reports { stock_tiles(s, m, mut v, t, outer) }
         filter_row(s, m, mut v, t, outer)
         catalog_surface(mut v, "list", .Fixed { pt: height }, t) { mut v =>
             let read = products_shown_read(s, m)
@@ -154,8 +173,15 @@ priv fn rows_of(s: ProductList, m: Model, found: ProductsFound, mut v: ui.View<M
             sorted = .Some(kit.Sorted { column: i, descending: s.query.descending })
         }
     }
+    let plans = plans_read(found)
     kit.sort_table(mut v, "table", "Products", kit.Blank { icon: .Package, title: "No results.", detail: "" }, cols.view_of(), found.lines.len(), s.table, w, t, sorted,
-        { row, c => kit.Cell { text: "${cell_text(found.lines[row], columns[c])}" } },
+        { row, c =>
+            if columns[c] == .Status {
+                status_cell(m, plans, found.lines[row].id)
+            } else {
+                kit.Cell { text: "${cell_text(found.lines[row], columns[c])}" }
+            }
+        },
         { msg => to_list(.Table(msg)) },
         { c => if sort_of_column(columns[c]) is .Some(_) { .Some(to_list(.Sort(columns[c]))) } else { .None } })
     if found.total == 0 { return }
@@ -186,11 +212,11 @@ pub fn products_overlay(s: ProductList, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let manage = m.permits(.ManageStock)
     let has_aisles = m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) && !values.aisles.is_empty()
-    let keys: [str; 10] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]
+    let keys: [str; 11] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"]
     let columns = product_columns()
     kit.dialog(mut v, Dialog.Form.key(), "Toggle columns", t, to_list(.Columns(false))) { mut v =>
         v.col("choices", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
-            for i in 1..10 {
+            for i in 1..11 {
                 let column = columns[i]
                 if column == .PurchasePrice && !manage { continue }
                 let on = column_shown(s, column, has_aisles)
