@@ -1,0 +1,152 @@
+namespace inventory
+
+pub fn create_category(by: shop.Member, text: str, tracks_packs: bool) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let name = name_of(text, "category")?
+    for row in categories()? {
+        if name_key(row.entity.name) == name_key(name) {
+            return Change { id: row.id.clone(), notice: unchanged()? }
+        }
+    }
+    let id = fresh<shop.Category>()?
+    let row = shop.Category { name, tracks_packs }
+    submit(actor, by, id, now(), [.Category(.Upsert { id: id.clone(), expected_row_version: .None, row })])?
+}
+
+pub fn update_category(by: shop.Member, id: shop.Id<shop.Category>, text: str, tracks_packs: bool) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This category")?
+    let name = name_of(text, "category")?
+    for other in categories()? {
+        if other.id != id && name_key(other.entity.name) == name_key(name) {
+            fail shop.Refusal.conflict("A category named “$name” already exists.")
+        }
+    }
+    let row = shop.Category { name, tracks_packs }
+    let edit = shop.Edit.Upsert { id: id.clone(), expected_row_version: .Some(version(current)), row }
+    submit(actor, by, id, now(), [.Category(edit)])?
+}
+
+pub struct ProductInput {
+    pub name: str
+    pub category_id: shop.Id<shop.Category>
+    pub units_per_pack: shop.Positive
+    pub aisle: Option<str> = .None
+    pub composition: Option<str> = .None
+    pub strength: Option<str> = .None
+    pub purchase_price: Option<shop.Money> = .None
+    pub retail_price: Option<shop.Money> = .None
+    pub unit_price: Option<shop.Money> = .None
+    pub visible: bool = true
+}
+
+priv fn product_row(input: ProductInput) -> shop.Product needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    if shop.find(input.category_id)? is .None { fail shop.Refusal.invalid("Select an active category.") }
+    shop.Product {
+        name: name_of(input.name, "product")?
+        category_id: input.category_id.clone()
+        units_per_pack: input.units_per_pack
+        aisle: input.aisle.clone()
+        composition: input.composition.clone()
+        strength: input.strength.clone()
+        purchase_price: input.purchase_price
+        retail_price: input.retail_price
+        unit_price: input.unit_price
+        visible: input.visible
+    }
+}
+
+pub fn create_product(by: shop.Member, input: ProductInput) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let id = fresh<shop.Product>()?
+    let row = product_row(input)?
+    submit(actor, by, id, now(), [.Product(.Upsert { id: id.clone(), expected_row_version: .None, row })])?
+}
+
+pub fn update_product(by: shop.Member, id: shop.Id<shop.Product>, input: ProductInput) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This product")?
+    let row = product_row(input)?
+    submit(actor, by, id, now(), [.Product(.Upsert { id: id.clone(), expected_row_version: .Some(version(current)), row })])?
+}
+
+priv fn batch_write(id: shop.Id<shop.Batch>, expected: Option<shop.Positive>, batch: shop.Batch, note: Option<shop.Note>, receipt: Option<shop.Delivery>) -> shop.Write
+    needs { std.sys.Random } fails { std.os.Errno } {
+    let row = batch.clone()
+    row.batch_number = optional(batch.batch_number)
+    .Batch(.Upsert {
+        id: id.clone()
+        expected_row_version: expected
+        movement_id: fresh<shop.Movement>()?
+        row
+        note: note.clone()
+        receipt: receipt.clone()
+    })
+}
+
+pub fn create_batch(by: shop.Member, batch: shop.Batch) -> Change<shop.Batch>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let _ = required(batch.product_id, "This product")?
+    let id = fresh<shop.Batch>()?
+    submit(actor, by, id, now(), [batch_write(id, .None, batch, .None, .None)?])?
+}
+
+pub fn update_batch(by: shop.Member, id: shop.Id<shop.Batch>, batch: shop.Batch) -> Change<shop.Batch>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This batch")?
+    submit(actor, by, id, now(), [batch_write(id, .Some(version(current)), batch, .None, .None)?])?
+}
+
+pub fn delete_category(by: shop.Member, id: shop.Id<shop.Category>) -> Change<shop.Category>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This category")?
+    submit(actor, by, id, now(), [.Category(.Delete { id: id.clone(), expected_row_version: version(current) })])?
+}
+
+pub fn delete_product(by: shop.Member, id: shop.Id<shop.Product>) -> Change<shop.Product>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This product")?
+    submit(actor, by, id, now(), [.Product(.Delete { id: id.clone(), expected_row_version: version(current) })])?
+}
+
+pub fn delete_supplier(by: shop.Member, id: shop.Id<shop.Supplier>) -> Change<shop.Supplier>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This supplier")?
+    submit(actor, by, id, now(), [.Supplier(.Delete { id: id.clone(), expected_row_version: version(current) })])?
+}

@@ -40,7 +40,7 @@ pub fn invoice_count(customer: Search) -> u64 needs { sql.Db } fails { sql.Error
 pub fn invoice_by_id(id: shop.Id<shop.Invoice>) -> Option<Invoice> needs { sql.Db } fails { sql.Error } {
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
-            shop.find(id)?.map { row => with_items(row)? }?
+            match shop.find(id)? { .Some(row) => .Some(with_items(row)?), .None => .None }
         }
     }?
 }

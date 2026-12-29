@@ -67,7 +67,7 @@ priv fn sort_key(text: str) -> str {
         let letter: str = ""
         letter.push_char(lower)
         if (try alphabet.find(letter)).ok() is .Some(index) {
-            key.push_char(index.to_u32() + 2)
+            key.push_char(std.text.Char(index.to_u32() + 2))
         } else {
             key.push_char(lower)
         }

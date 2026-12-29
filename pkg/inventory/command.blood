@@ -21,9 +21,9 @@ priv fn unchanged() -> replica.Notice needs { sql.Db } fails { replica.Error, sq
     replica.Notice { version: replica.position()?.version, changed: .Records { keys: [] } }
 }
 
-priv fn submit<T>(by: shop.Member, id: shop.Id<T>, at: shop.Positive, move writes: Vec<shop.Write>) -> Change<T>
+priv fn submit<T>(actor: Option<staff.Id>, by: shop.Member, id: shop.Id<T>, at: shop.Positive, move writes: Vec<shop.Write>) -> Change<T>
     needs { sql.Db, std.sys.Clock, std.sys.Random }
-    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno } {
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno } {
     if writes.is_empty() { return Change { id: id.clone(), notice: unchanged()? } }
     let position = replica.position()?
     let payload = shop.CatalogWrite {
@@ -32,7 +32,8 @@ priv fn submit<T>(by: shop.Member, id: shop.Id<T>, at: shop.Positive, move write
         occurred_at: at
         writes
     }
-    Change { id: id.clone(), notice: replica.enqueue(by, .CatalogWrite { payload })? }
+    let notice = enqueue(actor, by, .CatalogWrite { payload })?
+    Change { id: id.clone(), notice }
 }
 
 priv fn optional(text: Option<str>) -> Option<str> {
@@ -57,4 +58,11 @@ priv fn note_of(text: Option<str>) -> Option<shop.Note> fails { shop.Refusal } {
         fail shop.Refusal.invalid("Keep the note under 500 characters.")
     }
     .Some(note)
+}
+
+priv fn enqueue(actor: Option<staff.Id>, by: shop.Member, command: shop.Command) -> replica.Notice
+    needs { sql.Db, std.sys.Clock } fails { staff.Error, shop.Refusal, replica.Error, sql.Error } {
+    let notice = replica.enqueue(by, command)?
+    if actor is .Some(id) { staff.record_command_staff(command.id().text, id)? }
+    notice
 }

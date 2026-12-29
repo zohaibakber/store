@@ -31,3 +31,12 @@ pub fn changed(read: Read, notice: replica.Notice) -> bool {
     }
     false
 }
+
+pub fn touched(notice: replica.Notice) -> Vec<shop.Entity> {
+    let .Records { keys } = notice.changed else { return shop.Entity.values() }
+    let entities: Vec<shop.Entity> = []
+    for key in keys {
+        if !entities.contains(key.entity) { entities.push(key.entity) }
+    }
+    entities
+}

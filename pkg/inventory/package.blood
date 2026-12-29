@@ -5,6 +5,7 @@ Package {
     test_caps: [.Fs, .Stdio]
     deps: [
         Dep { name: "replica", caps: [.Clock, .Random] }
+        Dep { name: "staff", caps: [.Clock, .Random] }
         Dep { name: "shop", caps: [.Clock] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]

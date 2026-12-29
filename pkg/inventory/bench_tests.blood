@@ -1,0 +1,145 @@
+namespace inventory
+
+test "timings" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema()])?
+        let seed = std.sys.Fs.read_text("/tmp/invproof/large.sql")?
+        sql.Db.exec_script(seed)?
+        let ids = [shop.Id.new<shop.Product>("p$i") for i in 0..20u64]
+        let report: str = ""
+        assert sql"SELECT count(*) FROM invoice_items".scalar<u64>()? == 100000
+        {
+            let start = std.sys.Clock.now()
+            let _ = categories()?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("categories $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = category_product_counts()?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("category_product_counts $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = suppliers()?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("suppliers $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = supplier_count()?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("supplier_count $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = products_by_id(ids)?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("products_by_id $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = issued_invoices([shop.Id.new<shop.Invoice>("i$i") for i in 0..20u64])?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("issued_invoices $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = learned_supplier_ids(ids)?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("learned_supplier_ids $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = open_order_lines(ids)?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("open_order_lines $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = purchase_order_detail(shop.Id.new("o1"))?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("purchase_order_detail $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = invoice_by_id(shop.Id.new("i1"))?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("invoice_by_id $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = search_product_stock(Search("asp"), SearchLimit(25))?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("search_product_stock $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = product_summary(ProductFilter {}, [.Name,.Aisle,.Composition,.Strength,.CategoryId])?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("product_summary $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = product_page(ProductFilter {}, Page { column: ProductSort.Name, direction: .Asc, index: 0, size: PageSize(100) })?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("product_page $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = invoice_count(Search(""))?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("invoice_count $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = invoice_page(Search(""), Page { column: InvoiceSort.CreatedAt, direction: .Desc, index: 0, size: PageSize(100) })?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("invoice_page $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = invoice_history(HistoryLimit(47), .None)?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("invoice_history $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = stock_movement_history(ids[0], HistoryLimit(47), .None)?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("stock_movement_history $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = purchase_order_count(OrderFilter { tab: .Open })?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("purchase_order_count $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+        {
+            let start = std.sys.Clock.now()
+            let _ = purchase_order_page(OrderFilter { tab: .Open }, Page { column: OrderSort.CreatedAt, direction: .Desc, index: 0, size: PageSize(100) })?
+            let elapsed = (std.sys.Clock.now() - start) / 1000
+            report.push("purchase_order_page $elapsed\n")
+            std.sys.write_text("/tmp/invproof/times",report)?
+        }
+    }
+}

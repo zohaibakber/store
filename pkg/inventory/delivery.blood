@@ -1,0 +1,103 @@
+namespace inventory
+
+priv fn move_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>, status: shop.PurchaseOrder.Status) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = required(id, "This purchase order")?
+    if current.entity.status == status { return Change { id: id.clone(), notice: unchanged()? } }
+    if status is .Closed && current.entity.status is .Draft { fail shop.Refusal.invalid("Send this order before closing it.") }
+    let at = now()
+    let row = current.entity.clone()
+    row.status = status
+    if status is .Sent {
+        if current.entity.status is .Draft && lines_of(id)?.is_empty() {
+            fail shop.Refusal.invalid("Add at least one line before sending this order.")
+        }
+        row.sent_at = .Some(at)
+    }
+    submit(actor, by, id, at, [order_write(id, row, .Some(version(current)))])?
+}
+
+pub fn send_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Sent)?
+}
+
+pub fn close_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Closed)?
+}
+
+pub fn cancel_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Cancelled)?
+}
+
+pub struct Receipt {
+    pub line: shop.Id<shop.PurchaseOrder.Item>
+    pub stock: shop.Stock
+    pub batch_number: Option<str> = .None
+    pub expires_at: Option<shop.Positive> = .None
+    pub purchase: Price = .Keep
+    pub retail: Price = .Keep
+    pub unit: Price = .Keep
+}
+
+pub fn receive_delivery(by: shop.Member, id: shop.Id<shop.PurchaseOrder>, lines: [Receipt], note: Option<str>, close: bool) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    staff.Gate.acquire()
+    defer { staff.Gate.release() }
+    let actor = staff.authorize(.ManageStock)?
+    let current = open_order(id)?
+    let row = current.entity.clone()
+    let at = now()
+    let expected = .Some(version(current))
+    let message = optional(note) ?? "Purchase order #${shop.format_order_number(row.order_number)}"
+    let reason = note_of(.Some(message))?
+    let writes: Vec<shop.Write> = []
+    if row.status is .Draft {
+        row.status = .Sent
+        row.sent_at = .Some(at)
+        writes.push(order_write(id, row, expected))
+    }
+    let priced = Map.new<shop.Id<shop.Product>, shop.Saved<shop.Product>>()
+    let batches: Vec<shop.Write> = []
+    for entry in lines {
+        let item = required(entry.line, "This order line")?.entity.line
+        if item.purchase_order_id != id { fail shop.Refusal.conflict("This line belongs to a different purchase order.") }
+        let stored = required(item.product_id, "This product")?
+        if entry.stock.is_empty() { continue }
+        let product = priced.lookup(item.product_id) ?? stored.clone()
+        product.entity.purchase_price = price(entry.purchase, product.entity.purchase_price)
+        product.entity.retail_price = price(entry.retail, product.entity.retail_price)
+        product.entity.unit_price = price(entry.unit, product.entity.unit_price)
+        if product.entity != stored.entity { priced.insert(item.product_id.clone(), move product) }
+        let batch = shop.Batch {
+            product_id: item.product_id.clone()
+            batch_number: entry.batch_number.clone()
+            expires_at: entry.expires_at
+            pack_quantity: entry.stock.packs
+            unit_quantity: entry.stock.units
+        }
+        let receipt = shop.Delivery { purchase_order_item_id: entry.line.clone() }
+        batches.push(batch_write(fresh<shop.Batch>()?, .None, batch, reason, .Some(receipt))?)
+    }
+    if batches.is_empty() { fail shop.Refusal.invalid("Enter a received quantity for at least one line.") }
+    for (key, product) in move priced.into_entries() {
+        writes.push(.Product(.Upsert { id: key, expected_row_version: .Some(version(product)), row: product.entity }))
+    }
+    writes.append_move(move batches)
+    if close {
+        row.status = .Closed
+        writes.push(order_write(id, row, expected))
+    }
+    if writes.len() > shop.MAX_WRITES { fail shop.Refusal.invalid("This delivery has too many lines to save at once.") }
+    submit(actor, by, id, at, move writes)?
+}

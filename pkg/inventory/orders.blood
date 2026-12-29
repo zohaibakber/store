@@ -65,7 +65,10 @@ pub fn purchase_order_count(filter: OrderFilter) -> u64 needs { sql.Db } fails {
 pub fn purchase_order_detail(id: shop.Id<shop.PurchaseOrder>) -> OrderDetail needs { sql.Db } fails { sql.Error } {
     sql.tx() { tx =>
         provide { sql.InTx(tx.id()) } {
-            let order = shop.find(id)?.map { row => Order { order: row.clone(), items: lines_of(id)? } }?
+            let order: Option<Order> = match shop.find(id)? {
+                .Some(row) => .Some(Order { order: row.clone(), items: lines_of(id)? }),
+                .None => .None,
+            }
             let deliveries = sql"SELECT * FROM stock_movements WHERE purchase_order_id = $id ORDER BY created_at DESC, id DESC".query_as<shop.Movement>()?
             OrderDetail { order, deliveries }
         }

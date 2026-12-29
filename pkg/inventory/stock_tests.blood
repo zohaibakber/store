@@ -1,0 +1,38 @@
+namespace inventory
+
+test "a pending delivery can be sold across repeated lines without opening the same pack twice" {
+    provide { std.sys.Host, sql.sqlite.Memory, staff.Gate.Disabled } {
+        let _ = sql.migrate([shop.schema(), replica.schema()])?
+        let by = shop.Member { organization_id: shop.Id.new("org"), user_id: shop.Id.new("user") }
+        let _ = replica.open(by)?
+        let category = create_category(by, "Tablets", true)?
+        let product = create_product(by, ProductInput {
+            name: "دوا"
+            category_id: category.id
+            units_per_pack: shop.Positive.new(10)
+        })?
+        let supplier = save_supplier(by, .None, "Supply", "+92 333", .None)?
+        let draft = save_order_draft(by, Draft {
+            supplier_id: supplier.id
+            lines: [Line { product_id: product.id.clone(), quantity: 1, measure: .Pack }]
+        })?
+        let items = lines_of(draft.id)?
+        assert items.len() == 1
+        let received = receive_delivery(by, draft.id, [Receipt {
+            line: items[0].id.clone()
+            stock: shop.Stock { packs: 1, units: 0 }
+        }], .None, true)?
+        assert changed(.ProductStock, received.notice)
+        let line = shop.Sale.Line {
+            product_id: product.id.clone()
+            batch_id: .None
+            quantity: shop.Positive.new(4)
+            quantity_type: .Unit
+            sale_price: shop.Money { paisa: 25 }
+        }
+        let sale = issue_invoice(by, .None, shop.Sale.Cart { customer_name: .None, items: [line.clone(), line] })?
+        assert changed(.Invoices, sale.notice)
+        let rows = products_by_id([product.id])?
+        assert rows[0].batches[0].entity.stock() == shop.Stock { packs: 0, units: 2 }
+    }
+}

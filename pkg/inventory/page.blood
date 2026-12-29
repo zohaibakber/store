@@ -44,3 +44,8 @@ pub fn stock_movement_history(product: shop.Id<shop.Product>, limit: HistoryLimi
     }
     History { rows, next }
 }
+
+pub fn search(text: str) -> Option<Search> {
+    if shop.utf16_len(text) > 120 { return .None }
+    .Some(Search(text.clone()))
+}
