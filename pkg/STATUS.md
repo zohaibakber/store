@@ -42,7 +42,7 @@ The server's half of `account` and `access` has no user.
 
 ## Windows
 
-GitHub checks every push to `blood` on Windows: the type check, all tests, and the widget gallery opened and photographed (`.github/workflows/blood-windows.yml`). Sign-in storage (DPAPI), links, file dialogs, folders and dark mode are written. Printing is being rewritten to draw straight to the printer.
+GitHub checks every push to `blood` on Windows: the type check, all tests, and the widget gallery opened and photographed (`.github/workflows/blood-windows.yml`). Sign-in storage (DPAPI), links, file dialogs, folders and dark mode are written. Receipts are drawn straight to the printer, and the tests print two to "Microsoft Print to PDF" (the `printed` artifact).
 
 A person at a Windows computer still has to try printing on a real roll printer, the file dialogs, and staying signed in after a restart. An `.exe` can only be linked on Windows, because that needs Microsoft's SDK.
 

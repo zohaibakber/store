@@ -265,7 +265,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         "dark" => .Dark
         _ => .System
     }
-    let state = State { page, theme, system_dark: theme == .System && kit.system_dark() }
+    let state = State { page, theme, system_dark: theme == .System && provide { kit.KitWinSys } { kit.system_dark() } }
     if page == .Popups {
         state.select = kit.ListState { open: true, cursor: 2 }
         state.actions = kit.ListState { open: true, cursor: 1 }
