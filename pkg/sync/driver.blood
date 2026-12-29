@@ -1,0 +1,66 @@
+namespace sync
+
+/// Hears from the syncing task. Screens reread what a notice names.
+pub service Observer {
+    fn changed(notice: replica.Notice)
+    fn status(status: Status)
+}
+
+priv fn sample() -> Sample needs { std.sys.Clock, std.sys.Random } {
+    Sample { now: (std.sys.Clock.wall().ns / 1_000_000).to_u64(), draw: std.rand.below(400_000) ?? 200_000 }
+}
+
+priv fn send(request: Request, token: str) -> Reply needs { remote.Sync } fails { remote.Failure } {
+    match request {
+        .Register(input) => .Registered(remote.Sync.register_replica(token, input)?),
+        .Submit(input) => .Submitted(remote.Sync.submit_command(token, input)?),
+        .Pull(input) => .Pulled(remote.Sync.pull(token, input)?),
+        .Snapshot(input) => .Snapshot(remote.Sync.acquire_snapshot(token, input)?),
+        .Part { id, number } => .Part(remote.Sync.snapshot_part(token, id, number)?),
+    }
+}
+
+/// One round trip, sent again once with a renewed token if the first was refused.
+priv fn exchange(mut d: Device, request: Request) -> Reply needs { sql.Db, remote.Session, remote.Sync, Observer } fails { remote.Failure } {
+    let token = remote.Session.access_token()?
+    send(request, token) catch {
+        e => {
+            if !unauthorized(e) || std.tasks.scope_cancelled() { fail e }
+            report(mut d, true)
+            let fresh = remote.Session.force_refresh(token)?
+            send(request, fresh)?
+        },
+    }
+}
+
+/// Performs at most one round trip. Call again until the step is a rest, and on a wake or when the
+/// rest ends.
+priv fn tick(mut d: Device) -> Step needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
+    match advance(mut d, .Ready, sample()) {
+        .Idle => {},
+        .Changed(n) => Observer.changed(n),
+        .Send(request) => {
+            report(mut d, false)
+            let reply = exchange(mut d, request) catch { e => Reply.Failed(e) }
+            // Cancelled: the server may have decided, and the same command will be sent again.
+            if std.tasks.scope_cancelled() { return d.machine.step() }
+            if advance(mut d, .Answered { request, reply }, sample()) is .Changed(n) { Observer.changed(n) }
+        },
+    }
+    report(mut d, false)
+    d.machine.step()
+}
+
+/// Tells the observer when what a person sees has changed.
+priv fn report(mut d: Device, refreshing: bool) needs { sql.Db, Observer } {
+    let status = d.machine.status(refreshing)
+    let position: Option<replica.Position> = try replica.position()
+    if position is .Some(p) {
+        status.pending = p.pending
+        status.first_sync_pending = p.coverage is .Empty
+    }
+    if d.reported != .Some(status.clone()) {
+        d.reported = .Some(status.clone())
+        Observer.status(status)
+    }
+}

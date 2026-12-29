@@ -1,0 +1,45 @@
+namespace sync
+
+priv const MINUTE: u64 = 60_000
+priv const MAX_RETRY: u64 = 5 * MINUTE
+priv const LIVE_IDLE: u64 = 15 * MINUTE
+priv const VERIFY_INTERVAL: u64 = 360 * MINUTE
+
+/// Wall time in milliseconds, and a fresh uniform draw for jitter.
+@derive(Copy, Eq, Show)
+pub struct Sample { pub now: u64, pub draw: u64 }
+
+/// `base` scaled by a factor in [0.8, 1.2).
+priv fn jitter(base: u64, draw: u64) -> u64 {
+    (base * (800_000 + draw % 400_000) + 500_000) / 1_000_000
+}
+
+priv fn due(last: Option<u64>, now: u64) -> bool {
+    let .Some(at) = last else { return true }
+    now.saturating_sub(at) >= VERIFY_INTERVAL
+}
+
+priv fn poll(active: u64, visible: bool, live: bool, slow: bool, draw: u64) -> u64 {
+    let base = if slow { MAX_RETRY } else if live { LIVE_IDLE } else if visible { active } else { MAX_RETRY }
+    std.num.max(MINUTE, jitter(base, draw))
+}
+
+/// Reconnects to the live socket have their own delays, so a broken socket never delays HTTP.
+@derive(Copy)
+pub struct Socket {
+    priv backoff: u64 = 1_000
+    priv opened: Option<u64> = .None
+}
+
+pub fn Socket.new() -> Socket { Socket {} }
+
+pub fn Socket.opened(mut s: Socket, now: u64) { s.opened = .Some(now) }
+
+/// How long to wait before dialing again.
+pub fn Socket.closed(mut s: Socket, t: Sample) -> u64 {
+    if s.opened is .Some(at) && t.now.saturating_sub(at) >= 30_000 { s.backoff = 1_000 }
+    s.opened = .None
+    let wait = jitter(s.backoff, t.draw)
+    s.backoff = std.num.min(MINUTE, s.backoff * 2)
+    wait
+}
