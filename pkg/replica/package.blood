@@ -4,7 +4,7 @@ Package {
     name: "replica"
     version: "0.1.0"
     caps: [.Clock, .Random]
-    test_caps: [.Fs, .Stdio]
+    test_caps: [.Env, .Fs, .Stdio]
     deps: [
         Dep { name: "authority", caps: [.Clock, .Random] }
         Dep { name: "shop", caps: [.Clock] }
