@@ -197,13 +197,13 @@ priv fn order_lines(mut v: ui.View<Msg>, t: kit.Theme, view: OrderView, w: f32) 
             }
             return
         }
-        let name_w = std.num.max(w - 2.0 - 192.0 - 112.0 - 112.0 - 112.0, 160.0)
+        let name_w = std.num.max(w - 2.0 - 192.0 - 112.0 - 112.0 - 148.0, 160.0)
         v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H } }) { mut v =>
             buying_header_cell(mut v, t, "product", "Product", name_w, false)
             buying_header_cell(mut v, t, "ordered", "Ordered", 192.0, true)
             buying_header_cell(mut v, t, "received", "Received", 112.0, true)
             buying_header_cell(mut v, t, "remaining", "Remaining", 112.0, true)
-            buying_header_cell(mut v, t, "cost", "Pack cost", 112.0, true)
+            buying_header_cell(mut v, t, "cost", "Pack cost", 148.0, true)
         }
         kit.rule(mut v, "headline", t)
         for i in 0..view.lines.len() {
@@ -223,7 +223,7 @@ priv fn order_lines(mut v: ui.View<Msg>, t: kit.Theme, view: OrderView, w: f32) 
                 buying_cell(mut v, "ordered", ordered_text, 192.0, true, t.fg)
                 buying_cell(mut v, "received", if item.received_base_units == 0 { "—" } else { counted(item.received_base_units, "unit") }, 112.0, true, if item.received_base_units == 0 { t.muted_fg } else { t.fg })
                 buying_cell(mut v, "remaining", if remaining == 0 { "—" } else { counted(remaining, "unit") }, 112.0, true, if remaining == 0 { t.muted_fg } else { t.fg })
-                buying_cell(mut v, "cost", shop.format_price(item.line.pack_cost), 112.0, true, if item.line.pack_cost.is_none() { t.muted_fg } else { t.fg })
+                buying_cell(mut v, "cost", shop.format_price(item.line.pack_cost), 148.0, true, if item.line.pack_cost.is_none() { t.muted_fg } else { t.fg })
             }
             kit.rule(mut v, "row-rule", t)
         }
