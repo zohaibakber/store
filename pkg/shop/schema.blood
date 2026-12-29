@@ -4,7 +4,7 @@ namespace shop
 priv const STAMP: str = "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, organization_id TEXT NOT NULL, created_by_user_id TEXT NOT NULL, updated_by_user_id TEXT NOT NULL, device_id TEXT NOT NULL, operation_id TEXT NOT NULL, row_version INTEGER NOT NULL"
 
 /// Creates the shop's tables. One database holds one shop. The tables are `WITHOUT ROWID` because
-/// in `bsqlite` ending a savepoint that inserted into a rowid table with a text key costs time in
+/// in Blood 0.0.25's `bsqlite` ending a savepoint that inserted into a rowid table with a text key costs time in
 /// proportion to the table's size.
 pub fn schema() -> sql.Migration {
     sql.Migration { version: 1, name: "shop", up: """
