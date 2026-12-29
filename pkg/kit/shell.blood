@@ -11,7 +11,7 @@ pub struct NavItem {
 }
 
 /// The sidebar at `key` and the page beside it. Items are at `key/nav/<index>/action`.
-pub fn shell<Msg>(mut v: ui.View<Msg>, key: str, title: str, items: [NavItem], current: u64, t: Theme, pick: |u64| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+pub fn shell<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, title: str, items: [NavItem], current: u64, t: Theme, pick: |u64| -> Msg, body: |mut ui.View<Msg>| -> ()) {
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.fg) })
     v.row(key, ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         let side = v.style(ui.Style { bg: .Some(t.sidebar), pad: ui.Insets.all(8.0) })

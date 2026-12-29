@@ -86,7 +86,7 @@ jobs:
         if: matrix.kind == 'window'
         run: |
           New-Item -ItemType Directory out | Out-Null
-          blood build kit.gallery.main -o out\gallery.exe
+          blood build gallery.main -o out\gallery.exe
           blood build desktop.main -o out\tabaaq.exe
 
       - name: Open it and take pictures
