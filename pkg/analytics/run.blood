@@ -1,0 +1,180 @@
+namespace analytics
+
+/// What the screens want the figures worked out for.
+@derive(Copy, Eq, Show)
+pub struct Context { pub policy: insights.StockPolicy, pub utc_offset_minutes: i64 }
+
+priv struct Row {
+    priv insight: insights.ProductInsight
+    priv name_key: str
+}
+
+/// One full run over the shop, never changed afterwards.
+pub struct Run {
+    priv summary: insights.Summary
+    /// In the order of the restock list: most urgent first, then by name.
+    priv rows: Vec<Row>
+    priv places: Map<shop.Id<shop.Product>, u64>
+}
+
+pub fn Run.context(r: Run) -> Context {
+    Context { policy: r.summary.policy, utc_offset_minutes: r.summary.utc_offset_minutes }
+}
+
+pub fn Run.today(r: Run) -> i64 { r.summary.today }
+
+/// Reads the shop at one moment and analyses all of it. Give it a database connection of its own:
+/// the read transaction holds its connection, and a sale waiting for that one would wait for the
+/// whole run.
+pub fn compute(context: Context, now: u64) -> Run needs { sql.Db } fails { sql.Error } {
+    let offset = context.utc_offset_minutes
+    let today = insights.day_of(now, offset)
+    let facts = read_facts(insights.insights_window_for(now, offset))?
+    let Facts { products, batches, on_order, takings } = move facts
+    let Takings { sales, days, hours } = move takings
+    let abc = classes(sales.view_of(), today)
+    let analyses = insights.analyze_products(insights.Analysis {
+        products: move products
+        batches: move batches
+        sales: move sales
+        on_order: insights.on_order_units(on_order.view_of())
+        abc: move abc
+        policy: context.policy
+        now
+        today
+        utc_offset_minutes: offset
+    })
+    assemble(move analyses, context, today, now, days.view_of(), hours.view_of())
+}
+
+priv fn classes(sales: [insights.SaleFact], today: i64) -> Map<shop.Id<shop.Product>, insights.Abc> {
+    let earned: Map<shop.Id<shop.Product>, u64> = Map.new()
+    for sale in sales {
+        let age = today - sale.day
+        if age < 0 || age >= insights.RANKING_DAYS { continue }
+        let at = earned.update_or_insert(sale.product_id.clone(), { => 0 }, { _ => })
+        earned.with_value_mut(at, { total => total += sale.revenue.paisa })
+    }
+    let ranking: Vec<insights.Ranked> = []
+    earned.for_each({ id, revenue =>
+        if revenue > 0 { ranking.push(insights.Ranked { id: id.clone(), revenue: revenue.to_f64() }) }
+    })
+    ranking.sort_by { a, b =>
+        if a.revenue > b.revenue { .Less } else if a.revenue < b.revenue { .Greater } else { a.id.cmp(b.id) }
+    }
+    insights.classify_revenue_ranking(ranking.view_of())
+}
+
+priv fn by_urgency(a: Row, b: Row) -> Ordering {
+    if a.insight.priority > b.insight.priority { return .Less }
+    if a.insight.priority < b.insight.priority { return .Greater }
+    let name = std.text.cmp(a.name_key, b.name_key)
+    if name != .Equal { return name }
+    a.insight.product_id.cmp(b.insight.product_id)
+}
+
+/// The products come in id order, which settles every tie below.
+priv fn assemble(
+    move analyses: Vec<insights.ProductAnalysis>,
+    context: Context,
+    today: i64,
+    now: u64,
+    days: [insights.DayFact],
+    hours: [insights.HourFact],
+) -> Run {
+    let product_count = analyses.len()
+    let counts = insights.StatusCounts { out: 0, critical: 0, low: 0, dead: 0, overstock: 0, healthy: 0, inactive: 0 }
+    let none = shop.Money { paisa: 0 }
+    let inventory = insights.InventoryTotals {
+        value_at_cost: none
+        value_at_retail: none
+        dead_stock_value: none
+        expiry_risk_value: none
+        expired_value: none
+        reorder_cost: none
+        reorder_count: 0
+        missing_cost_count: 0
+    }
+    let alerts: Vec<insights.Alert> = []
+    let expiring: Vec<insights.ExpiringBatch> = []
+    let week: Vec<insights.PeriodProduct> = []
+    let month: Vec<insights.PeriodProduct> = []
+    let quarter: Vec<insights.PeriodProduct> = []
+    let rows: Vec<Row> = Vec.with_capacity(product_count)
+    for analysis in mut analyses {
+        let insight = analysis.insight.clone()
+        match insight.status {
+            .Out => counts.out += 1,
+            .Critical => counts.critical += 1,
+            .Low => counts.low += 1,
+            .Dead => counts.dead += 1,
+            .Overstock => counts.overstock += 1,
+            .Healthy => counts.healthy += 1,
+            .Inactive => counts.inactive += 1,
+        }
+        let share = analysis.contribution
+        inventory.value_at_cost.paisa += share.value_at_cost.paisa
+        inventory.value_at_retail.paisa += share.value_at_retail.paisa
+        inventory.dead_stock_value.paisa += share.dead_stock_value.paisa
+        inventory.expiry_risk_value.paisa += share.expiry_risk_value.paisa
+        inventory.expired_value.paisa += share.expired_value.paisa
+        inventory.reorder_cost.paisa += share.reorder_cost.paisa
+        inventory.missing_cost_count += share.missing_cost_count
+        if insight.order.is_some() { inventory.reorder_count += 1 }
+        alerts.append_move(std.mem.take(mut analysis.alerts))
+        expiring.append_move(std.mem.take(mut analysis.expiring))
+        for slot in 0u64..3 {
+            let revenue = analysis.period_revenue[slot].to_u64()
+            let units = analysis.period_units[slot].to_u64()
+            if revenue == 0 && units == 0 { continue }
+            let sold = insights.PeriodProduct {
+                product_id: insight.product_id.clone()
+                name: insight.name.clone()
+                revenue: shop.Money { paisa: revenue }
+                units
+                unit_cost: insight.unit_cost
+                trend: insight.demand.trend
+            }
+            if slot == 0 {
+                week.push(move sold)
+            } else if slot == 1 {
+                month.push(move sold)
+            } else {
+                quarter.push(move sold)
+            }
+        }
+        rows.push(Row { name_key: std.text.lower(insight.name.text), insight: move insight })
+    }
+    rows.sort_by(by_urgency)
+
+    let places: Map<shop.Id<shop.Product>, u64> = Map.new()
+    let attention: Vec<insights.ProductInsight> = []
+    let attention_count: u64 = 0
+    for at in 0..rows.len() {
+        places.insert(rows[at].insight.product_id.clone(), at)
+        if rows[at].insight.status is .Out | .Critical | .Low {
+            attention_count += 1
+            if attention.len() < insights.SUMMARY_ATTENTION_LIMIT { attention.push(rows[at].insight.clone()) }
+        }
+    }
+    alerts.sort_by(insights.compare_alerts)
+    alerts.truncate(insights.MAX_ALERTS)
+    let expiring_count = expiring.len()
+    expiring.sort_by { a, b => a.expires_at.cmp(b.expires_at) }
+    expiring.truncate(insights.SUMMARY_EXPIRING_LIMIT)
+
+    let totals = insights.Totals {
+        status_counts: counts
+        inventory
+        alert_candidates: move alerts
+        attention: insights.Page { rows: move attention, count: attention_count }
+        expiring: insights.Page { rows: move expiring, count: expiring_count }
+        week: move week
+        month: move month
+        quarter: move quarter
+    }
+    let summary = insights.summarize(
+        move totals, product_count, today, context.utc_offset_minutes, context.policy, now, days, hours,
+    )
+    Run { summary: move summary, rows: move rows, places: move places }
+}
