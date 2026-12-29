@@ -8,11 +8,11 @@ blood check
 blood lint
 ```
 
-`workspace.blood` pins Blood 0.0.25, which needs Clang 16 or later. To install it on macOS or Linux:
+`workspace.blood` pins Blood 0.0.26, which needs Clang 16 or later. To install it on macOS or Linux:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.25
+sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
