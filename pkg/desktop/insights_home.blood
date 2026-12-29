@@ -6,7 +6,7 @@ priv const FIGURES_W: f32 = 880.0
 priv const HOME_WIDE: f32 = 900.0
 priv const ATTENTION_SHOWN: u64 = 6
 
-pub fn home_draw(range: u64, m: Model, mut v: ui.View<Msg>) {
+pub fn home_draw(range: u64, over: Option<BarAt>, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     if shop_is_empty(m) {
         home_welcome(m, mut v, t)
@@ -17,7 +17,7 @@ pub fn home_draw(range: u64, m: Model, mut v: ui.View<Msg>) {
         _ => false
     }
     match m.answer(.Insights(.Summary)) {
-        .Some(.Insights(.Summary(.Some(summary)))) => home_sections(range, summary, m, mut v, t)
+        .Some(.Insights(.Summary(.Some(summary)))) => home_sections(range, over, summary, m, mut v, t)
         .Some(.Insights(.Summary(.None))) => {
             v.col("building", ui.Box { h: .Fixed { pt: 320.0 } }) { mut v =>
                 if failed {
@@ -53,7 +53,7 @@ priv fn home_welcome(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     }
 }
 
-priv fn home_sections(range: u64, summary: insights.Summary, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+priv fn home_sections(range: u64, over: Option<BarAt>, summary: insights.Summary, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let w = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
     let wide = w >= HOME_WIDE
     let third = std.f32.floor((w - 2.0 * HOME_GAP) / 3.0)
@@ -66,13 +66,13 @@ priv fn home_sections(range: u64, summary: insights.Summary, m: Model, mut v: ui
         let side = if wide { third } else { w }
         if clear {
             home_all_clear(w, mut v, t)
-            home_pair(mut v, "overview", wide, { mut v => revenue_card(period, summary.utc_offset_minutes, narrow, mut v, t) }, { mut v => health_card(summary, side, mut v, t) })
+            home_pair(mut v, "overview", wide, { mut v => revenue_card(period, over, summary.utc_offset_minutes, narrow, mut v, t) }, { mut v => health_card(summary, side, mut v, t) })
         } else {
             home_pair(mut v, "overview", wide, { mut v => attention_card(summary, narrow, mut v, t) }, { mut v => health_card(summary, side, mut v, t) })
-            revenue_card(period, summary.utc_offset_minutes, w, mut v, t)
+            revenue_card(period, over, summary.utc_offset_minutes, w, mut v, t)
         }
         let each = if wide { half } else { w }
-        home_pair(mut v, "sold", wide, { mut v => top_sellers_card(period, each, mut v, t) }, { mut v => rhythm_card(summary, each, mut v, t) })
+        home_pair(mut v, "sold", wide, { mut v => top_sellers_card(period, each, mut v, t) }, { mut v => rhythm_card(summary, over, each, mut v, t) })
         home_pair(mut v, "latest", wide, { mut v => expiring_card(summary, each, mut v, t) }, { mut v => recent_card(m, each, mut v, t) })
     }
 }
