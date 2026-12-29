@@ -21,6 +21,7 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`adopt`**: today's files brought over, read from a private copy and written in one step. It keeps shops that never signed in, commands the server has not answered, and staff. A signed-in shop with unsent commands downloads its records again and then sends them.
 - **`inventory`**: what the screens read and every change a person can make. It agreed with the TypeScript on 455 reads and 63 commands over the same shop.
 - **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
+- **`update`** and `tools/package`: a Windows installer and a Linux AppImage that today's app can update to, and the check, download and install of later ones. GitHub builds both and tries an install over today's app (`.github/workflows/blood-package.yml`). Nothing is published. The files are unsigned, as today, so Windows warns about them.
 - **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
 - **`desktop`**: the window and its routes, sign-in with a password or Google, staff PINs, the lock screen, and the general, staff and account settings. The other screens are placeholders. Work queued when the window closes is finished first.
 
