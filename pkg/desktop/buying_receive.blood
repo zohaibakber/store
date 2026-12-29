@@ -5,7 +5,7 @@ priv struct ReceiveRow {
     priv line: u64
     priv extra: bool
     priv batch: str = ""
-    priv expiry: str = ""
+    priv expiry: ExpiryField
     priv packs: str = ""
     priv units: str = ""
     priv cost: str = ""
@@ -32,6 +32,7 @@ pub enum ReceiveMsg {
     Add(u64)
     Remove(str)
     Closing
+    Calendar(str, kit.DateMsg)
     Submit
     Cancel
 }
@@ -68,6 +69,7 @@ priv fn receive_start(view: OrderView) -> Receive {
             key: "l$i"
             line: i
             extra: false
+            expiry: ExpiryField.start(.None)
             packs: if packs == 0 { "" } else { "$packs" }
             units: if units == 0 { "" } else { "$units" }
             cost: receive_default_cost(view, i)
@@ -101,34 +103,21 @@ priv fn receive_first(s: Receive, view: OrderView) -> Option<ui.Id> {
     .Some(receive_id(s.rows[0].key, receive_cells(view, s.rows[0].line)[0]))
 }
 
-/// Typed as `MMYY` or `MMYYYY`: the month the batch runs out in, up to its last day.
-priv fn expiry_of(text: str, offset_minutes: i64) -> Result<Option<u64>, str> {
-    let digits: str = ""
-    for ch in text.chars() {
-        if ch >= '0' && ch <= '9' { digits.push_char(ch) }
-    }
-    if text.trim().is_empty() { return .Ok(.None) }
-    if digits.len() != 4 && digits.len() != 6 { return .Err("Enter the expiry as MM/YY") }
-    let month = inventory.parse_count(digits[0..2]) ?? 0
-    let year = inventory.parse_count(digits[2..]) ?? 0
-    if month < 1 || month > 12 { return .Err("Enter the expiry as MM/YY") }
-    let year = if digits.len() == 4 { 2000 + year } else { year }
-    let after_year = if month == 12 { year + 1 } else { year }
-    let after_month = if month == 12 { 1 } else { month + 1 }
-    let pad: str = if after_month < 10 { "0" } else { "" }
-    let next = std.time.parse_date("$after_year-$pad$after_month-01") catch { std.Malformed { .. } => return .Err("Enter the expiry as MM/YY") }
-    let ms = (std.time.days_from_civil(next) - 1) * 86400000 - offset_minutes * 60000
-    if ms <= 0 { return .Err("Enter the expiry as MM/YY") }
-    .Ok(.Some(ms.to_u64()))
+/// Typed, but not yet a month and a year.
+priv fn expiry_unread(field: ExpiryField) -> bool {
+    let .Some(typed) = field.typed else { return false }
+    let numbers = digits(typed, 6)
+    !numbers.is_empty() && expiry_day(numbers).is_none()
 }
 
-priv fn expiry_typed(old: str, now: str) -> str {
-    let digits: str = ""
-    for ch in now.chars() {
-        if ch >= '0' && ch <= '9' && digits.len() < 6 { digits.push_char(ch) }
-    }
-    if digits.len() < 2 || (digits.len() == 2 && now.len() < old.len()) { return digits }
-    "${digits[0..2]}/${digits[2..]}"
+/// The day's local midnight, in milliseconds.
+priv fn expiry_ms(field: ExpiryField, offset_minutes: i64) -> Option<u64> {
+    let .Some(day) = field.day else { return .None }
+    let month: str = if day.month < 10 { "0${day.month}" } else { "${day.month}" }
+    let date: str = if day.day < 10 { "0${day.day}" } else { "${day.day}" }
+    let parsed = std.time.parse_date("${day.year}-$month-$date") catch { std.Malformed { .. } => return .None }
+    let ms = std.time.days_from_civil(parsed) * 86400000 - offset_minutes * 60000
+    if ms <= 0 { .None } else { .Some(ms.to_u64()) }
 }
 
 /// Zero when the field is blank, nothing when it is not a count.
@@ -161,7 +150,7 @@ priv fn receive_sum(s: Receive, view: OrderView) -> ReceiveSum {
     let got: Vec<u64> = [0u64 for _ in view.lines]
     for row in s.rows {
         let base = receive_base(row, view)
-        if base.is_none() || expiry_of(row.expiry, view.offset_minutes) is .Err(_) || receive_cost_bad(row) {
+        if base.is_none() || expiry_unread(row.expiry) || receive_cost_bad(row) {
             out.invalid = true
         }
         let units = base ?? 0
@@ -187,13 +176,12 @@ priv fn receive_entries(s: Receive, view: OrderView) -> Vec<inventory.DeliveryEn
     let out: Vec<inventory.DeliveryEntry> = []
     for row in s.rows {
         if (receive_base(row, view) ?? 0) == 0 { continue }
-        let expires: Option<u64> = match expiry_of(row.expiry, view.offset_minutes) { .Ok(at) => at, .Err(_) => .None }
         let usual = if view.lines[row.line].product is .Some(product) && product.purchase_price is .Some(price) { inventory.rupees_text(price) } else { "" }
         let cost = row.cost.trim()
         out.push(inventory.DeliveryEntry {
             line: shop.Id.new(view.lines[row.line].id)
             batch_number: if receive_tracks_packs(view, row.line) { row.batch.trim().clone() } else { "" }
-            expires_at: expires
+            expires_at: expiry_ms(row.expiry, view.offset_minutes)
             packs: if receive_tracks_packs(view, row.line) { row.packs.clone() } else { "" }
             units: row.units.clone()
             cost: if cost == usual { "" } else { cost.clone() }
@@ -214,12 +202,16 @@ priv fn receive_update(mut s: Receive, msg: ReceiveMsg, view: OrderView, blocked
             let .Some(i) = receive_find(s, key) else { return true }
             match cell {
                 .Batch => { if text.len() <= 64 { s.rows[i].batch = text.clone() } }
-                .Expiry => s.rows[i].expiry = expiry_typed(s.rows[i].expiry, text)
+                .Expiry => expiry_update(mut s.rows[i].expiry, .Typed(text.clone()), view.today)
                 .Packs => s.rows[i].packs = text.clone()
                 .Units => s.rows[i].units = text.clone()
                 .Cost => s.rows[i].cost = text.clone()
             }
             s.focus = receive_id(key, cell)
+        }
+        .Calendar(key, own) => {
+            let .Some(i) = receive_find(s, key) else { return true }
+            expiry_update(mut s.rows[i].expiry, .Calendar(own), view.today)
         }
         .Move(key, cell, back) => {
             let .Some(i) = receive_find(s, key) else { return true }
@@ -249,7 +241,7 @@ priv fn receive_update(mut s: Receive, msg: ReceiveMsg, view: OrderView, blocked
             }
             s.next += 1
             let key = "x${s.next}"
-            try { s.rows.insert(after, ReceiveRow { key: key.clone(), line, extra: true, cost: move cost })? } catch { std.NotFound { .. } => return true }
+            try { s.rows.insert(after, ReceiveRow { key: key.clone(), line, extra: true, expiry: ExpiryField.start(.None), cost: move cost })? } catch { std.NotFound { .. } => return true }
             let id = receive_id(key, receive_cells(view, line)[0])
             t.focus(id)
             s.focus = move id

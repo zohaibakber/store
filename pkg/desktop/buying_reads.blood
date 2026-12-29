@@ -70,6 +70,7 @@ pub struct OrderView {
     pub order: shop.PurchaseOrder
     pub created_at: u64
     pub offset_minutes: i64
+    pub today: kit.Day
     pub number: str
     pub supplier: Option<shop.Supplier>
     pub lines: Vec<OrderLine>
@@ -235,6 +236,7 @@ priv fn order_view(id: str) -> Option<OrderView> needs { sql.Db, std.sys.Clock }
         order: order.entity.clone()
         created_at: order.stamp.created_at
         offset_minutes: offset
+        today: catalog_day_of(std.sys.Clock.wall().ns.to_u64() / 1_000_000)
         number: "#${shop.format_order_number(order.entity.order_number)}"
         supplier
         lines

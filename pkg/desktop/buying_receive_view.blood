@@ -10,11 +10,11 @@ priv fn receive_draw(s: Receive, view: OrderView, m: Model, mut v: ui.View<Msg>)
         v.key(.Enter, ui.Mods { ctrl: true }, receive_msg(.Submit))
         let supplier = match view.supplier { .Some(one) => name_of(one.name), .None => "Unknown supplier" }
         note(mut v, t, "about", "Order ${view.number} from $supplier. Leave a line empty to skip it. Ctrl Enter saves.")
-        let name_w = std.num.max(inner - 96.0 - 80.0 - 64.0 - 64.0 - 96.0 - 32.0 - 6.0 * 8.0, 120.0)
+        let name_w = std.num.max(inner - 96.0 - 80.0 - kit.CONTROL - 8.0 - 64.0 - 64.0 - 96.0 - 32.0 - 6.0 * 8.0, 120.0)
         v.row("head", ui.Box { h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
             receive_heading(mut v, t, "product", "Product", name_w)
             receive_heading(mut v, t, "batch", "Batch", 96.0)
-            receive_heading(mut v, t, "expiry", "Expiry", 80.0)
+            receive_heading(mut v, t, "expiry", "Expiry", 80.0 + kit.CONTROL + 8.0)
             receive_heading(mut v, t, "packs", "Packs", 64.0)
             receive_heading(mut v, t, "units", "Units", 64.0)
             receive_heading(mut v, t, "cost", "Cost", 96.0)
@@ -84,7 +84,14 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
         } else {
             v.row("batch", ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut _v => {} }
         }
-        receive_field(mut v, t, row, .Expiry, "Expiry for $name", row.expiry, 80.0, "MM/YY", expiry_of(row.expiry, view.offset_minutes) is .Err(_) && (s.submitted || row.expiry.len() >= 5))
+        let shown = match row.expiry.typed {
+            .Some(text) => text.clone()
+            .None => month_year(row.expiry.day)
+        }
+        let bad = expiry_unread(row.expiry) && (s.submitted || shown.len() >= 5)
+        receive_field(mut v, t, row, .Expiry, "Expiry for $name", shown, 80.0, "MM/YY", bad)
+        let key = row.key.clone()
+        kit.calendar_button(mut v, "calendar", "Pick an expiry date for $name", row.expiry.day, row.expiry.calendar, t, { msg => receive_msg(.Calendar(key.clone(), msg)) })
         if packs {
             receive_field(mut v, t, row, .Packs, "Packs of $name", row.packs, 64.0, "", receive_count(row.packs).is_none())
         } else {

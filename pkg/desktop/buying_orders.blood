@@ -126,10 +126,8 @@ priv fn orders_update(mut s: OrderList, msg: OrderListMsg, m: Model, mut t: Turn
             let .Some(.Buying(.Orders(found))) = m.answer(.Buying(.Orders(ask.clone()))) else { return }
             let count = found.rows.len()
             let event = s.rows.apply(sent, count)
-            let pressed = sent is .Press { y, .. } && s.rows.offset + y < count.to_f32() * kit.ROW_H
-            let at = if event is .Some(.Open(i)) { i } else { s.rows.cursor }
-            if (event is .Some(.Open(_)) || pressed) && at < count {
-                t.go(.Purchase { order_id: found.rows[at].id.clone(), receive: false })
+            if event is .Some(.Open(i)) && i < count {
+                t.go(.Purchase { order_id: found.rows[i].id.clone(), receive: false })
             }
         }
         .NewOrder => {
