@@ -1,0 +1,14 @@
+namespace insights
+
+/// Rounds to a whole number, a tie going up, as money and counts are shown.
+priv fn round_half_up(x: f64) -> f64 { (x + 0.5).floor() }
+
+/// A float as whole paisa.
+priv fn paisa(x: f64) -> shop.Money { shop.Money { paisa: round_half_up(x).to_u64() } }
+
+/// One decimal place, as `2.8`.
+priv fn one_decimal(x: f64) -> str {
+    let out = ""
+    out.push_f64(x, 1)
+    out
+}

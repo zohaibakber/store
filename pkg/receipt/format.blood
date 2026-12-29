@@ -1,0 +1,75 @@
+namespace receipt
+
+priv fn month_name(m: u64) -> str {
+    match m {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    }
+}
+
+priv fn civil_from_days(days: i64) -> (i64, u64, u64) {
+    let z = days + 719468
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 }
+    let doe = (z - era * 146097).to_u64()
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe.to_i64() + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = if m <= 2 { y + 1 } else { y }
+    (year, m, d)
+}
+
+/// Formats a Unix timestamp in milliseconds as `d MMM yyyy, h:mm a` using UTC offset minutes.
+pub fn format_datetime_with_offset(unix_ms: u64, tz_offset_minutes: i64) -> str {
+    let total_secs = (unix_ms / 1000).to_i64() + tz_offset_minutes * 60
+    let days = if total_secs >= 0 { total_secs / 86400 } else { (total_secs - 86399) / 86400 }
+    let sod = (total_secs - days * 86400).to_u64()
+    let (year, month, day) = civil_from_days(days)
+    let hour24 = sod / 3600
+    let minute = (sod % 3600) / 60
+    let am_pm = if hour24 < 12 { "AM" } else { "PM" }
+    let hour12 = match hour24 % 12 {
+        0 => 12,
+        h => h,
+    }
+    let out = ""
+    std.text.push_u64(mut out, day)
+    out.push(" ")
+    out.push(month_name(month))
+    out.push(" ")
+    std.text.push_i64(mut out, year)
+    out.push(", ")
+    std.text.push_u64(mut out, hour12)
+    out.push(":")
+    if minute < 10 { out.push("0") }
+    std.text.push_u64(mut out, minute)
+    out.push(" ")
+    out.push(am_pm)
+    out
+}
+
+/// Formats a Unix timestamp in milliseconds as `d MMM yyyy, h:mm a` (UTC).
+pub fn format_datetime(unix_ms: u64) -> str { format_datetime_with_offset(unix_ms, 0) }
+
+/// Formats a quantity with singular/plural unit label (`1 pack`, `2 packs`, `6 units`).
+pub fn format_quantity(n: u64, measure: shop.Measure) -> str {
+    let out = shop.format_count(n.to_i64())
+    out.push(" ")
+    match measure {
+        .Pack => out.push(if n == 1 { "pack" } else { "packs" }),
+        .Unit => out.push(if n == 1 { "unit" } else { "units" }),
+    }
+    out
+}

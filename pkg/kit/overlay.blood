@@ -1,0 +1,144 @@
+namespace kit
+
+priv const DIALOG_W: f32 = 420.0
+priv const SHEET_W: f32 = 380.0
+
+priv fn scrim<Msg>(mut v: ui.View<Msg>, t: Theme) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0, if t.dark { 0.56 } else { 0.32 })) })
+}
+
+priv fn backdrop<Msg>(mut v: ui.View<Msg>, move close: Msg) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: clear })
+    v.on_click(move close)
+    v.decorative()
+}
+
+priv fn panel<Msg>(mut v: ui.View<Msg>, t: Theme, radius: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.popover)
+        border: .Some(t.border)
+        border_w: 1.0
+        radius
+        pad: ui.Insets.all(16.0)
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.12
+    })
+}
+
+/// A title row with a close button, shared by dialogs and sheets.
+priv fn heading<Msg>(mut v: ui.View<Msg>, title: str, t: Theme, move close: Msg) {
+    v.row("heading", ui.Box { h: .Fixed { pt: CONTROL_SM }, align: .Center }) { mut v =>
+        text(mut v, "title", title, TEXT_LG, .Medium, t.fg)
+        v.space()
+        icon_button(mut v, "close", "Close", .Cancel01, .Sm, .Ghost, t, move close)
+    }
+}
+
+/// A modal card in the middle of the window. Escape and the backdrop send `close`; focus stays inside.
+pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let shade = scrim(mut v, t)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        backdrop(mut v, close.clone())
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card = panel(mut v, t, RADIUS_LG)
+            v.col("panel", ui.Box { w: .Fixed { pt: DIALOG_W }, h: .Hug, gap: 16.0, style: card }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, close.clone())
+                heading(mut v, title, t, close.clone())
+                body(mut v)
+            }
+        }
+    }
+}
+
+/// A modal panel down the right edge.
+pub fn sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let shade = scrim(mut v, t)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        backdrop(mut v, close.clone())
+        v.row("edge", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            let card = panel(mut v, t, 0.0)
+            v.col("panel", ui.Box { w: .Fixed { pt: SHEET_W }, h: .Fill, gap: 16.0, style: card }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, close.clone())
+                heading(mut v, title, t, close.clone())
+                body(mut v)
+            }
+        }
+    }
+}
+
+/// A dialog or sheet that is up, and what the keyboard goes back to once it has gone.
+@derive(Copy, Eq)
+pub struct Modal {
+    pub inside: ui.Id
+    pub back: ui.Id
+}
+
+/// The modal drawn by [[dialog]] at `at`, opened by the control `back`.
+pub fn Modal.dialog(at: ui.Id, back: ui.Id) -> Modal {
+    Modal { inside: at.child("center").child("panel").child("heading").child("close").child("action"), back }
+}
+
+/// The modal drawn by [[sheet]] at `at`, opened by the control `back`.
+pub fn Modal.sheet(at: ui.Id, back: ui.Id) -> Modal {
+    Modal { inside: at.child("edge").child("panel").child("heading").child("close").child("action"), back }
+}
+
+/// Moves the keyboard into a modal as it opens and back out as it closes. [[run]] calls this after
+/// every message, so a screen only says which modal is up.
+pub fn follow_modal<Msg>(mut cmds: ui.Cmds<Msg>, was: Option<Modal>, now: Option<Modal>) {
+    if now is .Some(m) {
+        if !(was is .Some(old) && old == m) { cmds.focus(m.inside) }
+    } else if was is .Some(old) {
+        cmds.focus(old.back)
+    }
+}
+
+pub struct Toast {
+    pub id: u64
+    pub title: str
+    pub detail: str
+    pub tone: Tone = .Neutral
+}
+
+/// Messages in the bottom right corner. The app keeps the list and drops each on its own timer.
+pub fn toasts<Msg>(mut v: ui.View<Msg>, key: str, items: [Toast], t: Theme, dismiss: |u64| -> Msg) {
+    if items.len == 0 { return }
+    let pad = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(16.0) })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .End, justify: .End, style: pad }) { mut v =>
+        for i in 0..items.len {
+            let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.popover), border: .Some(t.border), border_w: 1.0, radius: RADIUS_LG, pad: ui.Insets.all(12.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.12 })
+            v.row_ix(items[i].id, ui.Box { w: .Fixed { pt: 340.0 }, gap: 8.0, align: .Start, style: card }) { mut v =>
+                v.describe_live_polite()
+                let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(items[i].tone.dot(t)) })
+                v.col("lead", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                }
+                v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    clipped(mut v, "title", items[i].title, 260.0, TEXT_SM, .Medium, t.fg)
+                    clipped(mut v, "detail", items[i].detail, 260.0, TEXT_XS, .Regular, t.muted_fg)
+                }
+                icon_button(mut v, "close", "Dismiss", .Cancel01, .Sm, .Ghost, t, dismiss(items[i].id))
+            }
+        }
+    }
+}
+
+/// A [[hint]] that shows while the pointer is on the node `target`.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, target: ui.Id, label: str, t: Theme) {
+    if v.is_hovered(target) { hint(mut v, key, label, t) }
+}
+
+/// The dark label a tooltip shows.
+pub fn hint<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme) {
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.primary), radius: RADIUS_MD, pad: ui.Insets.xy(8.0, 4.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: card }) { mut v =>
+        v.describe(0, label)
+        text(mut v, "label", label, TEXT_XS, .Regular, t.primary_fg)
+    }
+}
