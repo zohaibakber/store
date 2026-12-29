@@ -455,7 +455,7 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
     if kind == .Organization {
         let _: Option<()> = try { first_sync = replica.position()?.awaits_records() }
     }
-    let seen: Option<str> = (try kept("rejections-seen")).ok() ?? Option<str>.None
+    let seen: Option<str> = (try kept(REFUSALS_SEEN)).ok() ?? Option<str>.None
     let serving = Serving {
         number
         kind
@@ -761,9 +761,13 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
             .Status(now) => {
                 if owed { owed = hand_over(io, serving.membership, control) }
                 let activity = replica.Activity { unsent: now.pending, accepted: 0, rejected_count: 0, rejected: .None }
-                let _: Option<()> = try { activity = replica.activity()? }
+                let refused: Vec<shop.Sale.Cart> = []
+                let _: Option<()> = try {
+                    activity = replica.activity()?
+                    if activity.rejected_count > 0 { refused = replica.refused_sales(kept(REFUSALS_SEEN)? ?? "")? }
+                }
                 let first_sync = now.first_sync_pending
-                tell(io, .Sync(SyncView { state: sync_state(now.health, activity), first_sync, transfer: match now.health {
+                tell(io, .Sync(SyncView { state: sync_state(now.health, activity), refused, first_sync, transfer: match now.health {
                     .Running { transfer, .. } => transfer
                     _ => .None
                 } }))

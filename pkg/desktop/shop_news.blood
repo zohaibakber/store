@@ -77,6 +77,8 @@ pub struct Opened {
 @derive(Eq)
 pub struct SyncView {
     pub state: SyncState
+    /// The refused sales the person has not dealt with.
+    pub refused: Vec<shop.Sale.Cart> = []
     pub first_sync: bool
     pub transfer: Option<sync.Transfer>
 }

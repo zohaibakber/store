@@ -51,3 +51,20 @@ priv fn rejected_of(r: RejectedRow) -> Rejected fails { sql.Error } {
     }
     Rejected { operation_id: r.operation_id.clone(), command, code: .InvalidOperation, message: "The server rejected this change." }
 }
+
+@derive(sql.Row)
+priv struct RefusedRow { priv command: str }
+
+/// The sales the server refused after the command `seen`, oldest first.
+pub fn refused_sales(seen: str) -> Vec<shop.Sale.Cart> needs { sql.Db } fails { sql.Error } {
+    let after = sql"SELECT client_sequence FROM outbox WHERE operation_id = $seen".scalar_opt<u64>()? ?? 0
+    let commands = sql"""
+        SELECT command FROM outbox WHERE status = 'rejected' AND client_sequence > $after ORDER BY client_sequence
+        """.query_as<RefusedRow>()?
+    let sales: Vec<shop.Sale.Cart> = []
+    for row in commands {
+        let command = std.json.decode<shop.Command>(row.command) catch { std.json.Bad { .. } => fail sql.Error.Decode }
+        if command is .IssueInvoice { payload } { sales.push(payload.input.clone()) }
+    }
+    sales
+}

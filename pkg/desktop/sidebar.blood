@@ -2,6 +2,8 @@ namespace desktop
 
 priv const SIDEBAR_INNER: f32 = 208.0
 
+pub const REFUSALS_SEEN: str = "rejections-seen"
+
 pub enum SidebarMsg {
     Toggle(SidebarMenu)
     Close
@@ -12,6 +14,8 @@ pub enum SidebarMsg {
     SignOut
     /// A click on what sync says.
     Issue
+    /// Puts the refused sales back among the open ones.
+    SellAgain
     Move
     CancelMove
     NotNow
@@ -44,6 +48,11 @@ priv fn shop_name(m: Model, kind: ShopKind) -> str {
         .Local => "This device"
         .Organization => m.organization_name()
     }
+}
+
+priv fn Model.dismiss_refusals(mut m: Model, key: str) {
+    m.shop.acknowledged = key.clone()
+    m.jobs.push(.Run { epoch: m.epoch, command: .Keep { key: REFUSALS_SEEN, value: key.clone() } })
 }
 
 /// What sync says that the person has not dismissed.
@@ -91,6 +100,10 @@ pub fn sidebar_foot(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
             }
             if m.shop.sync is .Some(view) {
                 if view.state is .Rejected { .. } {
+                    if !view.refused.is_empty() {
+                        let label = if view.refused.len() == 1 { "Open the sale again" } else { "Open ${view.refused.len()} sales again" }
+                        row_button(mut v, "again", label, .Refresh, t, .SellAgain)
+                    }
                     row_button(mut v, "act", "Dismiss", .Cancel01, t, .Issue)
                 } else if view.state.retryable() {
                     row_button(mut v, "act", "Try again", .Refresh, t, .Issue)
@@ -265,11 +278,20 @@ pub fn Model.run_sidebar(mut m: Model, msg: SidebarMsg, mut cmds: ui.Cmds<Msg>) 
         .Issue => {
             let .Some(view) = m.shop.sync else { return }
             if view.state is .Rejected { key, .. } {
-                m.shop.acknowledged = key.clone()
-                m.jobs.push(.Run { epoch: m.epoch, command: .Keep { key: "rejections-seen", value: key.clone() } })
+                m.dismiss_refusals(key.clone())
             } else {
                 m.jobs.push(.Shop(.Retry))
             }
+        }
+        .SellAgain => {
+            let .Some(view) = m.shop.sync else { return }
+            let .Rejected { key, .. } = view.state else { return }
+            let refused = view.refused.clone()
+            for cart in refused { m.drafts.refused.push(cart.clone()) }
+            m.jobs.push(.Run { epoch: m.epoch, command: .Keep { key: SALE_DRAFTS, value: std.json.encode(m.drafts) } })
+            m.dismiss_refusals(key.clone())
+            m.history.go(new_sale())
+            m.arrive()
         }
         .Move => m.jobs.push(.Shop(.Move))
         .CancelMove => m.jobs.push(.Shop(.CancelMove))

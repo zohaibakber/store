@@ -233,6 +233,10 @@ priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: T
     }
     if drafts.reclaim(owner, m.role() is .Some(.Owner)) { changed = true }
     let .Some(at) = drafts.book_of(owner) else { return }
+    if drafts.open_refused(at, spare) {
+        changed = true
+        spare = ""
+    }
     if !s.arrived {
         s.arrived = true
         t.focus(sale_search_id())

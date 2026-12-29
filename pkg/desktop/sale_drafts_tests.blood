@@ -16,3 +16,21 @@ test "a begun sale survives being stored, moved between people and discarding th
     let .Some(left) = stored.books[mine].index_of("two") else { return assert(false) }
     assert(stored.books[mine].open[left].lines[0].product == "p2")
 }
+
+test "refused sales open again beside the one being made" {
+    let price = shop.Money { paisa: 12_550 }
+    let line = shop.Sale.Line { product_id: shop.Id.new("p9"), batch_id: .Some(shop.Id.new("b1")), quantity: shop.Positive.new(2), quantity_type: .Unit, sale_price: price }
+    let other = shop.Sale.Line { batch_id: .Some(shop.Id.new("b2")), quantity: shop.Positive.new(3), ..line.clone() }
+    let cart = shop.Sale.Cart { customer_name: .Some("Ali"), items: [line, other] }
+    let drafts = SaleDrafts { used: 0, books: [], refused: [cart.clone(), cart] }
+    assert(drafts.ensure(.None, "one"))
+    drafts.add(0, "p1", 1)
+    assert(!drafts.open_refused(0, ""))
+    assert(drafts.open_refused(0, "two"))
+    assert(drafts.refused.len() == 1)
+    let current = drafts.books[0].current()
+    let sale = drafts.books[0].open[current].clone()
+    assert(sale.id == "two" && sale.customer == "Ali" && sale.lines.len() == 1)
+    assert(sale.lines[0].quantity == "5" && sale.lines[0].batch is .None && sale.lines[0].price == .Some("125.5"))
+    assert(drafts.open_refused(0, "three") && drafts.refused.is_empty() && drafts.books[0].open.len() == 3)
+}

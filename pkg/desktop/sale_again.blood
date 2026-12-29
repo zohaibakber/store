@@ -1,0 +1,50 @@
+namespace desktop
+
+/// Turns the refused sales into open ones, as many as there is room for. The rest wait for the next
+/// `spare` id or for a sale to be closed. True when any was opened.
+pub fn SaleDrafts.open_refused(mut drafts: SaleDrafts, at: u64, spare: str) -> bool {
+    let opened = false
+    let id = spare.clone()
+    while !drafts.refused.is_empty() {
+        let current = drafts.books[at].current()
+        if !drafts.books[at].open[current].blank() && !drafts.open(at, id) { break }
+        id = ""
+        let cart = drafts.refused.remove(0) catch { std.NotFound => break }
+        drafts.fill(at, cart)
+        opened = true
+    }
+    opened
+}
+
+/// Writes a refused sale over the empty sale on show, at the prices it was sold for. The device chose
+/// some of its batches, and one may be what ran out, so it chooses again.
+priv fn SaleDrafts.fill(mut drafts: SaleDrafts, at: u64, cart: shop.Sale.Cart) {
+    let lines: Vec<shop.Sale.Line> = []
+    for item in cart.items {
+        let joined = false
+        for i in 0..lines.len() {
+            let same = lines[i].product_id == item.product_id && lines[i].quantity_type == item.quantity_type && lines[i].sale_price == item.sale_price
+            if !same { continue }
+            let had: u64 = lines[i].quantity.n
+            let more: u64 = item.quantity.n
+            lines[i].quantity = shop.Positive.new(had + more)
+            joined = true
+            break
+        }
+        if !joined { lines.push(item.clone()) }
+    }
+    let current = drafts.books[at].current()
+    drafts.books[at].open[current].customer = cart.customer_name.clone() ?? ""
+    for line in lines {
+        let key = drafts.books[at].sequence
+        drafts.books[at].sequence += 1
+        drafts.books[at].open[current].lines.push(SaleLine {
+            key
+            product: line.product_id.text.clone()
+            batch: .None
+            quantity: "${line.quantity}"
+            pack: line.quantity_type is .Pack
+            price: .Some(inventory.rupees_text(line.sale_price))
+        })
+    }
+}

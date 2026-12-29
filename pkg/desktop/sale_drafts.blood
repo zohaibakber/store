@@ -42,6 +42,8 @@ pub struct SaleDrafts {
     /// How many ids have been taken, which is what asks for a new one.
     pub used: u64
     pub books: Vec<SaleBook>
+    /// Sales the server refused, on their way to being open again.
+    pub refused: Vec<shop.Sale.Cart> = []
 }
 
 priv const SALE_DRAFTS: str = "sale-drafts"
