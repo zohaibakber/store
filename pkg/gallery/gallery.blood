@@ -1,4 +1,4 @@
-namespace kit.gallery
+namespace gallery
 
 @derive(Copy, Eq)
 pub enum Page { Controls, Popups, Data, Empty, Dialog, Sheet }
@@ -251,7 +251,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// `KIT_PAGE` is controls, popups, data, empty, dialog or sheet; `KIT_THEME` is light, dark or system.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, kit.WinSys } {
+        show()
+    }
+}
+
+priv fn show() -> u8 needs { std.sys.Env, std.sys.Process, kit.WinSys, ui.WindowHost } {
     let page: Page = match std.sys.Env.var("KIT_PAGE") ?? "controls" {
         "popups" => .Popups
         "data" => .Data
@@ -265,7 +271,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
         "dark" => .Dark
         _ => .System
     }
-    let state = State { page, theme, system_dark: theme == .System && provide { kit.WinSys } { kit.system_dark() } }
+    let state = State { page, theme, system_dark: theme == .System && kit.system_dark() }
     if page == .Popups {
         state.select = kit.ListState { open: true, cursor: 2 }
         state.actions = kit.ListState { open: true, cursor: 1 }
@@ -273,5 +279,5 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
         state.date.open = false
     }
     let fonts = kit.fonts_dir()
-    provide { ui.WindowHost } { kit.run("Kit gallery", 1180.0, 820.0, fonts, move state, { s => s.theme == .Dark || s.theme == .System && s.system_dark }, { s => modal(s) }, draw, on) }
+    kit.run("Kit gallery", 1180.0, 820.0, fonts, move state, { s => s.theme == .Dark || s.theme == .System && s.system_dark }, { s => modal(s) }, draw, on)
 }

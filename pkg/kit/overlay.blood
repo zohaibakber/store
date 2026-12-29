@@ -125,7 +125,7 @@ pub struct Toast {
 }
 
 /// Messages in the bottom right corner. The app keeps the list and drops each on its own timer.
-pub fn toasts<Msg>(mut v: ui.View<Msg>, key: str, items: [Toast], t: Theme, dismiss: |u64| -> Msg) {
+pub fn toasts<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, items: [Toast], t: Theme, dismiss: |u64| -> Msg) {
     if items.len == 0 { return }
     let pad = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(16.0) })
     v.col(key, ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .End, justify: .End, style: pad }) { mut v =>
