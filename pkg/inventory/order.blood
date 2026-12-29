@@ -10,9 +10,14 @@ pub struct OrderEntry {
 /// A line's cost at the product's purchase price, a part of a pack rounded to the nearest paisa.
 priv fn line_total(row: shop.PurchaseOrder.Line, units_per_pack: shop.Positive) -> u64 {
     let .Some(cost) = row.pack_cost else { return 0 }
-    let amount = row.quantity.n * cost.paisa
-    if row.quantity_type is .Pack { return amount }
-    (amount + units_per_pack.n / 2) / units_per_pack.n
+    estimated_cost(row.quantity.n, row.quantity_type, units_per_pack, cost).paisa
+}
+
+/// What ordering `quantity` costs at a pack price. The order builder shows it before the order exists.
+pub fn estimated_cost(quantity: u64, measure: shop.Measure, units_per_pack: shop.Positive, cost: shop.Money) -> shop.Money {
+    let amount = quantity.saturating_mul(cost.paisa)
+    if measure is .Pack { return shop.Money { paisa: amount } }
+    shop.Money { paisa: (amount.saturating_add(units_per_pack.n / 2)) / units_per_pack.n }
 }
 
 priv fn order_line(order: shop.Id<shop.PurchaseOrder>, entry: OrderEntry, mut total: u64) -> shop.Write

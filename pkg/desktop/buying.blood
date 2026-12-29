@@ -1,52 +1,180 @@
 namespace desktop
 
 /// Purchase orders, deliveries, suppliers and the restock list.
-@derive(Copy)
-pub enum BuyingScreen { Unbuilt }
-
-@derive(Copy)
-pub enum BuyingMsg { Nothing }
-
-@derive(Eq)
-pub enum BuyingRead { SupplierCount }
-
-pub enum BuyingAnswer { SupplierCount(u64) }
-
-pub enum BuyingCommand { DeleteSupplier { id: shop.Id<shop.Supplier> } }
-
-pub fn buying_tags(read: BuyingRead) -> Vec<Tag> {
-    match read { .SupplierCount => [.Purchases] }
+pub enum BuyingScreen {
+    Orders(OrderList)
+    Order(OrderPage)
+    Suppliers(SupplierPage)
+    Restock(RestockList)
+    Gone
 }
 
-pub fn buying_answer(read: BuyingRead) -> BuyingAnswer needs { sql.Db } fails { sql.Error } {
-    match read { .SupplierCount => .SupplierCount(inventory.supplier_count()?) }
+pub enum BuyingMsg {
+    Orders(OrderListMsg)
+    Order(OrderPageMsg)
+    Suppliers(SupplierMsg)
+    Restock(RestockMsg)
+    Builder(BuilderMsg)
+    Receive(ReceiveMsg)
+    Send(SendMsg)
 }
 
-pub fn buying_run(by: shop.Member, command: BuyingCommand) -> Ran
-    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
-    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
-{
-    match command { .DeleteSupplier { id } => saved(inventory.delete_supplier(by, id)?) }
+priv fn to_buying(move msg: BuyingMsg) -> Msg { .Screen(.Buying(move msg)) }
+
+pub fn buying_start(route: Route) -> BuyingScreen {
+    match route {
+        .Purchases { tab, new, q } => .Orders(orders_start(tab, new, q))
+        .Purchase { order_id, receive } => .Order(order_start(order_id, receive))
+        .Suppliers => .Suppliers(suppliers_start())
+        .Restock { view } => .Restock(restock_start(view))
+        _ => .Gone
+    }
 }
 
-pub fn buying_start(_route: Route) -> BuyingScreen { .Unbuilt }
-
-pub fn buying_draw(_s: BuyingScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
-
-pub fn buying_update(mut _s: BuyingScreen, _msg: BuyingMsg, _m: Model, mut _t: Turn) {}
-
-pub fn buying_done(mut _s: BuyingScreen, outcome: Outcome, _m: Model, mut t: Turn) {
-    if outcome is .Failed { message, .. } { t.toast(message) }
+pub fn buying_draw(s: BuyingScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .Orders(orders) => orders_draw(orders, m, mut v)
+        .Order(order) => order_draw(order, m, mut v)
+        .Suppliers(page) => suppliers_draw(page, m, mut v)
+        .Restock(list) => restock_draw(list, m, mut v)
+        .Gone => {}
+    }
 }
 
-pub fn buying_reads(_s: BuyingScreen) -> Vec<Read> { [] }
+pub fn buying_update(mut s: BuyingScreen, msg: BuyingMsg, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Orders(orders) => {
+            let orders = move orders
+            if msg is .Orders(own) { orders_update(mut orders, own, m, mut t) }
+            if msg is .Builder(own) { orders_built(mut orders, own, m, mut t) }
+            .Orders(orders)
+        }
+        .Order(order) => {
+            let order = move order
+            if msg is .Order(own) { order_update(mut order, own, m, mut t) }
+            if msg is .Receive(own) { order_receive(mut order, own, m, mut t) }
+            if msg is .Send(own) { order_send(mut order, own, m, mut t) }
+            .Order(order)
+        }
+        .Suppliers(page) => {
+            let page = move page
+            if msg is .Suppliers(own) { suppliers_update(mut page, own, m, mut t) }
+            .Suppliers(page)
+        }
+        .Restock(list) => {
+            let list = move list
+            if msg is .Restock(own) { restock_update(mut list, own, m, mut t) }
+            if msg is .Builder(own) { restock_built(mut list, own, m, mut t) }
+            .Restock(list)
+        }
+        .Gone => .Gone
+    }
+}
 
-pub fn buying_title(_s: BuyingScreen, _m: Model) -> Option<str> { .None }
+pub fn buying_answered(mut s: BuyingScreen, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Orders(orders) => {
+            let orders = move orders
+            orders_answered(mut orders, m)
+            .Orders(orders)
+        }
+        .Order(order) => {
+            let order = move order
+            order_answered(mut order, m, mut t)
+            .Order(order)
+        }
+        .Suppliers(page) => .Suppliers(page)
+        .Restock(list) => {
+            let list = move list
+            restock_answered(mut list, m, mut t)
+            .Restock(list)
+        }
+        .Gone => .Gone
+    }
+}
 
-pub fn buying_actions(_s: BuyingScreen, _m: Model, mut _v: ui.View<Msg>) {}
+pub fn buying_done(mut s: BuyingScreen, outcome: Outcome, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Orders(orders) => {
+            let orders = move orders
+            orders_done(mut orders, outcome, m, mut t)
+            .Orders(orders)
+        }
+        .Order(order) => {
+            let order = move order
+            order_done(mut order, outcome, mut t)
+            .Order(order)
+        }
+        .Suppliers(page) => {
+            let page = move page
+            suppliers_done(mut page, outcome, mut t)
+            .Suppliers(page)
+        }
+        .Restock(list) => {
+            let list = move list
+            restock_done(mut list, outcome, m, mut t)
+            .Restock(list)
+        }
+        .Gone => .Gone
+    }
+}
 
-pub fn buying_focus(_s: BuyingScreen, _m: Model) -> Option<ui.Id> { .None }
+pub fn buying_reads(s: BuyingScreen) -> Vec<Read> {
+    match s {
+        .Orders(orders) => orders_reads(orders)
+        .Order(order) => order_reads(order)
+        .Suppliers(_) => [.Suppliers, .Buying(.Blocked)]
+        .Restock(list) => restock_reads(list)
+        .Gone => []
+    }
+}
 
-pub fn buying_dialog(_s: BuyingScreen) -> Option<Dialog> { .None }
+pub fn buying_title(s: BuyingScreen, m: Model) -> Option<str> {
+    match s {
+        .Order(order) => order_title(order, m)
+        _ => .None
+    }
+}
 
-pub fn buying_overlay(_s: BuyingScreen, _m: Model, mut _v: ui.View<Msg>) {}
+pub fn buying_actions(s: BuyingScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .Orders(orders) => orders_actions(orders, m, mut v)
+        .Order(order) => order_actions(order, m, mut v)
+        .Suppliers(page) => suppliers_actions(page, m, mut v)
+        .Restock(list) => restock_actions(list, m, mut v)
+        .Gone => {}
+    }
+}
+
+pub fn buying_focus(s: BuyingScreen, _m: Model) -> Option<ui.Id> {
+    match s {
+        .Orders(orders) => orders_focus(orders)
+        .Order(order) => order_focus(order)
+        .Suppliers(page) => suppliers_focus(page)
+        .Restock(list) => restock_focus(list)
+        .Gone => .None
+    }
+}
+
+pub fn buying_dialog(s: BuyingScreen) -> Option<Dialog> {
+    match s {
+        .Orders(orders) => orders_dialog(orders)
+        .Order(order) => order_dialog(order)
+        .Suppliers(page) => suppliers_dialog(page)
+        .Restock(list) => restock_dialog(list)
+        .Gone => .None
+    }
+}
+
+pub fn buying_overlay(s: BuyingScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .Orders(orders) => orders_overlay(orders, m, mut v)
+        .Order(order) => order_overlay(order, m, mut v)
+        .Suppliers(page) => suppliers_overlay(page, m, mut v)
+        .Restock(list) => restock_overlay(list, m, mut v)
+        .Gone => {}
+    }
+}

@@ -124,7 +124,7 @@ pub fn toasts<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, items: [Toast], 
                     v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
                 }
                 v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                    clipped(mut v, "title", items[i].title, 260.0, TEXT_SM, .Medium, t.fg)
+                    paragraph(mut v, "title", items[i].title, TEXT_SM, .Medium, t.fg, .Start)
                     clipped(mut v, "detail", items[i].detail, 260.0, TEXT_XS, .Regular, t.muted_fg)
                 }
                 icon_button(mut v, "close", "Dismiss", .Cancel01, .Sm, .Ghost, t, dismiss(items[i].id))
