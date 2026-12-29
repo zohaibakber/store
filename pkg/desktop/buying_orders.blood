@@ -229,8 +229,8 @@ priv fn orders_table(mut v: ui.View<Msg>, s: OrderList, t: kit.Theme, found: Ord
             kit.Column { title: "Status", width: 152.0 }
             kit.Column { title: "Lines", width: 72.0, numeric: true, hide_below: 760.0 }
             kit.Column { title: "Received", width: 112.0, numeric: true, hide_below: 680.0 }
-            kit.Column { title: "Total", width: 128.0, numeric: true }
-            kit.Column { title: "Created", width: 152.0, numeric: true }
+            kit.Column { title: "Total", width: 148.0, numeric: true }
+            kit.Column { title: "Created", width: 176.0, numeric: true }
         ]
         let count = found.rows.len()
         let room = v.height() - kit.HEADER_H - 130.0

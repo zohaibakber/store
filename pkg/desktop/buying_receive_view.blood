@@ -7,7 +7,7 @@ priv fn receive_draw(s: Receive, view: OrderView, m: Model, mut v: ui.View<Msg>)
     let w = std.num.min(RECEIVE_W, v.width() - 32.0)
     let inner = w - 32.0
     kit.wide_sheet(mut v, Dialog.Form.key(), "Receive delivery", w, t, receive_msg(.Cancel)) { mut v =>
-        v.key(.Enter, ui.Mods { ctrl: true }, receive_msg(.Submit))
+        v.key(.Enter, ui.Mods { cmd: true }, receive_msg(.Submit))
         let supplier = match view.supplier { .Some(one) => name_of(one.name), .None => "Unknown supplier" }
         note(mut v, t, "about", "Order ${view.number} from $supplier. Leave a line empty to skip it. Ctrl Enter saves.")
         let name_w = std.num.max(inner - 96.0 - 80.0 - kit.CONTROL - 8.0 - 64.0 - 64.0 - 96.0 - 32.0 - 6.0 * 8.0, 120.0)
