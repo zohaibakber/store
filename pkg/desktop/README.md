@@ -24,6 +24,7 @@ Most screens belong to an area, and an area owns its file and every `<area>_*.bl
 | `catalog_update`, `_done`            | window     | take a message, or how a job went, and ask for more work    |
 | `catalog_reads`, `_focus`, `_dialog` | window     | what is needed, where the keyboard goes, which dialog is up |
 | `catalog_tags`, `_answer`            | read lane  | what a read depends on, and its answer                      |
+| `sales_answered`                     | window     | acts on what a read just answered                           |
 | `catalog_run`                        | write lane | runs a command                                              |
 
 So a new screen in an area changes only that area's files. The frame's own screens (sign-in, lock,
@@ -50,7 +51,7 @@ Drawing and `update` never touch SQLite, the network, printers or the keyring. `
 | `t.request` | network (`lane_net.blood`)   | the accounts server                                      |
 | `t.browse`  | browser (`lane_net.blood`)   | waiting for Google                                       |
 
-`t.go`, `t.toast` and `t.after` (a message back after some milliseconds, dropped if the page has changed) need no lane.
+`t.go`, `t.replace` (rewrites the page's own route and keeps its state), `t.focus`, `t.toast` and `t.after` (a message back after some milliseconds, dropped if the page has changed) need no lane.
 
 - Any screen may use the shared reads: `Categories`, `Suppliers`, `Products`, `Matches` (a product
   search) and `Kept`.

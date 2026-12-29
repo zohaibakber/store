@@ -39,9 +39,7 @@ pub struct Turn {
     pub toasts: Vec<str>,
     pub later: Vec<Later>,
     pub epoch: u64,
-    /// The page's own route, rewritten without making the screen again.
-    pub patch: Option<Route> = .None,
-    /// Where the keyboard is asked to go.
+    pub replaces: Option<Route> = .None,
     pub focus: Option<ui.Id> = .None,
 }
 
@@ -65,9 +63,10 @@ pub fn Turn.abandon(mut t: Turn) { t.jobs.push(.Abandon) }
 
 pub fn Turn.go(mut t: Turn, route: Route) { t.goto = .Some(route.clone()) }
 
-pub fn Turn.stay(mut t: Turn, route: Route) { t.patch = .Some(route.clone()) }
+/// Rewrites where the window is without arriving again, so what was typed stays.
+pub fn Turn.replace(mut t: Turn, route: Route) { t.replaces = .Some(route.clone()) }
 
-pub fn Turn.look(mut t: Turn, at: ui.Id) { t.focus = .Some(at) }
+pub fn Turn.focus(mut t: Turn, id: ui.Id) { t.focus = .Some(id) }
 
 pub fn Turn.toast(mut t: Turn, title: str) { t.toasts.push(title.clone()) }
 
@@ -205,11 +204,23 @@ pub fn screen_done(move state: ScreenState, outcome: Outcome, m: Model, mut draf
     }
 }
 
-pub fn screen_reads(state: ScreenState) -> Vec<Read> {
+/// Lets a screen act on what a read just answered. Add an arm when an area needs it.
+pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts, mut t: Turn) -> ScreenState {
+    match move state {
+        .Sales(s) => {
+            let s = move s
+            sales_answered(mut s, m, mut drafts, mut t)
+            .Sales(s)
+        }
+        other => other
+    }
+}
+
+pub fn screen_reads(state: ScreenState, m: Model) -> Vec<Read> {
     match state {
         .Staff(_) => [.StaffEvents],
         .Catalog(s) => catalog_reads(s),
-        .Sales(s) => sales_reads(s),
+        .Sales(s) => sales_reads(s, m),
         .Buying(s) => buying_reads(s),
         .Insights(s) => insights_reads(s),
         _ => [],
