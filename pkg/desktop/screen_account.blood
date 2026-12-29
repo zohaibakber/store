@@ -1,0 +1,38 @@
+namespace desktop
+
+@derive(Copy)
+pub enum AccountMsg { SignIn, LogOut }
+
+priv fn account(msg: AccountMsg) -> Msg { .Screen(.Account(msg)) }
+
+pub fn account_draw(m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.section(mut v, "account", "Account", "", t, { mut _v => {} }) { mut v =>
+        match m.profile {
+            .None => {
+                kit.setting_row(mut v, "device", "This device", "Products, stock and sales are saved on this device only. Sign in to sync them across devices.", t) { mut v =>
+                    kit.button(mut v, "sign-in", "Sign in to sync", kit.ButtonSpec { kind: .Default, icon: .Some(.Login01) }, t, account(.SignIn))
+                }
+            }
+            .Some(profile) => {
+                let named = !profile.name.is_empty() && profile.name != profile.email
+                let shown = if named { profile.name.clone() } else { profile.email.clone() }
+                let under = if named { profile.email.clone() } else { "" }
+                kit.setting_row(mut v, "user", shown, under, t) { mut v =>
+                    kit.button(mut v, "log-out", "Log out", kit.ButtonSpec { icon: .Some(.Logout) }, t, account(.LogOut))
+                }
+                kit.rule(mut v, "line", t)
+                v.col("stays", ui.Box { h: .Hug, pad: ui.Insets.xy(kit.PAGE_PAD, 12.0) }) { mut v =>
+                    note(mut v, t, "note", "Local data stays on this device until another account signs in.")
+                }
+            }
+        }
+    }
+}
+
+pub fn account_update(msg: AccountMsg, mut t: Turn) {
+    match msg {
+        .SignIn => t.go(.SignIn)
+        .LogOut => t.request(.SignOut)
+    }
+}

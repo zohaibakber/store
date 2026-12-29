@@ -1,0 +1,295 @@
+namespace desktop
+
+priv const TOAST_MS: i64 = 4000
+priv const TOUCH_GAP_MS: i64 = 1000
+
+pub struct Slot {
+    pub read: Read,
+    pub stamp: u64,
+    pub ticket: u64,
+    pub answer: Option<Answer>,
+}
+
+/// What the person did, plus the answers to the reads now on screen. Nothing else is kept.
+pub struct Model {
+    pub history: History,
+    pub epoch: u64 = 0,
+    pub screen: ScreenState,
+    pub gate: Option<staff.State> = .None,
+    pub profile: Option<Profile> = .None,
+    pub slots: Vec<Slot> = [],
+    pub generations: Vec<u64>,
+    pub tickets: u64 = 0,
+    pub jobs: Vec<Job> = [],
+    pub toasts: Vec<kit.Toast> = [],
+    pub toast_ids: u64 = 0,
+    pub appearance: kit.Appearance = .System,
+    pub system_dark: bool = false,
+    pub search_open: bool = false,
+    pub recovery_code: str = "",
+    pub owner_was_reset: bool = false,
+    pub touch_due: bool = true,
+    /// A message may have changed what is on screen. `ui` does not redraw for one a timer sent.
+    pub stale: bool = false,
+    /// Set while drawing: the pointer moved or scrolled, without taking the event from what is under it.
+    pub pointer: std.sync.Atomic<bool>,
+    pub touched: bool = false,
+    pub restart_idle: bool = false,
+}
+
+pub enum Msg {
+    Go(Route)
+    Back
+    Forward
+    Screen(ScreenMsg)
+    Answered { ticket: u64, answer: Answer }
+    Done { epoch: u64, outcome: Outcome, changed: Vec<Tag> }
+    Changed(Vec<Tag>)
+    Activity
+    TouchAgain
+    IdleExpired
+    Search(bool)
+    Lock
+    WrittenDown
+    Dismiss(u64)
+}
+
+pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool) -> Model {
+    let m = Model {
+        history: History.start(route)
+        screen: .Placeholder
+        pointer: std.sync.Atomic.new(false)
+        generations: Vec.filled<u64>(TAGS, 1)
+        appearance
+        system_dark
+    }
+    m.sync_reads()
+    m
+}
+
+pub fn Model.theme(m: Model) -> kit.Theme { kit.Theme.of(m.appearance, m.system_dark) }
+
+/// True while nothing but the lock screen (or nothing at all, before the answer) may be shown.
+pub fn Model.covered(m: Model) -> bool {
+    match m.gate {
+        .None => true
+        .Some(state) => state is .Locked { .. }
+    }
+}
+
+pub fn Model.permits(m: Model, permission: staff.Permission) -> bool {
+    match m.gate {
+        .None => false
+        .Some(state) => staff.permits(state, permission)
+    }
+}
+
+pub fn Model.role(m: Model) -> Option<staff.Role> {
+    match m.gate {
+        .Some(.Unlocked { actor, .. }) => .Some(actor.role)
+        _ => .None
+    }
+}
+
+pub fn Model.answer(m: Model, read: Read) -> Option<view Answer> {
+    for i in 0..m.slots.len() {
+        if m.slots[i].read == read {
+            return match m.slots[i].answer {
+                .Some(answer) => .Some(answer)
+                .None => .None
+            }
+        }
+    }
+    .None
+}
+
+pub fn Model.allowed(m: Model) -> bool {
+    m.history.current is .SignIn || m.permits(m.history.current.permission())
+}
+
+priv fn stamp_of(m: Model, read: Read) -> u64 {
+    let sum: u64 = 0
+    for tag in read.tags() { sum += m.generations[tag.index()] }
+    sum
+}
+
+/// Starts the reads the screen on show needs and drops the rest, so a late answer has nowhere to go.
+pub fn Model.sync_reads(mut m: Model) {
+    let wanted: Vec<Read> = [.Gate, .Account]
+    if !m.covered() && m.allowed() {
+        for read in screen_reads(m.screen) {
+            if !wanted.contains(read) { wanted.push(read) }
+        }
+    }
+    m.slots.retain({ slot => wanted.contains(slot.read) })
+    for read in wanted {
+        let stamp = stamp_of(m, read)
+        let at = m.slots.find_index({ slot => slot.read == read })
+        match at {
+            .Some(i) => {
+                if m.slots[i].stamp != stamp {
+                    m.tickets += 1
+                    m.slots[i].stamp = stamp
+                    m.slots[i].ticket = m.tickets
+                    m.jobs.push(.Read { ticket: m.tickets, read })
+                }
+            }
+            .None => {
+                m.tickets += 1
+                m.slots.push(Slot { read, stamp, ticket: m.tickets, answer: .None })
+                m.jobs.push(.Read { ticket: m.tickets, read })
+            }
+        }
+    }
+}
+
+priv fn Model.arrive(mut m: Model) {
+    if m.screen is .SignIn(s) && s.busy == .Browser { m.jobs.push(.Abandon) }
+    m.epoch += 1
+    m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
+    m.search_open = false
+}
+
+priv fn Model.bump(mut m: Model, tags: [Tag]) {
+    for tag in tags { m.generations[tag.index()] += 1 }
+}
+
+priv fn Model.toast(mut m: Model, title: str, mut cmds: ui.Cmds<Msg>) {
+    m.toast_ids += 1
+    m.toasts.push(kit.Toast { id: m.toast_ids, title: title.clone(), detail: "", tone: .Neutral })
+    cmds.after(std.time.millis(TOAST_MS), .Dismiss(m.toast_ids))
+}
+
+priv fn Model.apply_gate(mut m: Model, state: staff.State) {
+    let first = m.gate is .None
+    let was_covered = m.covered()
+    let locked = state is .Locked { .. }
+    m.gate = .Some(state.clone())
+    if locked && (first || !was_covered) {
+        m.arrive()
+        m.recovery_code = ""
+        m.toasts.clear()
+        m.slots.retain({ slot => slot.read is .Gate || slot.read is .Account })
+    }
+    if !locked && was_covered { m.arrive() }
+}
+
+enum ToScreen {
+    Message(ScreenMsg)
+    Answer(Outcome)
+}
+
+priv fn Model.run_screen(mut m: Model, move input: ToScreen, mut cmds: ui.Cmds<Msg>) {
+    let turn = Turn {
+        route: m.history.current.clone()
+        jobs: []
+        goto: .None
+        toasts: []
+        in_a_second: .None
+        epoch: m.epoch
+    }
+    match move input {
+        .Message(msg) => {
+            let now = std.mem.replace(mut m.screen, .Placeholder)
+            m.screen = update_screen(move now, move msg, mut turn)
+        }
+        .Answer(outcome) => {
+            let now = std.mem.replace(mut m.screen, .Placeholder)
+            m.screen = screen_done(move now, outcome, mut turn)
+        }
+    }
+    for title in turn.toasts { m.toast(title, mut cmds) }
+    for job in turn.jobs {
+        if job is .Run { command: .SetAppearance { appearance }, .. } { m.appearance = appearance }
+    }
+    m.jobs.append_move(std.mem.take(mut turn.jobs))
+    if std.mem.take(mut turn.in_a_second) is .Some(later) { cmds.after(std.time.millis(1000), .Screen(move later)) }
+    if turn.goto is .Some(route) {
+        m.history.go(route)
+        m.arrive()
+    }
+}
+
+priv fn Msg.is_input(msg: Msg) -> bool {
+    match msg {
+        .Go(_) | .Back | .Forward | .Screen(_) | .Activity | .Search(_) | .WrittenDown => true
+        _ => false
+    }
+}
+
+/// Asks the window to restart the idle timer, at most once a second.
+priv fn Model.note_activity(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+    if !m.touch_due { return }
+    m.touch_due = false
+    m.touched = true
+    m.restart_idle = true
+    cmds.after(std.time.millis(TOUCH_GAP_MS), .TouchAgain)
+}
+
+/// The one place the model changes. Pure: whatever must happen outside goes into `jobs` or `cmds`.
+pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    m.restart_idle = false
+    if msg.is_input() { m.note_activity(mut cmds) }
+    if m.covered() {
+        match msg {
+            .Go(_) | .Back | .Forward | .Search(_) | .Lock => return
+            _ => {}
+        }
+    }
+    match move msg {
+        .Go(route) => {
+            m.history.go(route)
+            m.arrive()
+        }
+        .Back => {
+            if m.history.back() { m.arrive() }
+        }
+        .Forward => {
+            if m.history.forward() { m.arrive() }
+        }
+        .Screen(own) => m.run_screen(.Message(move own), mut cmds)
+        .Answered { ticket, answer } => {
+            let at = m.slots.find_index({ slot => slot.ticket == ticket })
+            if at is .Some(i) {
+                match answer {
+                    .Gate(state) => m.apply_gate(state)
+                    .Account(profile) => m.profile = profile.clone()
+                    _ => {}
+                }
+                if i < m.slots.len() && m.slots[i].ticket == ticket { m.slots[i].answer = .Some(move answer) }
+            }
+        }
+        .Done { epoch, outcome, changed } => {
+            m.bump(changed.view_of())
+            if outcome is .SignedIn(profile) { m.profile = .Some(profile.clone()) }
+            if outcome is .RecoveryCode(code) && !m.covered() {
+                m.recovery_code = code.clone()
+                m.owner_was_reset = false
+            }
+            if outcome is .OwnerReset(code) {
+                m.recovery_code = code.clone()
+                m.owner_was_reset = true
+            }
+            if epoch == m.epoch {
+                m.run_screen(.Answer(move outcome), mut cmds)
+            } else if outcome is .Failed { message, .. } {
+                if !m.covered() { m.toast(message, mut cmds) }
+            }
+        }
+        .Changed(tags) => m.bump(tags.view_of())
+        .Activity => {}
+        .TouchAgain => m.touch_due = true
+        .IdleExpired => m.bump([Tag.Staff])
+        .Search(open) => m.search_open = open
+        .Lock => {
+            if m.gate is .Some(state) {
+                m.apply_gate(staff.lock_state(state))
+                m.bump([Tag.Staff])
+                m.jobs.push(.Run { epoch: m.epoch, command: .Lock })
+            }
+        }
+        .WrittenDown => m.recovery_code = ""
+        .Dismiss(id) => m.toasts.retain({ toast => toast.id != id })
+    }
+    m.sync_reads()
+}

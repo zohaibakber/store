@@ -63,7 +63,7 @@ pub fn empty<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, title: str, detail
     v.col(key, ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: pad }) { mut v =>
         icon(mut v, "icon", which, 20.0, t.muted_fg)
         text(mut v, "title", title, TEXT_BASE, .Medium, t.fg)
-        wrapped(mut v, "detail", detail, 200.0, TEXT_SM, .Regular, t.muted_fg)
+        paragraph(mut v, "detail", detail, TEXT_SM, .Regular, t.muted_fg, .Center)
         body(mut v)
     }
 }

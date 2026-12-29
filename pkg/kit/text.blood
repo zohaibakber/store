@@ -3,6 +3,7 @@ namespace kit
 priv const FACE_REGULAR: u8 = 16
 priv const FACE_MEDIUM: u8 = 17
 priv const FACE_MONO: u8 = 18
+priv const FACE_BULLETS: u8 = 19
 
 @derive(Copy, Eq)
 pub enum Weight { Regular, Medium, Mono }
@@ -15,6 +16,9 @@ pub fn font(size: f32, weight: Weight) -> ui.Font {
     }
     ui.Font.sized(size, face)
 }
+
+/// A face whose every character is a bullet.
+priv fn bullets(size: f32) -> ui.Font { ui.Font.sized(size, FACE_BULLETS) }
 
 /// The width `value` takes on screen.
 pub fn measure<Msg>(mut v: ui.View<Msg>, value: str, size: f32, weight: Weight) -> f32 {
@@ -52,8 +56,16 @@ pub fn clipped<Msg>(mut v: ui.View<Msg>, key: str, value: str, w: f32, size: f32
     ink(mut v, key, shown, size, weight, color, false)
 }
 
-/// Centred text that wraps at `w` points.
-priv fn wrapped<Msg>(mut v: ui.View<Msg>, key: str, value: str, w: f32, size: f32, weight: Weight, color: ui.Color) {
-    let st = v.style(ui.Style { font: ui.Font.aligned(size, font(size, weight).face, .Center), color: .Some(color), text_align: .Some(.Center) })
+@derive(Copy, Eq)
+pub enum Align { Start, Center }
+
+/// Text that wraps to the width of its container.
+pub fn paragraph<Msg>(mut v: ui.View<Msg>, key: str, value: str, size: f32, weight: Weight, color: ui.Color, align: Align) {
+    let face = font(size, weight).face
+    let st = v.style(ui.Style {
+        font: if align == .Center { ui.Font.aligned(size, face, .Center) } else { font(size, weight) }
+        color: .Some(color)
+        text_align: if align == .Center { .Some(.Center) } else { .None }
+    })
     v.text_box(key, value, .Fill, .Hug, st)
 }

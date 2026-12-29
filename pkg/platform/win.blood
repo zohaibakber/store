@@ -1,7 +1,7 @@
 namespace platform
 
 @target(os: "windows")
-pub extern service WinPlatformSys {
+pub shareable extern service WinPlatformSys {
     fn open_url(url: [u8]) -> i32 = "platform_win_open_url"
     fn open_file(
         title: [u8],

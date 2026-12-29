@@ -1,0 +1,116 @@
+namespace desktop
+
+/// What a write can change, and so which reads must run again. The sync engine sends these too.
+@derive(Copy, Eq)
+pub enum Tag {
+    Staff
+    Account
+    Settings
+    Catalog
+    Stock
+    Sales
+    Purchases
+}
+
+pub const TAGS: u64 = 7
+
+pub fn Tag.index(tag: Tag) -> u64 {
+    match tag {
+        .Staff => 0,
+        .Account => 1,
+        .Settings => 2,
+        .Catalog => 3,
+        .Stock => 4,
+        .Sales => 5,
+        .Purchases => 6,
+    }
+}
+
+/// A named, bounded question a screen asks the database. The inventory reads join here.
+@derive(Copy, Eq)
+pub enum Read {
+    Gate
+    StaffEvents
+    Account
+}
+
+pub fn Read.tags(read: Read) -> Vec<Tag> {
+    match read {
+        .Gate => [.Staff],
+        .StaffEvents => [.Staff],
+        .Account => [.Account],
+    }
+}
+
+/// Who is signed in to sync.
+@derive(Eq, std.Json)
+pub struct Profile {
+    pub name: str
+    pub email: str
+}
+
+/// One staff event with its time already worded for this machine's clock.
+pub struct ActivityLine {
+    pub event: staff.Event
+    pub when: str
+}
+
+pub enum Answer {
+    Gate(staff.State)
+    StaffEvents(Vec<ActivityLine>)
+    Account(Option<Profile>)
+    Failed(str)
+}
+
+/// A write on this device. Each names what it changes.
+pub enum Command {
+    Unlock { id: str, pin: str }
+    Lock
+    SetUpOwner { name: str, pin: str }
+    AddStaff { name: str, role: staff.AssignableRole, pin: str }
+    UpdateStaff { id: str, name: str, role: staff.Role, pin: str }
+    RemoveStaff { id: str }
+    TurnOffStaff
+    RecoverOwner { code: str, pin: str }
+    RenewRecoveryCode
+    SetAutoLock { minutes: u64 }
+    SetAppearance { appearance: kit.Appearance }
+}
+
+pub fn Command.invalidates(command: Command) -> Vec<Tag> {
+    match command {
+        .SetAppearance { .. } => [.Settings],
+        _ => [.Staff],
+    }
+}
+
+/// Anything that talks to the accounts server.
+pub enum NetCommand {
+    Identify { email: str }
+    Password { email: str, password: str }
+    Code { email: str, challenge_id: str, code: str }
+    Register { email: str, name: str, password: str }
+    Google { code: str, verifier: str }
+    SignOut
+}
+
+pub enum Outcome {
+    Done
+    RecoveryCode(str)
+    /// A recovery code issued at the lock screen, so it arrives while the app still looks locked.
+    OwnerReset(str)
+    Route(account.Route)
+    GoogleCode { code: str, verifier: str }
+    SignedIn(Profile)
+    Failed { message: str, retry_after_ms: u64 }
+}
+
+pub enum Job {
+    Read { ticket: u64, read: Read }
+    Run { epoch: u64, command: Command }
+    Net { epoch: u64, command: NetCommand }
+    /// Waits for Google in the browser.
+    Browser { epoch: u64 }
+    /// Ends the wait for the browser.
+    Abandon
+}

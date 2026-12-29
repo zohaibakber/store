@@ -82,11 +82,12 @@ jobs:
           path: printed
           retention-days: 7
 
-      - name: Build the widget gallery
+      - name: Build the widget gallery and the app
         if: matrix.kind == 'window'
         run: |
           New-Item -ItemType Directory out | Out-Null
           blood build kit.gallery.main -o out\gallery.exe
+          blood build desktop.main -o out\tabaaq.exe
 
       - name: Open it and take pictures
         if: matrix.kind == 'window'
@@ -107,6 +108,16 @@ jobs:
             if ($app.HasExited) { $failed += "$page exited with $($app.ExitCode)" } else { Stop-Process $app }
             Get-Content "out\$page.log"
           }
+          $env:STORE_DATA_DIR = "$env:RUNNER_TEMP\shop"
+          $env:STORE_STUB = "1"
+          $env:STORE_TIMING = "1"
+          $app = Start-Process out\tabaaq.exe -PassThru -RedirectStandardError "out\app.log"
+          Start-Sleep 8
+          $picture = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $picture.Save("$PWD\out\app.png")
+          if ($app.HasExited) { $failed += "the app exited with $($app.ExitCode)" } else { Stop-Process $app }
+          Get-Content "out\app.log"
           if ($failed) { throw ($failed -join "; ") }
 
       - uses: actions/upload-artifact@v7

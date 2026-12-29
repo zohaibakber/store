@@ -7,12 +7,15 @@ pub struct FieldLook {
     invalid: bool = false
     icon: Option<Icon> = .None
     numeric: bool = false
+    /// Drawn as bullets. The field holds the true text, so editing works, and so do two things that
+    /// see it: a screen reader reads it out, and `ui` itself has it in memory.
+    secret: bool = false
 }
 
 priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldLook, left: f32, right: f32) -> ui.StyleId {
     let h = look.size.height()
     v.style(ui.Style {
-        font: font(TEXT_SM, .Regular)
+        font: if look.secret && !value.is_empty() { bullets(TEXT_SM) } else { font(TEXT_SM, .Regular) }
         color: .Some(if value.is_empty() { t.muted_fg } else { t.fg })
         bg: .Some(t.bg)
         border: .Some(if look.invalid { t.destructive } else { t.input })
@@ -25,17 +28,23 @@ priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldL
 }
 
 /// A text field at `key/input`. `label` names it to a screen reader and is the hint while it is empty.
-pub fn input<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg) {
+pub fn input<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg) {
     boxed(mut v, key, label, value, look, t, send) { mut _v => {} }
 }
 
 /// `keys` runs right after the field is declared, so what it binds fires while the field has focus.
-priv fn boxed<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
+priv fn boxed<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
     let h = look.size.height()
     let left: f32 = if look.icon is .Some(_) { 36.0 } else { 12.0 }
     v.stack(key, ui.Box { w: look.w, h: .Fixed { pt: h } }) { mut v =>
         let st = field_style(mut v, t, value, look, left, 12.0)
+        let unchanged = if look.secret { Option<Msg>.Some(send(value.clone())) } else { Option<Msg>.None }
         v.field("input", label, value, ui.FieldSpec { h: .Fixed { pt: h }, style: st }, send)
+        if move unchanged is .Some(same) {
+            v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, same.clone())
+            v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, same.clone())
+            v.on_key(.Insert, ui.Mods { cmd: true }, move same)
+        }
         keys(mut v)
         if look.icon is .Some(which) {
             let inset = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: (h - 16.0) / 2.0, right: 0.0, bottom: 0.0 } })
@@ -47,6 +56,9 @@ priv fn boxed<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: 
     }
 }
 
+/// Where the input of the field drawn by [[input]] at `at` is, to move the keyboard there.
+pub fn field_id(at: ui.Id) -> ui.Id { at.child("input") }
+
 /// A field's name above it.
 pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
@@ -56,7 +68,7 @@ pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme, body: 
 }
 
 /// A right-aligned field with minus and plus buttons. The app owns the text and does the arithmetic.
-pub fn number_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, move minus: Msg, move plus: Msg) {
+pub fn number_field<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg, move minus: Msg, move plus: Msg) {
     v.row(key, ui.Box { w: look.w, gap: 4.0, align: .Start }) { mut v =>
         icon_button(mut v, "minus", "Decrease $label", .MinusSign, look.size, .Outline, t, move minus)
         input(mut v, "value", label, value, FieldLook { w: .Fill, numeric: true, icon: .None, ..look }, t, send)

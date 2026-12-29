@@ -29,11 +29,14 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`analytics`](analytics)   | `client-db/src/analytics`: reading the shop for `insights`, and when to work it out again                                   |
 | [`staff`](staff)           | `client-db/src/staff`, `contracts/src/staff.ts`                                                                             |
 | [`replica`](replica)       | `packages/sync/src/replica`                                                                                                 |
+| [`adopt`](adopt)           | nothing: it brings a shop over from the TypeScript app's files, once                                                        |
+| [`inventory`](inventory)   | `client-db/src/{reads,store}`: every read and command the screens use                                                       |
 | [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
 | [`receipt`](receipt)       | `services/src/receipts`, and printing them                                                                                  |
 | [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
 | [`backup`](backup)         | the desktop's backup and restore                                                                                            |
 | [`kit`](kit)               | `apps/desktop/src/ui`, its theme and the shared components                                                                  |
+| [`desktop`](desktop)       | `apps/desktop`: so far its window, sign-in, staff, lock screen and settings                                                 |
 
 ## What differs from the TypeScript
 

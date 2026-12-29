@@ -1,0 +1,92 @@
+namespace inventory
+
+pub struct SupplierForm {
+    pub name: str
+    pub phone: str = ""
+    pub note: str = ""
+}
+
+pub fn suppliers() -> Vec<shop.Saved<shop.Supplier>> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM suppliers ORDER BY id".query_as<shop.Saved<shop.Supplier>>()?
+}
+
+pub fn supplier_count() -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM suppliers".scalar<u64>()?
+}
+
+priv fn supplier_of(form: SupplierForm) -> Result<shop.Supplier, FieldError> {
+    let name = form.name.trim()
+    if name.is_empty() { return .Err(wrong(.Name, "Enter a supplier name.")) }
+    let .Some(name) = parse_name(name) else {
+        return .Err(wrong(.Name, "Keep the supplier name under 200 characters."))
+    }
+    let digits: str = ""
+    for c in form.phone.chars() {
+        if c >= '0' && c <= '9' { digits.push_char(c) }
+    }
+    let phone: Option<shop.Phone> = .None
+    if !digits.is_empty() {
+        let .Some(parsed) = parse_phone(digits) else {
+            return .Err(wrong(.Phone, "Enter a phone number of at most 20 digits."))
+        }
+        phone = .Some(parsed)
+    }
+    let note: Option<shop.Note> = .None
+    let written = form.note.trim()
+    if !written.is_empty() {
+        let .Some(parsed) = parse_note(written) else {
+            return .Err(wrong(.Note, "Keep the note under 500 characters."))
+        }
+        note = .Some(parsed)
+    }
+    .Ok(shop.Supplier { name, phone, note })
+}
+
+pub fn SupplierForm.check(form: SupplierForm) -> Vec<FieldError> {
+    match supplier_of(form) {
+        .Ok(_) => [],
+        .Err(e) => [e.clone()],
+    }
+}
+
+/// Creates a supplier, or changes `existing`.
+pub fn save_supplier(by: shop.Member, existing: Option<shop.Id<shop.Supplier>>, form: SupplierForm) -> Change<shop.Supplier>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let row = match supplier_of(form) {
+                .Ok(row) => row.clone(),
+                .Err(e) => fail shop.Refusal.invalid(e.message),
+            }
+            let id = existing ?? fresh<shop.Supplier>()?
+            for other in suppliers()? {
+                if other.id != id && name_key(other.entity.name) == name_key(row.name) {
+                    fail shop.Refusal.conflict("A supplier named “${other.entity.name}” already exists.")
+                }
+            }
+            let expected_row_version: Option<shop.Positive> = .None
+            if existing.is_some() {
+                let current = required(id, "This supplier")?
+                if current.entity == row { return Change { id: id.clone(), notice: unchanged()? } }
+                expected_row_version = .Some(version(current))
+            }
+            let notice = submit(actor, by, now(), [.Supplier(.Upsert { id: id.clone(), expected_row_version, row })])?
+            Change { id: id.clone(), notice }
+        }
+    }?
+}
+
+pub fn delete_supplier(by: shop.Member, id: shop.Id<shop.Supplier>) -> Change<shop.Supplier>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            let current = required(id, "This supplier")?
+            let edit = shop.Edit.Delete { id: id.clone(), expected_row_version: version(current) }
+            Change { id: id.clone(), notice: submit(actor, by, now(), [.Supplier(edit)])? }
+        }
+    }?
+}
