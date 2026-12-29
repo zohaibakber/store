@@ -34,7 +34,7 @@ pub struct NewSale {
     pub taking: str = ""
     pub taken_from: str = ""
     pub arrived: bool = false,
-    pub recents: Option<Vec<Recent>> = .None
+    pub recents: Option<Vec<RecentProduct>> = .None
     pub format: Option<ReceiptFormat> = .None
 }
 
@@ -163,7 +163,7 @@ priv fn sale_suggestions(s: NewSale, m: Model) -> Vec<Suggestion> {
     if s.shown.is_empty() { return out }
     if m.answer(.Matches { query: s.shown.clone(), limit: SEARCH_LIMIT }) is .Some(.Products(found)) {
         for product in found {
-            let r = sale_recent(product)
+            let r = recent_of(product)
             out.push(Suggestion { id: r.id.clone(), name: r.name.clone(), strength: r.strength.clone(), category: r.category.clone(), found: .Some((product.product.entity.unit_price, sale_stock(product))) })
         }
     }
@@ -190,10 +190,8 @@ priv fn sale_pick(mut s: NewSale, m: Model, mut drafts: SaleDrafts, index: u64, 
     let id = found[index].id.clone()
     sale_add(mut s, m, mut drafts, id, quantity, mut t)
     if s.recents is .Some(recents) {
-        let entry = Recent { id: id.clone(), name: found[index].name.clone(), strength: found[index].strength.clone(), category: found[index].category.clone() }
-        let list = recents.clone()
-        sale_remember(mut list, move entry, mut t)
-        s.recents = .Some(move list)
+        let entry = RecentProduct { id: id.clone(), name: found[index].name.clone(), strength: found[index].strength.clone(), category: found[index].category.clone() }
+        s.recents = .Some(remember(recents, entry, mut t))
     }
     s.query = ""
     s.asked = ""
@@ -220,7 +218,7 @@ priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: T
         t.focus(sale_search_id())
     }
     if s.recents is .None && m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) is .Some(.Kept(kept)) {
-        s.recents = .Some(sale_recents_of(kept))
+        s.recents = .Some(recents_in(kept))
     }
     if s.format is .None && m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
         s.format = .Some(sale_format_of(kept))
@@ -232,9 +230,7 @@ priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: T
             drafts.add(at, s.add, 1)
             changed = true
             if s.recents is .Some(recents) {
-                let list = recents.clone()
-                sale_remember(mut list, sale_recent(found[0]), mut t)
-                s.recents = .Some(move list)
+                s.recents = .Some(remember(recents, recent_of(found[0]), mut t))
             }
         }
         s.add = ""

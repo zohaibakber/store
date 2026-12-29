@@ -1,6 +1,5 @@
 namespace desktop
 
-priv const RECENT_PRODUCTS: str = "recent-products"
 /// How long after the last keystroke the products are read.
 priv const SEARCH_SETTLE_MS: i64 = 100
 
@@ -142,8 +141,7 @@ priv fn hold(mut s: Search, m: Model) {
 priv fn products_read(s: Search) -> Read { .Matches { query: s.asked.clone(), limit: PRODUCT_LIMIT } }
 
 priv fn recents_of(m: Model) -> Vec<RecentProduct> {
-    let .Some(.Kept(.Some(text))) = m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) else { return [] }
-    std.json.decode<Vec<RecentProduct>>(text) catch { std.json.Bad { .. } => [] }
+    if m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) is .Some(.Kept(kept)) { recents_in(kept) } else { [] }
 }
 
 priv fn search_groups(s: Search, m: Model) -> Vec<SearchGroup> {
@@ -192,11 +190,7 @@ priv fn target_of(s: Search, m: Model) -> Option<RecentProduct> {
 
 /// Remembers the product and goes where it was picked for.
 priv fn visit(product: RecentProduct, route: Route, m: Model, mut t: Turn) {
-    let recents: Vec<RecentProduct> = [product.clone()]
-    for one in recents_of(m) {
-        if one.id != product.id && recents.len() < RECENT_LIMIT { recents.push(one.clone()) }
-    }
-    t.run(.Keep { key: RECENT_PRODUCTS.clone(), value: std.json.encode(recents) })
+    let _ = remember(recents_of(m), product, mut t)
     t.go(route)
 }
 

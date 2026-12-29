@@ -1,8 +1,6 @@
 namespace desktop
 
 priv const RECEIPT_FORMAT: str = "receipt-format"
-priv const RECENT_PRODUCTS: str = "recent-products"
-priv const RECENT_LIMIT: u64 = 8
 
 /// How receipts print on this device.
 @derive(std.Json)
@@ -41,36 +39,4 @@ priv fn sale_settings(format: ReceiptFormat) -> receipt.Settings {
         roll_width: if format.narrow_roll { .Mm58 } else { .Mm80 }
         show_batch: format.show_batch
     }
-}
-
-/// A product sold lately, kept so it can be added again without searching.
-@derive(std.Json)
-pub struct Recent {
-    pub id: str
-    pub name: str
-    pub strength: Option<str>
-    pub category: str
-}
-
-priv fn sale_recent(product: inventory.Product) -> Recent {
-    Recent {
-        id: product.product.id.text.clone()
-        name: product.product.entity.name.text.clone()
-        strength: product.product.entity.strength.clone()
-        category: product.category.entity.name.text.clone()
-    }
-}
-
-priv fn sale_recents_of(kept: Option<str>) -> Vec<Recent> {
-    let .Some(text) = kept else { return [] }
-    std.json.decode<Vec<Recent>>(text) catch { std.json.Bad { .. } => [] }
-}
-
-priv fn sale_remember(mut recents: Vec<Recent>, move entry: Recent, mut t: Turn) {
-    let next: Vec<Recent> = [move entry]
-    for recent in recents {
-        if recent.id != next[0].id && next.len() < RECENT_LIMIT { next.push(recent.clone()) }
-    }
-    recents = move next
-    t.run(.Keep { key: RECENT_PRODUCTS.clone(), value: std.json.encode(recents.clone()) })
 }

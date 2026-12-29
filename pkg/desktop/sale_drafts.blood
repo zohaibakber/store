@@ -128,7 +128,8 @@ pub fn SaleDrafts.ensure(mut drafts: SaleDrafts, owner: str, spare: str) -> bool
     }
 }
 
-/// Puts another sale on show and keeps this one. Does nothing to a sale not yet begun.
+/// Puts another sale on show and keeps this one. Does nothing to a sale not yet begun, or while there
+/// is no `spare` id.
 pub fn SaleDrafts.open(mut drafts: SaleDrafts, at: u64, spare: str) -> bool {
     let current = drafts.books[at].current()
     if drafts.books[at].open[current].blank() { return false }
@@ -136,7 +137,7 @@ pub fn SaleDrafts.open(mut drafts: SaleDrafts, at: u64, spare: str) -> bool {
         drafts.books[at].active = drafts.books[at].open[blank].id.clone()
         return true
     }
-    if drafts.books[at].open.len() >= MAX_SALE_DRAFTS { return false }
+    if spare.is_empty() || drafts.books[at].open.len() >= MAX_SALE_DRAFTS { return false }
     let ordinal = sale_next_ordinal(drafts.books[at])
     drafts.books[at].open.push(sale_empty(spare, ordinal))
     drafts.books[at].active = spare.clone()
