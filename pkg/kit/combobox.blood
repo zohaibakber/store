@@ -1,12 +1,16 @@
 namespace kit
 
 /// A search field over a list the app filters. `count` and `item` describe the matches for `query`.
-/// The field is at `key/field/input`. It keeps focus while arrows move through the matches.
+/// A press on the field opens the list. The field is at `key/field/input`. It keeps focus while arrows move through the matches.
 pub fn combobox<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, query: str, count: u64, state: ListState, w: f32, t: Theme, item: |u64| -> str, typed: |move str| -> Msg, send: |ListMsg| -> Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL } }) { mut v =>
         boxed(mut v, "field", label, query, FieldLook { icon: .Some(.Search01) }, t, typed) { mut v =>
             list_keys(mut v, state, send)
-            if state.open { v.on_key(.Enter, ui.Mods {}, send(.Pick(state.cursor))) }
+            if state.open {
+                v.on_key(.Enter, ui.Mods {}, send(.Pick(state.cursor)))
+            } else {
+                v.on_input({ move e => if e.kind is .Down { button, .. } && button == .Left { .Send(send(.Open)) } else { .Pass } })
+            }
         }
         if state.open {
             away(mut v, send(.Close))

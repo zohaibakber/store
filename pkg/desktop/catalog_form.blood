@@ -9,7 +9,6 @@ pub struct Choice {
 }
 
 pub struct Suggestions {
-    pub names: Vec<Choice>
     pub compositions: Vec<Choice>
     pub aisles: Vec<Choice>
 }
@@ -23,13 +22,12 @@ priv fn choices_of(values: [str]) -> Vec<Choice> {
 }
 
 pub fn suggestions() -> Suggestions needs { sql.Db } fails { sql.Error } {
-    let out = Suggestions { names: [], compositions: [], aisles: [] }
-    for found in inventory.product_facets(inventory.ProductFilter {}, [.Name, .Composition, .Aisle])? {
+    let out = Suggestions { compositions: [], aisles: [] }
+    for found in inventory.product_facets(inventory.ProductFilter {}, [.Composition, .Aisle])? {
         match found.facet {
-            .Name => out.names = choices_of(found.values.view_of())
             .Composition => out.compositions = choices_of(found.values.view_of())
             .Aisle => out.aisles = choices_of(found.values.view_of())
-            .Strength => {}
+            .Name | .Strength => {}
         }
     }
     out
@@ -74,9 +72,12 @@ pub fn ProductEditor.start(id: str) -> ProductEditor { ProductEditor { id: id.cl
 
 priv fn editing_read(s: ProductEditor) -> Read { .Catalog(.Editing { id: s.id.clone() }) }
 
+priv fn names_read(s: ProductEditor) -> Read { .Matches { query: s.form.name.trim().clone(), limit: MATCHES } }
+
 pub fn editor_reads(s: ProductEditor) -> Vec<Read> {
     let out: Vec<Read> = [.Categories, .Catalog(.FormFacets)]
     if !s.id.is_empty() { out.push(editing_read(s)) }
+    if s.names.open { out.push(names_read(s)) }
     out
 }
 
@@ -134,16 +135,34 @@ priv fn editor_list(mut s: ProductEditor, field: EditorText, msg: kit.ListMsg, c
     }
 }
 
+/// Adds `name` unless it is there in some letter case, which then takes the shop's spelling.
+priv fn offer(mut out: Vec<str>, name: str) {
+    let low = std.text.lower(name)
+    for i in 0..out.len() {
+        if std.text.lower(out[i]) == low {
+            out[i] = name.clone()
+            return
+        }
+    }
+    out.push(name.clone())
+}
+
 /// What the list under `field` offers. The typed text leads, so Enter keeps a new value as typed.
 pub fn editor_choices(s: ProductEditor, m: Model, field: EditorText) -> Vec<str> {
     let typed = editor_value(s, field).trim().clone()
     let out: Vec<str> = []
     if typed.is_empty() { return out }
+    if field == .Name {
+        out.push(typed)
+        if m.answer(names_read(s)) is .Some(.Products(found)) {
+            for row in found { offer(mut out, row.product.entity.name.text) }
+        }
+        return out
+    }
     if m.answer(.Catalog(.FormFacets)) is .Some(.Catalog(.FormFacets(known))) {
         let held: view Vec<Choice> = match field {
-            .Composition => known.compositions
             .Aisle => known.aisles
-            _ => known.names
+            _ => known.compositions
         }
         let low = std.text.lower(typed)
         let exact = false
