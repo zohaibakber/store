@@ -1,6 +1,6 @@
 namespace desktop
 
-priv const WIDE: f32 = 1280.0
+priv const CATALOG_WIDE: f32 = 1280.0
 
 priv fn to_product(move msg: ProductPageMsg) -> Msg { .Screen(.Catalog(.Product(move msg))) }
 
@@ -27,7 +27,7 @@ pub fn product_page_draw(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let read: Read = .Catalog(.Product { id: s.id.clone() })
     let w = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
-    let wide = v.width() >= WIDE
+    let wide = v.width() >= CATALOG_WIDE
     if m.answer(read) is .Some(.Catalog(.Product(found))) {
         if found is .Some(product) {
             product_body(s, m, product, mut v, t, w, wide)

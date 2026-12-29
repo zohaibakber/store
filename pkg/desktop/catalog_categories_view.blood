@@ -28,7 +28,7 @@ priv fn line_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { pad: 
 
 priv fn sold_as(mut v: ui.View<Msg>, t: kit.Theme, packs: bool, send: |bool| -> Msg) {
     v.col("sold", ui.Box { w: .Fixed { pt: SOLD_W }, h: .Hug }) { mut v =>
-        kit.tabs(mut v, "as", 2, if packs { 0 } else { 1 }, t, { i => if i == 0 { "Packs".clone() } else { "Units".clone() } }, { i => send(i == 0) })
+        kit.segmented(mut v, "as", "Sold as", 2, if packs { 0 } else { 1 }, t, { i => if i == 0 { "Packs".clone() } else { "Units".clone() } }, { i => send(i == 0) })
     }
 }
 

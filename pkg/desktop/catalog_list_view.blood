@@ -167,14 +167,13 @@ pub fn products_draw(s: ProductList, m: Model, mut v: ui.View<Msg>) {
 priv fn rows_of(s: ProductList, m: Model, found: ProductsFound, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
     let columns = visible_columns(s, m)
     let cols: Vec<kit.Column> = [column_of(s, column) for column in columns]
-    let sorted: Option<kit.Sorted> = .None
+    let order = kit.Order { column: columns.len(), ascending: !s.query.descending }
     for i in 0..columns.len() {
-        if sort_of_column(columns[i]) is .Some(sort) && sort == s.query.sort {
-            sorted = .Some(kit.Sorted { column: i, descending: s.query.descending })
-        }
+        if sort_of_column(columns[i]) is .Some(sort) && sort == s.query.sort { order.column = i }
     }
+    let sortable: Vec<bool> = [sort_of_column(column) is .Some(_) for column in columns]
     let plans = plans_read(found)
-    kit.sort_table(mut v, "table", "Products", kit.Blank { icon: .Package, title: "No results.", detail: "" }, cols.view_of(), found.lines.len(), s.table, w, t, sorted,
+    kit.sorted_table(mut v, "table", "Products", kit.Blank { icon: .Package, title: "No results.", detail: "" }, cols.view_of(), sortable.view_of(), order, found.lines.len(), s.table, w, t,
         { row, c =>
             if columns[c] == .Status {
                 status_cell(m, plans, found.lines[row].id)
@@ -183,7 +182,7 @@ priv fn rows_of(s: ProductList, m: Model, found: ProductsFound, mut v: ui.View<M
             }
         },
         { msg => to_list(.Table(msg)) },
-        { c => if sort_of_column(columns[c]) is .Some(_) { .Some(to_list(.Sort(columns[c]))) } else { .None } })
+        { c => to_list(.Sort(columns[c])) })
     if found.total == 0 { return }
     kit.rule(mut v, "foot-line", t)
     let pad = v.style(ui.Style { pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) })

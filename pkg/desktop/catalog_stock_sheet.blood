@@ -123,6 +123,10 @@ pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, 
             expiry_draw(mut v, t, s.expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
         }
     }
+    // A sheet paints what follows over a popup, so the fields below step out of the calendar's way.
+    if s.expiry.calendar.open {
+        v.col("room", ui.Box { h: .Fixed { pt: 264.0 } }) { mut _v => {} }
+    }
     if s.tracks_packs {
         v.row("second", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
             quantity(mut v, t, "packs", "Sealed packs", s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })

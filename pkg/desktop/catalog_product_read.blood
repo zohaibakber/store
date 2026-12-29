@@ -1,6 +1,6 @@
 namespace desktop
 
-priv const DAY_MS: i64 = 86_400_000
+priv const CATALOG_DAY_MS: i64 = 86_400_000
 
 pub struct BatchShown {
     pub id: str
@@ -19,6 +19,7 @@ pub struct ProductShown {
     pub id: str
     pub name: str
     pub summary: str
+    pub recent: RecentProduct
     pub category: str
     pub tracks_packs: bool
     pub visible: bool
@@ -55,9 +56,9 @@ priv fn batch_expiry(expires_at: Option<shop.Positive>, now_ms: i64) -> (str, Op
     let ms: u64 = at.n
     let date = catalog_date(ms)
     let left = ms.to_i64() - now_ms
-    let days = if left > 0 { (left + DAY_MS - 1) / DAY_MS } else { left / DAY_MS }
+    let days = if left > 0 { (left + CATALOG_DAY_MS - 1) / CATALOG_DAY_MS } else { left / CATALOG_DAY_MS }
     let tone: Option<kit.Tone> = .None
-    if left <= 30 * DAY_MS { tone = .Some(.Danger) } else if left <= 90 * DAY_MS { tone = .Some(.Warning) }
+    if left <= 30 * CATALOG_DAY_MS { tone = .Some(.Danger) } else if left <= 90 * CATALOG_DAY_MS { tone = .Some(.Warning) }
     if days > 90 { return (date, tone) }
     if days <= 0 { return ("Expired $date", tone) }
     ("$date · ${catalog_count(days.to_u64(), "day", "days")}", tone)
@@ -101,6 +102,7 @@ pub fn product_shown(id: shop.Id<shop.Product>) -> Option<ProductShown> needs { 
     .Some(ProductShown {
         id: product_id
         name
+        recent: RecentProduct { id: found.product.id.text.clone(), name: e.name.text.clone(), strength: e.strength.clone(), category: found.category.entity.name.text.clone() }
         summary: std.text.join(parts, " · ")
         category
         tracks_packs

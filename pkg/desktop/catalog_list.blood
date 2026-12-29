@@ -148,14 +148,14 @@ priv fn copy_query(q: ProductsQuery) -> ProductsQuery {
     }
 }
 
-priv fn products_read(q: ProductsQuery) -> Read { .Catalog(.Products(copy_query(q))) }
+priv fn catalog_products_read(q: ProductsQuery) -> Read { .Catalog(.Products(copy_query(q))) }
 
-priv fn answered(m: Model, q: ProductsQuery) -> bool { m.answer(products_read(q)) is .Some(_) }
+priv fn answered(m: Model, q: ProductsQuery) -> bool { m.answer(catalog_products_read(q)) is .Some(_) }
 
 /// What the list shows now: the query, or the one before while the query is being read.
 pub fn products_shown_read(s: ProductList, m: Model) -> Read {
-    if !answered(m, s.query) && s.prior is .Some(q) && answered(m, q) { return products_read(q) }
-    products_read(s.query)
+    if !answered(m, s.query) && s.prior is .Some(q) && answered(m, q) { return catalog_products_read(q) }
+    catalog_products_read(s.query)
 }
 
 priv fn catalog_ask(mut s: ProductList, move next: ProductsQuery, m: Model, mut t: Turn) {

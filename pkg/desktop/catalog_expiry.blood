@@ -69,6 +69,6 @@ pub fn expiry_draw(mut v: ui.View<Msg>, t: kit.Theme, s: ExpiryField, width: f32
             kit.input(mut v, "text", "MM/YY", shown, kit.FieldLook { w: .Fixed { pt: width - kit.CONTROL - 4.0 } }, t, { move text => send(.Typed(text)) })
             kit.calendar_button(mut v, "calendar", "Pick an expiry date", s.day, s.calendar, t, { msg => send(.Calendar(msg)) })
         }
-        note(mut v, t, "hint", "Month and year is enough.")
+        if !s.calendar.open { note(mut v, t, "hint", "Month and year is enough.") }
     }
 }

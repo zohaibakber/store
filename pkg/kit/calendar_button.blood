@@ -24,8 +24,10 @@ pub fn calendar_button<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: 
         }
         if state.open {
             away(mut v, send(.Close))
-            let above = v.style(ui.Style { pad: ui.Insets { left: CONTROL - 240.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
-            v.col("menu", ui.Box { w: .Fixed { pt: 240.0 }, style: above }) { mut v => month_grid(mut v, state.cursor, chosen, t, send) }
+            let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+            v.row("menu", ui.Box { w: .Fill, justify: .End, style: below }) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => month_grid(mut v, state.cursor, chosen, t, send) }
+            }
         }
     }
 }

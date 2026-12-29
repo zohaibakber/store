@@ -30,7 +30,7 @@ priv fn tile(mut v: ui.View<Msg>, t: kit.Theme, index: u64, label: str, value: s
     }
 }
 
-priv fn counted(count: Option<u64>) -> str {
+priv fn tile_count(count: Option<u64>) -> str {
     match count {
         .Some(n) => shop.format_count(n.to_i64())
         .None => "—"
@@ -58,11 +58,11 @@ pub fn stock_tiles(s: ProductList, m: Model, mut v: ui.View<Msg>, t: kit.Theme, 
         v.row("row", ui.Box { h: .Fill }) { mut v =>
             let danger = t.destructive_fg
             let warning = t.warning_fg
-            tile(mut v, t, 0, "Out of stock", counted(out), if (out ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("out")))
-            tile(mut v, t, 1, "Running out", counted(critical), if (critical ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("critical")))
-            tile(mut v, t, 2, "Reorder", counted(low), if (low ?? 0) > 0 { warning } else { t.fg }, each, to_tiles(.Restock("low")))
-            tile(mut v, t, 3, "Overstocked", counted(overstock), t.fg, each, to_tiles(.Restock("overstock")))
-            tile(mut v, t, 4, "Not selling", counted(dead), t.fg, each, to_tiles(.Restock("dead")))
+            tile(mut v, t, 0, "Out of stock", tile_count(out), if (out ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("out")))
+            tile(mut v, t, 1, "Running out", tile_count(critical), if (critical ?? 0) > 0 { danger } else { t.fg }, each, to_tiles(.Restock("critical")))
+            tile(mut v, t, 2, "Reorder", tile_count(low), if (low ?? 0) > 0 { warning } else { t.fg }, each, to_tiles(.Restock("low")))
+            tile(mut v, t, 3, "Overstocked", tile_count(overstock), t.fg, each, to_tiles(.Restock("overstock")))
+            tile(mut v, t, 4, "Not selling", tile_count(dead), t.fg, each, to_tiles(.Restock("dead")))
             v.row("value", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                     kit.text(mut v, "label", "Stock value", kit.TEXT_XS, .Regular, t.muted_fg)

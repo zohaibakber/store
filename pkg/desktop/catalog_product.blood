@@ -22,6 +22,8 @@ pub struct ProductPage {
     pub actions: kit.ListState = kit.ListState {}
     pub visibility: kit.ListState = kit.ListState {}
     pub deleted: str = ""
+    /// Whether this visit has been added to the recent products.
+    pub remembered: bool = false
     /// What the command in flight will say when it is done.
     pub saying: str = ""
 }
@@ -52,7 +54,7 @@ priv fn product_read(s: ProductPage) -> Read { .Catalog(.Product { id: s.id.clon
 priv fn movements_read(s: ProductPage) -> Read { .Catalog(.Movements { id: s.id.clone(), limit: s.limit }) }
 
 pub fn product_page_reads(s: ProductPage) -> Vec<Read> {
-    let out: Vec<Read> = [product_read(s), movements_read(s)]
+    let out: Vec<Read> = [product_read(s), movements_read(s), recents_read()]
     out.append_move(stock_plan_reads(shop.Id.new(s.id)))
     out
 }
@@ -74,8 +76,21 @@ priv fn new_sheet(found: ProductShown, batch: str) -> StockSheet {
     StockSheet { batch: .None, tracks_packs: found.tracks_packs, today: found.today, number: "", expiry: ExpiryField.start(.None), packs: "", units: "" }
 }
 
+priv fn recents_read() -> Read { .Kept { key: RECENT_PRODUCTS.clone() } }
+
+priv fn remember_visit(mut s: ProductPage, m: Model, mut t: Turn) {
+    if s.remembered { return }
+    if m.answer(product_read(s)) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
+        if m.answer(recents_read()) is .Some(.Kept(kept)) {
+            let _ = remember(recents_in(kept), product.recent.clone(), mut t)
+            s.remembered = true
+        }
+    }
+}
+
 /// Opens the sheet the route asked for, once the product is known.
 pub fn product_page_answered(mut s: ProductPage, m: Model, mut t: Turn) {
+    remember_visit(mut s, m, mut t)
     if s.dialog is .WantStock && m.answer(product_read(s)) is .Some(.Catalog(.Product(_))) {
         s.dialog = .Closed
         open_sheet(mut s, m, "", mut t)
@@ -197,6 +212,8 @@ pub fn movements_on_show(s: ProductPage, history: MovementsShown) -> u64 {
 }
 
 pub fn product_page_done(mut s: ProductPage, outcome: Outcome, _m: Model, mut t: Turn) {
+    // Keeping the recent products answers here too, and says nothing about a command of this page.
+    if outcome is .Done { return }
     s.busy = false
     if outcome is .Failed { message, .. } {
         t.toast(message)
