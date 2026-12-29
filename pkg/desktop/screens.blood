@@ -204,7 +204,7 @@ pub fn screen_done(move state: ScreenState, outcome: Outcome, m: Model, mut draf
     }
 }
 
-/// Lets a screen act on what a read just answered.
+/// Lets a screen act on what a read just answered. Add an arm when an area needs it.
 pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts, mut t: Turn) -> ScreenState {
     match move state {
         .Sales(s) => {

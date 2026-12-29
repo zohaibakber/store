@@ -1,0 +1,152 @@
+namespace desktop
+
+priv const STOCK_POLICY: str = "stock-policy"
+priv const NANOS_PER_MILLI: u64 = 1_000_000
+priv const NANOS_PER_MINUTE: i64 = 60_000_000_000
+/// How long the lane sleeps when no run is owed.
+priv const IDLE_MILLIS: u64 = 3_600_000
+priv const FAILED_BIT: u64 = 4
+
+pub enum ForecastSignal {
+    /// Records changed that a figure is made from.
+    Changed
+    /// A page was opened or a setting saved: the policy, the day or a retry may be due.
+    Asked
+}
+
+/// What the forecast lane shares with the reads and the window.
+pub struct Forecasts {
+    pub latest: analytics.Latest
+    priv signals: std.sync.Channel<ForecastSignal>
+    priv state: std.sync.Atomic<u64>
+}
+
+pub fn Forecasts.new() -> Forecasts {
+    Forecasts { latest: analytics.Latest.new(), signals: std.sync.Channel.new(0), state: std.sync.Atomic.new(0) }
+}
+
+pub fn Forecasts.close(f: Forecasts) { f.signals.close() }
+
+pub fn Forecasts.release(move f: Forecasts) {
+    let Forecasts { latest, signals, .. } = move f
+    latest.release()
+    signals.release()
+}
+
+pub fn Forecasts.ask(f: Forecasts) {
+    let _ = f.signals.try_send(.Asked)
+}
+
+/// Told of every answer the window gets, to notice writes wherever they came from.
+pub fn Forecasts.heard(f: Forecasts, msg: Msg) {
+    let tags: view Vec<Tag> = match msg {
+        .Done { changed, .. } => changed
+        .Changed(tags) => tags
+        _ => return
+    }
+    if tags.contains(.Catalog) || tags.contains(.Stock) || tags.contains(.Sales) || tags.contains(.Purchases) {
+        let _ = f.signals.try_send(.Changed)
+    }
+    if tags.contains(.Kept) { f.ask() }
+}
+
+pub fn Forecasts.activity(f: Forecasts) -> analytics.Activity {
+    let state = f.state.load(.SeqCst) % FAILED_BIT
+    if state == 2 { .Refreshing } else if state == 1 { .Building } else { .Idle }
+}
+
+pub fn Forecasts.failed(f: Forecasts) -> bool { f.state.load(.SeqCst) >= FAILED_BIT }
+
+priv fn Forecasts.show(f: Forecasts, activity: analytics.Activity, failed: bool) {
+    let code: u64 = match activity { .Idle => 0, .Building => 1, .Refreshing => 2 }
+    f.state.store(code + if failed { FAILED_BIT } else { 0 }, .SeqCst)
+}
+
+/// The policy this device was set to, or the one a shop starts with.
+pub fn kept_policy() -> insights.StockPolicy needs { sql.Db } fails { sql.Error } {
+    let text = kept(STOCK_POLICY)? ?? return insights.DEFAULT_STOCK_POLICY
+    std.json.decode<insights.StockPolicy>(text) catch { std.json.Bad { .. } => insights.DEFAULT_STOCK_POLICY }
+}
+
+/// Minutes this computer's clock is ahead of UTC. Shifted by a day while dividing, so that west of
+/// Greenwich rounds as east of it does.
+priv fn utc_offset_minutes(now: std.time.Timestamp) -> i64 needs { std.sys.Clock } {
+    let at = std.time.local(now) catch { std.sys.IoError { .. } => return 0 }
+    let seconds = std.time.days_from_civil(at.date) * 86_400 + at.time.hour.to_i64() * 3_600
+        + at.time.minute.to_i64() * 60 + at.time.second.to_i64()
+    let day: i64 = 1_440
+    (seconds * 1_000_000_000 - now.ns + NANOS_PER_MINUTE / 2 + day * NANOS_PER_MINUTE) / NANOS_PER_MINUTE - day
+}
+
+priv fn now_millis() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+priv fn run_forecast_lane(database: str, out: Outbox, forecasts: Forecasts, logs: str)
+    needs { kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+{
+    try {
+        provide { sql.sqlite.Open(database, .{}) } { forecast_lane(out, forecasts, logs) }
+    } catch {
+        e => {
+            let _ = record(logs, "forecasts stopped: $e")
+            forecasts.show(.Idle, true)
+            post(out, .Changed([.Insights]))
+        }
+    }
+}
+
+/// Computes a run whenever [[analytics.Schedule]] says one is due, on a database handle no screen
+/// waits for.
+priv fn forecast_lane(out: Outbox, forecasts: Forecasts, logs: str)
+    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+{
+    let schedule = analytics.Schedule.new()
+    let asked = true
+    loop {
+        let now = now_millis()
+        if asked {
+            let policy = try { kept_policy()? } catch { _ => insights.DEFAULT_STOCK_POLICY }
+            let offset = utc_offset_minutes(std.sys.Clock.wall())
+            schedule.asked(analytics.Context { policy, utc_offset_minutes: offset }, now)
+            asked = false
+        }
+        let due = schedule.due_at()
+        if due is .Some(at) && at <= now {
+            if schedule.start() is .Some(context) { forecast_run(mut schedule, context, out, forecasts, logs) }
+            continue
+        }
+        let wait = match due { .Some(at) => at - now, .None => IDLE_MILLIS }
+        match forecasts.signals.recv_timeout(wait * NANOS_PER_MILLI) {
+            .Ok(signal) => {
+                match signal {
+                    .Changed => {
+                        schedule.noticed(replica.Notice { version: 0, changed: .Everything }, now_millis())
+                        asked = true
+                    }
+                    .Asked => asked = true
+                }
+            }
+            .Err(error) => {
+                if error is .Closed { break }
+            }
+        }
+    }
+}
+
+priv fn forecast_run(mut schedule: analytics.Schedule, context: analytics.Context, out: Outbox, forecasts: Forecasts, logs: str)
+    needs { sql.Db, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+{
+    forecasts.show(schedule.activity(now_millis()), schedule.has_failed())
+    post(out, .Changed([.Insights]))
+    try {
+        let run = analytics.compute(context, now_millis())?
+        schedule.finished(run, now_millis())
+        forecasts.latest.publish(move run)
+    } catch {
+        e => {
+            let _ = record(logs, "forecast run failed: $e")
+            schedule.failed(now_millis())
+        }
+    }
+    forecasts.show(schedule.activity(now_millis()), schedule.has_failed())
+    post(out, .Changed([.Insights]))
+}

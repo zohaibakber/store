@@ -29,6 +29,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`analytics`](analytics)   | `client-db/src/analytics`: reading the shop for `insights`, and when to work it out again                                   |
 | [`staff`](staff)           | `client-db/src/staff`, `contracts/src/staff.ts`                                                                             |
 | [`replica`](replica)       | `packages/sync/src/replica`                                                                                                 |
+| [`sync`](sync)             | the engine in `packages/sync/src`, and publishing a local shop                                                              |
 | [`adopt`](adopt)           | nothing: it brings a shop over from the TypeScript app's files, once                                                        |
 | [`inventory`](inventory)   | `client-db/src/{reads,store}`: every read and command the screens use                                                       |
 | [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
