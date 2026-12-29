@@ -616,10 +616,7 @@ pub fn hand_over_draft(draft_id: str, from: Id)
     one_at_a_time() {
         let actor = actor_allowed(.ManageStock)?
         let rows = read_rows()?
-        let ids: Vec<Id> = []
-        for i in 0..rows.len() {
-            ids.push(rows[i].id.clone())
-        }
+        let ids = [row.id.clone() for row in rows]
         decide_hand_over_draft(ids, from, actor.id) catch { r => fail .Refused(r) }
         record_event(.DraftHandedOver, .Some(actor.id.clone()), .Some(draft_id.clone()), .Some(from.clone())) catch { e => fail .Storage(e) }
     }?

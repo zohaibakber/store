@@ -529,21 +529,10 @@ priv fn read_from_open_db() -> LegacyReplica needs { sql.Db } fails { Error } {
 priv fn read_legacy(source_path: str) -> LegacyReplica needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
     let snap = copy_readonly(source_path)?
     defer cleanup_snapshot(snap)
-
-    let out: Option<LegacyReplica> = .None
-    let err: Option<Error> = .None
-    let opened = try {
-        provide { ReadOnlySqlite(snap.db_path) } {
-            let res = try read_from_open_db()
-            match res {
-                .Ok(legacy) => out = .Some(legacy.clone()),
-                .Err(e) => err = .Some(e.clone()),
-            }
-        }
+    let res: Result<LegacyReplica, Error> = provide { ReadOnlySqlite(snap.db_path) } {
+        try read_from_open_db()
+    } catch {
+        _ => fail .Damaged { detail: "This database file is damaged and could not be read." },
     }
-    if opened is .Err(_) {
-        fail .Damaged { detail: "This database file is damaged and could not be read." }
-    }
-    if err is .Some(e) { fail e }
-    out ?? fail .Damaged { detail: "This database file is damaged and could not be read." }
+    res?
 }

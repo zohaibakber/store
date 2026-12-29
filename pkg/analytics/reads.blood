@@ -14,7 +14,7 @@ pub fn Latest.products(l: Latest, ids: [shop.Id<shop.Product>]) -> Option<Vec<in
         if held.run is .Some(run) {
             let found: Vec<insights.ProductInsight> = []
             for id in ids {
-                if run.places.lookup(id.clone()) is .Some(at) { found.push(run.rows[at].insight.clone()) }
+                if run.places.get_view(id) is .Some(at) { found.push(run.rows[at].insight.clone()) }
             }
             .Some(move found)
         } else {

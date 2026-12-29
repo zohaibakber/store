@@ -15,24 +15,26 @@ pub fn Severity.rank(s: Severity) -> u64 {
     }
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, std.Name)
 @std.Json(rename_all: "camelCase")
-pub enum AlertKind { Stockout, RunningOut, Reorder, Expired, ExpiryRisk, DeadStock, Overstock, RisingDemand, FallingDemand, MissingCosts, Truncated }
-
-pub fn AlertKind.name(k: AlertKind) -> str from {} {
-    match k {
-        .Stockout => "stockout",
-        .RunningOut => "runningOut",
-        .Reorder => "reorder",
-        .Expired => "expired",
-        .ExpiryRisk => "expiryRisk",
-        .DeadStock => "deadStock",
-        .Overstock => "overstock",
-        .RisingDemand => "risingDemand",
-        .FallingDemand => "fallingDemand",
-        .MissingCosts => "missingCosts",
-        .Truncated => "truncated",
-    }
+pub enum AlertKind {
+    Stockout
+    @std.Name(text: "runningOut")
+    RunningOut
+    Reorder
+    Expired
+    @std.Name(text: "expiryRisk")
+    ExpiryRisk
+    @std.Name(text: "deadStock")
+    DeadStock
+    Overstock
+    @std.Name(text: "risingDemand")
+    RisingDemand
+    @std.Name(text: "fallingDemand")
+    FallingDemand
+    @std.Name(text: "missingCosts")
+    MissingCosts
+    Truncated
 }
 
 @derive(Show, std.Json)

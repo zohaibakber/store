@@ -116,10 +116,7 @@ priv fn sell(s: Sale, mut c: Commit) -> Positive needs { sql.Db } fails { Refusa
     }
 
     let batches = Map.new<Id<Batch>, Saved<Batch>>()
-    let drawn: Vec<Drawn> = []
-    for take in s.allocations {
-        drawn.push(draw(take, mut batches)?)
-    }
+    let drawn = [draw(take, mut batches)? for take in s.allocations]
     let total = s.total() catch { std.Overflow { .. } => fail Refusal.out_of_range() }
     let number = free_number(.Invoice, "invoice_number", s.invoice_number)?
     c.create(s.invoice_id, Invoice {

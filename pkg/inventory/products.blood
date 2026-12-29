@@ -121,15 +121,14 @@ priv fn detailed(rows: [shop.Saved<shop.Product>]) -> Vec<Product> needs { sql.D
     if rows.is_empty() { return [] }
     let known = Map.new<shop.Id<shop.Category>, shop.Saved<shop.Category>>()
     for category in move categories()? { known.insert(category.id.clone(), move category) }
-    let out: Vec<Product> = []
-    for row in rows {
-        out.push(Product {
+    [
+        Product {
             product: row.clone()
             category: known.lookup(row.entity.category_id) ?? uncategorized(row)
             batches: batches_of(row.id)?
-        })
-    }
-    out
+        }
+        for row in rows
+    ]
 }
 
 /// `ids` in order, each once.

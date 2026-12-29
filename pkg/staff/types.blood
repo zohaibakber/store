@@ -13,7 +13,7 @@ priv fn names_match(left: str, right: str) -> bool {
     std.text.eq_fold(left.trim(), right.trim())
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
 @std.Json(rename_all: "camelCase")
 pub enum Role {
     Owner
@@ -29,31 +29,14 @@ pub fn Role.rank(role: Role) -> u64 {
     }
 }
 
-priv fn Role.sql_text(role: Role) -> str {
-    match role {
-        .Owner => "owner",
-        .Manager => "manager",
-        .Cashier => "cashier",
-    }
-}
-
-priv fn Role.from_sql_text(text: str) -> Role fails { sql.Error } {
-    match text {
-        "owner" => .Owner,
-        "manager" => .Manager,
-        "cashier" => .Cashier,
-        _ => fail .Decode,
-    }
-}
-
 impl sql.FromVal for Role {
     fn from_val(v: sql.Val) -> Role fails { sql.Error } {
-        Role.from_sql_text(sql.FromVal.from_val<str>(v)?)?
+        Role.from_name(sql.FromVal.from_val<str>(v)?) ?? fail .Decode
     }
 }
 
 impl sql.ToVal for Role {
-    fn to_val(role: Role) -> sql.Val fails { sql.Error } { sql.text(role.sql_text()) }
+    fn to_val(role: Role) -> sql.Val fails { sql.Error } { sql.text(role.name()) }
 }
 
 impl sql.Param for Role {
@@ -96,63 +79,41 @@ pub fn role_allows(role: Role, permission: Permission) -> bool {
     role.rank() >= lowest_role(permission).rank()
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, std.Name, std.FromName)
 @std.Json(rename_all: "camelCase")
 pub enum EventKind {
+    @std.Name(text: "ownerSetUp")
     OwnerSetUp
+    @std.Name(text: "staffAdded")
     StaffAdded
+    @std.Name(text: "staffUpdated")
     StaffUpdated
+    @std.Name(text: "pinChanged")
     PinChanged
+    @std.Name(text: "staffRemoved")
     StaffRemoved
+    @std.Name(text: "ownerRecovered")
     OwnerRecovered
+    @std.Name(text: "recoveryCodeRenewed")
     RecoveryCodeRenewed
+    @std.Name(text: "autoLockChanged")
     AutoLockChanged
+    @std.Name(text: "draftHandedOver")
     DraftHandedOver
+    @std.Name(text: "unlockThrottled")
     UnlockThrottled
+    @std.Name(text: "staffTurnedOff")
     StaffTurnedOff
-}
-
-priv fn EventKind.sql_text(kind: EventKind) -> str {
-    match kind {
-        .OwnerSetUp => "ownerSetUp",
-        .StaffAdded => "staffAdded",
-        .StaffUpdated => "staffUpdated",
-        .PinChanged => "pinChanged",
-        .StaffRemoved => "staffRemoved",
-        .OwnerRecovered => "ownerRecovered",
-        .RecoveryCodeRenewed => "recoveryCodeRenewed",
-        .AutoLockChanged => "autoLockChanged",
-        .DraftHandedOver => "draftHandedOver",
-        .UnlockThrottled => "unlockThrottled",
-        .StaffTurnedOff => "staffTurnedOff",
-    }
-}
-
-priv fn EventKind.from_sql_text(text: str) -> EventKind fails { sql.Error } {
-    match text {
-        "ownerSetUp" => .OwnerSetUp,
-        "staffAdded" => .StaffAdded,
-        "staffUpdated" => .StaffUpdated,
-        "pinChanged" => .PinChanged,
-        "staffRemoved" => .StaffRemoved,
-        "ownerRecovered" => .OwnerRecovered,
-        "recoveryCodeRenewed" => .RecoveryCodeRenewed,
-        "autoLockChanged" => .AutoLockChanged,
-        "draftHandedOver" => .DraftHandedOver,
-        "unlockThrottled" => .UnlockThrottled,
-        "staffTurnedOff" => .StaffTurnedOff,
-        _ => fail .Decode,
-    }
 }
 
 impl sql.FromVal for EventKind {
     fn from_val(v: sql.Val) -> EventKind fails { sql.Error } {
-        EventKind.from_sql_text(sql.FromVal.from_val<str>(v)?)?
+        EventKind.from_name(sql.FromVal.from_val<str>(v)?) ?? fail .Decode
     }
 }
 
 impl sql.ToVal for EventKind {
-    fn to_val(kind: EventKind) -> sql.Val fails { sql.Error } { sql.text(kind.sql_text()) }
+    fn to_val(kind: EventKind) -> sql.Val fails { sql.Error } { sql.text(kind.name()) }
 }
 
 impl sql.Param for EventKind {
@@ -289,11 +250,7 @@ pub struct AutoLockMinutes {
 }
 
 pub fn AutoLockMinutes.parse(minutes: u64) -> Option<AutoLockMinutes> {
-    if minutes >= 1 && minutes <= MAX_AUTO_LOCK_MINUTES {
-        .Some(AutoLockMinutes { minutes: ValidAutoLock(minutes) })
-    } else {
-        .None
-    }
+    ValidAutoLock.check(minutes).map { move minutes => AutoLockMinutes { minutes } }
 }
 
 pub fn AutoLockMinutes.value(a: AutoLockMinutes) -> u64 { a.minutes }
