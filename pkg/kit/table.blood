@@ -39,6 +39,8 @@ pub enum TableMsg {
     Move { step: Step, view: f32 }
     Wheel { dy: f32, view: f32 }
     Press { y: f32, view: f32 }
+    /// The button came up, which opens the row if it is the one that was pressed.
+    Release { y: f32, view: f32 }
     Open
     Toggle
 }
@@ -89,6 +91,12 @@ pub fn TableState.apply(mut s: TableState, msg: TableMsg, count: u64) -> Option<
                 reveal(mut s, count, view)
             }
         }
+        .Release { y, view } => {
+            let at = s.offset + y
+            if y >= 0.0 && y < view && at < count.to_f32() * ROW_H && std.f32.floor(at / ROW_H).to_u64() == s.cursor {
+                return .Some(.Open(s.cursor))
+            }
+        }
         .Open => { return .Some(.Open(s.cursor)) }
         .Toggle => { return .Some(.Toggle(s.cursor)) }
     }
@@ -111,6 +119,7 @@ priv fn table_input<Msg>(e: ui.InputEvent, send: |TableMsg| -> Msg) -> ui.Reply<
     let view = e.rect.h
     match e.kind {
         .Down { button, .. } => if button == .Left { .Send(send(.Press { y: e.y, view })) } else { .Pass }
+        .Up { button } => if button == .Left { .Send(send(.Release { y: e.y, view })) } else { .Pass }
         .Wheel { dy, .. } => .Send(send(.Wheel { dy, view }))
         .Key { key, .. } => {
             if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
@@ -175,7 +184,6 @@ pub fn table<Msg>(mut v: ui.View<Msg>, key: str, label: str, blank: Blank, cols:
                 rows(mut v, cols, cw.view_of(), count, state, t, line, selected, cell)
             }
         }
-        v.on_click(send(.Open))
         v.on_input({ move e => table_input(e, send) })
     }
 }
