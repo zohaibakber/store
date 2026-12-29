@@ -29,8 +29,7 @@ pub struct Snapshot {
 pub struct Snapshot.Count { pub entity: shop.Entity, pub row_count: u64 }
 
 /// One part. An import sends a shop the other way in the same shape, under the import's id.
-@derive(Eq, Show, std.Json)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show)
 pub struct Snapshot.Part {
     pub snapshot_id: shop.Id<Snapshot>
     pub part_number: shop.Positive
@@ -50,8 +49,7 @@ pub struct Snapshot.PartRef {
 }
 
 /// What a replica downloads and checks to start from a snapshot.
-@derive(Eq, Show, std.Json)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show)
 pub struct Manifest {
     pub snapshot_id: shop.Id<Snapshot>
     pub epoch: str

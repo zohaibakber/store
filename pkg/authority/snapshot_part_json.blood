@@ -1,0 +1,37 @@
+namespace authority
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct SnapshotPartWire {
+    priv snapshot_id: shop.Id<Snapshot>
+    priv part_number: shop.Positive
+    @std.Json(raw)
+    priv rows: str
+}
+
+impl std.Json for Snapshot.Part {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        SnapshotPartWire {
+            snapshot_id: x.snapshot_id.clone()
+            part_number: x.part_number
+            rows: std.json.encode(x.rows)
+        }.to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Snapshot.Part>(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let wire = std.Json.from_json_at<SnapshotPartWire>(bytes, mut at, depth)?
+        Snapshot.Part {
+            snapshot_id: wire.snapshot_id
+            part_number: wire.part_number
+            rows: known_records<shop.Image>(wire.rows)?
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Snapshot.Part", found: .Missing }
+    }
+}

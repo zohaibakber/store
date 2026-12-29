@@ -96,7 +96,7 @@ impl std.Json for Command {
         let r = std.Json.from_json_at<Request>(bytes, mut at, depth)?
         let raw = std.json.Value.parse_bytes(bytes[start..at])?
         if !complete_request(r, raw) {
-            fail std.json.Bad { at: start, expected: "a complete sync command", found: .Object }
+            fail std.json.Bad { at: start, expected: "a complete sync command", found: .Open }
         }
         match move r {
             .IssueInvoice { payload } => .IssueInvoice { payload },
