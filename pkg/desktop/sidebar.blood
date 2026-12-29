@@ -1,6 +1,6 @@
 namespace desktop
 
-priv const WIDE: f32 = 208.0
+priv const SIDEBAR_INNER: f32 = 208.0
 
 pub enum SidebarMsg {
     Toggle(SidebarMenu)
@@ -31,6 +31,14 @@ pub fn Model.organization_name(m: Model) -> str {
     if named.is_empty() { "Your organization" } else { named }
 }
 
+/// The organization whose shop is open, once its name is known.
+pub fn Model.organization_named(m: Model) -> Option<str> {
+    if m.shop.kind != .Organization { return .None }
+    let .Some(p) = m.profile else { return .None }
+    let .Some(o) = p.organization else { return .None }
+    if o.organization_name.is_empty() { .None } else { .Some(o.organization_name.clone()) }
+}
+
 priv fn shop_name(m: Model, kind: ShopKind) -> str {
     match kind {
         .Local => "This device"
@@ -53,7 +61,7 @@ pub fn sidebar_head(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let name = if m.shop.kind == .Local && !m.shop.switchable { "Tabaaq" } else { shop_name(m, m.shop.kind) }
     if !m.shop.switchable {
         v.row("brand", ui.Box { h: .Fixed { pt: kit.CONTROL }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            kit.clipped(mut v, "title", name, WIDE - 16.0, kit.TEXT_SM, .Medium, t.fg)
+            kit.clipped(mut v, "title", name, SIDEBAR_INNER - 16.0, kit.TEXT_SM, .Medium, t.fg)
         }
         return
     }
@@ -130,7 +138,7 @@ pub fn sidebar_foot(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     if !detail.is_empty() {
         v.row("detail", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             v.describe_live_polite()
-            kit.clipped(mut v, "words", detail, WIDE - 16.0, kit.TEXT_XS, .Regular, t.muted_fg)
+            kit.clipped(mut v, "words", detail, SIDEBAR_INNER - 16.0, kit.TEXT_XS, .Regular, t.muted_fg)
         }
     }
 }

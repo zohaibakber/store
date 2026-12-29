@@ -59,7 +59,7 @@ priv fn one_print(mut s: InvoicePage, m: Model, thermal: bool, mut t: Turn) {
         return
     }
     s.job = .Printing
-    sale_print(view, one_format(m), thermal, mut t)
+    sale_print(view, sale_named(one_format(m), m), thermal, mut t)
 }
 
 priv fn one_update(mut s: InvoicePage, msg: InvoicePageMsg, m: Model, mut t: Turn) {
@@ -74,7 +74,7 @@ priv fn one_update(mut s: InvoicePage, msg: InvoicePageMsg, m: Model, mut t: Tur
                     if !(s.job is .Idle) { return }
                     let .Some(view) = one_view(s, m) else { return }
                     s.job = .Saving(sale_pdf_name(view))
-                    sale_save_pdf(view, one_format(m), mut t)
+                    sale_save_pdf(view, sale_named(one_format(m), m), mut t)
                 }
                 _ => t.go(settings(.Receipts))
             }

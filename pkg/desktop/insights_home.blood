@@ -39,7 +39,11 @@ pub fn home_draw(range: u64, m: Model, mut v: ui.View<Msg>) {
 }
 
 priv fn home_welcome(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
-    let saved = if m.profile is .None { " Everything you add is saved on this device." } else { "" }
+    let saved = if m.shop.kind == .Local {
+        " Everything you add is saved on this device."
+    } else {
+        " Everything you add syncs to ${m.organization_name()}."
+    }
     v.col("welcome", ui.Box { h: .Fixed { pt: 360.0 } }) { mut v =>
         kit.empty(mut v, "empty", .Package, "Add your first product", "Enter products one at a time.$saved", t) { mut v =>
             if m.permits(.ManageStock) {

@@ -28,6 +28,13 @@ priv fn sale_format_of(kept: Option<str>) -> ReceiptFormat {
     std.json.decode<ReceiptFormat>(text) catch { std.json.Bad { .. } => ReceiptFormat.standard() }
 }
 
+/// A receipt with no store name of its own carries the organization's.
+priv fn sale_named(format: ReceiptFormat, m: Model) -> ReceiptFormat {
+    let named = format.clone()
+    if named.store_name.trim().is_empty() && m.organization_named() is .Some(name) { named.store_name = name.clone() }
+    named
+}
+
 priv fn sale_settings(format: ReceiptFormat) -> receipt.Settings {
     receipt.Settings {
         store_name: format.store_name.clone()

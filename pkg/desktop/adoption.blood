@@ -92,7 +92,7 @@ priv fn owner_of(path: str) -> Option<shop.Member> needs { std.sys.Fs, std.sys.C
 
 /// Today's session can't be read, so a shop that had an organization opens as that organization's,
 /// with nobody's name until they sign in again.
-priv fn remember(files: Files, member: shop.Member) needs { std.sys.Fs } {
+priv fn remember_member(files: Files, member: shop.Member) needs { std.sys.Fs } {
     let membership = Membership { organization_id: "${member.organization_id}", organization_name: "", user_id: "${member.user_id}", role: .Member }
     let _ = files.save_profile(Profile { name: "", email: "", organization: .Some(membership) })
     let _ = files.choose(.Organization)
@@ -130,7 +130,7 @@ pub fn adopt_today(files: Files, folders: [str]) -> Moved
     if folder.theme_source is .Some(theme) && files.read("settings.json") is .None {
         let _ = files.save_appearance(appearance_of(theme))
     }
-    if latest is .Some(member) && files.profile() is .None { remember(files, member.clone()) }
+    if latest is .Some(member) && files.profile() is .None { remember_member(files, member.clone()) }
     if moved.blocked.is_empty() {
         let _ = files.keep_adoption(Adoption { problems: moved.problems.clone(), dismissed: false })
     }

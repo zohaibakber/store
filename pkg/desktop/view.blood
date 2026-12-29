@@ -21,9 +21,17 @@ pub fn Dialog.key(dialog: Dialog) -> str {
     }
 }
 
+priv fn new_sale_label(m: Model) -> str {
+    let held: u64 = match m.drafts.book_of(sale_owner(m)) {
+        .Some(at) => m.drafts.books[at].held()
+        .None => 0
+    }
+    if held == 0 { "New Sale" } else { "New Sale ($held)" }
+}
+
 priv fn entries(m: Model) -> Vec<Entry> {
     let all: Vec<Entry> = [
-        Entry { label: "New Sale", icon: .PlusSignCircle, press: .Go(new_sale()) }
+        Entry { label: new_sale_label(m), icon: .PlusSignCircle, press: .Go(new_sale()) }
         Entry { label: "Home", icon: .Home01, press: .Go(home()) }
         Entry { label: "Products", icon: .Tag, press: .Go(products()) }
         Entry { label: "Categories", icon: .Tags, press: .Go(.Categories) }

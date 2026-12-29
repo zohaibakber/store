@@ -262,7 +262,7 @@ priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: T
         if found is .Some(view) {
             t.toast("Invoice #${shop.format_order_number(view.invoice.invoice_number)} created")
             let format = if s.format is .Some(f) { f.clone() } else { ReceiptFormat.standard() }
-            if format.print_after_sale { sale_print(view, format, format.thermal, mut t) }
+            if format.print_after_sale { sale_print(view, sale_named(format, m), format.thermal, mut t) }
         }
         if !s.stays { t.go(.Invoice { invoice_id: s.issued.clone() }) }
         s.issued = ""
