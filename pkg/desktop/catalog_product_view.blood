@@ -178,11 +178,11 @@ pub fn product_page_overlay(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
                     "Delete ${product.name} from the catalog?"
                 }
                 note(mut v, t, "detail", detail)
-                kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.busy }, t, to_product(.Delete))
+                kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.pending is .Some(_) }, t, to_product(.Delete))
                 kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_product(.Close))
             }
         }
-        .Stock(sheet) => stock_panel(sheet, s.busy, mut v, t)
+        .Stock(sheet) => stock_panel(sheet, s.pending is .Some(_), mut v, t)
     }
 }
 

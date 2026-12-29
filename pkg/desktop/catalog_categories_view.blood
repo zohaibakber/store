@@ -70,7 +70,7 @@ pub fn categories_draw(s: CategoriesPage, m: Model, mut v: ui.View<Msg>) {
             }
         }
     }
-    if s.renaming is .Some(_) {
+    if s.editing is .Rename(_) {
         v.key(.Enter, ui.Mods {}, to_categories(.Commit))
         v.key(.Escape, ui.Mods {}, to_categories(.Cancel))
     } else if !s.name.is_empty() {
@@ -91,7 +91,7 @@ priv fn new_row(s: CategoriesPage, m: Model, mut v: ui.View<Msg>, t: kit.Theme, 
             if taken { kit.text(mut v, "taken", "Already exists", kit.TEXT_XS, .Regular, t.destructive_fg) }
         }
         v.row("actions", ui.Box { w: .Fixed { pt: ACTIONS_W }, h: .Hug, justify: .End }) { mut v =>
-            kit.button(mut v, "add", "Add", kit.ButtonSpec { kind: .Default, size: .Sm, disabled: s.busy || taken || s.name.trim().is_empty() }, t, to_categories(.Add))
+            kit.button(mut v, "add", "Add", kit.ButtonSpec { kind: .Default, size: .Sm, disabled: s.pending is .Some(_) || taken || s.name.trim().is_empty() }, t, to_categories(.Add))
         }
     }
 }
@@ -100,12 +100,14 @@ priv fn category_line(s: CategoriesPage, m: Model, row: shop.Saved<shop.Category
     let id: str = row.id.text.clone()
     let name: str = row.entity.name.text.clone()
     let typed: Option<str> = .None
-    if s.renaming is .Some(r) && r.id == id { typed = .Some(r.typed.clone()) }
+    if s.editing is .Rename(r) && r.id == id { typed = .Some(r.typed.clone()) }
     let packs = row.entity.tracks_packs
     v.row("row-$id", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, style: line_style(mut v) }) { mut v =>
         v.col("name", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
             if typed is .Some(text) {
-                kit.input(mut v, "field", "Name", text, kit.FieldLook { w: .Fixed { pt: std.num.min(name_w, 320.0) } }, t, { move text => to_categories(.Typed(text)) })
+                kit.input_with_keys(mut v, "field", "Name", text, kit.FieldLook { w: .Fixed { pt: std.num.min(name_w, 320.0) } }, t, { move text => to_categories(.Typed(text)) }) { mut v =>
+                    v.on_input({ move e => if e.kind is .Blur { .Send(to_categories(.Commit)) } else { .Pass } })
+                }
             } else {
                 v.row("shown", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     let shown = kit.fit(mut v, name, kit.TEXT_SM, .Regular, name_w - 24.0)
@@ -125,11 +127,11 @@ priv fn category_line(s: CategoriesPage, m: Model, row: shop.Saved<shop.Category
 }
 
 pub fn categories_overlay(s: CategoriesPage, m: Model, mut v: ui.View<Msg>) {
-    let .Some(r) = s.removing else { return }
+    let .Remove(r) = s.editing else { return }
     let t = m.theme()
     kit.dialog(mut v, Dialog.Confirm.key(), "Delete ${r.name}?", t, to_categories(.Close)) { mut v =>
         note(mut v, t, "detail", "Products still in this category keep it, so move them first.")
-        kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.busy }, t, to_categories(.Delete))
+        kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.pending is .Some(_) }, t, to_categories(.Delete))
         kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_categories(.Close))
     }
 }

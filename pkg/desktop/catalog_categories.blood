@@ -11,16 +11,27 @@ pub struct Removing {
     pub name: str
 }
 
+/// The one row being changed.
+pub enum CategoryEdit {
+    Nothing
+    Rename(Renaming)
+    /// Asking before it is deleted.
+    Remove(Removing)
+}
+
+/// The command in flight, with what to say when it is done.
+pub enum CategoryPending {
+    /// Empties the new row for the next one.
+    Add(str)
+    Change(Option<str>)
+}
+
 pub struct CategoriesPage {
     pub name: str = ""
     pub packs: bool = true
-    pub renaming: Option<Renaming> = .None
-    pub removing: Option<Removing> = .None
+    pub editing: CategoryEdit = .Nothing
     pub explained: bool = false
-    pub busy: bool = false
-    /// What the command in flight will say when it is done.
-    pub saying: str = ""
-    pub adding: bool = false
+    pub pending: Option<CategoryPending> = .None
 }
 
 pub enum CategoriesMsg {
@@ -65,8 +76,14 @@ pub fn category_taken(m: Model, name: str, but: str) -> bool {
 }
 
 priv fn commit_rename(mut s: CategoriesPage, m: Model, mut t: Turn) {
-    let renaming = std.mem.replace(mut s.renaming, .None)
-    let .Some(r) = renaming else { return }
+    if s.pending is .Some(_) { return }
+    let r = match std.mem.replace(mut s.editing, .Nothing) {
+        .Rename(r) => move r
+        other => {
+            s.editing = move other
+            return
+        }
+    }
     let name: str = r.typed.trim().clone()
     if name.is_empty() || name == r.was { return }
     if category_taken(m, name, r.id) {
@@ -74,8 +91,7 @@ priv fn commit_rename(mut s: CategoriesPage, m: Model, mut t: Turn) {
         return
     }
     let .Some(held) = category_row(m, r.id) else { return }
-    s.saying = "Category renamed"
-    s.busy = true
+    s.pending = .Some(.Change(.Some("Category renamed")))
     t.run(.Catalog(.UpdateCategory { id: shop.Id.new(r.id), name, tracks_packs: held.1 }))
 }
 
@@ -86,64 +102,65 @@ pub fn categories_update(mut s: CategoriesPage, msg: CategoriesMsg, m: Model, mu
         .Packs(packs) => s.packs = packs
         .Add => {
             let name: str = s.name.trim().clone()
-            if s.busy || name.is_empty() || category_taken(m, name, "") { return }
-            s.saying = "$name added"
-            s.busy = true
-            s.adding = true
+            if s.pending is .Some(_) || name.is_empty() || category_taken(m, name, "") { return }
+            s.pending = .Some(.Add("$name added"))
             t.run(.Catalog(.CreateCategory { name, tracks_packs: s.packs }))
         }
         .Clear => s.name = ""
         .Rename(id) => {
             commit_rename(mut s, m, mut t)
             if category_row(m, id) is .Some(held) {
-                s.renaming = .Some(Renaming { id: id.clone(), typed: held.0.clone(), was: held.0.clone() })
+                s.editing = .Rename(Renaming { id: id.clone(), typed: held.0.clone(), was: held.0.clone() })
                 t.focus(rename_field(id))
             }
         }
         .Typed(text) => {
-            if std.mem.replace(mut s.renaming, .None) is .Some(r) {
-                s.renaming = .Some(Renaming { id: r.id.clone(), typed: text.clone(), was: r.was.clone() })
+            match std.mem.replace(mut s.editing, .Nothing) {
+                .Rename(r) => s.editing = .Rename(Renaming { id: r.id.clone(), typed: text.clone(), was: r.was.clone() })
+                other => s.editing = move other
             }
         }
         .Commit => commit_rename(mut s, m, mut t)
-        .Cancel => s.renaming = .None
+        .Cancel => s.editing = .Nothing
         .Sold { id, packs } => {
-            if s.busy { return }
+            if s.pending is .Some(_) { return }
             if category_row(m, id) is .Some(held) && held.1 != packs {
-                s.saying = ""
-                s.busy = true
+                s.pending = .Some(.Change(.None))
                 t.run(.Catalog(.UpdateCategory { id: shop.Id.new(id), name: held.0.clone(), tracks_packs: packs }))
             }
         }
         .AskDelete(id) => {
-            if category_row(m, id) is .Some(held) { s.removing = .Some(Removing { id: id.clone(), name: held.0.clone() }) }
+            commit_rename(mut s, m, mut t)
+            if category_row(m, id) is .Some(held) { s.editing = .Remove(Removing { id: id.clone(), name: held.0.clone() }) }
         }
         .Delete => {
-            if s.busy { return }
-            if std.mem.replace(mut s.removing, .None) is .Some(r) {
-                s.saying = "${r.name} deleted"
-                s.busy = true
+            if s.pending is .Some(_) { return }
+            if s.editing is .Remove(r) {
+                s.pending = .Some(.Change(.Some("${r.name} deleted")))
                 t.run(.Catalog(.DeleteCategory { id: shop.Id.new(r.id) }))
+                s.editing = .Nothing
             }
         }
-        .Close => s.removing = .None
+        .Close => s.editing = .Nothing
         .Explain => s.explained = !s.explained
     }
 }
 
 pub fn categories_done(mut s: CategoriesPage, outcome: Outcome, _m: Model, mut t: Turn) {
-    s.busy = false
-    let adding = s.adding
-    s.adding = false
+    let pending = std.mem.replace(mut s.pending, .None)
     if outcome is .Failed { message, .. } {
         t.toast(message)
         return
     }
-    if adding {
-        s.name = ""
-        t.focus(category_name_field())
+    match pending {
+        .Some(.Add(toast)) => {
+            s.name = ""
+            t.focus(category_name_field())
+            t.toast(toast)
+        }
+        .Some(.Change(toast)) => if toast is .Some(words) { t.toast(words) },
+        .None => {}
     }
-    if !s.saying.is_empty() { t.toast(s.saying) }
 }
 
 pub fn category_name_field() -> ui.Id {
@@ -155,10 +172,10 @@ priv fn rename_field(id: str) -> ui.Id {
 }
 
 pub fn categories_focus(s: CategoriesPage) -> Option<ui.Id> {
-    if s.removing is .Some(_) { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
+    if s.editing is .Remove(_) { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
     .Some(category_name_field())
 }
 
 pub fn categories_dialog(s: CategoriesPage) -> Option<Dialog> {
-    if s.removing is .Some(_) { .Some(.Confirm) } else { .None }
+    if s.editing is .Remove(_) { .Some(.Confirm) } else { .None }
 }
