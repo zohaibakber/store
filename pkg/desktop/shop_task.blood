@@ -245,21 +245,6 @@ priv fn local_records(files: Files) -> LocalRecords needs { std.sys.Fs, std.sys.
 
 priv fn is_stocked(files: Files) -> bool needs { std.sys.Fs, std.sys.Clock } { local_records(files).rows > 0 }
 
-priv fn grouped(n: u64) -> str {
-    let digits = "$n"
-    let out = ""
-    for i in 0..digits.len() {
-        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
-        let one: view str = digits[i..i + 1]
-        out.push(one.to_owned())
-    }
-    out
-}
-
-priv fn counted(n: u64, noun: str) -> str {
-    if n == 1 { "1 $noun" } else { "${grouped(n)} ${noun}s" }
-}
-
 /// `catalogContents` of today's app.
 priv fn contents(records: LocalRecords) -> str {
     let products = counted(records.products, "product")
