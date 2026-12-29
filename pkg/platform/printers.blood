@@ -35,31 +35,11 @@ pub fn validate_print_job(job: PrintJob) fails { Error } {
     match job.paper {
         .A4 => (),
         .Roll { width_mm, height_mm } => {
-            if width_mm < 20 || width_mm > 500 || height_mm < 20 || height_mm > 5000 {
+            if width_mm < 20 || width_mm > 500 || height_mm < 20 || height_mm > 3276 {
                 fail .InvalidInput { message: "roll paper dimensions are out of range" }
             }
         },
     }
-}
-
-priv fn clone_document(doc: receipt.Document) -> receipt.Document {
-    let pages: Vec<receipt.Page> = Vec.with_capacity(doc.pages.len())
-    for page in doc.pages {
-        let ops: Vec<receipt.Draw> = Vec.with_capacity(page.ops.len())
-        for op in page.ops {
-            let copy = match op {
-                .Text { x, y, size, font, color, align, text } => receipt.Draw.Text {
-                    x, y, size, font, color, align, text: text.clone()
-                }
-                .Rule { x1, y, x2, dashed, color } => receipt.Draw.Rule {
-                    x1, y, x2, dashed, color
-                }
-            }
-            ops.push(move copy)
-        }
-        pages.push(receipt.Page { width_pt: page.width_pt, height_pt: page.height_pt, ops })
-    }
-    receipt.Document { pages }
 }
 
 priv fn media_option(paper: PaperSize) -> str {
@@ -114,23 +94,25 @@ pub fn lp_args(job: PrintJob, pdf_path: str) -> Vec<str> {
     args
 }
 
+/// `lp` gets the receipt as a file in a folder only this user can open.
 priv fn linux_print_pdf(job: PrintJob) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Error } {
+    let temporary = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    let folder = std.path.join(temporary, "tabaaq-print-${std.sys.Clock.now()}")
+    let path = std.path.join(folder, "receipt.pdf")
     let pdf = receipt.to_pdf(job.document)
-    let tmp_root = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
-    let now_ns = std.sys.Clock.now()
-    let path = std.path.join(tmp_root, "tabaaq-print-$now_ns.pdf")
-    try {
-        std.sys.Fs.write(path, pdf)?
-    } catch {
-        std.sys.IoError { .. } => fail .Failed { message: "could not write temporary PDF for printing" }
+    std.sys.Fs.create_dir_mode(folder, PRIVATE_DIR_MODE) catch {
+        std.sys.IoError { .. } => fail .Failed { message: "could not prepare the receipt for printing" }
     }
-    defer { let _ = try std.sys.Fs.remove(path) }
+    defer { let _ = try std.sys.Fs.remove_tree(folder) }
+    std.sys.Fs.write(path, pdf) catch {
+        std.sys.IoError { .. } => fail .Failed { message: "could not prepare the receipt for printing" }
+    }
     let cmd = std.sys.command("lp")
     cmd.args = lp_args(job, path)
     let _ = run_cmd(cmd)?
 }
 
-/// POSIX (`lp`/`lpstat` with a private temporary PDF) and Windows (direct GDI drawing).
+/// POSIX (`lp` and `lpstat`) and Windows (direct GDI drawing).
 pub layer Printers.Live: Printers needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, WinPlatformSys } {
     fn list() -> Vec<str> fails { Error } {
         if std.os.target() is .Windows { return win_list_printers()? }
@@ -185,18 +167,6 @@ pub layer Printers.Memory(state: view Mutex<MemoryPrinters>): Printers {
 
     fn print(job: PrintJob) fails { Error } {
         validate_print_job(job)?
-        let copy = PrintJob {
-            printer: match job.printer {
-                .Some(n) => .Some(n.clone())
-                .None => .None
-            }
-            document: clone_document(job.document)
-            paper: job.paper
-            copies: job.copies
-            show_dialog: job.show_dialog
-        }
-        state.with { s =>
-            s.submitted.push(move copy)
-        }
+        state.with { s => s.submitted.push(job.clone()) }
     }
 }
