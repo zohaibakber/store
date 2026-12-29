@@ -138,21 +138,24 @@ priv fn with_lanes(config: Config) -> u8
     let waits = Waits { first: std.sync.Atomic.new(false), second: std.sync.Atomic.new(false) }
     let devices = std.sync.Channel<Job>.new(0)
     let files = Files { data: config.data.clone(), logs: config.logs.clone() }
+    let forecasts = Forecasts.new()
+    let database = std.path.join(config.data, "store.db")
     let drafts = SaleDrafts.kept() catch {
         e => {
             let _ = record(config.logs, "drafts failed to load: $e")
-            SaleDrafts { open: [] }
+            SaleDrafts.default()
         }
     }
     let code: u8 = 0
     scope {
-        let reader = fork { read_lane(reads, out, files) }
+        let reader = fork { read_lane(reads, out, files, forecasts) }
+        let forecaster = fork { run_forecast_lane(database, out, forecasts, config.logs) }
         let writer = fork { write_lane(writes, out, files) }
         let network = fork { run_net_lane(nets, out, files, base, config.stub) }
         let browser = fork { run_browser_lane(browsers, out, base, config.stub, waits) }
         let device = fork { run_device_lane(devices, out, files, config.stub) }
         let lanes = Lanes { reads, writes, nets, browsers, devices }
-        code = window(config, files, out, lanes, waits, move drafts)
+        code = window(config, files, out, lanes, waits, forecasts, move drafts)
         waits.cancel(0)
         waits.cancel(1)
         reads.close()
@@ -160,7 +163,9 @@ priv fn with_lanes(config: Config) -> u8
         nets.close()
         browsers.close()
         devices.close()
+        forecasts.close()
         writer.join_ok()
+        forecaster.join_ok()
         reader.join_ok()
         network.join_ok()
         browser.join_ok()
@@ -171,6 +176,7 @@ priv fn with_lanes(config: Config) -> u8
     nets.release()
     browsers.release()
     devices.release()
+    forecasts.release()
     let Outbox { queue, .. } = move out
     queue.release()
     code
@@ -234,7 +240,7 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 }
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
-priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits, move drafts: SaleDrafts) -> u8
+priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: Waits, forecasts: Forecasts, move drafts: SaleDrafts) -> u8
     needs { kit.WinSys, kit.WindowInbox, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark(), move drafts)
@@ -247,6 +253,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
         let timing = std.sys.Env.var("STORE_TIMING") is .Some(_)
         let attempts: u64 = 0
         dispatch(mut model, lanes, waits, mut attempts)
+        let shown = model.history.current.clone()
         loop {
             let more = runner.next(
                 mut model,
@@ -272,6 +279,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
                 match move out.queue.try_recv() {
                     .Ok(msg) => {
                         answered = true
+                        forecasts.heard(msg)
                         let _ = runner.send(mut model, ui.app.MAIN, move msg, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
                     }
                     .Err(_) => break
@@ -292,6 +300,10 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
             if model.touched {
                 model.touched = false
                 staff.touch()
+            }
+            if model.history.current != shown {
+                shown = model.history.current.clone()
+                forecasts.ask()
             }
             idle_at = idle_deadline(model, idle_at, runner.now_ns())
             dispatch(mut model, lanes, waits, mut attempts)

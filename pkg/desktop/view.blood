@@ -99,6 +99,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     watch_pointer(m, mut v)
     if !m.covered() {
         v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Search(.Open))
+        v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Go(new_sale()))
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
     }

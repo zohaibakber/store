@@ -19,6 +19,7 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
 - **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A shop without an account decides its own commands for good, and can later be moved to one. A long queue of unsent commands is still slow to catch up.
 - **`adopt`**: today's files brought over, read from a private copy and written in one step. It keeps shops that never signed in, commands the server has not answered, and staff. A signed-in shop with unsent commands downloads its records again and then sends them.
+- **`sync`**: keeps a device's shop equal to the server: sends queued commands once, pulls, repairs from snapshots, listens to the live socket, and moves a shop without an account to one. Three simulated tills over a network that drops, repeats and reorders messages, against the real `authority`, end up equal over 200 random runs. Not yet called by the desktop, and never tried against the real server.
 - **`inventory`**: what the screens read and every change a person can make. It agreed with the TypeScript on 455 reads and 63 commands over the same shop.
 - **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
 - **`update`** and `tools/package`: a Windows installer and a Linux AppImage that today's app can update to, and the check, download and install of later ones. GitHub builds both and tries an install over today's app (`.github/workflows/blood-package.yml`). Nothing is published. The files are unsigned, as today, so Windows warns about them.
@@ -35,9 +36,8 @@ The server's half of `account` and `access` has no user.
 
 ## Left, in a sensible order
 
-1. The engine that joins the device's `replica` to the server (`sync`).
-2. The rest of the desktop app's screens.
-3. Joining it up: running `adopt` on first start, backups, updates and moving a local shop to an account.
+1. The rest of the desktop app's screens.
+2. Joining it up: running `adopt` on first start, `sync`, backups, updates and moving a local shop to an account.
 
 ## Deploy before the new app ships
 
