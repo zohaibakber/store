@@ -1,0 +1,271 @@
+namespace desktop
+
+priv const WIDE: f32 = 208.0
+
+pub enum SidebarMsg {
+    Toggle(SidebarMenu)
+    Close
+    Choose(ShopKind)
+    SignIn
+    AccountSettings
+    Theme(kit.Appearance)
+    SignOut
+    /// A click on what sync says.
+    Issue
+    Move
+    CancelMove
+    NotNow
+    DismissProblems
+}
+
+priv fn side(move msg: SidebarMsg) -> Msg { .Sidebar(msg) }
+
+pub fn Model.organization_name(m: Model) -> str {
+    let named: str = match m.profile {
+        .Some(p) => match p.organization {
+            .Some(o) => o.organization_name.clone()
+            .None => ""
+        }
+        .None => ""
+    }
+    if named.is_empty() { "Your organization" } else { named }
+}
+
+priv fn shop_name(m: Model, kind: ShopKind) -> str {
+    match kind {
+        .Local => "This device"
+        .Organization => m.organization_name()
+    }
+}
+
+/// What sync says that the person has not dismissed.
+priv fn issue(m: Model) -> Option<str> {
+    let .Some(view) = m.shop.sync else { return .None }
+    if view.state is .Rejected { key, .. } && key == m.shop.acknowledged { return .None }
+    view.state.issue()
+}
+
+priv fn row_button(mut v: ui.View<Msg>, key: str, label: str, icon: kit.Icon, t: kit.Theme, move msg: SidebarMsg) {
+    kit.button(mut v, key, label, kit.ButtonSpec { kind: .Ghost, size: .Sm, icon: .Some(icon), fill: true }, t, side(move msg))
+}
+
+pub fn sidebar_head(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let name = if m.shop.kind == .Local && !m.shop.switchable { "Tabaaq" } else { shop_name(m, m.shop.kind) }
+    if !m.shop.switchable {
+        v.row("brand", ui.Box { h: .Fixed { pt: kit.CONTROL }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            kit.clipped(mut v, "title", name, WIDE - 16.0, kit.TEXT_SM, .Medium, t.fg)
+        }
+        return
+    }
+    let disabled = m.shop.moving is .Moving { .. }
+    kit.button(mut v, "shops", name, kit.ButtonSpec { kind: .Ghost, icon: .Some(.UnfoldMore), fill: true, disabled }, t, side(.Toggle(.Shops)))
+    if m.shop.menu == .Some(.Shops) {
+        kit.text(mut v, "label", "Workspace", kit.TEXT_XS, .Regular, t.muted_fg)
+        row_button(mut v, "local", if m.shop.kind == .Local { "This device (open)" } else { "This device" }, .Computer, t, .Choose(.Local))
+        let organization = m.organization_name()
+        let shown = if m.shop.kind == .Organization { "$organization (open)" } else { organization }
+        row_button(mut v, "organization", shown, .Building03, t, .Choose(.Organization))
+    }
+}
+
+pub fn sidebar_foot(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let said = issue(m)
+    if said is .Some(words) && m.shop.kind == .Organization {
+        v.col("sync", ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            v.describe_live_polite()
+            kit.paragraph(mut v, "words", words, kit.TEXT_XS, .Regular, t.destructive, .Start)
+            if m.shop.sync is .Some(view) {
+                if view.state is .Rejected { .. } {
+                    row_button(mut v, "act", "Dismiss", .Cancel01, t, .Issue)
+                } else if view.state.retryable() {
+                    row_button(mut v, "act", "Try again", .Refresh, t, .Issue)
+                }
+            }
+        }
+    }
+    let actor: Option<staff.Member> = match m.gate {
+        .Some(.Unlocked { actor, .. }) => .Some(actor.clone())
+        _ => .None
+    }
+    let manages = m.permits(.ManageShop)
+    if m.shop.menu == .Some(.Person) {
+        if actor is .Some(_) {
+            kit.button(mut v, "lock", "Lock", kit.ButtonSpec { kind: .Ghost, size: .Sm, icon: .Some(.SquareLock02), fill: true }, t, .Lock)
+        }
+        if manages {
+            if m.profile is .Some(p) && !p.email.is_empty() {
+                row_button(mut v, "account-settings", "Account settings", .Settings01, t, .AccountSettings)
+            } else {
+                row_button(mut v, "sign-in", "Sign in to sync", .Login01, t, .SignIn)
+            }
+        }
+        kit.text(mut v, "theme-label", "Theme", kit.TEXT_XS, .Regular, t.muted_fg)
+        theme_row(m, mut v, t, "system", "System", .System)
+        theme_row(m, mut v, t, "light", "Light", .Light)
+        theme_row(m, mut v, t, "dark", "Dark", .Dark)
+        if m.profile is .Some(_) && manages {
+            let disabled = m.shop.moving is .Moving { .. }
+            kit.button(mut v, "log-out", "Log out", kit.ButtonSpec { kind: .Ghost, size: .Sm, icon: .Some(.Logout), fill: true, disabled }, t, side(.SignOut))
+        }
+    }
+    let name = match actor {
+        .Some(a) => a.name.clone()
+        .None => match m.profile {
+            .Some(p) => if p.name.is_empty() { "Signed in" } else { p.name.clone() }
+            .None => "This device"
+        }
+    }
+    let detail = match actor {
+        .Some(a) => role_name(a.role)
+        .None => if m.shop.kind == .Local {
+            said ?? "Saved on this device"
+        } else {
+            match m.profile {
+                .Some(p) => p.email.clone()
+                .None => "No account"
+            }
+        }
+    }
+    kit.button(mut v, "person", name, kit.ButtonSpec { kind: .Ghost, icon: .Some(.UserCircle), fill: true }, t, side(.Toggle(.Person)))
+    if !detail.is_empty() {
+        v.row("detail", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.describe_live_polite()
+            kit.clipped(mut v, "words", detail, WIDE - 16.0, kit.TEXT_XS, .Regular, t.muted_fg)
+        }
+    }
+}
+
+priv fn role_name(role: staff.Role) -> str {
+    match role {
+        .Owner => "Owner"
+        .Manager => "Manager"
+        .Cashier => "Cashier"
+    }
+}
+
+priv fn theme_row(m: Model, mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, appearance: kit.Appearance) {
+    let on = m.appearance == appearance
+    let spec = if on { kit.ButtonSpec { kind: .Outline, size: .Sm, fill: true } } else { kit.ButtonSpec { kind: .Ghost, size: .Sm, fill: true } }
+    kit.button(mut v, key, label, spec, t, side(.Theme(appearance)))
+}
+
+/// The strip over the page: what could not be moved from today's app, and the offer to move this
+/// device's records into the organization.
+pub fn shop_banners(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    if !m.shop.problems.is_empty() {
+        banner(mut v, t, "problems", "Some records could not be moved", std.text.join(m.shop.problems.clone(), " ")) { mut v =>
+            kit.button(mut v, "dismiss", "Dismiss", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, side(.DismissProblems))
+        }
+    }
+    let name = m.organization_name()
+    match m.shop.moving {
+        .Moving { sent, total } => {
+            let step = if sent == 0 {
+                "Reading this device's data"
+            } else if sent >= total {
+                "Finishing up"
+            } else {
+                "$sent of $total records sent"
+            }
+            banner(mut v, t, "moving", "Moving this device's data to $name", step) { mut _v => {} }
+        }
+        .Failed(message) => {
+            banner(mut v, t, "failed", "The move to $name did not finish", message) { mut v =>
+                kit.button(mut v, "again", "Try again", kit.ButtonSpec { size: .Sm }, t, side(.Move))
+            }
+        }
+        .Idle => match m.shop.offer {
+            .None => {}
+            .Available { counts } => {
+                banner(mut v, t, "offer", "Move this device's data to $name?", "The $counts saved on this device move into $name and sync from there. A copy stays on this device for 30 days.") { mut v =>
+                    kit.button(mut v, "not-now", "Not now", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, side(.NotNow))
+                    kit.button(mut v, "move", "Move data", kit.ButtonSpec { kind: .Default, size: .Sm }, t, side(.Move))
+                }
+            }
+            .Elsewhere { destination, counts } => {
+                banner(mut v, t, "elsewhere", "This device's data is waiting to move to $destination", "Open $destination to finish that move, or cancel it to move the $counts here instead. If that move already finished, the data stays there too.") { mut v =>
+                    kit.button(mut v, "not-now", "Not now", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, side(.NotNow))
+                    kit.button(mut v, "cancel", "Cancel that move", kit.ButtonSpec { size: .Sm }, t, side(.CancelMove))
+                }
+            }
+        }
+    }
+}
+
+priv fn banner(mut v: ui.View<Msg>, t: kit.Theme, key: str, title: str, words: str, actions: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: kit.PAGE_PAD, top: 8.0, right: kit.PAGE_PAD, bottom: 0.0 }
+    v.col(key, ui.Box { h: .Hug, pad }) { mut v =>
+        kit.card(mut v, "card", "", t) { mut v =>
+            v.describe_live_polite()
+            kit.paragraph(mut v, "title", title, kit.TEXT_SM, .Medium, t.fg, .Start)
+            kit.paragraph(mut v, "words", words, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+            v.row("actions", ui.Box { h: .Hug, gap: 8.0, justify: .End }) { mut v => actions(mut v) }
+        }
+    }
+}
+
+/// Shown in place of a page until the organization's records have first arrived.
+pub fn first_sync(m: Model, mut v: ui.View<Msg>, t: kit.Theme) -> bool {
+    let .Some(view) = m.shop.sync else { return false }
+    if m.shop.kind != .Organization || !view.first_sync || view.state.halted() { return false }
+    let part: str = match view.transfer {
+        .Some(transfer) => if transfer.parts_total > 0 {
+            "Part ${std.num.min(transfer.parts_done + 1, transfer.parts_total)} of ${transfer.parts_total}"
+        } else {
+            "Downloading"
+        }
+        .None => "Downloading"
+    }
+    kit.empty(mut v, "first-sync", .CloudDownload, "Downloading your inventory", "Products, stock and sales are saved on this device so the app keeps working offline.", t) { mut v =>
+        kit.text(mut v, "part", part, kit.TEXT_XS, .Regular, t.muted_fg)
+    }
+    true
+}
+
+pub fn Model.run_sidebar(mut m: Model, msg: SidebarMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Toggle(menu) => m.shop.menu = if m.shop.menu == .Some(menu) { .None } else { .Some(menu) }
+        .Close => m.shop.menu = .None
+        .Choose(kind) => {
+            m.shop.menu = .None
+            if kind != m.shop.kind { m.switch_to(.Select(kind)) }
+        }
+        .SignIn => {
+            m.shop.menu = .None
+            m.history.go(.SignIn)
+            m.arrive()
+        }
+        .AccountSettings => {
+            m.shop.menu = .None
+            m.history.go(settings(.Account))
+            m.arrive()
+        }
+        .Theme(appearance) => {
+            m.appearance = appearance
+            m.jobs.push(.Run { epoch: m.epoch, command: .SetAppearance { appearance } })
+        }
+        .SignOut => {
+            m.shop.menu = .None
+            if !(m.shop.moving is .Moving { .. }) { m.jobs.push(.Net { epoch: m.epoch, command: .SignOut }) }
+        }
+        .Issue => {
+            let .Some(view) = m.shop.sync else { return }
+            if view.state is .Rejected { key, .. } {
+                m.shop.acknowledged = key.clone()
+                m.jobs.push(.Run { epoch: m.epoch, command: .Keep { key: "rejections-seen", value: key.clone() } })
+            } else {
+                m.jobs.push(.Shop(.Retry))
+            }
+        }
+        .Move => m.jobs.push(.Shop(.Move))
+        .CancelMove => m.jobs.push(.Shop(.CancelMove))
+        .NotNow => {
+            m.shop.offer = .None
+            m.jobs.push(.Shop(.DismissOffer))
+        }
+        .DismissProblems => {
+            m.shop.problems = []
+            m.jobs.push(.Shop(.DismissProblems))
+        }
+    }
+}

@@ -1,0 +1,122 @@
+namespace desktop
+
+/// The sync server's rules over a database per organization in the folder `server`, for tests and
+/// screenshots. A file named `down` in the folder takes it off the network.
+priv enum Ask {
+    Register(authority.Register)
+    Submit(authority.Submission)
+    Receipt(shop.Id<shop.Operation>)
+    Pull(authority.Pull)
+    Acquire(authority.Acquire)
+    Part(shop.Id<authority.Snapshot>, shop.Positive)
+    Stage(shop.Id<authority.Import>, shop.Positive, str)
+    Commit(shop.Id<authority.Import>, authority.Import)
+    Status(shop.Id<authority.Import>)
+}
+
+priv enum Reply {
+    Registered(authority.Registration)
+    Submitted(authority.Answer)
+    Received(Option<authority.Receipt>)
+    Pulled(authority.Page)
+    Acquired(authority.Manifest)
+    Parted(authority.Snapshot.Payload)
+    Staged(authority.Import.PartReceipt)
+    Committed(authority.Import.Result)
+    Stated(authority.Import.Status)
+}
+
+priv layer StubSync(server: str): remote.Sync needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn register_replica(access_token: str, input: authority.Register) -> authority.Registration fails { remote.Failure } {
+        let .Registered(reply) = served(server, access_token, .Register(input.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn submit_command(access_token: str, input: authority.Submission) -> authority.Answer fails { remote.Failure } {
+        let .Submitted(reply) = served(server, access_token, .Submit(input.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn receipt(access_token: str, operation_id: shop.Id<shop.Operation>) -> Option<authority.Receipt> fails { remote.Failure } {
+        let .Received(reply) = served(server, access_token, .Receipt(operation_id.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn pull(access_token: str, input: authority.Pull) -> authority.Page fails { remote.Failure } {
+        let .Pulled(reply) = served(server, access_token, .Pull(input.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn acquire_snapshot(access_token: str, input: authority.Acquire) -> authority.Manifest fails { remote.Failure } {
+        let .Acquired(reply) = served(server, access_token, .Acquire(input.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn snapshot_part(access_token: str, snapshot_id: shop.Id<authority.Snapshot>, part_number: shop.Positive) -> authority.Snapshot.Payload fails { remote.Failure } {
+        let .Parted(reply) = served(server, access_token, .Part(snapshot_id.clone(), part_number))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn stage_import_part(access_token: str, import_id: shop.Id<authority.Import>, part_number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { remote.Failure } {
+        let .Staged(reply) = served(server, access_token, .Stage(import_id.clone(), part_number, payload.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn commit_import(access_token: str, import_id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { remote.Failure } {
+        let .Committed(reply) = served(server, access_token, .Commit(import_id.clone(), input.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+
+    fn import_status(access_token: str, import_id: shop.Id<authority.Import>) -> authority.Import.Status fails { remote.Failure } {
+        let .Stated(reply) = served(server, access_token, .Status(import_id.clone()))? else { fail down(MIXED_UP) }
+        reply
+    }
+}
+
+priv const MIXED_UP: str = "The pretend server answered another question."
+
+priv fn down(message: str) -> remote.Failure { .Unreachable { detail: message.clone() } }
+
+priv fn answer_ask(by: shop.Member, move ask: Ask) -> Reply
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, shop.Refusal, std.os.Errno }
+{
+    match move ask {
+        .Register(input) => .Registered(authority.register(by, input)?)
+        .Submit(input) => .Submitted(authority.submit(by, input)?.answer)
+        .Receipt(operation_id) => .Received(authority.receipt(by, operation_id)?)
+        .Pull(input) => .Pulled(authority.pull(by, input)?)
+        .Acquire(input) => .Acquired(authority.acquire_snapshot(by, input)?)
+        .Part(snapshot_id, part_number) => .Parted(authority.snapshot_part(by, snapshot_id, part_number.n)?)
+        .Stage(import_id, part_number, payload) => .Staged(authority.stage_import_part(by, import_id, part_number, payload)?)
+        .Commit(import_id, input) => .Committed(authority.commit_import(by, import_id, input)?)
+        .Status(import_id) => .Stated(authority.import_status(by, import_id)?)
+    }
+}
+
+priv fn served(server: str, token: str, move ask: Ask) -> Reply
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
+    fails { remote.Failure }
+{
+    if (try std.sys.Fs.exists(std.path.join(server, "down"))).ok() ?? false { fail down("The pretend server is down.") }
+    let parts = token.split(".")
+    if parts.len() != 3 { fail .SignedOut { message: "Sign in to continue." } }
+    let by = shop.Member { organization_id: shop.Id.new(parts[1]), user_id: shop.Id.new(parts[2]) }
+    let asked: Option<Ask> = .Some(move ask)
+    try {
+        std.sys.Fs.make_dir_all(server)?
+        let found: Option<Reply> = .None
+        provide { sql.sqlite.Open(std.path.join(server, "${parts[1]}.db"), .{ busy_ms: 20_000 }) } {
+            let _ = sql.migrate([shop.schema(), authority.schema()])?
+            found = .Some(sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
+                let .Some(one) = asked.take() else { fail down("The pretend server's write was repeated.") }
+                answer_ask(by, move one)?
+            } }?)
+        }
+        found ?? fail down("The pretend server answered nothing.")
+    } catch {
+        shop.Refusal { code, message } => fail .Refused { code: .Shop { code }, status: 409, message: message.clone() }
+        remote.Failure.SignedOut { message } => fail .SignedOut { message: message.clone() }
+        _ => fail down("The pretend server could not use its files.")
+    }
+}

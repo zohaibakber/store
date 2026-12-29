@@ -27,6 +27,7 @@ pub struct Model {
     pub system_dark: bool = false,
     pub search: Option<Search> = .None,
     pub drafts: SaleDrafts,
+    pub shop: ShopView,
     pub recovery_code: str = "",
     pub owner_was_reset: bool = false,
     pub touch_due: bool = true,
@@ -54,6 +55,8 @@ pub enum Msg {
     Lock
     WrittenDown
     Dismiss(u64)
+    Shop(ShopNews)
+    Sidebar(SidebarMsg)
 }
 
 pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool, move drafts: SaleDrafts) -> Model {
@@ -65,6 +68,7 @@ pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool, mo
         appearance
         system_dark
         drafts: move drafts
+        shop: ShopView {}
     }
     m.sync_reads()
     m
@@ -118,6 +122,7 @@ priv fn stamp_of(m: Model, read: Read) -> u64 {
 
 /// Starts the reads the screen on show needs and drops the rest, so a late answer has nowhere to go.
 pub fn Model.sync_reads(mut m: Model) {
+    if m.shop.switching { return }
     let wanted: Vec<Read> = [.Gate, .Account]
     if !m.covered() && m.allowed() {
         for read in screen_reads(m.screen, m) {
@@ -151,7 +156,7 @@ pub fn Model.sync_reads(mut m: Model) {
     }
 }
 
-priv fn Model.arrive(mut m: Model) {
+fn Model.arrive(mut m: Model) {
     if m.screen is .SignIn(s) && s.busy == .Browser { m.jobs.push(.Abandon) }
     m.epoch += 1
     m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
@@ -250,6 +255,7 @@ priv fn Model.note_activity(mut m: Model, mut cmds: ui.Cmds<Msg>) {
 
 /// The one place the model changes. Pure: whatever must happen outside goes into `jobs` or `cmds`.
 pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if m.shop.switching && !(msg is .Shop(_) | .Done { .. } | .Answered { .. } | .Dismiss(_)) { return }
     m.restart_idle = false
     if msg.is_input() { m.note_activity(mut cmds) }
     if m.covered() {
@@ -286,7 +292,11 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Done { epoch, outcome, changed } => {
             m.bump(changed.view_of())
-            if outcome is .SignedIn(profile) { m.profile = .Some(profile.clone()) }
+            if outcome is .SignedIn(profile) {
+                m.profile = .Some(profile.clone())
+                m.switch_to(.Session)
+            }
+            if changed.contains(.Account) && m.history.current != .SignIn && outcome is .Done { m.switch_to(.Session) }
             if outcome is .RecoveryCode(code) && !m.covered() {
                 m.recovery_code = code.clone()
                 m.owner_was_reset = false
@@ -323,6 +333,61 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .WrittenDown => m.recovery_code = ""
         .Dismiss(id) => m.toasts.retain({ toast => toast.id != id })
+        .Shop(news) => m.take_news(move news, mut cmds)
+        .Sidebar(own) => m.run_sidebar(own, mut cmds)
     }
     m.sync_reads()
+}
+
+/// Covers the window and forgets what was on it, until the shop task says which shop is open.
+fn Model.switch_to(mut m: Model, move request: ShopRequest) {
+    m.shop.switching = true
+    m.shop.menu = .None
+    m.gate = .None
+    m.slots.clear()
+    m.search = .None
+    m.jobs.push(.Shop(move request))
+}
+
+priv fn Model.opened(mut m: Model, move opened: Opened, mut cmds: ui.Cmds<Msg>) {
+    let Opened { number, kind, switchable, sign_in, drafts, acknowledged, problems, toast } = move opened
+    let fresh = number != m.shop.number
+    if fresh {
+        m.shop.sync = .None
+        m.shop.offer = .None
+        m.shop.moving = .Idle
+        m.history = History.start(home())
+        m.recovery_code = ""
+        m.drafts = move drafts
+    }
+    m.shop.number = number
+    m.shop.kind = kind
+    m.shop.switching = false
+    m.shop.adopting = false
+    m.shop.switchable = switchable
+    m.shop.acknowledged = acknowledged.clone()
+    m.shop.problems = move problems
+    m.gate = .None
+    m.slots.clear()
+    if sign_in { m.history.go(.SignIn) }
+    m.arrive()
+    if !toast.is_empty() { m.toast(toast, mut cmds) }
+}
+
+priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg>) {
+    match move news {
+        .Adopting => m.shop.adopting = true
+        .Opened(opened) => m.opened(move opened, mut cmds)
+        .Sync(view) => m.shop.sync = .Some(view.clone())
+        .Offer(offer) => m.shop.offer = offer.clone()
+        .Move(phase) => {
+            if m.shop.moving is .Moving { .. } && phase is .Idle { m.toast("This device's data was moved to your organization.", mut cmds) }
+            m.shop.moving = phase.clone()
+        }
+        .Switchable(switchable) => m.shop.switchable = switchable
+        .Unavailable(message) => {
+            m.shop.adopting = false
+            m.shop.unavailable = message.clone()
+        }
+    }
 }

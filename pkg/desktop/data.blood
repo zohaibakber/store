@@ -79,6 +79,8 @@ pub fn Read.tags(read: Read) -> Vec<Tag> {
 pub struct Profile {
     pub name: str
     pub email: str
+    @std.Json(omit_empty)
+    pub organization: Option<Membership>
 }
 
 /// One staff event with its time already worded for this machine's clock.
@@ -178,4 +180,7 @@ pub enum Job {
     Browser { epoch: u64 }
     /// Ends the wait for the browser.
     Abandon
+    Shop(ShopRequest)
+    /// The reads of a shop that is closing end here.
+    StopReading
 }

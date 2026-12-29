@@ -1,0 +1,66 @@
+namespace desktop
+
+/// Which of the device's shops: the one without an account, or the signed-in organization's.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ShopKind { Local, Organization }
+
+/// The organization the person signed in to, and who they are there.
+@derive(Eq, std.Json)
+pub struct Membership {
+    pub organization_id: str
+    pub organization_name: str
+    pub user_id: str
+    pub role: access.Role
+}
+
+/// What the person chose last, kept beside the shops.
+@derive(Copy, std.Json)
+priv struct Choice { active: ShopKind }
+
+priv const LOCAL_FILE: str = "tabaaq-replica-v2-local-local.sqlite"
+
+pub fn Files.shops(f: Files) -> str { f.path("shops") }
+
+pub fn Files.local_shop(f: Files) -> str { std.path.join(f.shops(), LOCAL_FILE) }
+
+/// The file of `membership`'s shop, named as today's app and `adopt` name it. `.None` when the ids
+/// could not name a file of their own.
+pub fn Files.organization_shop(f: Files, membership: Membership) -> Option<str> {
+    let key = "${membership.organization_id}-${membership.user_id}"
+    if std.text.lower(membership.organization_id) == replica.LOCAL_ORGANIZATION || key.contains("/") || key.contains("\\") {
+        return .None
+    }
+    .Some(std.path.join(f.shops(), "${adopt.REPLICA_PREFIX}$key${adopt.REPLICA_SUFFIX}"))
+}
+
+pub fn Membership.member(m: Membership) -> shop.Member {
+    shop.Member { organization_id: shop.Id.new(m.organization_id), user_id: shop.Id.new(m.user_id) }
+}
+
+pub fn Files.chosen(f: Files) -> Option<ShopKind> needs { std.sys.Fs } {
+    try {
+        .Some(std.json.decode<Choice>(f.read("shop.json") ?? "")?.active)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Files.choose(f: Files, kind: ShopKind) -> bool needs { std.sys.Fs } {
+    f.write("shop.json", std.json.encode(Choice { active: kind }))
+}
+
+/// Which shop to open, and whether to ask the person to sign in over it.
+@derive(Copy, Eq, Show)
+pub struct Opening {
+    pub kind: ShopKind
+    pub sign_in: bool
+}
+
+/// `deviceWorkspaceAfter` and `hostAccess` of today's app, for the state the files are in.
+pub fn opening(signed_in: bool, chosen: Option<ShopKind>, stocked: bool) -> Opening {
+    if signed_in {
+        return Opening { kind: chosen ?? .Organization, sign_in: false }
+    }
+    let left = chosen == .Some(.Organization) && !stocked
+    Opening { kind: .Local, sign_in: left }
+}

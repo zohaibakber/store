@@ -1,0 +1,106 @@
+namespace desktop
+
+/// What the sidebar says about sync, from `domain/SyncStatus.ts` of today's app.
+@derive(Eq)
+pub enum SyncState {
+    SavedLocally
+    PendingConfirmation
+    CaughtUp
+    Rejected { key: str, label: str }
+    StorageError(str)
+    UpdateRequired(str)
+    RecoveryRequired(str)
+}
+
+pub fn sync_state(health: sync.Health, activity: replica.Activity) -> SyncState {
+    match health {
+        .StorageError { message } => return .StorageError(message.clone())
+        .UpdateRequired { message } => return .UpdateRequired(message.clone())
+        .RecoveryRequired { message } => return .RecoveryRequired(message.clone())
+        .Running { .. } => {}
+    }
+    if activity.rejected is .Some(latest) {
+        return .Rejected { key: latest.operation_id.clone(), label: rejection_label(latest, activity.rejected_count) }
+    }
+    if activity.accepted > 0 {
+        .PendingConfirmation
+    } else if activity.unsent > 0 {
+        .SavedLocally
+    } else {
+        .CaughtUp
+    }
+}
+
+pub fn SyncState.halted(s: SyncState) -> bool {
+    s is .StorageError(_) || s is .UpdateRequired(_) || s is .RecoveryRequired(_)
+}
+
+pub fn SyncState.retryable(s: SyncState) -> bool {
+    s is .StorageError(_) || s is .RecoveryRequired(_)
+}
+
+/// The words for a state that needs the person, and nothing for one that does not.
+pub fn SyncState.issue(s: SyncState) -> Option<str> {
+    match s {
+        .Rejected { label, .. } => .Some(label.clone())
+        .StorageError(message) => .Some(message.clone())
+        .RecoveryRequired(message) => .Some(message.clone())
+        .UpdateRequired(message) => .Some("Update required. $message")
+        .SavedLocally | .PendingConfirmation | .CaughtUp => .None
+    }
+}
+
+priv fn rejection_label(rejected: replica.Rejected, count: u64) -> str {
+    let label = "${subject(rejected.command)}: ${reason(rejected.code)}. ${rejected.message}"
+    if count > 1 { "$label ${count - 1} more not saved." } else { label }
+}
+
+priv fn subject(command: shop.Command) -> str {
+    let .CatalogWrite { payload } = command else { return "Sale" }
+    let line = false
+    let batch = false
+    let order = false
+    let supplier = false
+    for write in payload.writes {
+        match write {
+            .PurchaseOrderItem(_) => line = true
+            .PurchaseOrder(_) => order = true
+            .Supplier(_) => supplier = true
+            .Batch(.Upsert { receipt: .Some(_), .. }) => {
+                batch = true
+                line = true
+            }
+            .Batch(_) => batch = true
+            .Category(_) | .Product(_) => {}
+        }
+    }
+    if line && batch {
+        "Delivery"
+    } else if line || order {
+        "Purchase order"
+    } else if supplier {
+        "Supplier"
+    } else {
+        "Stock change"
+    }
+}
+
+priv fn reason(code: shop.Refusal.Code) -> str {
+    match code {
+        .InvalidOperation => "Not allowed"
+        .InsufficientStock => "Not enough stock"
+        .InvoiceIdentityConflict => "Invoice number already used"
+        .EntityConflict => "Changed on another device"
+        .EntityRelationInvalid => "Linked item is missing"
+        .SupplierHasOrders => "Supplier still has purchase orders"
+        .PurchaseOrderTransitionInvalid => "Order status changed on another device"
+        .PurchaseOrderNotOpen => "Order is already closed or cancelled"
+        .PurchaseOrderNotDraft => "Only a draft order can be deleted"
+        .PurchaseOrderHasItems => "Remove the order's lines first"
+        .PurchaseOrderItemQuantityInvalid => "Pack size changed; enter the quantity again"
+        .PurchaseOrderItemReceived => "Line already has received stock"
+        .PurchaseOrderReceiptProductMismatch => "Delivery is for a different product"
+        .ReplicaSchemaOutdated => "Update Tabaaq on your other devices first"
+        _ => "Rejected"
+    }
+}

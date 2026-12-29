@@ -80,7 +80,9 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let surface = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.fg) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: surface }) { mut v =>
-        if m.gate is .None {
+        if m.shop.switching {
+            waiting(m, mut v, t)
+        } else if m.gate is .None {
             v.rect("blank", ui.Box { w: .Fill, h: .Fill, style: surface })
         } else if m.covered() || m.history.current is .SignIn {
             v.col("alone", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -89,7 +91,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         } else {
             main_frame(m, mut v, t)
         }
-        if !m.covered() {
+        if !m.shop.switching && !m.covered() {
             if m.allowed() { draw_overlay(m.screen, m, mut v) }
             if m.search is .Some(search) { search_draw(search, m, mut v) }
             recovery(m, mut v, t)
@@ -106,7 +108,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
 }
 
 priv fn dialog_on_show(m: Model) -> Option<Dialog> {
-    if m.covered() { return .None }
+    if m.shop.switching || m.covered() { return .None }
     if !m.recovery_code.is_empty() {
         .Some(.Recovery)
     } else if m.search is .Some(_) {
@@ -120,7 +122,7 @@ priv fn dialog_on_show(m: Model) -> Option<Dialog> {
 
 /// Where the keyboard belongs, if what is on show has an opinion.
 pub fn focus_of(m: Model) -> Option<ui.Id> {
-    if m.gate is .None { return .None }
+    if m.shop.switching || m.gate is .None { return .None }
     match dialog_on_show(m) {
         .Some(.Recovery) => .Some(panel_id(.Recovery).child("written").child("action"))
         .Some(.Search) => if m.search is .Some(search) { search_focus(search) } else { .None }
@@ -149,7 +151,7 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
         items.push(kit.NavItem { label: list[i].label.clone(), icon: list[i].icon })
         if list[i].press is .Go(route) && route.area() == area { current = i }
     }
-    kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => pressed(list[i].press) }) { mut v =>
+    kit.shell_framed(mut v, "shell", items.view_of(), current, t, { i => pressed(list[i].press) }, { mut v => sidebar_head(m, mut v, t) }, { mut v => sidebar_foot(m, mut v, t) }) { mut v =>
         let back: Option<Msg> = if m.history.past.is_empty() { .None } else { .Some(.Back) }
         let named: Option<str> = if m.allowed() { screen_title(m.screen, m) } else { .None }
         let title = if m.history.current is .SettingsSection { .. } { "Settings" } else { named ?? m.history.current.title() }
@@ -157,14 +159,32 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
         kit.page_header(mut v, "header", title, width, back, t) { mut v =>
             if m.allowed() { draw_actions(m.screen, m, mut v) }
         }
+        shop_banners(m, mut v, t)
         let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
-                if !m.allowed() {
+            if first_sync(m, mut v, t) {
+            } else if !m.allowed() {
                 forbidden(m, mut v, t)
             } else if m.history.current is .SettingsSection { .. } {
                 settings_frame(m, mut v, t)
             } else {
                 draw_screen(m.screen, m, mut v)
+            }
+        }
+    }
+}
+
+/// While no shop is open: moving today's records over, opening another, or nothing could be opened.
+priv fn waiting(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    v.col("waiting", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed { pt: 384.0 }, h: .Hug, gap: 8.0 }) { mut v =>
+            v.describe_live_polite()
+            if !m.shop.unavailable.is_empty() {
+                kit.paragraph(mut v, "title", "Tabaaq could not open a shop", kit.TEXT_BASE, .Medium, t.fg, .Center)
+                kit.paragraph(mut v, "words", m.shop.unavailable, kit.TEXT_SM, .Regular, t.muted_fg, .Center)
+            } else if m.shop.adopting {
+                kit.paragraph(mut v, "title", "Moving your records", kit.TEXT_BASE, .Medium, t.fg, .Center)
+                kit.paragraph(mut v, "words", "Keep Tabaaq open until this finishes. The records of the earlier app stay as they are.", kit.TEXT_SM, .Regular, t.muted_fg, .Center)
             }
         }
     }
