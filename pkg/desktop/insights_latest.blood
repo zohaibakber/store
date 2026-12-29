@@ -19,7 +19,7 @@ priv fn expiring_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t:
                 for i in 0..shown {
                     let batch = summary.expiring[i]
                     let cells: Vec<DashCell> = [DashCell { text: name_of(batch.name) }]
-                    if with_batch { cells.push(DashCell { text: batch_label(batch), color: .Some(t.muted_fg) }) }
+                    if with_batch { cells.push(DashCell { text: batch.batch_number.clone() ?? "—", color: .Some(t.muted_fg) }) }
                     cells.push(DashCell { text: count_of(batch.units) })
                     cells.push(if batch.at_risk_units > 0 {
                         DashCell { text: count_of(batch.at_risk_units), color: .Some(t.warning_fg) }
@@ -75,9 +75,3 @@ priv fn recent_row(line: RecentLine, index: u64, columns: [DashColumn], inner: f
     dash_row(mut v, index, line.number, .Invoice { invoice_id: line.id.clone() }, columns, cells, inner, 0.0, t) { mut _v => {} }
 }
 
-priv fn batch_label(batch: insights.ExpiringBatch) -> str {
-    match batch.batch_number {
-        .Some(number) => number.clone()
-        .None => "—"
-    }
-}

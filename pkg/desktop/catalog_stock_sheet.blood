@@ -33,10 +33,6 @@ pub enum StockMsg {
     Expiry(ExpiryMsg)
 }
 
-priv fn stock_entry(s: StockSheet) -> StockEntry {
-    StockEntry { batch_number: s.number.clone(), expires: s.expiry.day, packs: s.packs.clone(), units: s.units.clone() }
-}
-
 priv fn stock_errors(s: StockSheet) -> Vec<inventory.FieldError> {
     let adding = s.batch is .None
     // The check only asks whether there is a date, so any moment stands for the chosen day.
@@ -56,7 +52,7 @@ priv fn error_of(errors: [inventory.FieldError], field: inventory.Field) -> str 
 pub fn stock_submit(mut s: StockSheet) -> Option<StockEntry> {
     s.submitted = true
     if !stock_errors(s).is_empty() { return .None }
-    .Some(stock_entry(s))
+    .Some(StockEntry { batch_number: s.number.clone(), expires: s.expiry.day, packs: s.packs.clone(), units: s.units.clone() })
 }
 
 pub fn stock_update(mut s: StockSheet, msg: StockMsg) {

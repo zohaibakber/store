@@ -87,10 +87,6 @@ priv fn sale_sheet(m: Model, draft: SaleDraft) -> Sheet {
 
 priv fn sale_money(paisa: u64) -> str { shop.format_price(.Some(shop.Money { paisa })) }
 
-priv fn sale_counted(n: u64, word: str) -> str {
-    "${shop.format_count(n.to_i64())} $word${if n == 1 { "" } else { "s" }}"
-}
-
 /// `3*name` or `3x name` asks for three.
 priv fn sale_query(input: str) -> (u64, str) {
     let text = input.trim()

@@ -122,7 +122,7 @@ priv fn sale_elsewhere(book: SaleBook, draft: str, product: inventory.Product) -
         }
     }
     if units == 0 { return "" }
-    let amount = if product.category.entity.tracks_packs { sale_counted(units, "unit") } else { shop.format_count(units.to_i64()) }
+    let amount = if product.category.entity.tracks_packs { counted(units, "unit") } else { shop.format_count(units.to_i64()) }
     "$amount in ${if sales > 1 { "other sales" } else { "another sale" }}"
 }
 
@@ -231,7 +231,7 @@ priv fn sale_field_keys(mut v: ui.View<Msg>, key: u64) {
 }
 
 priv fn sale_items(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, sheet: Sheet, book: SaleBook, draft: SaleDraft, w: f32) {
-    let detail = if sheet.rows.is_empty() { "" } else { "${sale_counted(sheet.rows.len(), "line")} · ${sale_counted(sheet.units, "unit")}" }
+    let detail = if sheet.rows.is_empty() { "" } else { "${counted(sheet.rows.len(), "line")} · ${counted(sheet.units, "unit")}" }
     let fixed = COL_NO + COL_BATCH + COL_QTY + COL_PRICE + COL_TOTAL + COL_REMOVE + 6.0 * 8.0 + 16.0
     let product_w = std.num.max(w - fixed, 96.0)
     let today = sale_today(m)

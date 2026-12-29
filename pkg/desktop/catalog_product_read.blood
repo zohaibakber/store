@@ -102,7 +102,7 @@ pub fn product_shown(id: shop.Id<shop.Product>) -> Option<ProductShown> needs { 
     .Some(ProductShown {
         id: product_id
         name
-        recent: RecentProduct { id: found.product.id.text.clone(), name: e.name.text.clone(), strength: e.strength.clone(), category: found.category.entity.name.text.clone() }
+        recent: recent_of(found)
         summary: std.text.join(parts, " · ")
         category
         tracks_packs

@@ -126,7 +126,7 @@ priv fn one_draw(s: InvoicePage, m: Model, mut v: ui.View<Msg>) {
     let product_w = std.num.max(w - ONE_BATCH - ONE_QTY - ONE_MONEY * 2.0 - 4.0 * 8.0 - 34.0, 160.0)
     v.col("invoice", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0 }) { mut v =>
         kit.clipped(mut v, "about", one_description(view), w, kit.TEXT_SM, .Regular, t.muted_fg)
-        let detail = "${sale_counted(view.items.len(), "line")} · ${sale_counted(units, "unit")}"
+        let detail = "${counted(view.items.len(), "line")} · ${counted(units, "unit")}"
         kit.section(mut v, "items", "Items", detail, t, { mut _v => {} }) { mut v =>
             one_row(mut v, t, "head", product_w, ["Product", "Batch", "Qty", "Unit price", "Total"], kit.TEXT_XS, t.muted_fg)
             for i in 0..paper.lines.len() {

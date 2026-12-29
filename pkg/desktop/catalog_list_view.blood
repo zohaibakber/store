@@ -66,8 +66,7 @@ priv fn status_cell(m: Model, plans: Read, id: str) -> kit.Cell {
     if m.answer(plans) is .Some(.Insights(.Products(found))) && found is .Some(rows) {
         for plan in rows {
             if plan.product_id.text == id {
-                let (label, tone) = stock_status(plan.status)
-                return kit.Cell { text: label, tone: .Some(tone) }
+                return kit.Cell { text: status_label(plan.status), tone: .Some(status_tone(plan.status)) }
             }
         }
     }

@@ -172,7 +172,7 @@ priv fn sale_parked_label(parked: [Parked]) -> str {
     for i in 0..parked.len {
         if parked[i].from != one { same = false }
     }
-    let sales = sale_counted(parked.len, "sale")
+    let sales = counted(parked.len, "sale")
     if same { "${parked[0].name}: $sales" } else { "Other staff: $sales" }
 }
 
@@ -234,7 +234,7 @@ priv fn discard_dialog(id: str, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let detail = if draft.lines.is_empty() {
         "${draft.label()} has no items yet. It will not be saved."
     } else {
-        "${draft.label()} has ${sale_counted(draft.lines.len(), "line")} worth ${sale_money(sheet.total)}. It will not be saved."
+        "${draft.label()} has ${counted(draft.lines.len(), "line")} worth ${sale_money(sheet.total)}. It will not be saved."
     }
     kit.dialog(mut v, Dialog.Confirm.key(), "Discard this sale?", t, to_sale(.Cancel)) { mut v =>
         kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
@@ -254,7 +254,7 @@ priv fn parked_dialog(busy: bool, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
                 v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, gap: 12.0, align: .Center }) { mut v =>
                     v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                         kit.clipped(mut v, "label", parked[i].label, 264.0, kit.TEXT_SM, .Regular, t.fg)
-                        kit.clipped(mut v, "who", "${parked[i].name} · ${sale_counted(parked[i].lines, "line")}", 264.0, kit.TEXT_XS, .Regular, t.muted_fg)
+                        kit.clipped(mut v, "who", "${parked[i].name} · ${counted(parked[i].lines, "line")}", 264.0, kit.TEXT_XS, .Regular, t.muted_fg)
                     }
                     kit.button(mut v, "take", "Take over", kit.ButtonSpec { disabled: busy }, t, to_sale(.TakeOver { from: held.clone(), id: id.clone() }))
                 }
