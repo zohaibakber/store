@@ -1,0 +1,146 @@
+namespace desktop
+
+/// A batch as the sheet holds it before it is sent.
+pub struct StockEntry {
+    pub batch_number: str
+    pub expires: Option<kit.Day>
+    pub packs: str
+    pub units: str
+}
+
+pub fn batch_form(entry: StockEntry) -> inventory.BatchForm needs { std.sys.Clock } {
+    let expires_at: Option<u64> = .None
+    if entry.expires is .Some(day) { expires_at = .Some(catalog_midnight_ms(day)) }
+    inventory.BatchForm { batch_number: entry.batch_number.clone(), expires_at, packs: entry.packs.clone(), units: entry.units.clone() }
+}
+
+pub struct StockSheet {
+    /// The batch being corrected, or `.None` for new stock.
+    pub batch: Option<str>
+    pub tracks_packs: bool
+    pub today: kit.Day
+    pub number: str
+    pub expiry: ExpiryField
+    pub packs: str
+    pub units: str
+    pub submitted: bool = false
+}
+
+pub enum StockMsg {
+    Number(str)
+    Packs(str)
+    Units(str)
+    Expiry(ExpiryMsg)
+}
+
+priv fn stock_entry(s: StockSheet) -> StockEntry {
+    StockEntry { batch_number: s.number.clone(), expires: s.expiry.day, packs: s.packs.clone(), units: s.units.clone() }
+}
+
+priv fn stock_errors(s: StockSheet) -> Vec<inventory.FieldError> {
+    let adding = s.batch is .None
+    // The check only asks whether there is a date, so any moment stands for the chosen day.
+    let expires_at: Option<u64> = if s.expiry.day is .Some(_) { .Some(1) } else { .None }
+    let form = inventory.BatchForm { batch_number: s.number.clone(), expires_at, packs: s.packs.clone(), units: s.units.clone() }
+    form.check(s.tracks_packs, if adding { .Adding } else { .Correcting })
+}
+
+priv fn error_of(errors: [inventory.FieldError], field: inventory.Field) -> str {
+    for i in 0..errors.len {
+        if errors[i].field == field { return errors[i].message.clone() }
+    }
+    ""
+}
+
+/// The entry to send, or `.None` with the errors now shown.
+pub fn stock_submit(mut s: StockSheet) -> Option<StockEntry> {
+    s.submitted = true
+    if !stock_errors(s).is_empty() { return .None }
+    .Some(stock_entry(s))
+}
+
+pub fn stock_update(mut s: StockSheet, msg: StockMsg) {
+    match msg {
+        .Number(text) => s.number = text.clone()
+        .Packs(text) => s.packs = digits(text, 9)
+        .Units(text) => s.units = digits(text, 9)
+        .Expiry(own) => expiry_update(mut s.expiry, own, s.today)
+    }
+}
+
+pub fn stock_title(s: StockSheet) -> str {
+    if s.batch is .None { "Add stock" } else if s.tracks_packs { "Edit batch" } else { "Edit stock" }
+}
+
+priv fn stock_about(s: StockSheet) -> str {
+    if s.batch is .None {
+        if s.tracks_packs { "Record sealed packs and loose units separately for this batch." } else { "How many arrived, and when they expire." }
+    } else if s.tracks_packs {
+        "Correct the batch number, expiry date or counts. A changed count is recorded as a stock adjustment."
+    } else {
+        "Correct the expiry date or the quantity. A changed count is recorded as a stock adjustment."
+    }
+}
+
+priv struct CountText {
+    key: str
+    label: str
+}
+
+priv fn quantity(mut v: ui.View<Msg>, t: kit.Theme, words: CountText, value: str, error: str, width: f32, send: |move str| -> Msg) {
+    v.col(words.key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 4.0 }) { mut v =>
+        kit.labelled(mut v, "field", words.label, t) { mut v =>
+            kit.input(mut v, "control", words.label, value, kit.FieldLook { invalid: !error.is_empty() }, t, send)
+        }
+        problem(mut v, t, "error", error)
+    }
+}
+
+pub const STOCK_HALF: f32 = 168.0
+
+/// Where the keyboard goes when the sheet opens: the first field it has.
+pub fn stock_focus(s: StockSheet) -> ui.Id {
+    let body = ui.key("app").child(Dialog.Form.key()).child("edge").child("panel")
+    let row = body.child("first")
+    if s.tracks_packs { field_at(row.child("number"), "field") } else { field_at(row.child("units"), "field") }
+}
+
+pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, send: |move StockMsg| -> Msg, move save: Msg, move cancel: Msg) {
+    let errors: Vec<inventory.FieldError> = []
+    if s.submitted { errors = stock_errors(s) }
+    note(mut v, t, "about", stock_about(s))
+    let number_error = error_of(errors.view_of(), .BatchNumber)
+    let packs_error = error_of(errors.view_of(), .PackQuantity)
+    let units_error = error_of(errors.view_of(), .UnitQuantity)
+    let units_label = if s.tracks_packs { "Loose units" } else { "Quantity" }
+    v.row("first", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+        if s.tracks_packs {
+            v.col("number", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug, gap: 4.0 }) { mut v =>
+                kit.labelled(mut v, "field", "Batch number", t) { mut v =>
+                    kit.input(mut v, "control", "Optional", s.number, kit.FieldLook { invalid: !number_error.is_empty() }, t, { move text => send(.Number(text)) })
+                }
+                problem(mut v, t, "error", number_error)
+            }
+        } else {
+            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+        }
+        v.col("date", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>
+            expiry_draw(mut v, t, s.expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
+        }
+    }
+    // A sheet paints what follows over a popup, so the fields below step out of the calendar's way.
+    if s.expiry.calendar.open {
+        v.col("room", ui.Box { h: .Fixed { pt: 264.0 } }) { mut _v => {} }
+    }
+    if s.tracks_packs {
+        v.row("second", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+            quantity(mut v, t, CountText { key: "packs", label: "Sealed packs" }, s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })
+            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+        }
+    }
+    v.space()
+    let label = if s.batch is .None { "Add stock" } else { "Save changes" }
+    v.key(.Enter, ui.Mods {}, save.clone())
+    primary(mut v, t, "save", label, busy, move save)
+    kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, move cancel)
+}

@@ -1,0 +1,164 @@
+namespace desktop
+
+pub struct Renaming {
+    pub id: str
+    pub typed: str
+    pub was: str
+}
+
+pub struct Removing {
+    pub id: str
+    pub name: str
+}
+
+pub struct CategoriesPage {
+    pub name: str = ""
+    pub packs: bool = true
+    pub renaming: Option<Renaming> = .None
+    pub removing: Option<Removing> = .None
+    pub explained: bool = false
+    pub busy: bool = false
+    /// What the command in flight will say when it is done.
+    pub saying: str = ""
+    pub adding: bool = false
+}
+
+pub enum CategoriesMsg {
+    Name(str)
+    Packs(bool)
+    Add
+    Clear
+    Rename(str)
+    Typed(str)
+    Commit
+    Cancel
+    Sold { id: str, packs: bool }
+    AskDelete(str)
+    Delete
+    Close
+    Explain
+}
+
+pub fn CategoriesPage.start() -> CategoriesPage { CategoriesPage {} }
+
+priv fn category_row(m: Model, id: str) -> Option<(str, bool)> {
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        for row in rows {
+            if row.id.text == id {
+                let name: str = row.entity.name.text.clone()
+                return .Some((name, row.entity.tracks_packs))
+            }
+        }
+    }
+    .None
+}
+
+pub fn category_taken(m: Model, name: str, but: str) -> bool {
+    let wanted = std.text.lower(name.trim())
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        for row in rows {
+            let held: str = row.entity.name.text.clone()
+            if row.id.text != but && std.text.lower(held.trim()) == wanted { return true }
+        }
+    }
+    false
+}
+
+priv fn commit_rename(mut s: CategoriesPage, m: Model, mut t: Turn) {
+    let renaming = std.mem.replace(mut s.renaming, .None)
+    let .Some(r) = renaming else { return }
+    let name: str = r.typed.trim().clone()
+    if name.is_empty() || name == r.was { return }
+    if category_taken(m, name, r.id) {
+        t.toast("$name already exists")
+        return
+    }
+    let .Some(held) = category_row(m, r.id) else { return }
+    s.saying = "Category renamed"
+    s.busy = true
+    t.run(.Catalog(.UpdateCategory { id: shop.Id.new(r.id), name, tracks_packs: held.1 }))
+}
+
+pub fn categories_update(mut s: CategoriesPage, msg: CategoriesMsg, m: Model, mut t: Turn) {
+    if !m.permits(.ManageStock) { return }
+    match msg {
+        .Name(text) => s.name = text.clone()
+        .Packs(packs) => s.packs = packs
+        .Add => {
+            let name: str = s.name.trim().clone()
+            if s.busy || name.is_empty() || category_taken(m, name, "") { return }
+            s.saying = "$name added"
+            s.busy = true
+            s.adding = true
+            t.run(.Catalog(.CreateCategory { name, tracks_packs: s.packs }))
+        }
+        .Clear => s.name = ""
+        .Rename(id) => {
+            commit_rename(mut s, m, mut t)
+            if category_row(m, id) is .Some(held) {
+                s.renaming = .Some(Renaming { id: id.clone(), typed: held.0.clone(), was: held.0.clone() })
+                t.focus(rename_field(id))
+            }
+        }
+        .Typed(text) => {
+            if std.mem.replace(mut s.renaming, .None) is .Some(r) {
+                s.renaming = .Some(Renaming { id: r.id.clone(), typed: text.clone(), was: r.was.clone() })
+            }
+        }
+        .Commit => commit_rename(mut s, m, mut t)
+        .Cancel => s.renaming = .None
+        .Sold { id, packs } => {
+            if s.busy { return }
+            if category_row(m, id) is .Some(held) && held.1 != packs {
+                s.saying = ""
+                s.busy = true
+                t.run(.Catalog(.UpdateCategory { id: shop.Id.new(id), name: held.0.clone(), tracks_packs: packs }))
+            }
+        }
+        .AskDelete(id) => {
+            if category_row(m, id) is .Some(held) { s.removing = .Some(Removing { id: id.clone(), name: held.0.clone() }) }
+        }
+        .Delete => {
+            if s.busy { return }
+            if std.mem.replace(mut s.removing, .None) is .Some(r) {
+                s.saying = "${r.name} deleted"
+                s.busy = true
+                t.run(.Catalog(.DeleteCategory { id: shop.Id.new(r.id) }))
+            }
+        }
+        .Close => s.removing = .None
+        .Explain => s.explained = !s.explained
+    }
+}
+
+pub fn categories_done(mut s: CategoriesPage, outcome: Outcome, _m: Model, mut t: Turn) {
+    s.busy = false
+    let adding = s.adding
+    s.adding = false
+    if outcome is .Failed { message, .. } {
+        t.toast(message)
+        return
+    }
+    if adding {
+        s.name = ""
+        t.focus(category_name_field())
+    }
+    if !s.saying.is_empty() { t.toast(s.saying) }
+}
+
+pub fn category_name_field() -> ui.Id {
+    catalog_page_id().child("categories").child("list").child("new").child("name").child("field").child("input")
+}
+
+priv fn rename_field(id: str) -> ui.Id {
+    catalog_page_id().child("categories").child("list").child("row-$id").child("name").child("field").child("input")
+}
+
+pub fn categories_focus(s: CategoriesPage) -> Option<ui.Id> {
+    if s.removing is .Some(_) { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
+    .Some(category_name_field())
+}
+
+pub fn categories_dialog(s: CategoriesPage) -> Option<Dialog> {
+    if s.removing is .Some(_) { .Some(.Confirm) } else { .None }
+}

@@ -1,0 +1,13 @@
+/// Every part of `kit` on screen, for looking at them.
+Package {
+    name: "gallery"
+    version: "0.1.0"
+    entry: "gallery.main"
+    caps: [.Env, .Fs, .Process]
+    deps: [
+        Dep { name: "kit", caps: [.Env, .Fs, .Process], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

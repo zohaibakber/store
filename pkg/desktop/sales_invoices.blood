@@ -1,0 +1,177 @@
+namespace desktop
+
+priv const INVOICES_DEBOUNCE_MS: i64 = 150
+priv const FOOT_H: f32 = 40.0
+
+/// The page of invoices that was asked for.
+@derive(Eq)
+pub struct InvoiceAsk {
+    pub customer: str
+    pub by_number: bool
+    pub ascending: bool
+    pub page: u64
+}
+
+pub struct InvoiceList {
+    pub typed: str
+    pub serial: u64 = 0
+    pub rows: kit.TableState = kit.TableState {}
+    pub shown: Option<InvoiceAsk> = .None
+}
+
+pub enum InvoiceListMsg {
+    Typed(str)
+    Settled(u64)
+    Sort(u64)
+    Previous
+    Next
+    Table(kit.TableMsg)
+}
+
+priv fn to_invoices(move msg: InvoiceListMsg) -> Msg { .Screen(.Sales(.List(move msg))) }
+
+priv fn invoices_start(q: str) -> InvoiceList { InvoiceList { typed: q.clone() } }
+
+priv fn invoices_asked(m: Model) -> InvoiceAsk {
+    match m.history.current {
+        .Invoices { q, by_number, ascending, page } => InvoiceAsk { customer: q.clone(), by_number, ascending, page }
+        _ => InvoiceAsk { customer: "", by_number: false, ascending: false, page: 0 }
+    }
+}
+
+priv fn invoices_page_read(ask: InvoiceAsk) -> Read {
+    .Sales(.Page { customer: ask.customer.clone(), by_number: ask.by_number, ascending: ask.ascending, page: ask.page })
+}
+
+priv fn invoices_count_read(ask: InvoiceAsk) -> Read { .Sales(.Count { customer: ask.customer.clone() }) }
+
+priv fn invoices_reads(s: InvoiceList, m: Model) -> Vec<Read> {
+    let asked = invoices_asked(m)
+    let reads: Vec<Read> = [invoices_page_read(asked), invoices_count_read(asked)]
+    if s.shown is .Some(shown) && shown != asked {
+        reads.push(invoices_page_read(shown))
+        reads.push(invoices_count_read(shown))
+    }
+    reads
+}
+
+priv fn invoices_answered(mut s: InvoiceList, m: Model) {
+    let asked = invoices_asked(m)
+    if m.answer(invoices_page_read(asked)) is .None || m.answer(invoices_count_read(asked)) is .None { return }
+    if s.shown is .Some(shown) && shown == asked { return }
+    s.shown = .Some(move asked)
+    s.rows = kit.TableState {}
+}
+
+priv fn invoices_ask(s: InvoiceList, m: Model) -> InvoiceAsk {
+    if s.shown is .Some(shown) { shown.clone() } else { invoices_asked(m) }
+}
+
+priv fn invoices_count(m: Model, ask: InvoiceAsk) -> u64 {
+    if m.answer(invoices_count_read(ask)) is .Some(.Sales(.Count(found))) { found } else { 0 }
+}
+
+priv fn invoices_route(q: str, by_number: bool, ascending: bool, page: u64) -> Route {
+    .Invoices { q: q.clone(), by_number, ascending, page }
+}
+
+priv fn invoices_update(mut s: InvoiceList, msg: InvoiceListMsg, m: Model, mut t: Turn) {
+    let asked = invoices_asked(m)
+    match msg {
+        .Typed(text) => {
+            s.typed = text.clone()
+            s.serial += 1
+            t.after(INVOICES_DEBOUNCE_MS, .Screen(.Sales(.List(.Settled(s.serial)))))
+        }
+        .Settled(serial) => {
+            if serial == s.serial { t.replace(invoices_route(s.typed, asked.by_number, asked.ascending, 0)) }
+        }
+        .Sort(column) => {
+            let by_number = column == 0
+            // Ascending, then descending, then back to newest first.
+            let next = if asked.by_number != by_number {
+                invoices_route(asked.customer, by_number, true, 0)
+            } else if asked.ascending {
+                invoices_route(asked.customer, by_number, false, 0)
+            } else {
+                invoices_route(asked.customer, false, false, 0)
+            }
+            t.replace(next)
+        }
+        .Previous => {
+            if asked.page > 0 { t.go(invoices_route(asked.customer, asked.by_number, asked.ascending, asked.page - 1)) }
+        }
+        .Next => t.go(invoices_route(asked.customer, asked.by_number, asked.ascending, asked.page + 1))
+        .Table(sent) => {
+            let ask = invoices_ask(s, m)
+            let .Some(.Sales(.Page(found))) = m.answer(invoices_page_read(ask)) else { return }
+            if s.rows.apply(sent, found.len()) is .Some(.Open(i)) { t.go(.Invoice { invoice_id: found[i].id.clone() }) }
+        }
+    }
+}
+
+priv fn invoices_draw(s: InvoiceList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let ask = invoices_ask(s, m)
+    let w = kit.page_width(v.width()) - kit.PAGE_PAD * 2.0
+    let frame = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(1.0), clip_children: true })
+    v.col("invoices", ui.Box { h: .Hug, style: frame }) { mut v =>
+        let inner = w - 2.0
+        let .Some(.Sales(.Page(found))) = m.answer(invoices_page_read(ask)) else {
+            let pad = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+            v.col("loading", ui.Box { h: .Hug, gap: 16.0, style: pad }) { mut v =>
+                for i in 0..8 {
+                    v.row_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "row", .Fill, 24.0, t) }
+                }
+            }
+            return
+        }
+        let cols: Vec<kit.Column> = [
+            kit.Column { title: "Invoice", width: 120.0 }
+            kit.Column { title: "Created", width: 176.0 }
+            kit.Column { title: "Customer" }
+            kit.Column { title: "Items", width: 80.0, numeric: true }
+            kit.Column { title: "Total", width: 152.0, numeric: true }
+        ]
+        let count = invoices_count(m, ask)
+        let title = if ask.customer.is_empty() { "No invoices yet." } else { "No invoices match your search." }
+        let room = v.height() - kit.HEADER_H - kit.PAGE_PAD * 2.0 - FOOT_H - 2.0
+        let full = kit.TABLE_HEAD_H + 1.0 + found.len().to_f32() * kit.ROW_H
+        let h = if found.is_empty() { 200.0 } else { std.num.max(std.num.min(full, room), 160.0) }
+        v.col("table", ui.Box { h: .Fixed { pt: h } }) { mut v =>
+            kit.sorted_table(mut v, "rows", "Invoices", kit.Blank { icon: .Invoice01, title, detail: "" }, cols.view_of(), [true, true, false, false, false], kit.Order { column: if ask.by_number { 0 } else { 1 }, ascending: ask.ascending }, found.len(), s.rows, inner, t, { i, c => invoices_cell(found[i], c) }, { sent => to_invoices(.Table(sent)) }, { c => to_invoices(.Sort(c)) })
+        }
+        if count > 0 { invoices_foot(mut v, t, ask.page, count) }
+    }
+}
+
+priv fn invoices_cell(row: InvoiceRow, column: u64) -> kit.Cell {
+    let text = match column {
+        0 => row.number.clone()
+        1 => row.when.clone()
+        2 => row.customer.clone() ?? "Walk-in customer"
+        3 => shop.format_count(row.items.to_i64())
+        _ => row.total.clone()
+    }
+    kit.Cell { text }
+}
+
+priv fn invoices_foot(mut v: ui.View<Msg>, t: kit.Theme, page: u64, count: u64) {
+    kit.rule(mut v, "rule", t)
+    let first = page * SALE_PAGE + 1
+    let last = std.num.min((page + 1) * SALE_PAGE, count)
+    v.row("foot", ui.Box { h: .Fixed { pt: FOOT_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        kit.text(mut v, "range", "${shop.format_count(first.to_i64())}–${shop.format_count(last.to_i64())} of ${shop.format_count(count.to_i64())}", kit.TEXT_XS, .Regular, t.muted_fg)
+        v.space()
+        if count > SALE_PAGE {
+            kit.button(mut v, "previous", "Previous", kit.ButtonSpec { size: .Sm, disabled: page == 0 }, t, to_invoices(.Previous))
+            kit.button(mut v, "next", "Next", kit.ButtonSpec { size: .Sm, disabled: last >= count }, t, to_invoices(.Next))
+        }
+    }
+}
+
+priv fn invoices_actions(s: InvoiceList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.input(mut v, "search", "Search invoices", s.typed, kit.FieldLook { w: .Fixed { pt: 256.0 }, icon: .Some(.Search01) }, t, { move text => to_invoices(.Typed(text)) })
+    kit.button(mut v, "new", "New sale", kit.ButtonSpec { kind: .Default, icon: .Some(.PlusSignCircle) }, t, .Go(new_sale()))
+}

@@ -1,0 +1,9 @@
+namespace kit
+
+test "the fonts are looked for beside the program" {
+    provide { std.sys.Env.Test, std.sys.SystemProcess } {
+        let dir = fonts_dir()
+        assert dir.ends_with("fonts")
+        assert dir != "fonts"
+    }
+}

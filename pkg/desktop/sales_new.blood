@@ -1,0 +1,557 @@
+namespace desktop
+
+priv const SEARCH_WAIT_MS: i64 = 150
+priv const SEARCH_LIMIT: u64 = 20
+priv const CUSTOMER_LIMIT: u64 = 200
+
+/// The list open on a line, for its batch or its unit.
+@derive(Copy)
+pub struct LineMenu {
+    pub key: u64
+    pub unit: bool
+    pub list: kit.ListState
+}
+
+/// New Sale. The sale itself is in [[Model.drafts]].
+pub struct NewSale {
+    /// A product to add on arrival.
+    pub add: str
+    pub query: str = ""
+    /// The search being read, and the one whose results are on show.
+    pub asked: str = ""
+    pub shown: str = ""
+    pub typing: u64 = 0
+    pub list: kit.ListState = kit.ListState {}
+    pub pick_when_found: bool = false
+    pub menu: Option<LineMenu> = .None
+    /// The draft being issued.
+    pub busy: str = ""
+    /// The invoice just issued, until it is read, and whether to stay here after it.
+    pub issued: str = ""
+    pub stays: bool = false
+    pub discarding: str = ""
+    pub parked: bool = false
+    pub taking: str = ""
+    pub taken_from: str = ""
+    pub arrived: bool = false,
+    pub recents: Option<Vec<RecentProduct>> = .None
+    pub format: Option<ReceiptFormat> = .None
+}
+
+pub enum NewSaleMsg {
+    Query(str)
+    Search(u64)
+    Found(kit.ListMsg)
+    Recent(str)
+    Customer(str)
+    Discount(str)
+    Quantity { key: u64, text: str }
+    Step { key: u64, up: bool }
+    Price { key: u64, text: str }
+    Menu { key: u64, unit: bool, msg: kit.ListMsg }
+    Remove(u64)
+    FocusSearch
+    Show(str)
+    Jump(u64)
+    Cycle { back: bool }
+    Hold
+    Discard(str)
+    DiscardShown
+    Confirm
+    Cancel
+    Complete
+    Parked(bool)
+    TakeOver { from: str, id: str }
+}
+
+priv fn to_sale(move msg: NewSaleMsg) -> Msg { .Screen(.Sales(.New(move msg))) }
+
+priv fn sale_body_id() -> ui.Id { ui.key("app").child("shell").child("page").child("body").child("sale") }
+
+priv fn sale_search_id() -> ui.Id { kit.field_id(sale_body_id().child("search").child("field")) }
+
+priv fn sale_line_id(key: u64) -> ui.Id { sale_body_id().child("content").child("main").child("items").child("l$key") }
+
+priv fn sale_quantity_id(key: u64) -> ui.Id { kit.field_id(sale_line_id(key).child("qty")) }
+
+priv fn sale_draft(m: Model, drafts: SaleDrafts) -> Option<SaleDraft> {
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return .None }
+    let current = drafts.books[at].current()
+    if current >= drafts.books[at].open.len() { return .None }
+    .Some(drafts.books[at].open[current].clone())
+}
+
+priv fn sale_spare(m: Model, drafts: SaleDrafts) -> str {
+    match m.answer(.Sales(.Spare { used: drafts.used })) {
+        .Some(.Sales(.Spare(id))) => id.clone()
+        _ => ""
+    }
+}
+
+priv fn sale_today(m: Model) -> u64 {
+    match m.answer(.Sales(.Today)) {
+        .Some(.Sales(.Today { ms, .. })) => ms
+        _ => 0
+    }
+}
+
+priv fn sale_offset(m: Model) -> i64 {
+    match m.answer(.Sales(.Today)) {
+        .Some(.Sales(.Today { offset_minutes, .. })) => offset_minutes
+        _ => 0
+    }
+}
+
+priv fn sale_issued_ids(book: SaleBook) -> Vec<str> { [draft.id.clone() for draft in book.open] }
+
+priv fn sale_push_product(mut reads: Vec<Read>, id: str) {
+    let read: Read = .Products { ids: [shop.Id.new(id)] }
+    if !reads.contains(read) { reads.push(move read) }
+}
+
+priv fn sale_reads(s: NewSale, m: Model) -> Vec<Read> {
+    let reads: Vec<Read> = [
+        .Sales(.Spare { used: m.drafts.used })
+        .Sales(.Today)
+        .Kept { key: RECENT_PRODUCTS.clone() }
+        .Kept { key: RECEIPT_FORMAT.clone() }
+    ]
+    if !s.add.is_empty() { sale_push_product(mut reads, s.add) }
+    if m.drafts.book_of(sale_owner(m)) is .Some(at) {
+        for draft in m.drafts.books[at].open {
+            for line in draft.lines { sale_push_product(mut reads, line.product) }
+        }
+        reads.push(.Sales(.Issued { ids: sale_issued_ids(m.drafts.books[at]) }))
+    }
+    if sale_draft(m, m.drafts) is .Some(draft) && draft.lines.is_empty() {
+        if s.recents is .Some(recents) {
+            for recent in recents { sale_push_product(mut reads, recent.id) }
+        }
+    }
+    if !s.asked.is_empty() { reads.push(.Matches { query: s.asked.clone(), limit: SEARCH_LIMIT }) }
+    if !s.shown.is_empty() && s.shown != s.asked { reads.push(.Matches { query: s.shown.clone(), limit: SEARCH_LIMIT }) }
+    if !s.issued.is_empty() { reads.push(.Sales(.Invoice { id: s.issued.clone() })) }
+    reads
+}
+
+priv struct Suggestion {
+    priv id: str
+    priv name: str
+    priv strength: Option<str>
+    priv category: str
+    /// Price and units in stock, for a search result.
+    priv found: Option<(Option<shop.Money>, u64)>
+}
+
+priv fn sale_stock(product: inventory.Product) -> u64 {
+    let n: u64 = 0
+    for batch in product.batches { n += batch.entity.stock().available(.Unit, product.product.entity.units_per_pack) }
+    n
+}
+
+priv fn sale_suggestions(s: NewSale, m: Model) -> Vec<Suggestion> {
+    let (_, term) = sale_query(s.query)
+    let out: Vec<Suggestion> = []
+    if term.is_empty() {
+        if s.recents is .Some(recents) {
+            for r in recents {
+                out.push(Suggestion { id: r.id.clone(), name: r.name.clone(), strength: r.strength.clone(), category: r.category.clone(), found: .None })
+            }
+        }
+        return out
+    }
+    if s.shown.is_empty() { return out }
+    if m.answer(.Matches { query: s.shown.clone(), limit: SEARCH_LIMIT }) is .Some(.Products(found)) {
+        for product in found {
+            let r = recent_of(product)
+            out.push(Suggestion { id: r.id.clone(), name: r.name.clone(), strength: r.strength.clone(), category: r.category.clone(), found: .Some((product.product.entity.unit_price, sale_stock(product))) })
+        }
+    }
+    out
+}
+
+priv fn sale_add(mut s: NewSale, m: Model, mut drafts: SaleDrafts, id: str, quantity: u64, mut t: Turn) {
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    if sale_draft(m, drafts) is .Some(draft) && draft.id == s.busy { return }
+    drafts.add(at, id, quantity)
+    drafts.keep(mut t)
+}
+
+/// Adds the highlighted result, or waits for the results of what has been typed.
+priv fn sale_pick(mut s: NewSale, m: Model, mut drafts: SaleDrafts, index: u64, mut t: Turn) {
+    let (quantity, term) = sale_query(s.query)
+    let found = sale_suggestions(s, m)
+    if !term.is_empty() && (term != s.shown || m.answer(.Matches { query: s.shown.clone(), limit: SEARCH_LIMIT }) is .None) {
+        s.pick_when_found = true
+        s.asked = term.clone()
+        return
+    }
+    if index >= found.len() { return }
+    let id = found[index].id.clone()
+    sale_add(mut s, m, mut drafts, id, quantity, mut t)
+    if s.recents is .Some(recents) {
+        let entry = RecentProduct { id: id.clone(), name: found[index].name.clone(), strength: found[index].strength.clone(), category: found[index].category.clone() }
+        s.recents = .Some(remember(recents, entry, mut t))
+    }
+    s.query = ""
+    s.asked = ""
+    s.shown = ""
+    s.pick_when_found = false
+    s.list = kit.ListState {}
+}
+
+/// Acts on what the reads have found: the first draft, drafts already recorded, a product to add, and
+/// the invoice just issued.
+priv fn sale_answered(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: Turn) {
+    if m.gate is .None { return }
+    let owner = sale_owner(m)
+    let spare = sale_spare(m, drafts)
+    let changed = false
+    if !spare.is_empty() && drafts.ensure(owner, spare) {
+        changed = true
+        spare = ""
+    }
+    if drafts.reclaim(owner, m.role() is .Some(.Owner)) { changed = true }
+    let .Some(at) = drafts.book_of(owner) else { return }
+    if !s.arrived {
+        s.arrived = true
+        t.focus(sale_search_id())
+    }
+    if s.recents is .None && m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) is .Some(.Kept(kept)) {
+        s.recents = .Some(recents_in(kept))
+    }
+    if s.format is .None && m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
+        s.format = .Some(sale_format_of(kept))
+    }
+    if !s.add.is_empty() && m.answer(.Products { ids: [shop.Id.new(s.add)] }) is .Some(.Products(found)) {
+        if found.is_empty() {
+            t.toast("That product is no longer available.")
+        } else {
+            drafts.add(at, s.add, 1)
+            changed = true
+            if s.recents is .Some(recents) {
+                s.recents = .Some(remember(recents, recent_of(found[0]), mut t))
+            }
+        }
+        s.add = ""
+        t.replace(new_sale())
+    }
+    if m.answer(.Sales(.Issued { ids: sale_issued_ids(drafts.books[at]) })) is .Some(.Sales(.Issued(recorded))) {
+        for invoice in recorded {
+            let id = invoice.id.text.clone()
+            if id == s.busy { continue }
+            let .Some(i) = drafts.books[at].index_of(id) else { continue }
+            if drafts.books[at].open.len() == 1 && spare.is_empty() { continue }
+            let customer = drafts.books[at].open[i].customer.trim().clone()
+            let subject = if customer.is_empty() { "Sale ${drafts.books[at].open[i].ordinal}" } else { "The sale for $customer" }
+            drafts.close(at, id, spare)
+            changed = true
+            t.toast("$subject was already recorded as invoice #${shop.format_order_number(invoice.invoice_number)}")
+            break
+        }
+    }
+    if !s.asked.is_empty() && s.asked != s.shown && m.answer(.Matches { query: s.asked.clone(), limit: SEARCH_LIMIT }) is .Some(_) {
+        s.shown = s.asked.clone()
+        s.list.restart()
+        if s.pick_when_found {
+            s.pick_when_found = false
+            sale_pick(mut s, m, mut drafts, 0, mut t)
+        }
+    }
+    if !s.issued.is_empty() && m.answer(.Sales(.Invoice { id: s.issued.clone() })) is .Some(.Sales(.Invoice(found))) {
+        if found is .Some(view) {
+            t.toast("Invoice #${shop.format_order_number(view.invoice.invoice_number)} created")
+            let format = if s.format is .Some(f) { f.clone() } else { ReceiptFormat.standard() }
+            if format.print_after_sale { sale_print(view, format, format.thermal, mut t) }
+        }
+        if !s.stays { t.go(.Invoice { invoice_id: s.issued.clone() }) }
+        s.issued = ""
+        t.focus(sale_search_id())
+    }
+    if changed { drafts.keep(mut t) }
+}
+
+priv fn sale_done(mut s: NewSale, outcome: Outcome, m: Model, mut drafts: SaleDrafts, mut t: Turn) {
+    match outcome {
+        .Saved { id } => {
+            if id == s.busy {
+                let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+                drafts.close(at, id, sale_spare(m, drafts))
+                drafts.keep(mut t)
+                s.issued = id.clone()
+                s.busy = ""
+            } else if id == s.taking {
+                if drafts.book_of(sale_owner(m)) is .Some(at) {
+                    if drafts.books[at].index_of(id) is .Some(i) {
+                        let from = s.taken_from.clone()
+                        t.toast("${drafts.books[at].open[i].label()} taken over from $from")
+                    }
+                }
+                s.taking = ""
+                t.focus(sale_search_id())
+            }
+        }
+        .Failed { message, .. } => {
+            if !s.taking.is_empty() { sale_give_back(mut s, m, mut drafts, mut t) }
+            s.busy = ""
+            t.toast(message)
+            t.focus(sale_search_id())
+        }
+        _ => {}
+    }
+}
+
+priv fn sale_give_back(mut s: NewSale, m: Model, mut drafts: SaleDrafts, mut t: Turn) {
+    let id = s.taking.clone()
+    s.taking = ""
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    for from in 0..drafts.books.len() {
+        let is_source = from != at && sale_member_name(m, drafts.books[from].owner) == s.taken_from
+        if is_source && drafts.hand(at, from, id) {
+            drafts.keep(mut t)
+            return
+        }
+    }
+}
+
+priv fn sale_members(m: Model) -> Vec<staff.Member> {
+    match m.gate {
+        .Some(.Unlocked { staff: members, actor, .. }) => {
+            if staff.role_allows(actor.role, .ManageStock) { members.clone() } else { [] }
+        }
+        _ => []
+    }
+}
+
+priv fn sale_member_name(m: Model, id: str) -> str {
+    for member in sale_members(m) {
+        if "${member.id}" == id { return member.name.clone() }
+    }
+    ""
+}
+
+priv fn sale_line_at(drafts: SaleDrafts, at: u64, key: u64) -> Option<(u64, u64)> {
+    for d in 0..drafts.books[at].open.len() {
+        for l in 0..drafts.books[at].open[d].lines.len() {
+            if drafts.books[at].open[d].lines[l].key == key { return .Some((d, l)) }
+        }
+    }
+    .None
+}
+
+priv fn sale_decimal(text: str) -> str {
+    let out = ""
+    let point = false
+    for c in text.chars() {
+        if out.len() >= 12 { break }
+        if c >= '0' && c <= '9' { std.text.push_char(mut out, c) }
+        if c == '.' && !point {
+            point = true
+            out.push(".")
+        }
+    }
+    out
+}
+
+priv fn sale_cut(text: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        n += if c >= 0x10000 { 2 } else { 1 }
+        if n > CUSTOMER_LIMIT { break }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// Changes to the lines, the customer or the discount of the sale on show.
+priv fn sale_edit(mut s: NewSale, msg: NewSaleMsg, m: Model, mut drafts: SaleDrafts, mut t: Turn) {
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    let d = drafts.books[at].current()
+    if d >= drafts.books[at].open.len() || drafts.books[at].open[d].id == s.busy { return }
+    match msg {
+        .Customer(text) => drafts.books[at].open[d].customer = sale_cut(text)
+        .Discount(text) => drafts.books[at].open[d].discount = sale_decimal(text)
+        .Quantity { key, text } => {
+            let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
+            drafts.books[at].open[d].lines[l].quantity = digits(text, 10)
+        }
+        .Step { key, up } => {
+            let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
+            let now = inventory.parse_count(drafts.books[at].open[d].lines[l].quantity) ?? 0
+            let next = if up { std.num.min(now + 1, shop.MAX_AMOUNT) } else { std.num.max(now.saturating_sub(1), 1) }
+            drafts.books[at].open[d].lines[l].quantity = "$next"
+        }
+        .Price { key, text } => {
+            let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
+            let typed = sale_decimal(text)
+            let pack = drafts.books[at].open[d].lines[l].pack
+            let (product, _) = sale_product(m, drafts.books[at].open[d].lines[l].product)
+            let follows = if product is .Some(p) { typed == sale_suggested(p, pack) && !typed.is_empty() } else { false }
+            drafts.books[at].open[d].lines[l].price = if follows { .None } else { .Some(typed) }
+        }
+        .Menu { key, unit, msg: sent } => {
+            let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
+            let (product, _) = sale_product(m, drafts.books[at].open[d].lines[l].product)
+            let .Some(product) = product else { return }
+            let state = if s.menu is .Some(menu) && menu.key == key && menu.unit == unit { menu.list } else { kit.ListState {} }
+            let choices = sale_batch_choices(product, drafts.books[at].open[d].lines[l])
+            let picked = state.apply(sent, if unit { 2 } else { choices.len() })
+            s.menu = if state.open { .Some(LineMenu { key, unit, list: state }) } else { .None }
+            let .Some(i) = picked else { return }
+            if unit {
+                let pack = i == 1
+                if drafts.books[at].open[d].lines[l].pack == pack { return }
+                drafts.books[at].open[d].lines[l].pack = pack
+                drafts.books[at].open[d].lines[l].price = .None
+            } else {
+                drafts.books[at].open[d].lines[l].batch = choices[i].id.clone()
+            }
+        }
+        .Remove(key) => {
+            let .Some((d, l)) = sale_line_at(drafts, at, key) else { return }
+            let _ = (try drafts.books[at].open[d].lines.remove(l)).ok()
+            let count = drafts.books[at].open[d].lines.len()
+            if count == 0 {
+                t.focus(sale_search_id())
+            } else {
+                t.focus(sale_quantity_id(drafts.books[at].open[d].lines[std.num.min(l, count - 1)].key))
+            }
+        }
+        _ => return
+    }
+    drafts.keep(mut t)
+}
+
+priv fn sale_show(mut s: NewSale, m: Model, mut drafts: SaleDrafts, index: u64, mut t: Turn) {
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    if index >= drafts.books[at].open.len() { return }
+    drafts.books[at].active = drafts.books[at].open[index].id.clone()
+    s.menu = .None
+    drafts.keep(mut t)
+    t.focus(sale_search_id())
+}
+
+priv fn sale_close(mut s: NewSale, m: Model, mut drafts: SaleDrafts, id: str, mut t: Turn) {
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    drafts.close(at, id, sale_spare(m, drafts))
+    s.menu = .None
+    drafts.keep(mut t)
+    t.focus(sale_search_id())
+}
+
+priv fn sale_ask_discard(mut s: NewSale, m: Model, mut drafts: SaleDrafts, id: str, mut t: Turn) {
+    if id == s.busy { return }
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    let .Some(i) = drafts.books[at].index_of(id) else { return }
+    if drafts.books[at].open[i].blank() { sale_close(mut s, m, mut drafts, id, mut t) } else { s.discarding = id.clone() }
+}
+
+priv fn sale_complete(mut s: NewSale, m: Model, drafts: SaleDrafts, mut t: Turn) {
+    if !s.busy.is_empty() { return }
+    let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+    let .Some(draft) = sale_draft(m, drafts) else { return }
+    let sheet = sale_sheet(m, draft)
+    if !sheet.ready { return }
+    s.stays = false
+    for other in drafts.books[at].open {
+        if other.id != draft.id && !other.blank() { s.stays = true }
+    }
+    s.busy = draft.id.clone()
+    let lines = [sale_entry(row.line, row.price) for row in sheet.rows]
+    t.run(.Sales(.Issue { draft: draft.id.clone(), customer: draft.customer.trim().clone(), discount: draft.discount.clone(), lines: move lines }))
+}
+
+priv fn sale_update(mut s: NewSale, msg: NewSaleMsg, m: Model, mut drafts: SaleDrafts, mut t: Turn) {
+    match msg {
+        .Query(text) => {
+            s.query = text.clone()
+            s.list.open = !text.is_empty()
+            s.list.restart()
+            s.pick_when_found = false
+            s.typing += 1
+            t.after(SEARCH_WAIT_MS, .Screen(.Sales(.New(.Search(s.typing)))))
+        }
+        .Search(typing) => {
+            if typing != s.typing { return }
+            let (_, term) = sale_query(s.query)
+            s.asked = term.clone()
+            if term.is_empty() { s.shown = "" }
+        }
+        .Found(move_) => {
+            let count = sale_suggestions(s, m).len()
+            if move_ is .Close && !s.list.open {
+                s.query = ""
+                s.asked = ""
+                s.shown = ""
+                return
+            }
+            if move_ is .Pick(i) && !sale_query(s.query).1.is_empty() {
+                s.list.open = false
+                sale_pick(mut s, m, mut drafts, i, mut t)
+                return
+            }
+            if s.list.apply(move_, count) is .Some(i) { sale_pick(mut s, m, mut drafts, i, mut t) }
+        }
+        .Recent(id) => {
+            sale_add(mut s, m, mut drafts, id, 1, mut t)
+            t.focus(sale_search_id())
+        }
+        .Customer(_) | .Discount(_) | .Quantity { .. } | .Step { .. } | .Price { .. } | .Menu { .. } | .Remove(_) => sale_edit(mut s, msg, m, mut drafts, mut t)
+        .FocusSearch => t.focus(sale_search_id())
+        .Show(id) => {
+            let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+            if drafts.books[at].index_of(id) is .Some(i) { sale_show(mut s, m, mut drafts, i, mut t) }
+        }
+        .Jump(index) => sale_show(mut s, m, mut drafts, index, mut t)
+        .Cycle { back } => {
+            let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+            let count = drafts.books[at].open.len()
+            if count == 0 { return }
+            let now = drafts.books[at].current()
+            sale_show(mut s, m, mut drafts, (now + if back { count - 1 } else { 1 }) % count, mut t)
+        }
+        .Hold => {
+            let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+            if !drafts.books[at].can_open() {
+                t.toast(SALE_DRAFT_LIMIT)
+            } else if drafts.open(at, sale_spare(m, drafts)) {
+                s.menu = .None
+                drafts.keep(mut t)
+            }
+            t.focus(sale_search_id())
+        }
+        .Discard(id) => sale_ask_discard(mut s, m, mut drafts, id, mut t)
+        .DiscardShown => {
+            if sale_draft(m, drafts) is .Some(draft) { sale_ask_discard(mut s, m, mut drafts, draft.id, mut t) }
+        }
+        .Confirm => {
+            let id = std.mem.take(mut s.discarding)
+            if !id.is_empty() { sale_close(mut s, m, mut drafts, id, mut t) }
+        }
+        .Cancel => {
+            s.discarding = ""
+            s.parked = false
+        }
+        .Complete => sale_complete(mut s, m, drafts, mut t)
+        .Parked(open) => s.parked = open
+        .TakeOver { from, id } => {
+            if !s.taking.is_empty() { return }
+            s.parked = false
+            let .Some(at) = drafts.book_of(sale_owner(m)) else { return }
+            if !drafts.books[at].can_open() {
+                t.toast(SALE_DRAFT_LIMIT)
+                return
+            }
+            let .Some(source) = drafts.book_of(from) else { return }
+            if !drafts.hand(source, at, id) {
+                t.toast("That sale is no longer parked.")
+                return
+            }
+            s.taking = id.clone()
+            s.taken_from = sale_member_name(m, from)
+            drafts.keep(mut t)
+            t.run(.Sales(.TakeOver { from: from.clone(), draft: id.clone() }))
+        }
+    }
+}

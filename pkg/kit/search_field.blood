@@ -1,0 +1,7 @@
+namespace kit
+
+/// A search box whose keys drive a list elsewhere: `keys` binds what fires while it has focus. Its
+/// input is at `key/input`.
+pub fn search_field<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, label: str, value: str, t: Theme, send: |move str| -> Msg, keys: |mut ui.View<Msg>| -> ()) {
+    boxed(mut v, key, label, value, FieldLook { icon: .Some(.Search01), size: .Lg }, t, send) { mut v => keys(mut v) }
+}

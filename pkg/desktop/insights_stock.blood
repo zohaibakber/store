@@ -1,0 +1,115 @@
+namespace desktop
+
+priv fn home_all_clear(w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG })
+    v.row("clear", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 48.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
+        kit.icon(mut v, "icon", .CheckmarkCircle02, 16.0, t.success)
+        kit.text(mut v, "title", "All clear", kit.TEXT_SM, .Regular, t.fg)
+        kit.clipped(mut v, "detail", "· Stock covers expected demand for every product.", w - 280.0, kit.TEXT_SM, .Regular, t.muted_fg)
+        v.space()
+        view_all(mut v, "Restock plan", restock(), t)
+    }
+}
+
+priv fn attention_columns() -> Vec<DashColumn> {
+    [
+        DashColumn { title: "Product", width: 0.0 }
+        DashColumn { title: "Status", width: 120.0 }
+        DashColumn { title: "Cover", width: 72.0, numeric: true }
+        DashColumn { title: "Suggested order", width: 120.0, numeric: true }
+        DashColumn { title: "Lost sales / day", width: 112.0, numeric: true }
+    ]
+}
+
+priv fn attention_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let columns = attention_columns()
+    let shown = std.num.min(summary.attention.len(), ATTENTION_SHOWN)
+    let detail = if summary.attention_count > 0 { counted(summary.attention_count, "product") } else { "" }
+    let inner = w - 2.0
+    dash_card(mut v, "attention", "Needs attention", detail, w, t, { mut v => view_all(mut v, "Restock plan", restock(), t) }) { mut v =>
+        dash_head(mut v, columns.view_of(), inner, 40.0, t)
+        v.col("rows", ui.Box { h: .Hug }) { mut v =>
+            for i in 0..shown {
+                let insight = summary.attention[i]
+                let lost = if insight.lost_revenue_per_day > 0.0 { money_of(insight.lost_revenue_per_day) } else { "—" }
+                let order = match insight.order { .Some(o) => order_text(o), .None => "—" }
+                let cells: [DashCell; 5] = [
+                    DashCell { text: name_of(insight.name) }
+                    DashCell { text: status_label(insight.status), tone: .Some(status_tone(insight.status)) }
+                    DashCell { text: cover_text(insight), color: .Some(t.muted_fg) }
+                    DashCell { text: order }
+                    DashCell { text: lost }
+                ]
+                let add: Route = .Product { product_id: insight.product_id.text.clone(), add_stock: true }
+                dash_row(mut v, i, name_of(insight.name), product_route(insight.product_id), columns.view_of(), cells, inner, 40.0, t) { mut v =>
+                    v.col("add", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        kit.icon_button(mut v, "stock", "Add stock to ${name_of(insight.name)}", .PackageAdd, .Sm, .Ghost, t, .Go(add.clone()))
+                    }
+                }
+            }
+        }
+        for i in 0..summary.alerts.len() {
+            if summary.alerts[i].product_id is .Some(_) { continue }
+            v.col_ix(i, ui.Box { h: .Hug }) { mut v => dash_note(mut v, "note", "${summary.alerts[i].title}. ${summary.alerts[i].detail}", t) }
+        }
+    }
+}
+
+priv fn health_count(counts: insights.StatusCounts, status: insights.Status) -> u64 {
+    match status {
+        .Out => counts.out,
+        .Critical => counts.critical,
+        .Low => counts.low,
+        .Healthy => counts.healthy,
+        .Overstock => counts.overstock,
+        .Dead => counts.dead,
+        .Inactive => counts.inactive,
+    }
+}
+
+priv fn health_view(status: insights.Status) -> str {
+    match status {
+        .Out => "out",
+        .Critical => "critical",
+        .Low => "low",
+        .Overstock => "overstock",
+        .Dead => "dead",
+        .Healthy | .Inactive => "all",
+    }
+}
+
+priv fn health_card(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let order: [insights.Status; 6] = [.Out, .Critical, .Low, .Healthy, .Overstock, .Dead]
+    let tracked: u64 = 0
+    for status in order { tracked += health_count(summary.counts, status) }
+    let inner = w - 2.0
+    let meter_w = std.num.max(inner - 16.0 - 128.0 - 72.0, 48.0)
+    dash_card(mut v, "health", "Stock health", counted(tracked, "product"), w, t, { mut _v => {} }) { mut v =>
+        v.col("statuses", ui.Box { h: .Hug, pad: ui.Insets.all(8.0), gap: 4.0 }) { mut v =>
+            for i in 0u64..6 {
+                let status = order[i]
+                let count = health_count(summary.counts, status)
+                let label = status_label(status)
+                v.stack_ix(i, ui.Box { h: .Fixed { pt: kit.CONTROL } }) { mut v =>
+                    let id = v.scope_id().child("action")
+                    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), hover_bg: .Some(t.accent), radius: kit.RADIUS_MD, pad: ui.Insets.zero(), focus_for: id })
+                    v.button_box("action", "$label: ${counted(count, "product")}", .Fill, .Fill, hit, .Go(.Restock { view: health_view(status) }))
+                    v.row("cells", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        v.row("name", ui.Box { w: .Fixed { pt: 116.0 }, h: .Hug }) { mut v => kit.status(mut v, "status", label, status_tone(status), t) }
+                        kit.meter(mut v, "meter", count.to_f64(), tracked.to_f64(), status_tone(status).dot(t), meter_w, t)
+                        v.row("count", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                            kit.text(mut v, "number", count_of(count), kit.TEXT_SM, .Regular, t.fg)
+                        }
+                    }
+                }
+            }
+        }
+        if summary.counts.inactive > 0 { dash_note(mut v, "inactive", "${counted(summary.counts.inactive, "product")} not stocked yet", t) }
+        if summary.inventory.reorder_count > 0 {
+            let cost = summary.inventory.reorder_cost
+            let about = if cost.paisa > 0 { " · about ${money(cost)}" } else { "" }
+            dash_note(mut v, "reorder", "${counted(summary.inventory.reorder_count, "product")} to order$about", t)
+        }
+    }
+}

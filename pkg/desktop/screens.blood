@@ -1,0 +1,298 @@
+namespace desktop
+
+/// The state of the screen on show. It is made on arrival and gone on leaving.
+pub enum ScreenState {
+    Placeholder
+    SignIn(SignIn)
+    Lock(Lock)
+    Account
+    General
+    Staff(StaffSettings)
+    Catalog(CatalogScreen)
+    Sales(SalesScreen)
+    Buying(BuyingScreen)
+    Insights(InsightsScreen)
+}
+
+pub enum ScreenMsg {
+    SignIn(SignInMsg)
+    Lock(LockMsg)
+    Account(AccountMsg)
+    General(GeneralMsg)
+    Staff(StaffMsg)
+    Catalog(CatalogMsg)
+    Sales(SalesMsg)
+    Buying(BuyingMsg)
+    Insights(InsightsMsg)
+}
+
+/// A message sent back after a while, unless the page has changed by then.
+pub enum Timed { Screen(ScreenMsg), Search(SearchMsg) }
+
+pub struct Later { pub ms: i64, pub what: Timed }
+
+/// What one screen message or command answer asks for.
+pub struct Turn {
+    pub route: Route,
+    pub jobs: Vec<Job>,
+    pub goto: Option<Route>,
+    pub toasts: Vec<str>,
+    pub later: Vec<Later>,
+    pub epoch: u64,
+    pub replaces: Option<Route> = .None,
+    pub focus: Option<ui.Id> = .None,
+}
+
+pub fn Turn.run(mut t: Turn, move command: Command) {
+    t.jobs.push(.Run { epoch: t.epoch, command: move command })
+}
+
+pub fn Turn.request(mut t: Turn, move command: NetCommand) {
+    t.jobs.push(.Net { epoch: t.epoch, command: move command })
+}
+
+pub fn Turn.ask(mut t: Turn, move command: DeviceCommand) {
+    t.jobs.push(.Device { epoch: t.epoch, command: move command })
+}
+
+pub fn Turn.after(mut t: Turn, ms: i64, move what: Timed) { t.later.push(Later { ms, what: move what }) }
+
+pub fn Turn.browse(mut t: Turn) { t.jobs.push(.Browser { epoch: t.epoch }) }
+
+pub fn Turn.abandon(mut t: Turn) { t.jobs.push(.Abandon) }
+
+pub fn Turn.go(mut t: Turn, route: Route) { t.goto = .Some(route.clone()) }
+
+/// Rewrites where the window is without arriving again, so what was typed stays.
+pub fn Turn.replace(mut t: Turn, route: Route) { t.replaces = .Some(route.clone()) }
+
+pub fn Turn.focus(mut t: Turn, id: ui.Id) { t.focus = .Some(id) }
+
+pub fn Turn.toast(mut t: Turn, title: str) { t.toasts.push(title.clone()) }
+
+pub fn ScreenState.start(route: Route) -> ScreenState {
+    match route {
+        .SignIn => .SignIn(SignIn.start()),
+        .SettingsSection { section } => match section {
+            .Account => .Account,
+            .General => .General,
+            .Staff => .Staff(StaffSettings.start()),
+            .Receipts => .Sales(sales_start(route)),
+            .Organization | .Data => .Placeholder,
+        },
+        .Products { .. } | .NewProduct | .Product { .. } | .EditProduct { .. } | .Categories => .Catalog(catalog_start(route)),
+        .NewInvoice { .. } | .Invoices { .. } | .Invoice { .. } => .Sales(sales_start(route)),
+        .Purchases { .. } | .Purchase { .. } | .Suppliers | .Restock { .. } => .Buying(buying_start(route)),
+        .Home { .. } => .Insights(insights_start(route)),
+        .NotFound => .Placeholder,
+    }
+}
+
+pub fn draw_screen(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
+    match state {
+        .Placeholder => placeholder_draw(m, mut v),
+        .SignIn(s) => sign_in_draw(s, m, mut v),
+        .Lock(s) => lock_draw(s, m, mut v),
+        .Account => account_draw(m, mut v),
+        .General => general_draw(m, mut v),
+        .Staff(s) => staff_draw(s, m, mut v),
+        .Catalog(s) => catalog_draw(s, m, mut v),
+        .Sales(s) => sales_draw(s, m, mut v),
+        .Buying(s) => buying_draw(s, m, mut v),
+        .Insights(s) => insights_draw(s, m, mut v),
+    }
+}
+
+/// `m` is the model without its screen and drafts, which are being changed.
+/// A message for a screen that is no longer on show is dropped. Blood cannot change an enum's
+/// payload in place, so each screen is taken out, changed and put back.
+pub fn update_screen(move state: ScreenState, move msg: ScreenMsg, m: Model, mut drafts: SaleDrafts, mut t: Turn) -> ScreenState {
+    match move state {
+        .SignIn(s) => {
+            let s = move s
+            if msg is .SignIn(own) { sign_in_update(mut s, own, mut t) }
+            .SignIn(s)
+        }
+        .Lock(s) => {
+            let s = move s
+            if msg is .Lock(own) { lock_update(mut s, own, mut t) }
+            .Lock(s)
+        }
+        .Staff(s) => {
+            let s = move s
+            if msg is .Staff(own) { staff_update(mut s, own, mut t) }
+            .Staff(s)
+        }
+        .Account => {
+            if msg is .Account(own) { account_update(own, mut t) }
+            .Account
+        }
+        .General => {
+            if msg is .General(own) { general_update(own, mut t) }
+            .General
+        }
+        .Catalog(s) => {
+            let s = move s
+            if msg is .Catalog(own) { catalog_update(mut s, own, m, mut t) }
+            .Catalog(s)
+        }
+        .Sales(s) => {
+            let s = move s
+            if msg is .Sales(own) { sales_update(mut s, own, m, mut drafts, mut t) }
+            .Sales(s)
+        }
+        .Buying(s) => {
+            let s = move s
+            if msg is .Buying(own) { buying_update(mut s, own, m, mut t) }
+            .Buying(s)
+        }
+        .Insights(s) => {
+            let s = move s
+            if msg is .Insights(own) { insights_update(mut s, own, m, mut t) }
+            .Insights(s)
+        }
+        .Placeholder => .Placeholder,
+    }
+}
+
+pub fn screen_done(move state: ScreenState, outcome: Outcome, m: Model, mut drafts: SaleDrafts, mut t: Turn) -> ScreenState {
+    match move state {
+        .SignIn(s) => {
+            let s = move s
+            sign_in_done(mut s, outcome, mut t)
+            .SignIn(s)
+        }
+        .Lock(s) => {
+            let s = move s
+            lock_done(mut s, outcome, mut t)
+            .Lock(s)
+        }
+        .Staff(s) => {
+            let s = move s
+            staff_done(mut s, outcome, mut t)
+            .Staff(s)
+        }
+        .Account => {
+            if outcome is .Failed { message, .. } { t.toast(message) }
+            .Account
+        }
+        .General => {
+            if outcome is .Failed { message, .. } { t.toast(message) }
+            .General
+        }
+        .Catalog(s) => {
+            let s = move s
+            catalog_done(mut s, outcome, m, mut t)
+            .Catalog(s)
+        }
+        .Sales(s) => {
+            let s = move s
+            sales_done(mut s, outcome, m, mut drafts, mut t)
+            .Sales(s)
+        }
+        .Buying(s) => {
+            let s = move s
+            buying_done(mut s, outcome, m, mut t)
+            .Buying(s)
+        }
+        .Insights(s) => {
+            let s = move s
+            insights_done(mut s, outcome, m, mut t)
+            .Insights(s)
+        }
+        .Placeholder => .Placeholder,
+    }
+}
+
+/// Lets a screen act on what a read just answered. Add an arm when an area needs it.
+pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts, mut t: Turn) -> ScreenState {
+    match move state {
+        .Sales(s) => {
+            let s = move s
+            sales_answered(mut s, m, mut drafts, mut t)
+            .Sales(s)
+        }
+        .Catalog(s) => {
+            let s = move s
+            catalog_answered(mut s, m, mut t)
+            .Catalog(s)
+        }
+        other => other
+    }
+}
+
+pub fn screen_reads(state: ScreenState, m: Model) -> Vec<Read> {
+    match state {
+        .Staff(_) => [.StaffEvents],
+        .Catalog(s) => catalog_reads(s, m),
+        .Sales(s) => sales_reads(s, m),
+        .Buying(s) => buying_reads(s),
+        .Insights(s) => insights_reads(s),
+        _ => [],
+    }
+}
+
+/// Where the keyboard belongs when the screen or its dialog opens.
+pub fn screen_focus(state: ScreenState, m: Model) -> Option<ui.Id> {
+    match state {
+        .SignIn(s) => .Some(sign_in_focus(s)),
+        .Lock(s) => .Some(lock_focus(s, m)),
+        .Staff(s) => staff_focus(s),
+        .Catalog(s) => catalog_focus(s, m),
+        .Sales(s) => sales_focus(s, m),
+        .Buying(s) => buying_focus(s, m),
+        .Insights(s) => insights_focus(s, m),
+        _ => .None,
+    }
+}
+
+/// Where a screen drawn alone in the middle of the window starts.
+pub fn alone_id() -> ui.Id { ui.key("app").child("alone").child("card") }
+
+/// Where the content of the dialog that is up starts.
+pub fn panel_id(dialog: Dialog) -> ui.Id { ui.key("app").child(dialog.key()).child("center").child("panel") }
+
+/// The dialog the screen has up.
+pub fn screen_dialog(state: ScreenState) -> Option<Dialog> {
+    match state {
+        .Staff(s) => staff_dialog(s),
+        .Catalog(s) => catalog_dialog(s),
+        .Sales(s) => sales_dialog(s),
+        .Buying(s) => buying_dialog(s),
+        .Insights(s) => insights_dialog(s),
+        _ => .None,
+    }
+}
+
+pub fn draw_overlay(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
+    match state {
+        .Staff(s) => staff_overlay(s, m, mut v),
+        .Catalog(s) => catalog_overlay(s, m, mut v),
+        .Sales(s) => sales_overlay(s, m, mut v),
+        .Buying(s) => buying_overlay(s, m, mut v),
+        .Insights(s) => insights_overlay(s, m, mut v),
+        _ => {}
+    }
+}
+
+/// What the page's top row says, when that depends on the data: a product's name, an invoice's number.
+pub fn screen_title(state: ScreenState, m: Model) -> Option<str> {
+    match state {
+        .Catalog(s) => catalog_title(s, m),
+        .Sales(s) => sales_title(s, m),
+        .Buying(s) => buying_title(s, m),
+        .Insights(s) => insights_title(s, m),
+        _ => .None,
+    }
+}
+
+/// The buttons at the end of the page's top row.
+pub fn draw_actions(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
+    match state {
+        .Catalog(s) => catalog_actions(s, m, mut v),
+        .Sales(s) => sales_actions(s, m, mut v),
+        .Buying(s) => buying_actions(s, m, mut v),
+        .Insights(s) => insights_actions(s, m, mut v),
+        _ => {}
+    }
+}

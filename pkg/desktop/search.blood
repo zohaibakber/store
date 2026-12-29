@@ -1,0 +1,249 @@
+namespace desktop
+
+/// How long after the last keystroke the products are read.
+priv const SEARCH_SETTLE_MS: i64 = 100
+
+/// The search over everything, opened with Ctrl+K. It is in the model only while it is up.
+pub struct Search {
+    pub query: str
+    priv scope: SearchScope = .All
+    priv cursor: u64 = 0
+    /// The product whose actions are listed instead of results.
+    priv page: Option<RecentProduct> = .None
+    priv root_query: str = ""
+    /// What the products on show were asked for, and the keystroke it waits on.
+    priv asked: str = ""
+    priv typing: u64 = 0
+    /// The products of the last read, shown until the next one answers.
+    priv held: Vec<inventory.Product> = []
+}
+
+pub enum SearchMsg {
+    Open
+    Close
+    Typed(str)
+    Settle(u64)
+    Scope(u64)
+    NextScope(bool)
+    Move(bool)
+    Scrolled(bool)
+    Run(u64)
+    Enter
+    AddToSale
+    Actions
+    Back
+    Erase
+    Escape
+}
+
+/// `m` is the model without its search. `.None` closes it.
+pub fn search_update(move s: Option<Search>, move msg: SearchMsg, m: Model, mut t: Turn) -> Option<Search> {
+    if msg is .Open {
+        return if s is .None { .Some(Search { query: "" }) } else { s }
+    }
+    let .Some(open) = move s else { return .None }
+    let open = move open
+    match msg {
+        .Open => {}
+        .Close => return .None
+        .Escape => {
+            if open.page is .Some(_) {
+                close_page(mut open)
+            } else if !open.query.is_empty() {
+                retype(mut open, "", mut t)
+            } else {
+                return .None
+            }
+        }
+        .Typed(text) => retype(mut open, text, mut t)
+        .Settle(typing) => {
+            if typing == open.typing { ask_again(mut open, m) }
+        }
+        .Scope(index) => {
+            if open.page is .None { change_scope(mut open, scope_at(index), m) }
+        }
+        .NextScope(back) => {
+            if open.page is .None {
+                let next = (scope_index(open.scope) + if back { 3 } else { 1 }) % 4
+                change_scope(mut open, scope_at(next), m)
+            }
+        }
+        .Move(down) => {
+            let count = entry_count(search_groups(open, m).view_of())
+            if count > 0 { open.cursor = (std.num.min(open.cursor, count - 1) + if down { 1 } else { count - 1 }) % count }
+        }
+        .Scrolled(down) => {
+            let count = entry_count(search_groups(open, m).view_of())
+            open.cursor = if down { std.num.min(open.cursor + 1, count.saturating_sub(1)) } else { open.cursor.saturating_sub(1) }
+        }
+        .Run(index) => return run_entry(move open, index, m, mut t)
+        .Enter => {
+            let index = open.cursor
+            return run_entry(move open, index, m, mut t)
+        }
+        .AddToSale => {
+            if target_of(open, m) is .Some(product) {
+                visit(product, .NewInvoice { add: product.id.clone() }, m, mut t)
+                return .None
+            }
+        }
+        .Actions => {
+            if open.page is .None {
+                if target_of(open, m) is .Some(product) {
+                    open.page = .Some(product.clone())
+                    open.root_query = open.query.clone()
+                    open.query = ""
+                    open.cursor = 0
+                }
+            }
+        }
+        .Back => close_page(mut open)
+        .Erase => {
+            if open.query.is_empty() && open.page is .Some(_) { close_page(mut open) }
+        }
+    }
+    .Some(move open)
+}
+
+priv fn close_page(mut s: Search) {
+    s.page = .None
+    s.query = s.root_query.clone()
+    s.cursor = 0
+}
+
+priv fn retype(mut s: Search, text: str, mut t: Turn) {
+    s.query = text.clone()
+    s.cursor = 0
+    if s.page is .None {
+        s.typing += 1
+        t.after(SEARCH_SETTLE_MS, .Search(.Settle(s.typing)))
+    }
+}
+
+priv fn change_scope(mut s: Search, scope: SearchScope, m: Model) {
+    hold(mut s, m)
+    s.scope = scope
+    s.asked = s.query.trim().clone()
+    s.cursor = 0
+}
+
+priv fn ask_again(mut s: Search, m: Model) {
+    hold(mut s, m)
+    s.asked = s.query.trim().clone()
+}
+
+/// Keeps what is on screen for while the next read is out.
+priv fn hold(mut s: Search, m: Model) {
+    if m.answer(products_read(s)) is .Some(.Products(found)) { s.held = found.clone() }
+    if !searches_products(s.scope, s.query.trim()) { s.held = [] }
+}
+
+priv fn products_read(s: Search) -> Read { .Matches { query: s.asked.clone(), limit: PRODUCT_LIMIT } }
+
+priv fn recents_of(m: Model) -> Vec<RecentProduct> {
+    if m.answer(.Kept { key: RECENT_PRODUCTS.clone() }) is .Some(.Kept(kept)) { recents_in(kept) } else { [] }
+}
+
+priv fn search_groups(s: Search, m: Model) -> Vec<SearchGroup> {
+    if s.page is .Some(_) {
+        let groups: Vec<SearchGroup> = []
+        add_group(mut groups, "Actions", action_entries(m, PAGE_ACTS, std.text.lower(s.query.trim())))
+        return groups
+    }
+    let typed = s.query.trim()
+    let products: Vec<inventory.Product> = []
+    if searches_products(s.scope, typed) {
+        products = match m.answer(products_read(s)) {
+            .Some(.Products(found)) => found.clone()
+            _ => s.held.clone()
+        }
+    }
+    let invoices: Vec<SearchInvoice> = []
+    if searches_invoices(s.scope, typed) {
+        if m.answer(.Insights(.InvoiceWindow)) is .Some(.Insights(.InvoiceWindow(found))) { invoices = found.clone() }
+    }
+    root_groups(m, s.scope, s.query, products.view_of(), recents_of(m).view_of(), invoices.view_of())
+}
+
+priv fn entry_count(groups: [SearchGroup]) -> u64 {
+    let n: u64 = 0
+    for group in groups { n += group.entries.len() }
+    n
+}
+
+priv fn entry_at(groups: [SearchGroup], index: u64) -> Option<SearchEntry> {
+    let left = index
+    for group in groups {
+        if left < group.entries.len() { return .Some(group.entries[left].clone()) }
+        left -= group.entries.len()
+    }
+    .None
+}
+
+priv fn target_of(s: Search, m: Model) -> Option<RecentProduct> {
+    if s.page is .Some(product) { return .Some(product.clone()) }
+    match entry_at(search_groups(s, m).view_of(), s.cursor) {
+        .Some(.Product { product, .. }) => .Some(product.clone())
+        _ => .None
+    }
+}
+
+/// Remembers the product and goes where it was picked for.
+priv fn visit(product: RecentProduct, route: Route, m: Model, mut t: Turn) {
+    let _ = remember(recents_of(m), product, mut t)
+    t.go(route)
+}
+
+priv fn run_entry(move open: Search, index: u64, m: Model, mut t: Turn) -> Option<Search> {
+    let s = move open
+    let .Some(entry) = entry_at(search_groups(s, m).view_of(), index) else { return .Some(move s) }
+    match entry {
+        .Product { product, .. } => visit(product, .Product { product_id: product.id.clone(), add_stock: false }, m, mut t)
+        .Invoice(invoice) => t.go(.Invoice { invoice_id: invoice.id.clone() })
+        .Action(act) => run_act(act, s.page, m, mut t)
+    }
+    .None
+}
+
+priv fn run_act(act: SearchAct, page: Option<RecentProduct>, m: Model, mut t: Turn) {
+    match act {
+        .NewSale => t.go(new_sale())
+        .AddProduct => t.go(.NewProduct)
+        .NewOrder => t.go(.Purchases { tab: "open", new: true, q: "" })
+        .Home => t.go(home())
+        .Products => t.go(products())
+        .Categories => t.go(.Categories)
+        .Purchases => t.go(purchases())
+        .Suppliers => t.go(.Suppliers)
+        .Restock => t.go(restock())
+        .Invoices => t.go(invoices())
+        .Settings => t.go(settings(.Account))
+        .Theme => t.run(.SetAppearance { appearance: if m.theme().dark { .Light } else { .Dark } })
+        .Open | .AddToSale | .AddStock | .Edit => {
+            if page is .Some(product) {
+                let route: Route = if act == .AddToSale {
+                    .NewInvoice { add: product.id.clone() }
+                } else if act == .Edit {
+                    .EditProduct { product_id: product.id.clone() }
+                } else {
+                    .Product { product_id: product.id.clone(), add_stock: act == .AddStock }
+                }
+                visit(product, route, m, mut t)
+            }
+        }
+    }
+}
+
+pub fn search_reads(s: Search) -> Vec<Read> {
+    let reads: Vec<Read> = [.Kept { key: RECENT_PRODUCTS.clone() }]
+    let typed = s.query.trim()
+    if s.page is .None {
+        if searches_products(s.scope, typed) { reads.push(products_read(s)) }
+        if searches_invoices(s.scope, typed) { reads.push(.Insights(.InvoiceWindow)) }
+    }
+    reads
+}
+
+pub fn search_focus(_s: Search) -> Option<ui.Id> { .Some(kit.field_id(search_panel().child("field").child("query"))) }
+
+priv fn search_panel() -> ui.Id { ui.key("app").child(Dialog.Search.key()).child("center").child("panel") }

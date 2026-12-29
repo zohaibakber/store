@@ -1,0 +1,282 @@
+namespace gallery
+
+@derive(Copy, Eq)
+pub enum Page { Controls, Popups, Data, Empty, Dialog, Sheet }
+
+pub enum Msg {
+    Nothing
+    Typed(str)
+    Amount(str)
+    Picked(kit.ListMsg)
+    Searched(str)
+    Found(kit.ListMsg)
+    Acted(kit.ListMsg)
+    Check
+    Tab(u64)
+    Nav(u64)
+    Date(kit.DateMsg)
+    Table(kit.TableMsg)
+}
+
+pub struct State {
+    pub page: Page = .Controls
+    pub theme: kit.Appearance = .Light
+    pub system_dark: bool = false
+    pub rows: u64 = 10_000
+    pub name: str = "Panadol Extra"
+    pub amount: str = "1250000"
+    pub select: kit.ListState = kit.ListState { open: false }
+    pub chosen: Option<u64> = .Some(1)
+    pub query: str = "para"
+    pub search: kit.ListState = kit.ListState { open: true, cursor: 1 }
+    pub actions: kit.ListState = kit.ListState {}
+    pub checked: bool = true
+    pub tab: u64 = 0
+    pub nav: u64 = 1
+    pub date: kit.DateState = kit.DateState { open: true, cursor: kit.Day { year: 2026, month: 12, day: 28 } }
+    pub day: Option<kit.Day> = .Some(kit.Day { year: 2026, month: 12, day: 14 })
+    pub table: kit.TableState = kit.TableState { cursor: 2 }
+}
+
+priv const UNITS: [str; 4] = ["Tablet", "Strip of ten tablets", "Bottle", "Injection"]
+priv const MATCHES: [str; 4] = ["Paracetamol 500mg", "Paracetamol syrup 120mg/5ml for children, strawberry flavour", "Paracetamol 500mg effervescent", "Panadol 500mg"]
+priv const ACTIONS: [str; 3] = ["Edit product", "Adjust stock", "Archive"]
+priv const NAMES: [str; 6] = [
+    "Paracetamol 500mg"
+    "Panadol 500mg"
+    "Amoxicillin and clavulanic acid 875mg/125mg film-coated tablets (GlaxoSmithKline Pakistan)"
+    "Panadol Extra tablets"
+    "Insulin glargine 100 IU/ml"
+    "Cetirizine 10mg"
+]
+
+priv fn modal(s: State) -> Option<ui.Id> {
+    match s.page {
+        .Dialog => .Some(kit.dialog_close(ui.key("root").child("dialog")))
+        .Sheet => .Some(kit.sheet_close(ui.key("root").child("sheet")))
+        _ => .None
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = kit.Theme.of(s.theme, s.system_dark)
+    let w = v.vp().w
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        match s.page {
+            .Controls | .Popups => controls(s, t, mut v)
+            .Data | .Empty => data(s, t, w, mut v)
+            .Dialog => {
+                data(s, t, w, mut v)
+                kit.dialog(mut v, "dialog", "Archive Paracetamol 500mg?", t, .Nothing) { mut v =>
+                    kit.text(mut v, "body", "Archived products stay on old invoices.", kit.TEXT_SM, .Regular, t.muted_fg)
+                    v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec {}, t, .Nothing)
+                        kit.button(mut v, "ok", "Archive", kit.ButtonSpec { kind: .Destructive }, t, .Nothing)
+                    }
+                }
+            }
+            .Sheet => {
+                data(s, t, w, mut v)
+                kit.sheet(mut v, "sheet", "Planning", t, .Nothing) { mut v =>
+                    kit.labelled(mut v, "lead", "Lead time in days", t) { mut v =>
+                        kit.input(mut v, "field", "Days", "7", kit.FieldLook { numeric: true }, t, { move x => .Typed(x) })
+                    }
+                    kit.labelled(mut v, "cover", "Days of cover", t) { mut v =>
+                        kit.input(mut v, "field", "Required", "", kit.FieldLook { invalid: true }, t, { move x => .Typed(x) })
+                    }
+                    kit.button(mut v, "save", "Save", kit.ButtonSpec { kind: .Default, fill: true, size: .Lg }, t, .Nothing)
+                }
+                let notes: [kit.Toast] = [
+                    kit.Toast { id: 1, title: "Sale recorded", detail: "Invoice 000124 for Rs 98,765,432,109", tone: .Success }
+                    kit.Toast { id: 2, title: "Backup failed with a very long title that cannot fit in one line", detail: "The drive is full", tone: .Danger }
+                ]
+                kit.toasts(mut v, "toasts", notes, t, { _ => .Nothing })
+            }
+        }
+    }
+}
+
+priv fn controls(s: State, t: kit.Theme, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0), color: .Some(t.fg) })
+    v.row("controls", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page, align: .Start }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed { pt: 420.0 }, gap: 16.0 }) { mut v =>
+            kit.card(mut v, "buttons", "Buttons", t) { mut v =>
+                v.row("kinds", ui.Box { gap: 8.0 }) { mut v =>
+                    kit.button(mut v, "default", "New sale", kit.ButtonSpec { kind: .Default, icon: .Some(.Add01) }, t, .Nothing)
+                    kit.button(mut v, "outline", "Print", kit.ButtonSpec { icon: .Some(.Printer) }, t, .Nothing)
+                    kit.button(mut v, "ghost", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, .Nothing)
+                    kit.button(mut v, "danger", "Delete", kit.ButtonSpec { kind: .Destructive }, t, .Nothing)
+                }
+                v.row("sizes", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    kit.button(mut v, "sm", "Small", kit.ButtonSpec { size: .Sm }, t, .Nothing)
+                    kit.button(mut v, "lg", "Complete sale", kit.ButtonSpec { size: .Lg, kind: .Default }, t, .Nothing)
+                    kit.button(mut v, "off", "Disabled", kit.ButtonSpec { disabled: true }, t, .Nothing)
+                    kit.icon_button(mut v, "gear", "Settings", .Settings01, .Md, .Outline, t, .Nothing)
+                    kit.menu(mut v, "more", "More actions", .MoreHorizontal, 3, s.actions, 180.0, t, { i => ACTIONS[i].clone() }, { m => .Acted(m) })
+                }
+            }
+            kit.card(mut v, "fields", "Fields", t) { mut v =>
+                kit.input(mut v, "name", "Product name", s.name, kit.FieldLook {}, t, { move x => .Typed(x) })
+                kit.input(mut v, "search", "Search products", "", kit.FieldLook { icon: .Some(.Search01) }, t, { move x => .Typed(x) })
+                kit.number_field(mut v, "amount", "Quantity", s.amount, kit.FieldLook {}, t, { move x => .Amount(x) }, .Nothing, .Nothing)
+                kit.combobox(mut v, "combo", "Find a product", s.query, 4, s.search, 388.0, t, { i => MATCHES[i].clone() }, { move x => .Searched(x) }, { m => .Found(m) })
+                v.rect("room", ui.Box { h: .Fixed { pt: 132.0 } })
+                kit.select(mut v, "unit", "Unit", 4, s.chosen, s.select, 388.0, t, { i => UNITS[i].clone() }, { m => .Picked(m) })
+            }
+        }
+        v.col("middle", ui.Box { w: .Fixed { pt: 420.0 }, gap: 16.0 }) { mut v =>
+            kit.card(mut v, "choices", "Choices", t) { mut v =>
+                kit.tabs(mut v, "tabs", 3, s.tab, t, { i => if i == 0 { "Invoices" } else if i == 1 { "Parked" } else { "Returns" } }, { i => .Tab(i) })
+                v.row("toggles", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                    kit.checkbox(mut v, "tax", "Add tax", s.checked, t, .Check)
+                    kit.checkbox(mut v, "gift", "Print twice", !s.checked, t, .Check)
+                }
+                v.row("switches", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                    kit.switch(mut v, "alerts", "Alerts", s.checked, t, .Check)
+                    kit.switch(mut v, "sound", "Sound", !s.checked, t, .Check)
+                }
+            }
+            kit.card(mut v, "status", "Status", t) { mut v =>
+                v.row("badges", ui.Box { gap: 8.0 }) { mut v =>
+                    kit.badge(mut v, "n", "Draft", .Neutral, t)
+                    kit.badge(mut v, "i", "Ordered", .Info, t)
+                    kit.badge(mut v, "s", "Paid", .Success, t)
+                    kit.badge(mut v, "w", "Expiring", .Warning, t)
+                    kit.badge(mut v, "d", "Out of stock", .Danger, t)
+                }
+                v.row("dots", ui.Box { gap: 16.0 }) { mut v =>
+                    kit.status(mut v, "s", "In stock", .Success, t)
+                    kit.status(mut v, "w", "Low", .Warning, t)
+                    kit.status(mut v, "d", "Out", .Danger, t)
+                }
+                v.row("keys", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    kit.kbd(mut v, "c", "Ctrl", t)
+                    kit.kbd(mut v, "k", "K", t)
+                    kit.kbd(mut v, "e", "Enter", t)
+                    kit.text(mut v, "hint", "Search everything", kit.TEXT_XS, .Regular, t.muted_fg)
+                }
+                v.row("skeletons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    kit.skeleton(mut v, "a", .Fixed { pt: 120.0 }, 16.0, t)
+                    kit.skeleton(mut v, "b", .Fill, 16.0, t)
+                }
+                kit.text(mut v, "mono", "8901234567890  Rs 1,250.00", kit.TEXT_SM, .Mono, t.fg)
+                v.row("tip", ui.Box { gap: 8.0 }) { mut v =>
+                    kit.button(mut v, "hover", "Hover me", kit.ButtonSpec {}, t, .Nothing)
+                    kit.tooltip(mut v, "tip", v.scope_id().child("hover").child("action"), "Shortcut: N", t)
+                    kit.hint(mut v, "shown", "Shortcut: N", t)
+                }
+            }
+        }
+        v.col("right", ui.Box { w: .Fixed { pt: 280.0 }, gap: 16.0 }) { mut v =>
+            kit.card(mut v, "date", "Date", t) { mut v =>
+                kit.date_picker(mut v, "expiry", "Expiry date", s.day, s.date, t, { m => .Date(m) })
+                v.rect("room", ui.Box { h: .Fixed { pt: 280.0 } })
+            }
+            kit.card(mut v, "empty", "", t) { mut v =>
+                v.col("body", ui.Box { h: .Fixed { pt: 160.0 } }) { mut v =>
+                    kit.empty(mut v, "none", .ShoppingBasket01, "No purchases yet", "Record what a supplier sent.", t) { mut v =>
+                        kit.button(mut v, "new", "New purchase", kit.ButtonSpec { kind: .Default }, t, .Nothing)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn product(row: u64, col: u64) -> kit.Cell {
+    match col {
+        0 => kit.Cell { text: NAMES[row % 6].clone() }
+        1 => kit.Cell { text: if row % 3 == 0 { "Low stock" } else if row % 7 == 0 { "Out of stock" } else { "In stock" }, tone: .Some(if row % 3 == 0 { .Warning } else if row % 7 == 0 { .Danger } else { .Success }) }
+        2 => kit.Cell { text: "${row * 37 % 4000}" }
+        _ => kit.Cell { text: if row == 1 { "Rs 18,446,744,073,709" } else { "Rs ${row * 13 % 9000 + 10}" } }
+    }
+}
+
+priv fn columns() -> [kit.Column; 4] {
+    [
+        kit.Column { title: "Name" }
+        kit.Column { title: "Status", width: 140.0, hide_below: 640.0 }
+        kit.Column { title: "Units", width: 100.0, numeric: true }
+        kit.Column { title: "Price", width: 180.0, numeric: true }
+    ]
+}
+
+priv fn data(s: State, t: kit.Theme, w: f32, mut v: ui.View<Msg>) {
+    let items: [kit.NavItem] = [
+        kit.NavItem { label: "Home", icon: .Home01 }
+        kit.NavItem { label: "Products", icon: .Package }
+        kit.NavItem { label: "Invoices", icon: .Invoice01 }
+        kit.NavItem { label: "Purchases", icon: .ShoppingBasket01 }
+        kit.NavItem { label: "Insights", icon: .ChartLineData02 }
+        kit.NavItem { label: "Settings", icon: .Settings01 }
+    ]
+    let page = kit.page_width(w)
+    let count = if s.page == .Empty { 0 } else { s.rows }
+    kit.shell(mut v, "shell", "Al-Shifa Medical Store", items, s.nav, t, { i => .Nav(i) }) { mut v =>
+        kit.page_header(mut v, "header", "Products", page, .Some(.Nothing), t) { mut v =>
+            kit.button(mut v, "export", "Export", kit.ButtonSpec { icon: .Some(.Download01) }, t, .Nothing)
+            kit.button(mut v, "new", "New product", kit.ButtonSpec { kind: .Default, icon: .Some(.Add01) }, t, .Nothing)
+        }
+        kit.table(mut v, "table", "Products", kit.Blank { icon: .Package, title: "No products yet", detail: "Add the first product to start selling." }, columns(), count, s.table, page, t, { r => r == 4 }, { r, c => product(r, c) }, { m => .Table(m) })
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let _ = cmds
+    match msg {
+        .Nothing => {}
+        .Typed(x) => s.name = x
+        .Amount(x) => s.amount = x
+        .Picked(m) => {
+            if s.select.apply(m, 4) is .Some(i) { s.chosen = .Some(i) }
+        }
+        .Searched(x) => {
+            s.query = x
+            s.search.open = true
+            s.search.restart()
+        }
+        .Found(m) => {
+            if s.search.apply(m, 4) is .Some(i) { s.query = MATCHES[i].clone() }
+        }
+        .Acted(m) => { let _ = s.actions.apply(m, 3) }
+        .Check => s.checked = !s.checked
+        .Tab(i) => s.tab = i
+        .Nav(_) => {}
+        .Date(m) => {
+            if s.date.apply(m, s.day ?? s.date.cursor) is .Some(d) { s.day = .Some(d) }
+        }
+        .Table(m) => { let _ = s.table.apply(m, s.rows) }
+    }
+}
+
+/// `KIT_PAGE` is controls, popups, data, empty, dialog or sheet; `KIT_THEME` is light, dark or system.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, kit.WinSys } {
+        show()
+    }
+}
+
+priv fn show() -> u8 needs { std.sys.Env, std.sys.Process, kit.WinSys, ui.WindowHost } {
+    let page: Page = match std.sys.Env.var("KIT_PAGE") ?? "controls" {
+        "popups" => .Popups
+        "data" => .Data
+        "empty" => .Empty
+        "dialog" => .Dialog
+        "sheet" => .Sheet
+        _ => .Controls
+    }
+    let theme: kit.Appearance = match std.sys.Env.var("KIT_THEME") ?? "system" {
+        "light" => .Light
+        "dark" => .Dark
+        _ => .System
+    }
+    let state = State { page, theme, system_dark: theme == .System && kit.system_dark() }
+    if page == .Popups {
+        state.select = kit.ListState { open: true, cursor: 2 }
+        state.actions = kit.ListState { open: true, cursor: 1 }
+        state.search.open = false
+        state.date.open = false
+    }
+    let fonts = kit.fonts_dir()
+    kit.run("Kit gallery", 1180.0, 820.0, fonts, move state, { s => s.theme == .Dark || s.theme == .System && s.system_dark }, { s => modal(s) }, draw, on)
+}

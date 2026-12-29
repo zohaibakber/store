@@ -1,0 +1,74 @@
+namespace desktop
+
+/// An expiry date as it is typed or picked. A month and year means the month's last day.
+pub struct ExpiryField {
+    pub day: Option<kit.Day>
+    pub typed: Option<str> = .None
+    pub calendar: kit.DateState = kit.DateState {}
+}
+
+pub enum ExpiryMsg { Typed(str), Calendar(kit.DateMsg) }
+
+pub fn ExpiryField.start(day: Option<kit.Day>) -> ExpiryField { ExpiryField { day } }
+
+priv fn expiry_day(typed: str) -> Option<kit.Day> {
+    if typed.len() != 4 && typed.len() != 6 { return .None }
+    let month_text: view str = typed[0..2]
+    let year_text: view str = typed[2..typed.len()]
+    let month = std.num.parse_u64("$month_text") catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if month < 1 || month > 12 { return .None }
+    let year = std.num.parse_u64("$year_text") catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if typed.len() == 4 { year += 2000 }
+    .Some(kit.Day { year, month, day: kit.days_in(year, month) })
+}
+
+priv fn slashed(typed: str) -> str {
+    if typed.len() <= 2 { return typed.clone() }
+    let month: view str = typed[0..2]
+    let year: view str = typed[2..typed.len()]
+    "$month/$year"
+}
+
+priv fn month_year(day: Option<kit.Day>) -> str {
+    let .Some(d) = day else { return "" }
+    let year = d.year % 100
+    let month = if d.month < 10 { "0${d.month}" } else { "${d.month}" }
+    let short = if year < 10 { "0$year" } else { "$year" }
+    "$month/$short"
+}
+
+pub fn expiry_update(mut s: ExpiryField, msg: ExpiryMsg, today: kit.Day) {
+    match msg {
+        .Typed(text) => {
+            let numbers = digits(text, 6)
+            s.typed = .Some(slashed(numbers))
+            if numbers.is_empty() {
+                s.day = .None
+            } else if expiry_day(numbers) is .Some(day) {
+                s.day = .Some(day)
+            }
+        }
+        .Calendar(own) => {
+            let at = s.day ?? today
+            if s.calendar.apply(own, at) is .Some(day) {
+                s.day = .Some(day)
+                s.typed = .None
+            }
+        }
+    }
+}
+
+/// The field at `key`, with its calendar beside it.
+pub fn expiry_draw(mut v: ui.View<Msg>, t: kit.Theme, s: ExpiryField, width: f32, send: |move ExpiryMsg| -> Msg) {
+    kit.labelled(mut v, "expiry", "Expiry date", t) { mut v =>
+        let shown = match s.typed {
+            .Some(text) => text.clone()
+            .None => month_year(s.day)
+        }
+        v.row("control", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+            kit.input(mut v, "text", "MM/YY", shown, kit.FieldLook { w: .Fixed { pt: width - kit.CONTROL - 4.0 } }, t, { move text => send(.Typed(text)) })
+            kit.calendar_button(mut v, "calendar", "Pick an expiry date", s.day, s.calendar, t, { msg => send(.Calendar(msg)) })
+        }
+        if !s.calendar.open { note(mut v, t, "hint", "Month and year is enough.") }
+    }
+}

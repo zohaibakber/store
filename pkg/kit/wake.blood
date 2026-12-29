@@ -1,0 +1,12 @@
+namespace kit
+
+/// `ui.WindowHost` has this call too, but a fork may not use that service.
+pub shareable extern service WindowInbox {
+    fn post(window: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+/// Makes the window's loop turn once, from any thread. `window` is `ui.app.Runner.window_handle`;
+/// false when it is closed.
+pub fn wake(window: u64) -> bool needs { WindowInbox } {
+    WindowInbox.post(window, ui.app.FD_WAKE_EVENT_KIND.to_u64(), 0, -1, 0) == 1
+}

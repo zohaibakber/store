@@ -1,0 +1,187 @@
+namespace analytics
+
+priv const HOUR_MILLIS: i64 = 3_600_000
+priv const LINE_PAGE: u64 = 20_000
+
+@derive(sql.Row)
+priv struct ProductRow {
+    priv id: shop.Id<shop.Product>
+    priv name: shop.Name
+    priv category_id: shop.Id<shop.Category>
+    priv category_name: Option<shop.Name>
+    priv tracks_packs: bool
+    priv units_per_pack: shop.Positive
+    priv purchase_price: Option<shop.Money>
+    priv retail_price: Option<shop.Money>
+    priv unit_price: Option<shop.Money>
+    priv visible: bool
+    priv created_at: u64
+}
+
+@derive(sql.Row)
+priv struct BatchRow {
+    priv product_id: shop.Id<shop.Product>
+    priv batch_number: Option<str>
+    priv expires_at: Option<u64>
+    priv pack_quantity: u64
+    priv unit_quantity: u64
+}
+
+@derive(sql.Row)
+priv struct OnOrderRow { priv product_id: shop.Id<shop.Product>, priv units: shop.Positive }
+
+@derive(sql.Row)
+priv struct InvoiceRow { priv id: str, priv created_at: i64, priv total: shop.Money }
+
+@derive(sql.Row)
+priv struct LineRow {
+    priv id: str
+    priv invoice_id: str
+    priv product_id: shop.Id<shop.Product>
+    priv base_unit_quantity: u64
+    priv quantity: u64
+    priv sale_price: u64
+}
+
+/// The sales of the window: what sold, and what the shop took each day and hour.
+priv struct Takings {
+    priv sales: Vec<insights.SaleFact>
+    priv days: Vec<insights.DayFact>
+    priv hours: Vec<insights.HourFact>
+}
+
+priv struct Facts {
+    priv products: Vec<insights.ProductFact>
+    priv batches: Vec<insights.BatchFact>
+    priv on_order: Vec<insights.OnOrderFact>
+    priv takings: Takings
+}
+
+/// The shop at one moment. One read transaction covers every query.
+priv fn read_facts(window: insights.Window) -> Facts needs { sql.Db } fails { sql.Error } {
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let products = read_products()?
+            let takings = read_takings(window, products.view_of())?
+            Facts { batches: read_batches()?, on_order: read_on_order()?, products: move products, takings: move takings }
+        }
+    }?
+}
+
+priv fn read_products() -> Vec<insights.ProductFact> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT p.id, p.name, p.category_id, c.name AS category_name, coalesce(c.tracks_packs, 1) AS tracks_packs,
+            max(p.units_per_pack, 1) AS units_per_pack, p.purchase_price, p.retail_price, p.unit_price,
+            p.visible, p.created_at
+        FROM products p LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.visible = 1
+        ORDER BY p.id
+        """.query_as<ProductRow>()?
+    let facts: Vec<insights.ProductFact> = Vec.with_capacity(rows.len())
+    for r in rows {
+        facts.push(insights.ProductFact {
+            id: r.id.clone()
+            name: r.name.clone()
+            category_id: r.category_id.clone()
+            category_name: r.category_name.clone()
+            tracks_packs: r.tracks_packs
+            units_per_pack: r.units_per_pack
+            purchase_price: r.purchase_price
+            retail_price: r.retail_price
+            unit_price: r.unit_price
+            visible: r.visible
+            created_at: r.created_at
+        })
+    }
+    facts
+}
+
+priv fn read_batches() -> Vec<insights.BatchFact> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT product_id, batch_number, expires_at, pack_quantity, unit_quantity FROM batches
+        WHERE pack_quantity <> 0 OR unit_quantity <> 0
+        ORDER BY product_id, expires_at
+        """.query_as<BatchRow>()?
+    let facts: Vec<insights.BatchFact> = Vec.with_capacity(rows.len())
+    for r in rows {
+        facts.push(insights.BatchFact {
+            product_id: r.product_id.clone()
+            batch_number: r.batch_number.clone()
+            pack_quantity: r.pack_quantity
+            unit_quantity: r.unit_quantity
+            expires_at: r.expires_at
+        })
+    }
+    facts
+}
+
+/// What is still to arrive on draft and sent orders. A line that received more than it ordered counts
+/// as nothing.
+priv fn read_on_order() -> Vec<insights.OnOrderFact> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT i.product_id, sum(i.base_unit_quantity - i.received_base_units) AS units
+        FROM purchase_orders o
+        CROSS JOIN purchase_order_items i ON i.purchase_order_id = o.id
+        CROSS JOIN products p ON p.id = i.product_id AND p.visible = 1
+        WHERE o.status IN (${shop.PurchaseOrder.Status.Draft.name()}, ${shop.PurchaseOrder.Status.Sent.name()})
+            AND i.base_unit_quantity > i.received_base_units
+        GROUP BY i.product_id
+        """.query_as<OnOrderRow>()?
+    let facts: Vec<insights.OnOrderFact> = Vec.with_capacity(rows.len())
+    for r in rows { facts.push(insights.OnOrderFact { product_id: r.product_id.clone(), units: r.units }) }
+    facts
+}
+
+/// Scans the invoices and then the lines, and joins them here. Blood's SQLite takes ten times as long
+/// to join them itself, and fails a query that holds more than 128 MiB of rows, so the lines come a
+/// page at a time. Lines of hidden or deleted products count towards the takings but not as sales.
+priv fn read_takings(window: insights.Window, products: [insights.ProductFact]) -> Takings needs { sql.Db } fails {
+    sql.Error
+} {
+    let offset = window.utc_offset_minutes * 60_000
+    let invoices = sql"""
+        SELECT id, created_at, total FROM invoices
+        WHERE created_at >= ${window.since} AND created_at < ${window.until}
+        """.query_as<InvoiceRow>()?
+
+    let days: Map<i64, insights.DayFact> = Map.new()
+    let hours: Vec<insights.HourFact> = [insights.HourFact { hour: h, invoices: 0, revenue: shop.Money { paisa: 0 } } for h in 0u64..24]
+    let day_of_invoice: Map<str, i64> = Map.new()
+    for invoice in invoices {
+        let local = invoice.created_at + offset
+        let day = local / insights.DAY_MILLIS
+        day_of_invoice.insert(invoice.id.clone(), day)
+        let at = days.update_or_insert(day, { => insights.DayFact { day, invoices: 0, revenue: shop.Money { paisa: 0 } } }, { _ => })
+        days.with_value_mut(at, { fact =>
+            fact.invoices += 1
+            fact.revenue.paisa += invoice.total.paisa
+        })
+        let hour = ((local % insights.DAY_MILLIS) / HOUR_MILLIS).to_u64()
+        hours[hour].invoices += 1
+        hours[hour].revenue.paisa += invoice.total.paisa
+    }
+
+    let sold: Set<shop.Id<shop.Product>> = Set.new()
+    for product in products { let _ = sold.insert(product.id.clone()) }
+
+    let sales: Vec<insights.SaleFact> = []
+    let after = ""
+    loop {
+        let lines = sql"""
+            SELECT id, invoice_id, product_id, base_unit_quantity, quantity, sale_price
+            FROM invoice_items WHERE id > $after ORDER BY id LIMIT $LINE_PAGE
+            """.query_as<LineRow>()?
+        if lines.is_empty() { break }
+        for line in lines {
+            let .Some(day) = day_of_invoice.lookup(line.invoice_id.clone()) else { continue }
+            if !sold.contains(line.product_id.clone()) { continue }
+            let revenue = shop.Money { paisa: line.quantity * line.sale_price }
+            sales.push(insights.SaleFact { product_id: line.product_id.clone(), day, units: line.base_unit_quantity, revenue })
+        }
+        after = lines[lines.len() - 1].id.clone()
+    }
+
+    let day_facts: Vec<insights.DayFact> = []
+    days.for_each({ _, fact => day_facts.push(fact) })
+    Takings { sales: move sales, days: move day_facts, hours: move hours }
+}

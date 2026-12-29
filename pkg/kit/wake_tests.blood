@@ -1,0 +1,22 @@
+namespace kit
+
+test "a waiting window wakes for another thread" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, WindowInbox } {
+        let window = ui.WindowHost.open(200, 120, "wake", ui.WINDOW_HEADLESS_DAEMON)
+        assert window != 0
+        let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(8, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        let woken = false
+        scope {
+            let other = fork { wake(window) }
+            for _ in 0..20 {
+                let n = ui.WindowHost.poll(window, 1_000, mut events.slice_mut(0, 8))
+                for i in 0..n { if events.get(i).kind == ui.app.FD_WAKE_EVENT_KIND { woken = true } }
+                if woken { break }
+            }
+            assert other.join_ok()
+        }
+        let _ = ui.WindowHost.close(window)
+        assert woken
+        assert !wake(window)
+    }
+}

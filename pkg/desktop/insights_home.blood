@@ -1,0 +1,159 @@
+namespace desktop
+
+priv const HOME_GAP: f32 = 16.0
+priv const FIGURES_W: f32 = 880.0
+/// Under this width the dashboard's cards go one above the other.
+priv const HOME_WIDE: f32 = 900.0
+priv const ATTENTION_SHOWN: u64 = 6
+
+pub fn home_draw(range: u64, over: Option<BarAt>, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    if shop_is_empty(m) {
+        home_welcome(m, mut v, t)
+        return
+    }
+    let failed = match m.answer(.Insights(.Activity)) {
+        .Some(.Insights(.Activity { failed, .. })) => failed
+        _ => false
+    }
+    match m.answer(.Insights(.Summary)) {
+        .Some(.Insights(.Summary(.Some(summary)))) => home_sections(range, over, summary, m, mut v, t)
+        .Some(.Insights(.Summary(.None))) => {
+            v.col("building", ui.Box { h: .Fixed { pt: 320.0 } }) { mut v =>
+                if failed {
+                    kit.empty(mut v, "empty", .ChartLineData02, "Insights unavailable", analytics.FAILURE_MESSAGE, t) { mut _v => {} }
+                } else {
+                    kit.empty(mut v, "empty", .ChartLineData02, "Building your insights", "Sales, stock and reorder plans are calculated in the background across your whole catalog. This page fills in as soon as the first pass finishes.", t) { mut _v => {} }
+                }
+            }
+        }
+        .Some(.Failed(message)) => kit.text(mut v, "failed", message, kit.TEXT_SM, .Regular, t.destructive_fg)
+        _ => {
+            v.col("loading", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+                for i in 0u64..3 {
+                    v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "block", .Fill, 96.0, t) }
+                }
+            }
+        }
+    }
+}
+
+priv fn home_welcome(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let saved = if m.profile is .None { " Everything you add is saved on this device." } else { "" }
+    v.col("welcome", ui.Box { h: .Fixed { pt: 360.0 } }) { mut v =>
+        kit.empty(mut v, "empty", .Package, "Add your first product", "Enter products one at a time.$saved", t) { mut v =>
+            if m.permits(.ManageStock) {
+                kit.button(mut v, "add", "Add a product", kit.ButtonSpec { kind: .Default, icon: .Some(.Add01) }, t, .Go(.NewProduct))
+            }
+            if m.profile is .None {
+                kit.text(mut v, "elsewhere", "Already keep your stock in Tabaaq on another device?", kit.TEXT_XS, .Regular, t.muted_fg)
+                kit.button(mut v, "signin", "Sign in", kit.ButtonSpec { kind: .Ghost }, t, .Go(.SignIn))
+            }
+        }
+    }
+}
+
+priv fn home_sections(range: u64, over: Option<BarAt>, summary: insights.Summary, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let w = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
+    let wide = w >= HOME_WIDE
+    let third = std.f32.floor((w - 2.0 * HOME_GAP) / 3.0)
+    let half = std.f32.floor((w - HOME_GAP) / 2.0)
+    let period = if range == 7 { summary.sales.periods.week } else if range == 90 { summary.sales.periods.quarter } else { summary.sales.periods.month }
+    let clear = summary.attention.is_empty()
+    v.col("dashboard", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: HOME_GAP }) { mut v =>
+        home_figures(period, summary, w, mut v, t)
+        let narrow = if wide { w - third - HOME_GAP } else { w }
+        let side = if wide { third } else { w }
+        if clear {
+            home_all_clear(w, mut v, t)
+            home_pair(mut v, "overview", wide, { mut v => revenue_card(period, over, summary.utc_offset_minutes, narrow, mut v, t) }, { mut v => health_card(summary, side, mut v, t) })
+        } else {
+            home_pair(mut v, "overview", wide, { mut v => attention_card(summary, narrow, mut v, t) }, { mut v => health_card(summary, side, mut v, t) })
+            revenue_card(period, over, summary.utc_offset_minutes, w, mut v, t)
+        }
+        let each = if wide { half } else { w }
+        home_pair(mut v, "sold", wide, { mut v => top_sellers_card(period, each, mut v, t) }, { mut v => rhythm_card(summary, over, each, mut v, t) })
+        home_pair(mut v, "latest", wide, { mut v => expiring_card(summary, each, mut v, t) }, { mut v => recent_card(m, each, mut v, t) })
+    }
+}
+
+priv fn home_delta(mut v: ui.View<Msg>, change: Option<f64>, t: kit.Theme) {
+    if change is .Some(by) { kit.badge(mut v, "delta", change_text(by), change_tone(change), t) }
+}
+
+priv fn home_figure(mut v: ui.View<Msg>, key: str, label: str, value: str, change: Option<f64>, detail: str, w: f32, t: kit.Theme, extra: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(12.0) })
+    let inner = w - 26.0
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 128.0 }, gap: 4.0, style: st }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
+            kit.clipped(mut v, "label", label, inner - 56.0, kit.TEXT_SM, .Regular, t.muted_fg)
+            v.space()
+            home_delta(mut v, change, t)
+        }
+        let big = if kit.measure(mut v, value, kit.TEXT_2XL, .Medium) > inner { kit.TEXT_LG } else { kit.TEXT_2XL }
+        kit.clipped(mut v, "value", value, inner, big, .Medium, t.fg)
+        kit.clipped(mut v, "detail", detail, inner, kit.TEXT_XS, .Regular, t.muted_fg)
+        extra(mut v)
+    }
+}
+
+priv fn home_figures(period: insights.SalesPeriod, summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let wide = w >= FIGURES_W
+    let each = std.f32.floor(if wide { (w - 3.0 * HOME_GAP) / 4.0 } else { (w - HOME_GAP) / 2.0 })
+    if wide {
+        v.row("figures", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+            home_money(period, each, mut v, t)
+            home_counts(period, summary, each, mut v, t)
+        }
+    } else {
+        v.col("figures", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+            v.row("money", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v => home_money(period, each, mut v, t) }
+            v.row("count", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v => home_counts(period, summary, each, mut v, t) }
+        }
+    }
+}
+
+priv fn home_money(period: insights.SalesPeriod, each: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = each - 26.0
+    let span = "prior ${period.days} days"
+    let profit = match period.gross_profit { .Some(p) => money_of(p), .None => "—" }
+    let profit_detail = match period.gross_profit {
+        .None => "Add purchase prices to see profit"
+        .Some(_) => if period.cost_coverage < 0.995 { "Covers ${share_text(period.cost_coverage)} of sales with known costs" } else { "After purchase cost" }
+    }
+    home_figure(mut v, "revenue", "Revenue", money(period.revenue), period.revenue_change, "${money(period.previous_revenue)} in $span", each, t) { mut v =>
+        let days: Vec<f64> = [day.revenue.paisa.to_f64() for day in period.series]
+        kit.sparkline(mut v, "spark", days.view_of(), inner, 24.0, t)
+    }
+    home_figure(mut v, "profit", "Gross profit", profit, .None, profit_detail, each, t) { mut v =>
+        if period.margin is .Some(margin) { kit.clipped(mut v, "margin", "${share_text(margin)} margin", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
+    }
+}
+
+priv fn home_counts(period: insights.SalesPeriod, summary: insights.Summary, each: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = each - 26.0
+    let basket = match period.average_basket { .Some(amount) => "${money(amount)} average sale", .None => "No sales in this period" }
+    let today = "${counted(summary.sales.today.invoices, "sale")} today · ${money(summary.sales.today.revenue)}"
+    let dead = summary.inventory.dead_stock_value
+    home_figure(mut v, "sales", "Sales", count_of(period.invoices), period.invoices_change, basket, each, t) { mut v =>
+        kit.clipped(mut v, "today", today, inner, kit.TEXT_XS, .Regular, t.muted_fg)
+    }
+    home_figure(mut v, "stock", "Stock value", money(summary.inventory.value_at_cost), .None, "${money(summary.inventory.value_at_retail)} at retail", each, t) { mut v =>
+        if dead.paisa > 0 { kit.clipped(mut v, "dead", "${money(dead)} not selling", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
+    }
+}
+
+/// Two cards beside each other, or one above the other on a narrow page.
+priv fn home_pair(mut v: ui.View<Msg>, key: str, wide: bool, first: |mut ui.View<Msg>| -> (), second: |mut ui.View<Msg>| -> ()) {
+    if wide {
+        v.row(key, ui.Box { h: .Hug, gap: HOME_GAP, align: .Start }) { mut v =>
+            first(mut v)
+            second(mut v)
+        }
+    } else {
+        v.col(key, ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+            first(mut v)
+            second(mut v)
+        }
+    }
+}

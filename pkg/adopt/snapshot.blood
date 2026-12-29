@@ -1,0 +1,120 @@
+namespace adopt
+
+priv const SQLITE_HEADER: str = "SQLite format 3\0"
+priv const COPY_ATTEMPTS: u64 = 3
+
+/// A private copy of an old SQLite database (and its WAL, if present) inside a temporary directory.
+/// The original files are never written to, moved, locked, or opened by SQLite.
+pub struct Snapshot {
+    pub dir: str
+    pub db_path: str
+}
+
+priv fn stat_opt(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Error } {
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => .Some(st),
+        .Err(e) if e.kind is .NotFound => .None,
+        .Err(_) => fail .Storage { detail: "Could not inspect the old database file." },
+    }
+}
+
+priv fn read_bytes_opt(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail .Storage { detail: "Could not read the old database file." }
+        },
+    }
+    .Some(bytes)
+}
+
+priv fn has_sqlite_header(bytes: [u8]) -> bool {
+    if bytes.len() < SQLITE_HEADER.len() { return false }
+    for i in 0..SQLITE_HEADER.len() {
+        if bytes[i] != SQLITE_HEADER.byte(i) { return false }
+    }
+    true
+}
+
+priv fn temp_root() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TMPDIR") is .Some(d) && d.len() > 0 { return d }
+    if std.sys.Env.var("TEMP") is .Some(d) && d.len() > 0 { return d }
+    if std.sys.Env.var("TMP") is .Some(d) && d.len() > 0 { return d }
+    "/tmp"
+}
+
+priv fn make_private_temp_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let root = temp_root()
+    for _ in 0..32 {
+        let suffix = std.Uuid.v4() catch {
+            _ => fail .Storage { detail: "Could not generate a temporary directory name." },
+        }
+        let dir = std.path.join(root, "tabaaq-adopt-${suffix.text()}")
+        match (try std.sys.Fs.create_dir_mode(dir, 448)) {
+            .Ok(()) => return dir,
+            .Err(e) if e.kind is .Exists => continue,
+            .Err(_) => fail .Storage { detail: "Could not create a temporary directory to inspect the old file." },
+        }
+    }
+    fail .Storage { detail: "Could not create a temporary directory to inspect the old file." }
+}
+
+priv fn remove_temp_dir(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove_tree(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Removes the private snapshot directory and everything inside it.
+pub fn Snapshot.cleanup(s: Snapshot) needs { std.sys.Fs } {
+    let _ = remove_temp_dir(s.dir)
+}
+
+/// Copies `source_path` and its `-wal` sibling (if present) as plain bytes into a private temp
+/// directory, checking that neither source file changed while being read.
+pub fn copy_readonly(source_path: str) -> Snapshot needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let wal_path = "${source_path}-wal"
+    for _ in 0..COPY_ATTEMPTS {
+        let .Some(db_before) = stat_opt(source_path)? else {
+            fail .NotFound { path: source_path.clone() }
+        }
+        if db_before.kind != .File {
+            fail .NotReplica { detail: "This path is not a regular database file." }
+        }
+        let wal_before = stat_opt(wal_path)?
+
+        let .Some(db_bytes) = read_bytes_opt(source_path)? else {
+            fail .NotFound { path: source_path.clone() }
+        }
+        let wal_bytes = read_bytes_opt(wal_path)?
+
+        let db_after = stat_opt(source_path)?
+        let wal_after = stat_opt(wal_path)?
+        if db_after != .Some(db_before) || wal_after != wal_before {
+            continue
+        }
+
+        if !has_sqlite_header(db_bytes.view_of()) {
+            fail .NotReplica { detail: "This file is not a valid SQLite database." }
+        }
+
+        let dir = make_private_temp_dir()?
+        let dest_db = std.path.join(dir, "source.sqlite")
+        let dest_wal = "${dest_db}-wal"
+        let wrote = try {
+            std.sys.Fs.write(dest_db, db_bytes)?
+            if wal_bytes is .Some(wb) && !wb.is_empty() {
+                std.sys.Fs.write(dest_wal, wb)?
+            }
+        }
+        if wrote is .Err(_) {
+            let _ = remove_temp_dir(dir)
+            fail .Storage { detail: "Could not write the private copy of the old database." }
+        }
+        return Snapshot { dir, db_path: dest_db }
+    }
+    fail .Busy { detail: "The old database is being written to right now. Close the old Tabaaq app and try again." }
+}

@@ -1,0 +1,143 @@
+namespace desktop
+
+priv const TOP_SHOWN: u64 = 7
+priv const EXPIRING_SHOWN: u64 = 6
+
+priv fn legend(mut v: ui.View<Msg>, days: u64, t: kit.Theme) {
+    let swatch = v.style(ui.Style { bg: .Some(kit.chart_blue(t)), radius: 2.0 })
+    v.rect("current", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: swatch })
+    kit.text(mut v, "last", "Last $days days", kit.TEXT_XS, .Regular, t.muted_fg)
+    let dash = v.style(ui.Style { bg: .Some(t.muted_fg) })
+    v.rect("dash", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 1.0 }, style: dash })
+    kit.text(mut v, "before", "Previous period", kit.TEXT_XS, .Regular, t.muted_fg)
+}
+
+priv fn revenue_card(period: insights.SalesPeriod, over: Option<BarAt>, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = w - 2.0
+    let silent = true
+    for day in period.series {
+        if day.revenue.paisa > 0 || day.previous_revenue.paisa > 0 { silent = false }
+    }
+    dash_card(mut v, "trend", "Revenue", "", w, t, { mut v => legend(mut v, period.days, t) }) { mut v =>
+        if silent {
+            dash_blank(mut v, "none", .ChartLineData02, "No sales in the last ${period.days} days", "Revenue shows up here once you record sales.", t)
+        } else {
+            v.row("chart", ui.Box { h: .Hug, pad: ui.Insets.xy(16.0, 12.0) }) { mut v => revenue_chart(period, over, offset, inner - 32.0, mut v, t) }
+        }
+    }
+}
+
+priv fn revenue_chart(period: insights.SalesPeriod, over: Option<BarAt>, offset: i64, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let count = period.series.len()
+    let step: u64 = if count <= 7 { 1 } else if count <= 31 { 7 } else { 14 }
+    let first_far = (count - 1) % step >= (step + 1) / 2
+    let bars: Vec<kit.Bar> = []
+    let before: Vec<f64> = []
+    for i in 0..count {
+        let day = period.series[i]
+        let label = short_date_text(day.date, offset)
+        let ticked = (count - 1 - i) % step == 0 || i == 0 && first_far
+        bars.push(kit.Bar {
+            value: day.revenue.paisa.to_f64()
+            tick: if ticked { label.clone() } else { "" }
+            tip: "$label · ${money(day.revenue)} · ${counted(day.invoices, "sale")} · Previous period ${money(day.previous_revenue)}"
+        })
+        before.push(day.previous_revenue.paisa.to_f64())
+    }
+    kit.bar_chart(mut v, "revenue", "Daily revenue over the last ${period.days} days compared with the period before", bars.view_of(), before.view_of(), w, 176.0, t, true, { value => money_of(value) }, bar_over(over, .Revenue), { bar => hover_bar(.Revenue, bar) })
+}
+
+priv fn top_sellers_card(period: insights.SalesPeriod, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = w - 2.0
+    let columns: [DashColumn; 4] = [
+        DashColumn { title: "Product", width: 0.0 }
+        DashColumn { title: "Units", width: 64.0, numeric: true }
+        DashColumn { title: "Revenue", width: 112.0, numeric: true }
+        DashColumn { title: "Share", width: 56.0, numeric: true }
+    ]
+    let shown = std.num.min(period.top_products.len(), TOP_SHOWN)
+    let top_share = if shown == 0 { 1.0 } else { period.top_products[0].share }
+    dash_card(mut v, "sellers", "Top sellers", "Last ${period.days} days", w, t, { mut _v => {} }) { mut v =>
+        if shown == 0 {
+            dash_blank(mut v, "none", .Package, "No sales yet", "Record a sale and leaders show up here.", t)
+        } else {
+            dash_head(mut v, columns, inner, 56.0, t)
+            v.col("rows", ui.Box { h: .Hug }) { mut v =>
+                for i in 0..shown {
+                    let product = period.top_products[i]
+                    let trend = match product.trend { .Rising => "  ↑", .Falling => "  ↓", _ => "" }
+                    let cells: [DashCell; 4] = [
+                        DashCell { text: "${name_of(product.name)}$trend" }
+                        DashCell { text: count_of(product.units), color: .Some(t.muted_fg) }
+                        DashCell { text: money(product.revenue) }
+                        DashCell { text: share_text(product.share), color: .Some(t.muted_fg) }
+                    ]
+                    let share = product.share
+                    dash_row(mut v, i, name_of(product.name), product_route(product.product_id), columns, cells, inner, 56.0, t) { mut v =>
+                        v.row("share", ui.Box { w: .Fixed { pt: 56.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            kit.meter(mut v, "meter", share, top_share, kit.chart_blue(t), 40.0, t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn rhythm_card(summary: insights.Summary, over: Option<BarAt>, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = w - 2.0
+    let peak: Option<u64> = .None
+    let best: f64 = 0.0
+    for day in summary.sales.weekdays {
+        if day.revenue > best {
+            best = day.revenue
+            peak = .Some(day.weekday)
+        }
+    }
+    let detail = match peak {
+        .None => "Last 8 weeks"
+        .Some(day) => {
+            let around = match summary.sales.peak_hour { .Some(hour) => ", peaks around ${hour_text(hour)}", .None => "" }
+            "Busiest on ${weekday_short(day)}$around"
+        }
+    }
+    dash_card(mut v, "rhythm", "Sales rhythm", detail, w, t, { mut _v => {} }) { mut v =>
+        if peak is .Some(best_day) {
+            v.col("body", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+                let bars: Vec<kit.Bar> = []
+                for day in summary.sales.weekdays {
+                    bars.push(kit.Bar {
+                        value: day.revenue
+                        tick: weekday_short(day.weekday)
+                        tip: "${weekday_short(day.weekday)} · Average ${money_of(day.revenue)}"
+                        strong: day.weekday == best_day
+                    })
+                }
+                kit.bar_chart(mut v, "weekdays", "Average revenue by weekday over the last eight weeks", bars.view_of(), [], inner - 32.0, 128.0, t, false, { _value => "" }, bar_over(over, .Weekdays), { bar => hover_bar(.Weekdays, bar) })
+                busiest_hours(summary, inner - 32.0, mut v, t)
+            }
+        } else {
+            dash_blank(mut v, "none", .ChartLineData02, "Not enough sales yet", "Weekday and hourly patterns appear after a few weeks of sales.", t)
+        }
+    }
+}
+
+priv fn busiest_hours(summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let busy: Vec<insights.Hour> = []
+    for hour in summary.sales.hours {
+        if hour.invoices > 0 { busy.push(hour) }
+    }
+    busy.sort_by({ a, b => b.invoices.cmp(a.invoices) })
+    busy.truncate(3)
+    if busy.is_empty() { return }
+    let most = busy[0].invoices.to_f64()
+    kit.text(mut v, "heading", "Busiest hours", kit.TEXT_XS, .Regular, t.muted_fg)
+    for i in 0..busy.len() {
+        v.row_ix(i, ui.Box { h: .Fixed { pt: 20.0 }, gap: 12.0, align: .Center }) { mut v =>
+            v.row("hour", ui.Box { w: .Fixed { pt: 56.0 }, h: .Hug }) { mut v => kit.text(mut v, "text", hour_text(busy[i].hour), kit.TEXT_SM, .Regular, t.fg) }
+            kit.meter(mut v, "meter", busy[i].invoices.to_f64(), most, kit.chart_blue(t), std.num.max(w - 168.0, 40.0), t)
+            v.row("sales", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => kit.text(mut v, "text", counted(busy[i].invoices, "sale"), kit.TEXT_SM, .Regular, t.muted_fg) }
+        }
+    }
+}

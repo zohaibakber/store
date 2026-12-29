@@ -1,0 +1,11 @@
+namespace adopt
+
+/// Records that this database has already been populated from an old Tabaaq file.
+pub fn schema() -> sql.Migration {
+    sql.Migration { version: 5, name: "adopt", up: """
+CREATE TABLE IF NOT EXISTS adopted(
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    source TEXT NOT NULL,
+    adopted_at INTEGER NOT NULL);
+""" }
+}

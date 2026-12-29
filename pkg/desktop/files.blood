@@ -1,0 +1,78 @@
+namespace desktop
+
+/// The small files beside the database: the theme, and who is signed in.
+pub struct Files {
+    pub data: str,
+    pub logs: str,
+}
+
+@derive(std.Json, std.Default)
+priv struct Settings { appearance: str }
+
+pub fn Files.path(f: Files, name: str) -> str { std.path.join(f.data, name) }
+
+/// `None` when the file is missing or cannot be read.
+priv fn Files.read(f: Files, name: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(std.sys.Fs.read_text(f.path(name))?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn Files.write(f: Files, name: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write_atomic(f.path(name), std.bytes.of_str(text))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn Files.appearance(f: Files) -> kit.Appearance needs { std.sys.Fs } {
+    let saved = std.json.decode<Settings>(f.read("settings.json") ?? "") catch { std.json.Bad { .. } => return .System }
+    appearance_of(saved.appearance)
+}
+
+priv fn appearance_of(name: str) -> kit.Appearance {
+    match name {
+        "light" => .Light
+        "dark" => .Dark
+        _ => .System
+    }
+}
+
+priv fn appearance_name(appearance: kit.Appearance) -> str {
+    match appearance {
+        .System => "system",
+        .Light => "light",
+        .Dark => "dark",
+    }
+}
+
+pub fn Files.save_appearance(f: Files, appearance: kit.Appearance) -> bool needs { std.sys.Fs } {
+    f.write("settings.json", std.json.encode(Settings { appearance: appearance_name(appearance) }))
+}
+
+pub fn Files.profile(f: Files) -> Option<Profile> needs { std.sys.Fs } {
+    try {
+        .Some(std.json.decode<Profile>(f.read("account.json") ?? "")?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Files.save_profile(f: Files, profile: Profile) -> bool needs { std.sys.Fs } {
+    f.write("account.json", std.json.encode(profile))
+}
+
+/// False when there was nothing to remove or it could not be removed.
+pub fn Files.forget_profile(f: Files) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(f.path("account.json"))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

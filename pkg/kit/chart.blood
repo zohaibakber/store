@@ -1,0 +1,166 @@
+namespace kit
+
+priv const LABEL_H: f32 = 20.0
+priv const BAR_MAX: f32 = 24.0
+priv const DASH: f32 = 4.0
+
+pub fn chart_blue(t: Theme) -> ui.Color { ui.Color.from_rgb(if t.dark { 0x2b7fff } else { 0x155dfc }, 1.0) }
+
+/// One bar of a chart. `tick` is written under it when it is not empty, and `tip` shows while the
+/// chart is told the pointer is over it.
+pub struct Bar {
+    pub value: f64
+    pub tick: str = ""
+    pub tip: str = ""
+    pub strong: bool = true
+}
+
+/// The smallest round number that four equal steps reach `max` with.
+priv fn step_for(max: f64) -> f64 {
+    let step: f64 = 1.0
+    while step * 40.0 < max { step *= 10.0 }
+    if step * 4.0 >= max { step } else if step * 8.0 >= max { step * 2.0 } else if step * 20.0 >= max { step * 5.0 } else { step * 10.0 }
+}
+
+/// Bars over a zero line, with an optional dashed line for the values they are compared with.
+/// `axis` words a gridline's value when `labelled_axis` asks for labels.
+/// `over` is the bar the pointer is on, which `hover` reports each time it changes.
+pub fn bar_chart<Msg>(mut v: ui.View<Msg>, key: str, label: str, bars: [Bar], line: [f64], w: f32, h: f32, t: Theme, labelled_axis: bool, axis: |f64| -> str, over: Option<u64>, hover: |Option<u64>| -> Msg) {
+    let count = bars.len
+    if count == 0 { return }
+    let top: f64 = 1.0
+    for bar in bars { if bar.value > top { top = bar.value } }
+    for value in line { if value > top { top = value } }
+    let step = step_for(top)
+    let left: f32 = 0.0
+    if labelled_axis {
+        for i in 1u64..5 { left = std.num.max(left, measure(mut v, axis(step * i.to_f64()), TEXT_XS, .Regular) + 8.0) }
+    }
+    let plot_w = std.num.max(w - left, 40.0)
+    let plot_h = h - LABEL_H
+    let ceiling = step * 4.0
+    let slot = plot_w / count.to_f32()
+    let ink = chart_blue(t)
+    let soft = ui.Color.over_srgb(t.bg, ink, 0.4)
+    let grid = ui.Color.over_srgb(t.bg, t.border, 0.6)
+    let previous = ui.Color.over_srgb(t.bg, t.muted_fg, 0.7)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        v.describe(0, label)
+        v.row("plot", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if labelled_axis {
+                v.col("axis", ui.Box { w: .Fixed { pt: left }, h: .Fill }) { mut v =>
+                    for i in 0u64..4 {
+                        v.row_ix(i, ui.Box { h: .Fixed { pt: plot_h / 4.0 }, align: .Start, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                            text(mut v, "value", axis(step * (4 - i).to_f64()), TEXT_XS, .Regular, t.muted_fg)
+                        }
+                    }
+                }
+            }
+            v.col("marks", ui.Box { w: .Fixed { pt: plot_w }, h: .Fill }) { mut v =>
+                v.canvas("grid", ui.Size { w: plot_w, h: plot_h }) { mut c, _ =>
+                    let rule = ui.canvas.StrokeStyle { width: 1.0, ink: grid }
+                    for i in 0u64..5 {
+                        let y = std.num.max(plot_h * i.to_f32() / 4.0 - 0.5, 0.5)
+                        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(plot_w, y), rule)
+                    }
+                }
+                v.row("ticks", ui.Box { h: .Fixed { pt: LABEL_H }, align: .End }) { mut v =>
+                    let cursor: f32 = 0.0
+                    for i in 0..count {
+                        if bars[i].tick.is_empty() { continue }
+                        let wide = measure(mut v, bars[i].tick, TEXT_XS, .Regular)
+                        let from = std.num.clamp((i.to_f32() + 0.5) * slot - wide / 2.0, 0.0, std.num.max(plot_w - wide, 0.0))
+                        if from < cursor { continue }
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: from - cursor + wide }, h: .Hug, align: .End }) { mut v =>
+                            text(mut v, "tick", bars[i].tick, TEXT_XS, .Regular, t.muted_fg)
+                        }
+                        cursor = from + wide
+                    }
+                }
+            }
+        }
+        v.row("bars", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: LABEL_H } }) { mut v =>
+            let bar_w = std.num.clamp(slot * 0.7, 1.0, BAR_MAX)
+            let under = v.style(ui.Style { bg: .Some(t.accent) })
+            for i in 0..count {
+                v.col_ix(i, ui.Box { w: .Fixed { pt: slot }, h: .Fill, align: .Center, justify: .End, style: if over == .Some(i) { under } else { ui.StyleId.none() } }) { mut v =>
+                    let high = (bars[i].value / ceiling).to_f32() * plot_h
+                    if bars[i].value > 0.0 {
+                        let fill = v.style(ui.Style { bg: .Some(if bars[i].strong { ink } else { soft }), radius: 2.0 })
+                        v.rect("bar", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: std.num.max(high, 1.0) }, style: fill })
+                    }
+                }
+            }
+        }
+        if line.len == count {
+            v.row("compared", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: LABEL_H } }) { mut v =>
+                v.decorative()
+                v.canvas("line", ui.Size { w: plot_w, h: plot_h }) { mut c, _ =>
+                    let dash = ui.canvas.StrokeStyle { width: 1.5, ink: previous }
+                    let drawn: u64 = 0
+                    for i in 1..count {
+                        let a = ui.canvas.Pt.new((i.to_f32() - 0.5) * slot, plot_h - (line[i - 1] / ceiling).to_f32() * plot_h)
+                        let b = ui.canvas.Pt.new((i.to_f32() + 0.5) * slot, plot_h - (line[i] / ceiling).to_f32() * plot_h)
+                        let pieces = std.num.clamp(std.f32.floor(a.dist(b) / (DASH * 2.0)).to_u64(), 1, (240 - drawn) / (count - i))
+                        for p in 0..pieces {
+                            let from = p.to_f32() / pieces.to_f32()
+                            let to = (p.to_f32() + 0.55) / pieces.to_f32()
+                            c.line(ui.canvas.Pt.new(a.x + (b.x - a.x) * from, a.y + (b.y - a.y) * from), ui.canvas.Pt.new(a.x + (b.x - a.x) * to, a.y + (b.y - a.y) * to), dash)
+                            drawn += 1
+                        }
+                    }
+                }
+            }
+        }
+        v.rect("hover", ui.Box { w: .Fill, h: .Fill })
+        v.on_input({ move e =>
+            let at: Option<u64> = match e.kind {
+                .Move => if e.x >= left && e.x < left + plot_w { .Some(std.num.min(std.f32.floor((e.x - left) / slot).to_u64(), count - 1)) } else { .None }
+                .Leave => .None
+                _ => { return .Pass }
+            }
+            if at == over { .Pass } else { .Send(hover(at)) }
+        })
+        if over is .Some(i) && i < count && !bars[i].tip.is_empty() {
+            let wide = measure(mut v, bars[i].tip, TEXT_XS, .Regular) + 16.0
+            let from = std.num.clamp((i.to_f32() + 0.5) * slot - wide / 2.0, 0.0, std.num.max(plot_w - wide, 0.0))
+            v.row("tip", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: left + from, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                hint(mut v, "text", bars[i].tip, t)
+            }
+        }
+    }
+}
+
+/// Thin bars with no axis, for a figure's recent days. Nothing is drawn under three days with any.
+pub fn sparkline<Msg>(mut v: ui.View<Msg>, key: str, values: [f64], w: f32, h: f32, t: Theme) {
+    let top: f64 = 1.0
+    let some: u64 = 0
+    for value in values {
+        if value > 0.0 { some += 1 }
+        if value > top { top = value }
+    }
+    if some < 3 { return }
+    let slot = w / values.len.to_f32()
+    let ink = chart_blue(t)
+    v.canvas(key, ui.Size { w, h }) { mut c, _ =>
+        let bar = ui.canvas.StrokeStyle { width: std.num.max(slot * 0.6, 1.0), ink }
+        for i in 0..std.num.min(values.len, 250) {
+            if values[i] <= 0.0 { continue }
+            let x = (i.to_f32() + 0.5) * slot
+            let high = std.num.max((values[i] / top).to_f32() * h, 1.0)
+            c.line(ui.canvas.Pt.new(x, h), ui.canvas.Pt.new(x, h - high), bar)
+        }
+    }
+}
+
+/// How large `value` is against `max`, as a track `w` points wide.
+pub fn meter<Msg>(mut v: ui.View<Msg>, key: str, value: f64, max: f64, tone: ui.Color, w: f32, t: Theme) {
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(t.muted), clip_children: true })
+    let share = if max > 0.0 { std.f64.clamp(value / max, 0.0, 1.0).to_f32() } else { 0.0 }
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 4.0 }, style: track }) { mut v =>
+        if share > 0.0 {
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(tone) })
+            v.rect("fill", ui.Box { w: .Fixed { pt: std.num.max(w * share, 2.0) }, h: .Fixed { pt: 4.0 }, style: fill })
+        }
+    }
+}

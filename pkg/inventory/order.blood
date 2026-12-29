@@ -1,0 +1,126 @@
+namespace inventory
+
+/// One line of a new order as the order builder holds it.
+pub struct OrderEntry {
+    pub product_id: shop.Id<shop.Product>
+    pub quantity: str
+    pub measure: shop.Measure
+}
+
+/// A line's cost at the product's purchase price, a part of a pack rounded to the nearest paisa.
+priv fn line_total(row: shop.PurchaseOrder.Line, units_per_pack: shop.Positive) -> u64 {
+    let .Some(cost) = row.pack_cost else { return 0 }
+    let amount = row.quantity.n * cost.paisa
+    if row.quantity_type is .Pack { return amount }
+    (amount + units_per_pack.n / 2) / units_per_pack.n
+}
+
+priv fn order_line(order: shop.Id<shop.PurchaseOrder>, entry: OrderEntry, mut total: u64) -> shop.Write
+    needs { sql.Db, std.sys.Random } fails { sql.Error, shop.Refusal, std.os.Errno } {
+    let product = required(entry.product_id, "This product")?.entity
+    let quantity = parse_count(entry.quantity) ?? 0
+    if quantity == 0 { fail shop.Refusal.invalid("Enter a whole quantity of at least 1 for ${product.name}.") }
+    let units = product.units_per_pack
+    if quantity > shop.MAX_AMOUNT || !units.in_range() { fail shop.Refusal.out_of_range() }
+    let row = shop.PurchaseOrder.Line {
+        purchase_order_id: order.clone()
+        product_id: entry.product_id.clone()
+        product_name: product.name.clone()
+        quantity: shop.Positive.new(quantity)
+        quantity_type: entry.measure
+        base_unit_quantity: shop.Positive.new(entry.measure.base_units(quantity, units))
+        pack_cost: product.purchase_price
+    }
+    if row.pack_cost is .Some(cost) && !cost.in_range() { fail shop.Refusal.out_of_range() }
+    total += line_total(row, units)
+    if total > shop.MAX_AMOUNT { fail shop.Refusal.out_of_range() }
+    .PurchaseOrderItem(.Upsert { id: fresh<shop.PurchaseOrder.Line>()?, expected_row_version: .None, row })
+}
+
+priv fn order_write(id: shop.Id<shop.PurchaseOrder>, row: shop.PurchaseOrder, expected: Option<shop.Positive>) -> shop.Write {
+    .PurchaseOrder(.Upsert { id: id.clone(), row: row.clone(), expected_row_version: expected })
+}
+
+/// Starts a draft order with the supplier.
+pub fn create_order(by: shop.Member, supplier: shop.Id<shop.Supplier>, lines: [OrderEntry]) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            if shop.find(supplier)? is .None { fail shop.Refusal.invalid("Select a supplier for this order.") }
+            let id = fresh<shop.PurchaseOrder>()?
+            let total: u64 = 0
+            let items: Vec<shop.Write> = []
+            for entry in lines { items.push(order_line(id, entry, mut total)?) }
+            let row = shop.PurchaseOrder {
+                order_number: sql"SELECT coalesce(max(order_number), 0) + 1 FROM purchase_orders".scalar<shop.Positive>()?
+                status: .Draft
+                supplier_id: supplier.clone()
+                note: .None
+                sent_at: .None
+                expected_at: .None
+                total: shop.Money { paisa: total }
+            }
+            let writes: Vec<shop.Write> = [order_write(id, row, .None)]
+            writes.append_move(move items)
+            if writes.len() > shop.MAX_WRITES { fail shop.Refusal.invalid("This order has too many changed lines to save at once.") }
+            let notice = submit(actor, by, now(), move writes)?
+            Change { id, notice }
+        }
+    }?
+}
+
+priv fn open_order(id: shop.Id<shop.PurchaseOrder>) -> shop.Saved<shop.PurchaseOrder> needs { sql.Db } fails { sql.Error, shop.Refusal } {
+    let current = required(id, "This purchase order")?
+    if !current.entity.status.is_open() {
+        fail shop.Refusal { code: .PurchaseOrderNotOpen, message: "This purchase order is closed or cancelled and can no longer change." }
+    }
+    current
+}
+
+priv fn has_lines(id: shop.Id<shop.PurchaseOrder>) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id = $id)".scalar<bool>()?
+}
+
+priv fn move_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>, status: shop.PurchaseOrder.Status) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    atomically() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let actor = staff.authorize(.ManageStock)?
+            if required(id, "This purchase order")?.entity.status == status { return Change { id: id.clone(), notice: unchanged()? } }
+            let current = open_order(id)?
+            if !current.entity.status.can_become(status) {
+                fail shop.Refusal { code: .PurchaseOrderTransitionInvalid, message: "Send this order before closing it." }
+            }
+            let at = now()
+            let row = current.entity.clone()
+            row.status = status
+            if status is .Sent {
+                if !has_lines(id)? { fail shop.Refusal.invalid("Add at least one line before sending this order.") }
+                row.sent_at = .Some(at)
+            }
+            let notice = submit(actor, by, at, [order_write(id, row, .Some(version(current)))])?
+            Change { id: id.clone(), notice }
+        }
+    }?
+}
+
+pub fn send_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Sent)?
+}
+
+pub fn close_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Closed)?
+}
+
+pub fn cancel_order(by: shop.Member, id: shop.Id<shop.PurchaseOrder>) -> Change<shop.PurchaseOrder>
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno, staff.Error } {
+    move_order(by, id, .Cancelled)?
+}

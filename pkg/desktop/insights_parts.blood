@@ -1,0 +1,90 @@
+namespace desktop
+
+/// A cell of a plain table on the dashboard. A width of zero takes the spare room.
+priv struct DashColumn {
+    priv title: str
+    priv width: f32
+    priv numeric: bool = false
+}
+
+priv struct DashCell {
+    priv text: str
+    priv color: Option<ui.Color> = .None
+    priv tone: Option<kit.Tone> = .None
+}
+
+priv const DASH_PAD: f32 = 16.0
+
+priv fn dash_spare(columns: [DashColumn], w: f32, extra: f32) -> f32 {
+    let used = extra
+    for column in columns { used += column.width }
+    std.num.max(w - used, 96.0)
+}
+
+priv fn dash_cells(mut v: ui.View<Msg>, columns: [DashColumn], cells: [DashCell], w: f32, extra: f32, head: bool, t: kit.Theme) {
+    let spare = dash_spare(columns, w, extra)
+    for i in 0..columns.len {
+        let width = if columns[i].width == 0.0 { spare } else { columns[i].width }
+        v.row_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, gap: 8.0, justify: if columns[i].numeric { .End } else { .Start }, pad: ui.Insets.xy(DASH_PAD / 2.0, 0.0) }) { mut v =>
+            let room = width - DASH_PAD
+            if head {
+                kit.clipped(mut v, "head", columns[i].title, room, kit.TEXT_XS, .Medium, t.muted_fg)
+            } else {
+                if cells[i].tone is .Some(tone) {
+                    let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(tone.dot(t)) })
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                    room -= 16.0
+                }
+                kit.clipped(mut v, "text", cells[i].text, room, kit.TEXT_SM, .Regular, cells[i].color ?? t.fg)
+            }
+        }
+    }
+}
+
+priv fn dash_head(mut v: ui.View<Msg>, columns: [DashColumn], w: f32, extra: f32, t: kit.Theme) {
+    v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H }, pad: ui.Insets.xy(DASH_PAD / 2.0, 0.0) }) { mut v =>
+        dash_cells(mut v, columns, [], w - DASH_PAD, extra, true, t)
+    }
+    kit.rule(mut v, "headline", t)
+}
+
+/// A row that goes to `route` when pressed, with an optional button at its end.
+priv fn dash_row(mut v: ui.View<Msg>, index: u64, name: str, route: Route, columns: [DashColumn], cells: [DashCell], w: f32, extra: f32, t: kit.Theme, end: |mut ui.View<Msg>| -> ()) {
+    v.stack_ix(index, ui.Box { h: .Fixed { pt: kit.ROW_H } }) { mut v =>
+        let id = v.scope_id().child("action")
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), hover_bg: .Some(t.accent), pad: ui.Insets.zero(), focus_for: id })
+        v.button_box("action", name, .Fill, .Fill, hit, .Go(route.clone()))
+        v.row("cells", ui.Box { h: .Fill, pad: ui.Insets.xy(DASH_PAD / 2.0, 0.0), align: .Center }) { mut v =>
+            v.row("data", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                v.decorative()
+                dash_cells(mut v, columns, cells, w - DASH_PAD, extra, false, t)
+            }
+            end(mut v)
+        }
+    }
+}
+
+/// A card with a title row, whose content runs edge to edge.
+priv fn dash_card(mut v: ui.View<Msg>, key: str, title: str, detail: str, w: f32, t: kit.Theme, actions: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
+        kit.section(mut v, "card", title, detail, t, actions, body)
+    }
+}
+
+priv fn dash_blank(mut v: ui.View<Msg>, key: str, icon: kit.Icon, title: str, detail: str, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fixed { pt: 160.0 } }) { mut v =>
+        kit.empty(mut v, "blank", icon, title, detail, t) { mut _v => {} }
+    }
+}
+
+priv fn view_all(mut v: ui.View<Msg>, label: str, route: Route, t: kit.Theme) {
+    kit.button(mut v, label, label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, .Go(route.clone()))
+}
+
+priv fn product_route(id: shop.Id<shop.Product>) -> Route { .Product { product_id: id.text.clone(), add_stock: false } }
+
+priv fn dash_note(mut v: ui.View<Msg>, key: str, value: str, t: kit.Theme) {
+    v.row(key, ui.Box { h: .Hug, pad: ui.Insets.xy(DASH_PAD, 4.0) }) { mut v =>
+        kit.paragraph(mut v, "text", value, kit.TEXT_XS, .Regular, t.muted_fg, .Start)
+    }
+}

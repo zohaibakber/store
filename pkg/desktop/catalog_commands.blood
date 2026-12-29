@@ -1,0 +1,30 @@
+namespace desktop
+
+pub enum CatalogCommand {
+    DeleteProduct { id: shop.Id<shop.Product> }
+    SetVisible { id: shop.Id<shop.Product>, visible: bool }
+    CreateBatch { product: shop.Id<shop.Product>, entry: StockEntry }
+    UpdateBatch { id: shop.Id<shop.Batch>, entry: StockEntry }
+    CreateProduct { form: inventory.ProductForm }
+    UpdateProduct { id: shop.Id<shop.Product>, form: inventory.ProductForm }
+    CreateCategory { name: str, tracks_packs: bool }
+    UpdateCategory { id: shop.Id<shop.Category>, name: str, tracks_packs: bool }
+    DeleteCategory { id: shop.Id<shop.Category> }
+}
+
+pub fn catalog_run(by: shop.Member, command: CatalogCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command {
+        .DeleteProduct { id } => saved(inventory.delete_product(by, id)?)
+        .SetVisible { id, visible } => saved(inventory.set_product_visible(by, id, visible)?)
+        .CreateBatch { product, entry } => saved(inventory.create_batch(by, product, batch_form(entry))?)
+        .UpdateBatch { id, entry } => saved(inventory.update_batch(by, id, batch_form(entry))?)
+        .CreateProduct { form } => saved(inventory.create_product(by, form)?)
+        .UpdateProduct { id, form } => saved(inventory.update_product(by, id, form)?)
+        .CreateCategory { name, tracks_packs } => saved(inventory.create_category(by, name, tracks_packs)?)
+        .UpdateCategory { id, name, tracks_packs } => saved(inventory.update_category(by, id, name, tracks_packs)?)
+        .DeleteCategory { id } => saved(inventory.delete_category(by, id)?)
+    }
+}

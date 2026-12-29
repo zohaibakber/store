@@ -1,0 +1,90 @@
+namespace backup
+
+/// Why a backup or restore was refused.
+@derive(Eq, Show)
+pub enum Error {
+    NoWorkspace
+    OwnerOnly
+    RestoreLocalOnly
+    OrganizationBackup
+    NotBackup
+    /// Made by the TypeScript app (`__store_replica_migrations` or `__store_sync_migrations`).
+    /// Hand off to `pkg/adopt`.
+    OldFormat
+    Damaged
+    NewerVersion
+    UnknownVersion
+    UnopenableBackup
+    NoStagedRestore
+    Busy
+    BackupNotOpened
+    BackupWriteFailed { detail: str }
+    Storage { detail: str }
+}
+
+/// Where the live workspace stands after a refused restore.
+@derive(Eq, Show)
+pub enum Standing {
+    Unchanged
+    UnchangedClosed
+    PreviousSaved { saved_as: str }
+}
+
+/// A refusal paired with the state the workspace was left in.
+@derive(Eq, Show)
+pub struct Refusal {
+    pub error: Error
+    pub standing: Option<Standing>
+}
+
+pub fn refusal(error: Error) -> Refusal {
+    Refusal { error: error.clone(), standing: .None }
+}
+
+pub fn refusal_with(error: Error, standing: Standing) -> Refusal {
+    Refusal { error: error.clone(), standing: .Some(standing.clone()) }
+}
+
+/// The words shown to a person for an error.
+pub fn error_message(error: Error) -> str {
+    match error {
+        .NoWorkspace => "Open a workspace before using backups.",
+        .OwnerOnly => "Only the owner can do this. Unlock as the owner and try again.",
+        .RestoreLocalOnly => "Only the workspace on this device can be restored from a file.",
+        .OrganizationBackup => "This backup is a copy of an organization's data. Only a backup of this device's own workspace can be restored here.",
+        .NotBackup => "This file is not a Tabaaq backup.",
+        .OldFormat => "This backup was made by an older version of Tabaaq and needs to be imported before restoring.",
+        .Damaged => "This backup file is damaged and cannot be restored.",
+        .NewerVersion => "This backup was made by a newer version of Tabaaq. Update the app, then restore.",
+        .UnknownVersion => "This backup was made by a version of Tabaaq that this app cannot read.",
+        .UnopenableBackup => "This backup could not be opened by this version of Tabaaq.",
+        .NoStagedRestore => "Choose a backup file first.",
+        .Busy => "The workspace is still being read. Try again in a moment.",
+        .BackupNotOpened => "The backup could not be opened.",
+        .BackupWriteFailed { detail } => {
+            if detail.is_empty() {
+                "The backup could not be written."
+            } else {
+                "The backup could not be written. $detail"
+            }
+        },
+        .Storage { detail } => {
+            if detail.is_empty() {
+                "The file could not be read or written."
+            } else {
+                detail.clone()
+            }
+        },
+    }
+}
+
+/// The words shown to a person for a refusal, including where the workspace stands.
+pub fn message(r: Refusal) -> str {
+    let reason = error_message(r.error)
+    match r.standing {
+        .None => reason,
+        .Some(.Unchanged) => "$reason Your workspace is unchanged.",
+        .Some(.UnchangedClosed) => "$reason Your workspace is unchanged. Restart Tabaaq to open it.",
+        .Some(.PreviousSaved { saved_as }) => "$reason Your previous workspace is saved as $saved_as.",
+    }
+}

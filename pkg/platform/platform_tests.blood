@@ -26,14 +26,37 @@ test "hostile printer names, file paths, dialog names, and URLs are rejected" {
     assert(try { validate_https_url("https://accounts.google.com/o/oauth2/v2/auth?x=1")? }.is_ok())
 }
 
+priv fn sample_doc() -> receipt.Document {
+    let r = receipt.Receipt {
+        number: "INV-0001"
+        issued_at_ms: 1_700_000_000_000
+        issued_at_text: "14 Nov 2023, 10:13 PM"
+        customer: .Some("Walk-in customer")
+        lines: [
+            receipt.Line {
+                name: "Panadol 500mg"
+                batch: .Some("B-42")
+                quantity: "2 × pack"
+                unit_price: "Rs 120.00"
+                amount: "Rs 240.00"
+            }
+        ]
+        subtotal: "Rs 240.00"
+        discount: .None
+        total: "Rs 240.00"
+    }
+    receipt.layout(r, receipt.Settings.default(), .Some("Tabaaq Pharmacy"), .A4)
+}
+
 test "lp arguments never use a shell and place -- before the path" {
     let job = PrintJob {
         printer: .Some("Thermal 80mm")
-        pdf_path: "-leading-dash; rm -rf /"
+        document: sample_doc()
         paper: .Roll { width_mm: 80, height_mm: 120 }
         copies: 2
+        show_dialog: false
     }
-    let args = lp_args(job)
+    let args = lp_args(job, "-leading-dash; rm -rf /")
     assert(args == ["-d", "Thermal 80mm", "-n", "2", "-o", "media=Custom.80x120mm", "--", "-leading-dash; rm -rf /"])
 
     let parsed = parse_lpstat_list("Thermal_80mm accepting requests since Mon\nHP_Office accepting requests since Tue\n")
@@ -42,20 +65,23 @@ test "lp arguments never use a shell and place -- before the path" {
     assert(parse_lpstat_default("no system default destination\n") == .None)
 }
 
+@target(os: "linux")
 test "missing lp reports Unavailable" {
-    provide { std.sys.SystemProcess, Printers.Live } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Fixed, Printers.Live("/tmp") } {
         let res = try {
             Printers.print(PrintJob {
                 printer: .Some("NoSuchPrinter")
-                pdf_path: "/tmp/nonexistent-receipt.pdf"
+                document: sample_doc()
                 paper: .A4
                 copies: 1
+                show_dialog: false
             })?
         }
         assert(res is .Err(.Unavailable { .. }))
     }
 }
 
+@target(os: "linux")
 test "missing dialog tools report Unavailable" {
     provide { std.sys.SystemProcess, Dialogs.Live } {
         let res = try {
@@ -195,6 +221,7 @@ test "live loopback callback cancels promptly and times out when idle" {
     }
 }
 
+@target(os: "linux", os: "macos")
 test "ensure_private tightens an existing world-readable directory to 0700" {
     provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
         let tmp = std.r#test.TempDir.with_prefix("tabaaq-priv-")?

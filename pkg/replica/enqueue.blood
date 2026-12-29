@@ -21,7 +21,7 @@ pub fn enqueue(by: shop.Member, c: shop.Command) -> Notice needs { sql.Db } fail
                 }
                 let _ = sql"""
                     INSERT INTO outbox VALUES($operation, ${s.next_client_sequence}, 'pending', $hash,
-                        ${std.json.encode(c)}, 0, NULL, NULL)
+                        ${std.json.encode(c)}, 0, NULL, NULL, ${effect_of(decision.changes)})
                     """.exec()?
                 let _ = sql"UPDATE replica SET next_client_sequence = next_client_sequence + 1".exec()?
                 notice([Key { entity: change.entity, id: change.entity_id.clone() } for change in decision.changes])?

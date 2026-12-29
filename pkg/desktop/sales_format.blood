@@ -1,0 +1,42 @@
+namespace desktop
+
+priv const RECEIPT_FORMAT: str = "receipt-format"
+
+/// How receipts print on this device.
+@derive(std.Json)
+pub struct ReceiptFormat {
+    pub store_name: str
+    pub phone: str
+    pub address: str
+    pub registration: str
+    pub footer: str
+    pub thermal: bool
+    pub narrow_roll: bool
+    pub show_batch: bool
+    pub print_after_sale: bool
+}
+
+pub fn ReceiptFormat.standard() -> ReceiptFormat {
+    ReceiptFormat {
+        store_name: "", phone: "", address: "", registration: "", footer: receipt.DEFAULT_FOOTER.clone()
+        thermal: false, narrow_roll: false, show_batch: true, print_after_sale: false
+    }
+}
+
+priv fn sale_format_of(kept: Option<str>) -> ReceiptFormat {
+    let .Some(text) = kept else { return ReceiptFormat.standard() }
+    std.json.decode<ReceiptFormat>(text) catch { std.json.Bad { .. } => ReceiptFormat.standard() }
+}
+
+priv fn sale_settings(format: ReceiptFormat) -> receipt.Settings {
+    receipt.Settings {
+        store_name: format.store_name.clone()
+        phone: format.phone.clone()
+        address: format.address.clone()
+        registration: format.registration.clone()
+        footer: format.footer.clone()
+        paper: if format.thermal { .Thermal } else { .A4 }
+        roll_width: if format.narrow_roll { .Mm58 } else { .Mm80 }
+        show_batch: format.show_batch
+    }
+}

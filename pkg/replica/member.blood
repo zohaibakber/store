@@ -1,0 +1,7 @@
+namespace replica
+
+/// Whose shop this database holds, or `.None` before [[replica.open]] or [[replica.open_local]].
+pub fn member() -> Option<shop.Member> needs { sql.Db } fails { sql.Error } {
+    let s = stored_state()? ?? return .None
+    .Some(member_of(s))
+}

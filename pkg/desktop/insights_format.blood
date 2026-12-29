@@ -1,0 +1,133 @@
+namespace desktop
+
+priv const NANOS_IN_MILLI: i64 = 1_000_000
+
+priv fn insights_round(value: f64) -> i64 { std.f64.floor(value + 0.5).to_i64() }
+
+pub fn count_of(n: u64) -> str { shop.format_count(n.to_i64()) }
+
+/// `formatCount` in `lib/format.ts`: the number and its word.
+pub fn counted(n: u64, word: str) -> str {
+    let number = count_of(n)
+    if n == 1 { "$number $word" } else { "$number ${word}s" }
+}
+
+pub fn money(amount: shop.Money) -> str { shop.format_price(.Some(amount)) }
+
+pub fn money_of(paisa: f64) -> str {
+    money(shop.Money { paisa: std.num.max(insights_round(paisa), 0).to_u64() })
+}
+
+priv fn share_text(share: f64) -> str { "${shop.format_count(insights_round(share * 100.0))}%" }
+
+priv fn change_text(change: f64) -> str {
+    let percent = insights_round(change * 100.0)
+    let number = shop.format_count(percent)
+    if percent > 0 { "+$number%" } else { "$number%" }
+}
+
+priv fn change_tone(change: Option<f64>) -> kit.Tone {
+    let .Some(by) = change else { return .Neutral }
+    if std.f64.abs(by) < 0.005 { .Neutral } else if by > 0.0 { .Success } else { .Danger }
+}
+
+/// At most one decimal, as `formatRate` shows it.
+priv fn rate_text(value: f64) -> str {
+    let tenths = std.num.max(insights_round(value * 10.0), 0)
+    let whole = shop.format_count(tenths / 10)
+    let part = tenths % 10
+    if part == 0 { whole } else { "$whole.$part" }
+}
+
+pub fn status_label(status: insights.Status) -> str {
+    match status {
+        .Out => "Out of stock",
+        .Critical => "Running out",
+        .Low => "Reorder",
+        .Dead => "Not selling",
+        .Overstock => "Overstocked",
+        .Healthy => "Healthy",
+        .Inactive => "Not stocked",
+    }
+}
+
+pub fn status_tone(status: insights.Status) -> kit.Tone {
+    match status {
+        .Out | .Critical => .Danger,
+        .Low => .Warning,
+        .Overstock => .Info,
+        .Healthy => .Success,
+        .Dead | .Inactive => .Neutral,
+    }
+}
+
+pub fn cover_text(insight: insights.ProductInsight) -> str {
+    let .Some(days) = insight.days_of_cover else { return "—" }
+    if insight.usable_units == 0 { return "—" }
+    if days < 1.0 { "< 1 day" } else if days > 365.0 { "1 yr+" } else { counted(days.to_u64(), "day") }
+}
+
+pub fn order_text(order: insights.OrderSuggestion) -> str {
+    counted(order.quantity, if order.unit is .Packs { "pack" } else { "unit" })
+}
+
+priv fn demand_text(demand: insights.DemandForecast) -> str {
+    let method = match demand.method { .Ses => "Exponential smoothing", .Sba => "Croston (SBA)", .Average => "Simple average", .None => "No demand" }
+    let pattern = match demand.pattern {
+        .Smooth => "steady seller",
+        .Erratic => "uneven order sizes",
+        .Intermittent => "sells on some days",
+        .Lumpy => "occasional large orders",
+        .Sparse => "too few sales to model",
+        .None => "no sales yet",
+    }
+    let confidence = match demand.confidence { .High => "high", .Medium => "medium", .Low => "low" }
+    "$method · $pattern · $confidence confidence"
+}
+
+priv fn weekday_short(day: u64) -> str {
+    match day { 0 => "Sun", 1 => "Mon", 2 => "Tue", 3 => "Wed", 4 => "Thu", 5 => "Fri", _ => "Sat" }
+}
+
+priv fn hour_text(hour: u64) -> str {
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "$twelve ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+priv fn civil_at(unix_ms: i64, offset_minutes: i64) -> std.time.DateTime {
+    std.time.at_offset(std.time.Timestamp { ns: unix_ms * NANOS_IN_MILLI }, offset_minutes * 60)
+}
+
+/// `formatDate` in `lib/format-date.ts`: `4 Mar 2026`.
+pub fn date_text(unix_ms: i64, offset_minutes: i64) -> str {
+    let at = civil_at(unix_ms, offset_minutes)
+    "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b %Y")}"
+}
+
+pub fn short_date_text(unix_ms: i64, offset_minutes: i64) -> str {
+    let at = civil_at(unix_ms, offset_minutes)
+    "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b")}"
+}
+
+/// The narrow relative time of `formatRelativeTime`: `now`, `5m ago`, `yesterday`, `last mo.`.
+priv fn ago_text(then_ms: u64, now_ms: u64) -> str {
+    let elapsed = std.num.max(now_ms.to_i64() - then_ms.to_i64(), 0)
+    let units: [(i64, str, str, str); 5] = [
+        (31_536_000_000, "y", "last yr.", ""),
+        (2_592_000_000, "mo", "last mo.", ""),
+        (86_400_000, "d", "yesterday", ""),
+        (3_600_000, "h", "", ""),
+        (60_000, "m", "", ""),
+    ]
+    for (size, letter, one, _) in units {
+        if elapsed >= size {
+            let n = (elapsed + size / 2) / size
+            if n == 1 && !one.is_empty() { return one.clone() }
+            return "$n$letter ago"
+        }
+    }
+    let seconds = (elapsed + 500) / 1000
+    if seconds == 0 { "now" } else { "${seconds}s ago" }
+}
+
+priv fn name_of(name: shop.Name) -> str { name.text.clone() }

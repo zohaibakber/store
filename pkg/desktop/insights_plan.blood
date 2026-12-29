@@ -1,0 +1,187 @@
+namespace desktop
+
+pub struct StockPlan {
+    /// `.None` until a run holds the product.
+    pub insight: Option<insights.ProductInsight>
+    pub service_level: f64
+    pub runs_out: Option<str>
+    pub on_order_units: u64
+    pub lines: Vec<OnOrderLine>
+}
+
+/// A product's line on an order that can still bring stock.
+pub struct OnOrderLine {
+    pub order_id: str
+    pub order_number: u64
+    pub title: str
+    pub due: str
+    priv line_id: str
+}
+
+priv fn order_progress(status: shop.PurchaseOrder.Status, lines: [shop.Saved<shop.PurchaseOrder.Item>], order: shop.Id<shop.PurchaseOrder>) -> str {
+    if status is .Closed { return "Closed" }
+    if status is .Cancelled { return "Cancelled" }
+    let touched = false
+    let complete = true
+    for item in lines {
+        if item.entity.line.purchase_order_id != order { continue }
+        if item.entity.received_base_units > 0 { touched = true }
+        if item.entity.received_base_units < item.entity.line.base_unit_quantity.n { complete = false }
+    }
+    if !touched { return if status is .Draft { "Draft" } else { "Sent" } }
+    if complete { "Received" } else { "Partly received" }
+}
+
+/// Every line of each order on the way, so an order's progress counts its other products too.
+priv fn all_lines(found: inventory.OpenLines) -> Vec<shop.Saved<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
+    let lines: Vec<shop.Saved<shop.PurchaseOrder.Item>> = []
+    for order in found.orders {
+        if inventory.purchase_order_detail(order.id)?.order is .Some(detail) {
+            for item in detail.items { lines.push(item.clone()) }
+        }
+    }
+    lines
+}
+
+priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> StockPlan needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let insight: Option<insights.ProductInsight> = .None
+    if forecasts.latest.products([product.clone()]) is .Some(found) {
+        if !found.is_empty() { insight = .Some(found[0].clone()) }
+    }
+    let service_level: f64 = 0.0
+    let runs_out: Option<str> = .None
+    if insight is .Some(known) {
+        service_level = insights.service_level_for(kept_policy()?, known.abc)
+        if known.stockout_at is .Some(at) {
+            runs_out = .Some(date_text(std.f64.floor(at).to_i64(), utc_offset_minutes(std.sys.Clock.wall())))
+        }
+    }
+    let found = inventory.open_order_lines([product.clone()])?
+    let everything = all_lines(found)?
+    let suppliers = inventory.suppliers()?
+    let lines: Vec<OnOrderLine> = []
+    let on_order: u64 = 0
+    for item in found.lines {
+        for order in found.orders {
+            if order.id != item.entity.line.purchase_order_id { continue }
+            let remaining = item.entity.line.base_unit_quantity.n.saturating_sub(item.entity.received_base_units)
+            on_order += remaining
+            let supplier: str = "Unknown supplier"
+            for one in suppliers {
+                if one.id == order.entity.supplier_id { supplier = name_of(one.entity.name) }
+            }
+            let progress = order_progress(order.entity.status, everything.view_of(), order.id)
+            lines.push(OnOrderLine {
+                order_id: order.id.text.clone()
+                order_number: order.entity.order_number.n
+                title: "Order ${shop.format_order_number(order.entity.order_number)} · $supplier"
+                due: "$progress · ${counted(remaining, "unit")} due"
+                line_id: item.id.text.clone()
+            })
+        }
+    }
+    lines.sort_by { a, b =>
+        if a.order_number < b.order_number { .Less } else if a.order_number > b.order_number { .Greater } else { std.text.cmp(a.line_id, b.line_id) }
+    }
+    StockPlan { insight, service_level, runs_out, on_order_units: on_order, lines }
+}
+
+priv fn expiry_note(insight: insights.ProductInsight) -> str {
+    let expired = if insight.expired_units > 0 { "${counted(insight.expired_units, "unit")} already expired. " } else { "" }
+    if insight.expiry_risk_units == 0 { return expired }
+    let one = insight.expiry_risk_units == 1
+    let sells = if one { "it sells" } else { "they sell" }
+    let so = if one { "it doesn't" } else { "they don't" }
+    "$expired${counted(insight.expiry_risk_units, "unit")} will likely expire before $sells, so $so count as usable stock."
+}
+
+priv fn plan_value(plan: StockPlan, index: u64) -> str {
+    if plan.insight is .Some(insight) { return insight_value(plan, insight, index) }
+    "—"
+}
+
+priv fn insight_value(plan: StockPlan, insight: insights.ProductInsight, index: u64) -> str {
+    match index {
+        0 => "${rate_text(insight.demand.daily_rate)} / day"
+        1 => counted(insight.usable_units, "unit")
+        2 => cover_text(insight)
+        3 => match plan.runs_out { .Some(date) => date.clone(), .None => "—" }
+        4 => counted(insight.safety_stock, "unit")
+        5 => counted(insight.reorder_point, "unit")
+        6 => match insight.order {
+            .Some(order) => match order.cost {
+                .Some(cost) => "${order_text(order)} · ${money(cost)}"
+                .None => order_text(order)
+            }
+            .None => "—"
+        }
+        _ => {
+            let letter = match insight.abc { .A => "A", .B => "B", .C => "C" }
+            "$letter · ${share_text(plan.service_level)} service level"
+        }
+    }
+}
+
+priv fn plan_body(plan: StockPlan, mut v: ui.View<Msg>, t: kit.Theme) {
+    let labels: [str; 8] = ["Demand", "Usable stock", "Cover", "Runs out", "Safety stock", "Reorder point", "Suggested order", "Class"]
+    v.col("body", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+        if plan.insight is .Some(insight) {
+            v.row("demand", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    kit.paragraph(mut v, "text", demand_text(insight.demand), kit.TEXT_XS, .Regular, t.muted_fg, .Start)
+                }
+                kit.badge(mut v, "status", status_label(insight.status), status_tone(insight.status), t)
+            }
+        }
+        for line in 0u64..4 {
+            v.row_ix(line, ui.Box { h: .Fixed { pt: 24.0 }, gap: 32.0, align: .Center }) { mut v =>
+                for side in 0u64..2 {
+                    let index = line * 2 + side
+                    let value = plan_value(plan, index)
+                    v.row_ix(side, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        kit.text(mut v, "label", labels[index], kit.TEXT_SM, .Regular, t.muted_fg)
+                        v.space()
+                        kit.text(mut v, "value", value, kit.TEXT_SM, .Regular, if value == "—" { t.muted_fg } else { t.fg })
+                    }
+                }
+            }
+        }
+        if plan.insight is .Some(insight) {
+            let note = expiry_note(insight)
+            if !note.is_empty() { kit.paragraph(mut v, "note", note, kit.TEXT_XS, .Regular, t.muted_fg, .Start) }
+        }
+    }
+    if plan.lines.is_empty() { return }
+    kit.rule(mut v, "split", t)
+    v.col("orders", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+        v.row("total", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+            kit.text(mut v, "label", "On order", kit.TEXT_SM, .Regular, t.muted_fg)
+            v.space()
+            kit.text(mut v, "value", counted(plan.on_order_units, "unit"), kit.TEXT_SM, .Regular, t.fg)
+        }
+        for i in 0..plan.lines.len() {
+            v.row_ix(i, ui.Box { h: .Fixed { pt: kit.CONTROL_SM }, gap: 8.0, align: .Center }) { mut v =>
+                kit.button(mut v, "order", plan.lines[i].title, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, .Go(.Purchase { order_id: plan.lines[i].order_id.clone(), receive: false }))
+                v.space()
+                kit.text(mut v, "due", plan.lines[i].due, kit.TEXT_XS, .Regular, t.muted_fg)
+            }
+        }
+    }
+}
+
+/// The stock plan on a product's page.
+pub fn stock_plan_draw(product: shop.Id<shop.Product>, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.section(mut v, "stock-plan", "Stock plan", "", t, { mut _v => {} }) { mut v =>
+        match m.answer(.Insights(.Plan { product: product.clone() })) {
+            .Some(.Insights(.Plan(plan))) => plan_body(plan, mut v, t)
+            .Some(.Failed(message)) => kit.text(mut v, "failed", message, kit.TEXT_SM, .Regular, t.destructive_fg)
+            _ => {
+                v.col("loading", ui.Box { h: .Hug, pad: ui.Insets.all(16.0) }) { mut v => kit.skeleton(mut v, "block", .Fill, 120.0, t) }
+            }
+        }
+    }
+}
+
+/// What [[stock_plan_draw]] needs. The product page adds it to its own reads.
+pub fn stock_plan_reads(product: shop.Id<shop.Product>) -> Vec<Read> { [.Insights(.Plan { product: product.clone() })] }

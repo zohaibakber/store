@@ -1,0 +1,122 @@
+namespace adopt
+
+test "Old app folders follow Electron userData rule on all OSes" {
+    let lin = old_app_dirs(.Linux, .Some("/home/ali"), .None, .None)
+    assert lin == ["/home/ali/.config/Tabaaq", "/home/ali/.config/@store/desktop"]
+
+    let xdg = old_app_dirs(.Linux, .Some("/home/ali"), .Some("/srv/cfg"), .None)
+    assert xdg == ["/srv/cfg/Tabaaq", "/srv/cfg/@store/desktop"]
+
+    let mac = old_app_dirs(.MacOs, .Some("/Users/ali"), .None, .None)
+    assert mac == ["/Users/ali/Library/Application Support/Tabaaq", "/Users/ali/Library/Application Support/@store/desktop"]
+
+    let win = old_app_dirs(.Windows, .None, .None, .Some("C:\\Users\\ali\\AppData\\Roaming"))
+    assert win.len() == 2
+    assert win[0].ends_with("Tabaaq")
+    assert win[1].ends_with("@store/desktop") || win[1].ends_with("@store\\desktop")
+}
+
+test "Damaged, half-migrated, newer, and unknown files are refused in plain words" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("adopt-errors")?
+        defer { let _ = try tmp.close() }
+
+        let not_sql = std.path.join(tmp.path(), "garbage.sqlite")
+        std.sys.write_text(not_sql, "not a sqlite file at all")?
+        let r1 = try read_legacy(not_sql)
+        assert r1 is .Err(.NotReplica { .. })
+
+        // Half-migrated: has migrations table but missing baseline
+        let half = std.path.join(tmp.path(), "half.sqlite")
+        provide { sql.sqlite.Open(half, .{}) } {
+            sql.exec_script("""
+                CREATE TABLE __store_replica_migrations(migration_id INTEGER PRIMARY KEY, created_at TEXT, name TEXT);
+                INSERT INTO __store_replica_migrations VALUES(20261001032643, '2026-10-01', 'replica_purchasing');
+            """)?
+        }
+        let r2 = try read_legacy(half)
+        assert r2 is .Err(.HalfMigrated { .. })
+
+        // Newer version: migration id > LATEST_MIGRATION_ID
+        let newer = std.path.join(tmp.path(), "newer.sqlite")
+        provide { sql.sqlite.Open(newer, .{}) } {
+            sql.exec_script("""
+                CREATE TABLE __store_replica_migrations(migration_id INTEGER PRIMARY KEY, created_at TEXT, name TEXT);
+                INSERT INTO __store_replica_migrations VALUES(20260929032731, '2026-09-29', 'replica_baseline');
+                INSERT INTO __store_replica_migrations VALUES(20270101000000, '2027-01-01', 'replica_future');
+            """)?
+        }
+        let r3 = try read_legacy(newer)
+        assert r3 is .Err(.NewerVersion { .. })
+
+        // Unknown version: unknown key with id <= LATEST_MIGRATION_ID
+        let unknown = std.path.join(tmp.path(), "unknown.sqlite")
+        provide { sql.sqlite.Open(unknown, .{}) } {
+            sql.exec_script("""
+                CREATE TABLE __store_replica_migrations(migration_id INTEGER PRIMARY KEY, created_at TEXT, name TEXT);
+                INSERT INTO __store_replica_migrations VALUES(20260929032731, '2026-09-29', 'replica_baseline');
+                INSERT INTO __store_replica_migrations VALUES(20260930999999, '2026-09-30', 'replica_mystery');
+            """)?
+        }
+        let r4 = try read_legacy(unknown)
+        assert r4 is .Err(.UnknownVersion { .. })
+    }
+}
+
+test "Adopting a folder copies device-id, theme-source, valid replicas, skips damaged ones, and is idempotent" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("adopt-folder")?
+        defer { let _ = try tmp.close() }
+
+        let old_dir = std.path.join(tmp.path(), "old")
+        let old_rep = std.path.join(old_dir, "replicas")
+        std.sys.Fs.make_dir_all(old_rep)?
+        std.sys.write_text(std.path.join(old_dir, "device-id"), "11111111-2222-4333-8444-555555555555\n")?
+        std.sys.write_text(std.path.join(old_dir, "theme-source"), "light")?
+
+        // Valid older baseline local replica
+        let good = std.path.join(old_rep, "tabaaq-replica-v2-local-local.sqlite")
+        provide { sql.sqlite.Open(good, .{}) } {
+            sql.exec_script("""
+                CREATE TABLE __store_replica_migrations(migration_id INTEGER PRIMARY KEY, created_at TEXT, name TEXT);
+                INSERT INTO __store_replica_migrations VALUES(20260929032731, '2026-09-29', 'replica_baseline');
+                CREATE TABLE replica_state(id TEXT PRIMARY KEY, organizationId TEXT NOT NULL, userId TEXT NOT NULL, replicaId TEXT NOT NULL, epoch TEXT NOT NULL, incarnation TEXT NOT NULL, appliedCommitSequence TEXT NOT NULL, nextClientSequence TEXT NOT NULL, localCommitVersion INTEGER NOT NULL, activeGeneration INTEGER NOT NULL, caughtUpAt INTEGER, registeredAt INTEGER);
+                CREATE TABLE replica_coverage(subscription TEXT PRIMARY KEY, state TEXT NOT NULL, throughCommitSequence TEXT, digest TEXT, verifiedAt INTEGER);
+                CREATE TABLE command_outbox(operationId TEXT PRIMARY KEY, status TEXT NOT NULL, envelopeJson TEXT NOT NULL, receiptJson TEXT, clientSequence TEXT NOT NULL, createdAt INTEGER NOT NULL, claimId TEXT, claimedAt INTEGER, attempts INTEGER NOT NULL DEFAULT 0, outcomeUncertain INTEGER NOT NULL DEFAULT 0, commitSequence TEXT);
+                CREATE TABLE categories(id TEXT PRIMARY KEY, name TEXT NOT NULL, tracksPacks INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, organizationId TEXT NOT NULL, createdByUserId TEXT NOT NULL, updatedByUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, rowVersion INTEGER NOT NULL);
+                CREATE TABLE products(id TEXT PRIMARY KEY, name TEXT NOT NULL, categoryId TEXT NOT NULL, aisle TEXT, composition TEXT, strength TEXT, unitsPerPack INTEGER NOT NULL, purchasePrice INTEGER, retailPrice INTEGER, unitPrice INTEGER, visible INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, organizationId TEXT NOT NULL, createdByUserId TEXT NOT NULL, updatedByUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, rowVersion INTEGER NOT NULL);
+                CREATE TABLE batches(id TEXT PRIMARY KEY, productId TEXT NOT NULL, batchNumber TEXT, expiresAt INTEGER, packQuantity INTEGER NOT NULL, unitQuantity INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, organizationId TEXT NOT NULL, createdByUserId TEXT NOT NULL, updatedByUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, rowVersion INTEGER NOT NULL);
+                CREATE TABLE invoices(id TEXT PRIMARY KEY, invoiceNumber INTEGER NOT NULL, customerName TEXT, total INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, organizationId TEXT NOT NULL, createdByUserId TEXT NOT NULL, updatedByUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, rowVersion INTEGER NOT NULL);
+                CREATE TABLE invoice_items(id TEXT PRIMARY KEY, invoiceId TEXT NOT NULL, productId TEXT NOT NULL, batchId TEXT NOT NULL, productName TEXT NOT NULL, batchNumber TEXT, quantity INTEGER NOT NULL, quantityType TEXT NOT NULL, baseUnitQuantity INTEGER NOT NULL, salePrice INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, organizationId TEXT NOT NULL, createdByUserId TEXT NOT NULL, updatedByUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, rowVersion INTEGER NOT NULL);
+                CREATE TABLE stock_movements(id TEXT PRIMARY KEY, productId TEXT NOT NULL, batchId TEXT NOT NULL, invoiceId TEXT, type TEXT NOT NULL, packDelta INTEGER NOT NULL, unitDelta INTEGER NOT NULL, note TEXT, organizationId TEXT NOT NULL, actorUserId TEXT NOT NULL, deviceId TEXT NOT NULL, operationId TEXT NOT NULL, createdAt INTEGER NOT NULL);
+                INSERT INTO replica_state VALUES('singleton','local','local','dev-1','1','local','1','2',1,1,NULL,NULL);
+                INSERT INTO categories VALUES('c1','پیناڈول',1,1700000000000,1700000000000,'local','local','local','dev-1','op-1',1);
+            """)?
+        }
+        // Damaged sibling file must not block adopting the valid one
+        let bad = std.path.join(old_rep, "tabaaq-replica-v2-broken-user.sqlite")
+        std.sys.write_text(bad, "corrupt bytes")?
+
+        let new_dir = std.path.join(tmp.path(), "new")
+        let r1 = adopt_folder(old_dir, new_dir)?
+        assert r1.device_id_copied
+        assert r1.theme_source_copied
+        assert r1.replicas.len() == 1
+        assert r1.replicas[0].written.outcome is .Adopted
+        assert r1.replicas[0].written.records_written == 1
+        assert r1.issues.len() == 1
+
+        // Running again is harmless
+        let r2 = adopt_folder(old_dir, new_dir)?
+        assert !r2.device_id_copied
+        assert !r2.theme_source_copied
+        assert r2.replicas.len() == 1
+        assert r2.replicas[0].written.outcome is .AlreadyAdopted
+
+        // Direct backup adoption entry works too
+        let backup_dst = std.path.join(tmp.path(), "restored.sqlite")
+        let wb = adopt_backup(good, backup_dst)?
+        assert wb.outcome is .Adopted
+        assert wb.records_written == 1
+    }
+}

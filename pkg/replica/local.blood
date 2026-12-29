@@ -1,0 +1,77 @@
+namespace replica
+
+pub const LOCAL_ORGANIZATION: str = "local"
+pub const LOCAL_USER: str = "local"
+
+/// The placeholder member used while a shop operates on-device without an account.
+pub fn local_member() -> shop.Member {
+    shop.Member {
+        organization_id: shop.Id.new<shop.Organization>(LOCAL_ORGANIZATION)
+        user_id: shop.Id.new<shop.User>(LOCAL_USER)
+    }
+}
+
+/// What a local command decided and which records changed.
+@derive(Eq, Show)
+pub struct LocalDecision {
+    pub outcome: shop.Outcome
+    pub notice: Notice
+}
+
+priv fn state_is_local(s: State) -> bool {
+    "${s.organization_id}" == LOCAL_ORGANIZATION && "${s.user_id}" == LOCAL_USER && !s.registered
+}
+
+/// Whether this database is operating as a local (unauthenticated) shop.
+pub fn is_local() -> bool needs { sql.Db } fails { Error, sql.Error } {
+    state_is_local(load_state()?)
+}
+
+/// Opens this database as a local shop, or checks that it already is one.
+/// Refuses to open a database that already belongs to a signed-in organization.
+pub fn open_local() -> Position needs { sql.Db, std.sys.Random } fails { Error, shop.Refusal, sql.Error, std.os.Errno } {
+    let id = std.Uuid.v4()?.text().replace("-", "")
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            if stored_state()? is .Some(s) {
+                if !state_is_local(s) {
+                    fail shop.Refusal {
+                        code: .OrganizationMismatch
+                        message: "This database belongs to a signed-in organization and cannot be opened in local mode."
+                    }
+                }
+            } else {
+                let _ = sql"""
+                    INSERT INTO replica VALUES(1, $LOCAL_ORGANIZATION, $LOCAL_USER, $id, '1', 'local',
+                        0, 1, 0, 0, 0, $SCHEMA_VERSION, ${Coverage.Downloaded}, NULL)
+                    """.exec()?
+            }
+        }
+    }?
+    position()?
+}
+
+/// Decides `c` once on the device and commits it immediately. Nothing is added to `outbox` and no
+/// row is kept in `base`, so a shop that never signs in never accumulates a queue.
+pub fn decide_local(c: shop.Command) -> LocalDecision needs { sql.Db } fails { Error, shop.Refusal, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            if !state_is_local(s) {
+                fail shop.Refusal {
+                    code: .OrganizationMismatch
+                    message: "Local commands can only run on a local shop."
+                }
+            }
+            let decision = c.decide(local_member())?
+            if decision.outcome is .Rejected { code, message } {
+                fail shop.Refusal { code, message: message.clone() }
+            }
+            let _ = sql"""
+                UPDATE replica SET applied = applied + 1, next_client_sequence = next_client_sequence + 1
+                """.exec()?
+            let touched = [Key { entity: change.entity, id: change.entity_id.clone() } for change in decision.changes]
+            LocalDecision { outcome: decision.outcome, notice: notice(touched)? }
+        }
+    }?
+}

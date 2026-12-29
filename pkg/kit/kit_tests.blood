@@ -93,7 +93,7 @@ test "a combobox keeps focus while arrows pick a match" {
     let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
-    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
+    let field = ui.key("root").child("page").child("combo").child("field").child("input")
     w.input_with(mut s, .Focus { id: field }, form_screen, on)
     press(mut w, mut s, mut sh, .Down)
     assert s.combo.open
@@ -128,14 +128,12 @@ test "a dialog keeps the keyboard inside and closes on Escape" {
 
 priv fn followed(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let page = ui.key("root").child("page")
-    let modal = kit_modal(page.child("open").child("action"))
-    let was: Option<Modal> = if s.dialog { .Some(modal) } else { .None }
+    let modal = dialog_close(ui.key("root").child("dialog"))
+    let was: Option<ui.Id> = if s.dialog { .Some(modal) } else { .None }
     let out = on(mut s, move msg, move cmds)
-    follow_modal(mut out, was, if s.dialog { .Some(modal) } else { .None })
+    follow_modal(mut out, was, if s.dialog { .Some(modal) } else { .None }, page.child("open").child("action"))
     move out
 }
-
-priv fn kit_modal(back: ui.Id) -> Modal { Modal.dialog(ui.key("root").child("dialog"), back) }
 
 test "a dialog takes the keyboard when it opens and gives it back when it closes" {
     let s = State {}
@@ -159,7 +157,7 @@ test "a press outside an open list closes it and picks nothing" {
     let w = ui.Scene.open<Msg>(1024, 800.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, form_screen)
-    let field = ui.key("root").child("page").child("combo").child("anchor").child("field").child("input")
+    let field = ui.key("root").child("page").child("combo").child("field").child("input")
     w.input_with(mut s, .Focus { id: field }, form_screen, followed)
     press(mut w, mut s, mut sh, .Down)
     assert s.combo.open
