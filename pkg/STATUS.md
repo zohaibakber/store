@@ -1,8 +1,8 @@
 # Where the port stands
 
-As of 29 December 2026. `main` is untouched: merging there deploys production and publishes a desktop release, so keep this work on `blood`.
+As of 30 December 2026. `main` is untouched: merging there deploys production and publishes a desktop release, so keep this work on `blood`.
 
-`blood check` is clean and every package's tests pass. `insights`, `purchasing` and `staff` were run beside the TypeScript on generated cases and agree with it. For `shop`, `authority` and `access`, matching JSON and hashes still rest on fixed vectors from the TypeScript's tests and on values computed separately in Python. Nothing here has been deployed or run as a server.
+`blood check` is clean and every package's tests pass. `insights`, `purchasing` and `staff` were run beside the TypeScript on generated cases and agree with it. For `shop`, `authority` and `access`, matching JSON and hashes still rest on fixed vectors from the TypeScript's tests and on values computed separately in Python. Nothing here has been deployed. The desktop app has run against today's accounts and sync Workers on a development machine (see Proven against the real Workers).
 
 ## Ported
 
@@ -19,12 +19,12 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`platform`**: printing, file dialogs, opening links, folders, and the address Google sign-in returns to.
 - **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A shop without an account decides its own commands for good, and can later be moved to one. A long queue of unsent commands is still slow to catch up.
 - **`adopt`**: today's files brought over, read from a private copy and written in one step. It keeps shops that never signed in, commands the server has not answered, and staff. A signed-in shop with unsent commands downloads its records again and then sends them.
-- **`sync`**: keeps a device's shop equal to the server: sends queued commands once, pulls, repairs from snapshots, listens to the live socket, and moves a shop without an account to one. Three simulated tills over a network that drops, repeats and reorders messages, against the real `authority`, end up equal over 200 random runs. Not yet called by the desktop, and never tried against the real server.
+- **`sync`**: keeps a device's shop equal to the server: sends queued commands once, pulls, repairs from snapshots, listens to the live socket, and moves a shop without an account to one. Three simulated tills over a network that drops, repeats and reorders messages, against the real `authority`, end up equal over 200 random runs. The desktop runs it.
 - **`inventory`**: what the screens read and every change a person can make. It agreed with the TypeScript on 455 reads and 63 commands over the same shop.
 - **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
 - **`update`** and `tools/package`: a Windows installer and a Linux AppImage that today's app can update to, and the check, download and install of later ones. GitHub builds both and tries an install over today's app (`.github/workflows/blood-package.yml`). Nothing is published. The files are unsigned, as today, so Windows warns about them.
 - **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
-- **`desktop`**: the window and its routes, sign-in with a password or Google, staff PINs, the lock screen, and the general, staff and account settings. The other screens are placeholders. Work queued when the window closes is finished first.
+- **`desktop`**: the whole app. It takes over today's files on first start, keeps one file per shop, and joins sign-in, sync, moving a shop to an account, backups, restoring and updates. The window reads the open shop's file on its own thread before each frame. Every write goes through one queue, the shop task, which waits for the window to let go of a file before swapping it.
 
 ## The remote server
 
@@ -34,10 +34,18 @@ The sync server's rules can run in Blood where its data is. Blood compiles to We
 
 The server's half of `account` and `access` has no user.
 
+## Proven against the real Workers
+
+On 30 December, with `alchemy dev --stage blood` and two copies of the app on one new account: signing up, signing in on a second till, a product and its stock appearing on the other till within seconds, and a till warned of low stock as soon as the other sold. One till was cut off and both sold the last two units. After reconnecting, the first sale stood, the second was refused, the person was told which and why, and both tills agreed.
+
+Google sign-in has only been tried against a pretend server.
+
 ## Left, in a sensible order
 
-1. The rest of the desktop app's screens.
-2. Joining it up: running `adopt` on first start, `sync`, backups, updates and moving a local shop to an account.
+1. Whatever today's app can do and this one can't, found by going through both.
+2. A sale the server refuses disappears with its invoice. The person is told, but a customer may hold its receipt, so the refused invoice should stay readable.
+3. An unfinished sale and the invoice made from it are saved in two steps. The invoice takes the sale's id, so finishing twice makes one invoice, but one step would be simpler.
+4. Looks and comfort, once the app does everything.
 
 ## Deploy before the new app ships
 
