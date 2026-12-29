@@ -1,0 +1,253 @@
+namespace desktop
+
+priv const FORMAT_SIDE_W: f32 = 208.0
+priv const SAMPLE_ISSUED_MS: u64 = 1_768_476_600_000
+
+/// The receipt settings. `format` is what the person has set, read once and then edited.
+pub struct ReceiptForm {
+    pub format: Option<ReceiptFormat> = .None
+    pub preview: Option<bool> = .None
+}
+
+@derive(Copy, Eq)
+pub enum ReceiptField { Store, Phone, Address, Registration, Footer }
+
+pub enum ReceiptMsg {
+    Text { field: ReceiptField, line: u64, value: str }
+    Paper(bool)
+    Roll(bool)
+    Batch
+    AfterSale
+    Preview(bool)
+}
+
+priv fn to_receipt(move msg: ReceiptMsg) -> Msg { .Screen(.Sales(.Receipts(move msg))) }
+
+priv fn form_reads() -> Vec<Read> { [.Kept { key: RECEIPT_FORMAT.clone() }] }
+
+priv fn form_answered(mut s: ReceiptForm, m: Model) {
+    if s.format is .None && m.answer(.Kept { key: RECEIPT_FORMAT.clone() }) is .Some(.Kept(kept)) {
+        s.format = .Some(sale_format_of(kept.clone()))
+    }
+}
+
+priv fn form_value(format: ReceiptFormat, field: ReceiptField) -> str {
+    match field {
+        .Store => format.store_name.clone()
+        .Phone => format.phone.clone()
+        .Address => format.address.clone()
+        .Registration => format.registration.clone()
+        .Footer => format.footer.clone()
+    }
+}
+
+priv fn form_limit(field: ReceiptField) -> u64 {
+    match field {
+        .Store => 60
+        .Phone => 40
+        .Address | .Registration => 160
+        .Footer => 200
+    }
+}
+
+/// `value` with one of its lines replaced, without empty lines at the end, cut to the field's limit.
+priv fn form_with_line(value: str, line: u64, typed: str, limit: u64) -> str {
+    let lines: Vec<str> = [part.clone() for part in value.split("\n")]
+    while lines.len() <= line { lines.push("") }
+    lines[line] = typed.clone()
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { let _ = (try lines.pop()).ok() }
+    let joined = std.text.join(lines, "\n")
+    let end: u64 = 0
+    let chars: u64 = 0
+    while end < joined.len() && chars < limit {
+        end += std.text.decode_char(joined, end).len
+        chars += 1
+    }
+    let cut: view str = joined[0..end]
+    "$cut"
+}
+
+priv fn form_update(mut s: ReceiptForm, msg: ReceiptMsg, mut t: Turn) {
+    if msg is .Preview(thermal) {
+        s.preview = .Some(thermal)
+        return
+    }
+    let .Some(current) = s.format else { return }
+    let format = current.clone()
+    match msg {
+        .Text { field, line, value } => {
+            let next = form_with_line(form_value(format, field), line, value, form_limit(field))
+            match field {
+                .Store => format.store_name = next
+                .Phone => format.phone = next
+                .Address => format.address = next
+                .Registration => format.registration = next
+                .Footer => format.footer = next
+            }
+        }
+        .Paper(thermal) => {
+            format.thermal = thermal
+            s.preview = .Some(thermal)
+        }
+        .Roll(narrow) => {
+            format.narrow_roll = narrow
+            s.preview = .Some(true)
+        }
+        .Batch => format.show_batch = !format.show_batch
+        .AfterSale => format.print_after_sale = !format.print_after_sale
+        .Preview(_) => {}
+    }
+    t.run(.Keep { key: RECEIPT_FORMAT.clone(), value: std.json.encode(format.clone()) })
+    s.format = .Some(move format)
+}
+
+priv fn form_draw(s: ReceiptForm, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let .Some(format) = s.format else {
+        for i in 0..6 {
+            v.row_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "row", .Fill, 32.0, t) }
+        }
+        return
+    }
+    let w = std.num.min(kit.page_width(v.width()) - kit.PAGE_PAD * 2.0 - FORMAT_SIDE_W, 768.0)
+    kit.card(mut v, "receipts", "Receipts", t) { mut v =>
+        kit.text(mut v, "about", "Saved on this device", kit.TEXT_XS, .Regular, t.muted_fg)
+        v.row("contact", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+            form_field(mut v, t, format, .Store, "Store name", "e.g. Ali's Pharmacy")
+            form_field(mut v, t, format, .Phone, "Phone", "e.g. 042 3571 0000")
+        }
+        v.row("about-shop", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+            form_field(mut v, t, format, .Address, "Address", "Shop, street and city")
+            form_field(mut v, t, format, .Registration, "Licence and tax numbers", "e.g. NTN 1234567-8")
+        }
+        form_field(mut v, t, format, .Footer, "Footer note", "e.g. return policy or a thank-you line")
+    }
+    let frame = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(1.0) })
+    v.col("printing", ui.Box { h: .Hug, style: frame }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: kit.HEADER_H }, align: .Center, pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) }) { mut v =>
+            kit.text(mut v, "title", "Printing", kit.TEXT_BASE, .Medium, t.fg)
+        }
+        kit.rule(mut v, "line", t)
+        kit.setting_row(mut v, "paper", "Default paper", "What Print uses. The other layout stays in the Print menu.", t) { mut v =>
+            form_choice(mut v, t, "A4", "Thermal", format.thermal, { second => to_receipt(.Paper(second)) })
+        }
+        kit.rule(mut v, "line2", t)
+        kit.setting_row(mut v, "roll", "Thermal roll width", "The roll the thermal printer takes.", t) { mut v =>
+            form_choice(mut v, t, "80 mm", "58 mm", format.narrow_roll, { second => to_receipt(.Roll(second)) })
+        }
+        kit.rule(mut v, "line3", t)
+        kit.setting_row(mut v, "batch", "Batch numbers", "Print the batch number of every line.", t) { mut v =>
+            kit.switch(mut v, "switch", if format.show_batch { "On" } else { "Off" }, format.show_batch, t, to_receipt(.Batch))
+        }
+        kit.rule(mut v, "line4", t)
+        kit.setting_row(mut v, "after", "Print after each sale", "Open the print dialog as soon as a sale is completed.", t) { mut v =>
+            kit.switch(mut v, "switch", if format.print_after_sale { "On" } else { "Off" }, format.print_after_sale, t, to_receipt(.AfterSale))
+        }
+    }
+    let thermal = s.preview ?? format.thermal
+    v.col("preview", ui.Box { h: .Hug, style: frame }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: kit.HEADER_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) }) { mut v =>
+            kit.text(mut v, "title", "Preview", kit.TEXT_BASE, .Medium, t.fg)
+            v.space()
+            form_choice(mut v, t, "A4", "Thermal", thermal, { second => to_receipt(.Preview(second)) })
+        }
+        kit.rule(mut v, "line", t)
+        let muted = v.style(ui.Style { bg: .Some(t.muted), pad: ui.Insets.all(16.0) })
+        v.row("backdrop", ui.Box { h: .Hug, justify: .Center, style: muted }) { mut v =>
+            let document = receipt.layout(form_sample(), sale_settings(format), .None, if thermal { .Thermal } else { .A4 })
+            if !document.pages.is_empty() { form_paper(mut v, document.pages[0], w - 34.0) }
+        }
+    }
+}
+
+priv fn form_field(mut v: ui.View<Msg>, t: kit.Theme, format: ReceiptFormat, field: ReceiptField, label: str, placeholder: str) {
+    let value = form_value(format, field)
+    let lines: Vec<str> = [part.clone() for part in value.split("\n")]
+    let single = field == .Store || field == .Phone
+    // One empty line after the last, so another can be written.
+    let count = if single { 1 } else if value.is_empty() { 1 } else { std.num.min(lines.len() + 1, 4) }
+    v.col(label, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_SM, .Medium, t.fg)
+        for i in 0..count {
+            v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+                let text = if i < lines.len() { lines[i].clone() } else { "" }
+                let shown = if i == 0 { placeholder.clone() } else { "" }
+                kit.input(mut v, "control", shown, text, kit.FieldLook {}, t, { move value => to_receipt(.Text { field, line: i, value }) })
+            }
+        }
+    }
+}
+
+priv fn form_choice(mut v: ui.View<Msg>, t: kit.Theme, first: str, second: str, on_second: bool, send: |bool| -> Msg) {
+    v.row("choice", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+        let chosen: kit.Kind = .Default
+        let other: kit.Kind = .Outline
+        kit.button(mut v, "first", first, kit.ButtonSpec { kind: if on_second { other } else { chosen }, size: .Sm }, t, send(false))
+        kit.button(mut v, "second", second, kit.ButtonSpec { kind: if on_second { chosen } else { other }, size: .Sm }, t, send(true))
+    }
+}
+
+/// The sheet as it will print, scaled down when the page is narrower than the paper.
+priv fn form_paper(mut v: ui.View<Msg>, page: receipt.Page, room: f32) {
+    let scale = std.num.min(room / page.width_pt.to_f32(), 1.0)
+    let width = page.width_pt.to_f32() * scale
+    let white = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), clip_children: true })
+    v.stack("paper", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: page.height_pt.to_f32() * scale }, style: white }) { mut v =>
+        for i in 0..page.ops.len() {
+            form_op(mut v, i, page.ops[i], scale, width)
+        }
+    }
+}
+
+priv fn form_op(mut v: ui.View<Msg>, index: u64, op: receipt.Draw, scale: f32, width: f32) {
+    let black = ui.Color.from_rgb(0x111111, 1.0)
+    let grey = ui.Color.from_rgb(0x6b6b6b, 1.0)
+    match op {
+        .Text { x, y, size, font, color, align, text } => {
+            let px = size.to_f32() * scale
+            let weight: kit.Weight = if font == .Bold { .Medium } else { .Regular }
+            let ink = if color == .Muted { grey } else { black }
+            let at = x.to_f32() * scale
+            let top = std.num.max(y.to_f32() * scale - px, 0.0)
+            let measured = kit.measure(mut v, text, px, weight)
+            let left = match align {
+                .Left => at
+                .Center => at - measured / 2.0
+                .Right => at - measured
+            }
+            let inset = v.style(ui.Style { pad: ui.Insets { left: std.num.max(left, 0.0), top, right: 0.0, bottom: 0.0 } })
+            v.col_ix(index, ui.Box { w: .Fixed { pt: width }, h: .Fill, style: inset }) { mut v =>
+                kit.text(mut v, "text", text, px, weight, ink)
+            }
+        }
+        .Rule { x1, y, x2, .. } => {
+            let inset = v.style(ui.Style { pad: ui.Insets { left: x1.to_f32() * scale, top: y.to_f32() * scale, right: 0.0, bottom: 0.0 } })
+            let line = v.style(ui.Style { bg: .Some(grey) })
+            v.col_ix(index, ui.Box { w: .Fixed { pt: width }, h: .Fill, style: inset }) { mut v =>
+                v.rect("rule", ui.Box { w: .Fixed { pt: (x2 - x1).to_f32() * scale }, h: .Fixed { pt: 1.0 }, style: line })
+            }
+        }
+    }
+}
+
+priv fn form_line(name: str, batch: Option<str>, quantity: str, unit_price: str, amount: str) -> receipt.Line {
+    receipt.Line { name: name.clone(), batch: batch.clone(), quantity: quantity.clone(), unit_price: unit_price.clone(), amount: amount.clone() }
+}
+
+/// `SAMPLE_RECEIPT` in `apps/desktop/src/receipts/receipt.ts`, in the device's usual Pakistan time.
+priv fn form_sample() -> receipt.Receipt {
+    receipt.Receipt {
+        number: "0128"
+        issued_at_ms: SAMPLE_ISSUED_MS
+        issued_at_text: receipt.format_datetime_with_offset(SAMPLE_ISSUED_MS, 300)
+        customer: .Some("Ayesha Khan")
+        lines: [
+            form_line("Panadol 500 mg tablets", .Some("PN-2291"), "2 packs", "Rs 450", "Rs 900")
+            form_line("Augmentin 625 mg tablets", .Some("AG-0417"), "6 units", "Rs 55", "Rs 330")
+            form_line("ORS orange sachet", .None, "4 units", "Rs 30", "Rs 120")
+        ]
+        subtotal: "Rs 1,350"
+        discount: .Some("Rs 67.50")
+        total: "Rs 1,282.50"
+    }
+}
