@@ -168,6 +168,8 @@ pub enum Outcome {
     SignedIn(Profile)
     Renamed { organization_id: str, name: str }
     Failed { message: str, retry_after_ms: u64 }
+    /// Its own answer, because a printer may fail while the next sale is still being saved.
+    PrintFailed { message: str }
 }
 
 pub enum Job {

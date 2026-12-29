@@ -18,9 +18,11 @@ priv fn run_device(command: DeviceCommand) -> Outcome
     try {
         match command {
             .ListPrinters => .Printers { names: platform.Printers.list()?, chosen: platform.Printers.default_printer()? }
-            .Print { job } => {
-                platform.Printers.print(job)?
-                .Done
+            .Print { job } => match try platform.Printers.print(job) {
+                .Ok(_) => .Done
+                .Err(.Cancelled) => .Cancelled
+                .Err(.InvalidInput { message }) | .Err(.Unavailable { message }) | .Err(.Failed { message }) => .PrintFailed { message: message.clone() }
+                .Err(.TimedOut) | .Err(.AlreadyUsed) => .PrintFailed { message: "Something went wrong. Try again." }
             }
             .SaveFile { title, name, extension, bytes } => {
                 let options = platform.SaveOptions { title: .Some(title.clone()), default_name: .Some(name.clone()), extension: .Some(extension.clone()) }
