@@ -1,0 +1,221 @@
+namespace desktop
+
+priv const SEARCH_W: f32 = 672.0
+priv const RESULTS_H: f32 = 352.0
+priv const GROUP_H: f32 = 28.0
+priv const RESULT_H: f32 = 36.0
+
+priv fn search_msg(move msg: SearchMsg) -> Msg { .Search(msg) }
+
+priv fn search_keys(s: Search, mut v: ui.View<Msg>) {
+    v.on_key(.Up, ui.Mods {}, .Search(.Move(false)))
+    v.on_key(.Down, ui.Mods {}, .Search(.Move(true)))
+    v.on_key(.Enter, ui.Mods {}, .Search(.Enter))
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Search(.AddToSale))
+    v.on_key(.Enter, ui.Mods { opt: true }, .Search(.Actions))
+    v.on_key(.Enter, ui.Mods { shift: true }, .Search(.Actions))
+    v.on_key(.Char { ch: '.' }, ui.Mods { cmd: true }, .Search(.Actions))
+    v.on_key(.Tab, ui.Mods {}, .Search(.NextScope(false)))
+    v.on_key(.Tab, ui.Mods { shift: true }, .Search(.NextScope(true)))
+    v.on_key(.Escape, ui.Mods {}, .Search(.Escape))
+    if s.query.is_empty() && s.page is .Some(_) { v.on_key(.Backspace, ui.Mods {}, .Search(.Erase)) }
+}
+
+pub fn search_draw(s: Search, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0, if t.dark { 0.56 } else { 0.32 })) })
+    let width = std.num.min(SEARCH_W, v.width() - 64.0)
+    v.stack(Dialog.Search.key(), ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.Search(.Close))
+        v.decorative()
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 72.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.popover), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(8.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.12 })
+            v.col("panel", ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 8.0, style: card }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .Search(.Escape))
+                let inner = width - 18.0
+                v.col("field", ui.Box { h: .Hug }) { mut v =>
+                    let hint = if s.page is .Some(_) { "Search actions…" } else { scope_hint(s.scope) }
+                    kit.search_field(mut v, "query", hint, s.query, t, { move text => search_msg(.Typed(move text)) }) { mut v => search_keys(s, mut v) }
+                }
+                search_scopes(s, inner, mut v, t)
+                let groups = search_groups(s, m)
+                search_results(s, groups.view_of(), m, inner, mut v, t)
+                kit.rule(mut v, "split", t)
+                search_footer(s, groups.view_of(), mut v, t)
+            }
+        }
+    }
+}
+
+priv fn search_scopes(s: Search, inner: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    v.row("scopes", ui.Box { h: .Fixed { pt: kit.CONTROL }, gap: 8.0, align: .Center }) { mut v =>
+        if s.page is .Some(product) {
+            kit.icon_button(mut v, "back", "Back to results", .ArrowLeft01, .Sm, .Ghost, t, .Search(.Back))
+            kit.badge(mut v, "product", product_label(product), .Neutral, t)
+            kit.clipped(mut v, "category", product.category, inner * 0.3, kit.TEXT_XS, .Regular, t.muted_fg)
+        } else {
+            kit.segmented(mut v, "scope", "Search scope", 4, scope_index(s.scope), t, { i => scope_label(i) }, { i => search_msg(.Scope(i)) })
+        }
+    }
+}
+
+priv fn product_label(product: RecentProduct) -> str {
+    let name: str = product.name.clone()
+    if product.strength is .Some(strength) { return "$name $strength" }
+    name
+}
+
+/// The rows from the first that keeps the highlighted one on screen.
+priv fn first_result(groups: [SearchGroup], cursor: u64) -> u64 {
+    let first: u64 = 0
+    loop {
+        let used: f32 = 0.0
+        let index: u64 = 0
+        for group in groups {
+            let shown = false
+            for _ in 0..group.entries.len() {
+                if index >= first && index <= cursor {
+                    used += RESULT_H + if !shown { GROUP_H } else { 0.0 }
+                    shown = true
+                }
+                index += 1
+            }
+        }
+        if used <= RESULTS_H || first >= cursor { return first }
+        first += 1
+    }
+    first
+}
+
+priv fn search_results(s: Search, groups: [SearchGroup], m: Model, inner: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let total = entry_count(groups)
+    let cursor = std.num.min(s.cursor, total.saturating_sub(1))
+    let waiting = s.page is .None && searches_products(s.scope, s.query.trim()) && m.answer(products_read(s)) is .None
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("results", ui.Box { h: .Fixed { pt: RESULTS_H }, style: clip }) { mut v =>
+        if total == 0 {
+            if !waiting {
+                v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    kit.text(mut v, "text", empty_message(s.scope, s.query, s.page is .Some(_)), kit.TEXT_SM, .Regular, t.muted_fg)
+                }
+            }
+        } else {
+            let first = first_result(groups, cursor)
+            let used: f32 = 0.0
+            let index: u64 = 0
+            for g in 0..groups.len {
+                let headed = false
+                for e in 0..groups[g].entries.len() {
+                    if index >= first && used < RESULTS_H {
+                        if !headed {
+                            headed = true
+                            used += GROUP_H
+                            v.row_ix(1000 + g, ui.Box { h: .Fixed { pt: GROUP_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                kit.text(mut v, "title", groups[g].title, kit.TEXT_XS, .Medium, t.muted_fg)
+                            }
+                        }
+                        used += RESULT_H
+                        result_row(groups[g].entries[e], index, index == cursor, inner, m.theme().dark, mut v, t)
+                    }
+                    index += 1
+                }
+            }
+        }
+        v.on_input({ move e =>
+            match e.kind {
+                .Wheel { dy, .. } => .Send(.Search(.Scrolled(dy > 0.0)))
+                _ => .Pass
+            }
+        })
+    }
+}
+
+priv fn entry_name(entry: SearchEntry, dark: bool) -> str {
+    match entry {
+        .Product { product, .. } => product_label(product)
+        .Invoice(invoice) => "Invoice ${invoice.number}"
+        .Action(act) => act_label(act, dark)
+    }
+}
+
+priv fn result_row(entry: SearchEntry, index: u64, here: bool, inner: f32, dark: bool, mut v: ui.View<Msg>, t: kit.Theme) {
+    v.stack_ix(index, ui.Box { h: .Fixed { pt: RESULT_H } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(if here { t.accent } else { ui.Color.clear() }), hover_bg: .Some(t.accent), radius: kit.RADIUS_MD, pad: ui.Insets.zero() })
+        v.button_box("action", entry_name(entry, dark), .Fill, .Fill, hit, .Search(.Run(index)))
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("cells", ui.Box { h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.decorative()
+            match entry {
+                .Product { product, stock, price } => {
+                    let figures: f32 = if stock is .Some(_) { 224.0 } else { 0.0 }
+                    let room = inner - figures - 16.0 - 160.0 - 16.0
+                    v.row("name", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        kit.clipped(mut v, "name", product_label(product), room, kit.TEXT_SM, .Regular, t.fg)
+                        kit.clipped(mut v, "category", product.category, 144.0, kit.TEXT_XS, .Regular, t.muted_fg)
+                    }
+                    if stock is .Some(units) {
+                        result_figure(mut v, "stock", if units == 0 { "Out of stock" } else { counted(units, "unit") }, 96.0, t.muted_fg)
+                    }
+                    if price is .Some(amount) { result_figure(mut v, "price", amount, 96.0, t.fg) }
+                }
+                .Invoice(invoice) => {
+                    v.row("name", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        kit.text(mut v, "number", "#${padded_number(invoice.number)}", kit.TEXT_SM, .Regular, t.fg)
+                        kit.clipped(mut v, "customer", if invoice.customer.is_empty() { "—" } else { invoice.customer }, inner - 300.0, kit.TEXT_SM, .Regular, t.muted_fg)
+                    }
+                    result_figure(mut v, "date", invoice.date, 96.0, t.muted_fg)
+                    result_figure(mut v, "total", invoice.total, 96.0, t.fg)
+                }
+                .Action(act) => {
+                    kit.icon(mut v, "icon", act_icon(act), 16.0, t.muted_fg)
+                    v.row("name", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.text(mut v, "label", act_label(act, dark), kit.TEXT_SM, .Regular, t.fg) }
+                    let shortcut: str = match act { .NewSale => "Ctrl+N", .Open => "Enter", .AddToSale => "Ctrl+Enter", _ => "" }
+                    if !shortcut.is_empty() { kit.text(mut v, "shortcut", shortcut, kit.TEXT_XS, .Regular, t.muted_fg) }
+                }
+            }
+        }
+    }
+}
+
+priv fn padded_number(number: u64) -> str {
+    if number >= 1000 { return "$number" }
+    if number >= 100 { "0$number" } else if number >= 10 { "00$number" } else { "000$number" }
+}
+
+priv fn result_figure(mut v: ui.View<Msg>, key: str, value: str, w: f32, color: ui.Color) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, justify: .End }) { mut v =>
+        kit.clipped(mut v, "text", value, w, kit.TEXT_SM, .Regular, color)
+    }
+}
+
+priv fn footer_hint(mut v: ui.View<Msg>, key: str, keys: str, label: str, t: kit.Theme) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        kit.kbd(mut v, "keys", keys, t)
+        kit.text(mut v, "label", label, kit.TEXT_XS, .Regular, t.muted_fg)
+    }
+}
+
+priv fn search_footer(s: Search, groups: [SearchGroup], mut v: ui.View<Msg>, t: kit.Theme) {
+    let on_page = s.page is .Some(_)
+    let cursor = std.num.min(s.cursor, entry_count(groups).saturating_sub(1))
+    v.row("footer", ui.Box { h: .Fixed { pt: 24.0 }, gap: 16.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        match entry_at(groups, cursor) {
+            .Some(.Product { .. }) => {
+                footer_hint(mut v, "open", "Enter", "Open", t)
+                footer_hint(mut v, "add", "Ctrl+Enter", "Add to sale", t)
+                footer_hint(mut v, "actions", "Ctrl+.", "Actions", t)
+            }
+            .Some(entry) => {
+                footer_hint(mut v, "move", "↑ ↓", "Navigate", t)
+                footer_hint(mut v, "run", "Enter", if entry is .Invoice(_) { "Open invoice" } else { "Run" }, t)
+            }
+            .None => {}
+        }
+        v.space()
+        if !on_page { footer_hint(mut v, "filter", "Tab", "Filter", t) }
+        footer_hint(mut v, "close", "Esc", if on_page { "Back" } else { "Close" }, t)
+    }
+}

@@ -92,7 +92,7 @@ pub fn write_legacy(source_label: str, legacy: LegacyReplica) -> Written needs {
                     let sent_int: i64 = if o.sent { 1 } else { 0 }
                     let _ = sql"""
                         INSERT INTO outbox VALUES(${o.operation_id}, ${o.client_sequence}, ${o.status},
-                            ${o.payload_hash}, ${o.command_json}, $sent_int, ${o.commit_sequence}, ${o.result})
+                            ${o.payload_hash}, ${o.command_json}, $sent_int, ${o.commit_sequence}, ${o.result}, '')
                         """.exec()?
                     outbox_written += 1
                 }

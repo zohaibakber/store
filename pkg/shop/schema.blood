@@ -3,55 +3,56 @@ namespace shop
 /// The columns every stamped table ends with, in [[shop.Stamp]]'s order.
 priv const STAMP: str = "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, organization_id TEXT NOT NULL, created_by_user_id TEXT NOT NULL, updated_by_user_id TEXT NOT NULL, device_id TEXT NOT NULL, operation_id TEXT NOT NULL, row_version INTEGER NOT NULL"
 
-/// Creates the shop's tables. One database holds one shop.
+/// Creates the shop's tables. One database holds one shop. Rows are found by their text id, so the
+/// tables are `WITHOUT ROWID`: one tree to write for each instead of two.
 pub fn schema() -> sql.Migration {
     sql.Migration { version: 1, name: "shop", up: """
-CREATE TABLE categories(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, tracks_packs INTEGER NOT NULL, $STAMP);
+CREATE TABLE categories(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, tracks_packs INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 
 CREATE TABLE products(
     id TEXT PRIMARY KEY, name TEXT NOT NULL, category_id TEXT NOT NULL, aisle TEXT, composition TEXT,
     strength TEXT, units_per_pack INTEGER NOT NULL, purchase_price INTEGER, retail_price INTEGER,
-    unit_price INTEGER, visible INTEGER NOT NULL, $STAMP);
+    unit_price INTEGER, visible INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX products_by_category ON products(category_id);
 
 CREATE TABLE batches(
     id TEXT PRIMARY KEY, product_id TEXT NOT NULL, batch_number TEXT, expires_at INTEGER,
-    pack_quantity INTEGER NOT NULL, unit_quantity INTEGER NOT NULL, $STAMP);
+    pack_quantity INTEGER NOT NULL, unit_quantity INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX batches_by_product ON batches(product_id, expires_at);
 
 CREATE TABLE invoices(
     id TEXT PRIMARY KEY, invoice_number INTEGER NOT NULL UNIQUE, customer_name TEXT,
-    total INTEGER NOT NULL, $STAMP);
+    total INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX invoices_by_time ON invoices(created_at);
 
 CREATE TABLE invoice_items(
     id TEXT PRIMARY KEY, invoice_id TEXT NOT NULL, product_id TEXT NOT NULL, batch_id TEXT NOT NULL,
     product_name TEXT NOT NULL, batch_number TEXT, quantity INTEGER NOT NULL,
-    quantity_type TEXT NOT NULL, base_unit_quantity INTEGER NOT NULL, sale_price INTEGER NOT NULL, $STAMP);
+    quantity_type TEXT NOT NULL, base_unit_quantity INTEGER NOT NULL, sale_price INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX invoice_items_by_invoice ON invoice_items(invoice_id);
 
 CREATE TABLE stock_movements(
     id TEXT PRIMARY KEY, product_id TEXT NOT NULL, batch_id TEXT NOT NULL, invoice_id TEXT,
     purchase_order_id TEXT, type TEXT NOT NULL, pack_delta INTEGER NOT NULL,
     unit_delta INTEGER NOT NULL, note TEXT, organization_id TEXT NOT NULL, actor_user_id TEXT NOT NULL,
-    device_id TEXT NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+    device_id TEXT NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX stock_movements_by_product ON stock_movements(product_id);
 CREATE INDEX stock_movements_by_batch ON stock_movements(batch_id);
 CREATE INDEX stock_movements_by_invoice ON stock_movements(invoice_id);
 CREATE INDEX stock_movements_by_order ON stock_movements(purchase_order_id);
 
-CREATE TABLE suppliers(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT, note TEXT, $STAMP);
+CREATE TABLE suppliers(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT, note TEXT, $STAMP) WITHOUT ROWID;
 
 CREATE TABLE purchase_orders(
     id TEXT PRIMARY KEY, order_number INTEGER NOT NULL UNIQUE, supplier_id TEXT NOT NULL,
-    status TEXT NOT NULL, note TEXT, sent_at INTEGER, expected_at INTEGER, total INTEGER NOT NULL, $STAMP);
+    status TEXT NOT NULL, note TEXT, sent_at INTEGER, expected_at INTEGER, total INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX purchase_orders_by_supplier ON purchase_orders(supplier_id);
 CREATE INDEX purchase_orders_by_status ON purchase_orders(status, created_at);
 
 CREATE TABLE purchase_order_items(
     id TEXT PRIMARY KEY, purchase_order_id TEXT NOT NULL, product_id TEXT NOT NULL,
     product_name TEXT NOT NULL, quantity INTEGER NOT NULL, quantity_type TEXT NOT NULL,
-    base_unit_quantity INTEGER NOT NULL, pack_cost INTEGER, received_base_units INTEGER NOT NULL, $STAMP);
+    base_unit_quantity INTEGER NOT NULL, pack_cost INTEGER, received_base_units INTEGER NOT NULL, $STAMP) WITHOUT ROWID;
 CREATE INDEX purchase_order_items_by_order ON purchase_order_items(purchase_order_id);
 """ }
 }

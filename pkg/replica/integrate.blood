@@ -1,7 +1,12 @@
 namespace replica
 
 @derive(Eq, Show)
-pub struct Integrated { pub notice: Notice, pub outcome: Outcome }
+pub struct Integrated {
+    pub notice: Notice
+    pub outcome: Outcome
+    /// How many commits were this device's own, taken in without applying the queue again.
+    pub echoed: u64
+}
 
 @derive(Copy, Eq, Show)
 pub enum Outcome {
@@ -13,8 +18,9 @@ pub enum Outcome {
     NeedsSnapshot
 }
 
-/// Takes in the server's commits. The pending commands' effects come off, the commits go on, and the
-/// commands still pending are applied again. A digest that comes with the last page is checked.
+/// Takes in the server's commits. This device's own commands coming back with the effect they had here
+/// are only marked. For anything else the pending commands' effects come off, the commits go on, and
+/// the commands still pending are applied again. A digest that comes with the last page is checked.
 pub fn integrate(page: authority.Page) -> Integrated needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
     sql.tx_write() { tx =>
         provide { sql.InTx(tx.id()) } {
@@ -23,11 +29,11 @@ pub fn integrate(page: authority.Page) -> Integrated needs { sql.Db, std.sys.Clo
             let due = [c.clone() for c in page.transactions if c.sequence > s.applied]
             let unchanged = Notice { version: s.version, changed: .Records { keys: [] } }
             if s.coverage is .NeedsSnapshot {
-                Integrated { notice: unchanged, outcome: .NeedsSnapshot }
+                Integrated { notice: unchanged, outcome: .NeedsSnapshot, echoed: 0 }
             } else if !follows_on(s.applied, due, page) {
-                Integrated { notice: unchanged, outcome: .Gap }
+                Integrated { notice: unchanged, outcome: .Gap, echoed: 0 }
             } else if due.is_empty() && !is_last(s.applied, page) {
-                Integrated { notice: unchanged, outcome: .Current }
+                Integrated { notice: unchanged, outcome: .Current, echoed: 0 }
             } else {
                 take_in(s, due, page)?
             }
@@ -54,15 +60,26 @@ priv fn take_in(s: State, due: [authority.Commit], page: authority.Page) -> Inte
     let cursor = if due.is_empty() { s.applied } else { page.next_commit_sequence }
     let touched: Vec<Key> = []
     // Rows that cannot be written mean the copy is no longer the server's, so all of this comes back.
+    let echoes: u64 = 0
     let sound: Option<bool> = try {
         sql.savepoint() {
-            undo(mut touched)?
-            for c in due { take_commit(c, mut touched)? }
+            let echoed = take_echoes(due)?
+            echoes = echoed
             let _ = sql"UPDATE replica SET applied = $cursor".exec()?
+            let waiting = next_queued()? is .Some(_)
+            let checked: Option<authority.Digest> = if is_last(cursor, page) { page.digest.clone() } else { .None }
+            // A digest describes the server's records, which pending commands would hide.
+            let settled = echoed == due.len() && !(waiting && checked is .Some(_))
+            if !settled {
+                undo(mut touched)?
+                for c in due[echoed..] { take_commit(c, mut touched)? }
+            } else if !waiting {
+                let _ = sql"DELETE FROM base".exec()?
+            }
             let sound = true
-            if is_last(cursor, page) && page.digest is .Some(digest) { sound = verify(digest)? }
+            if checked is .Some(digest) { sound = verify(digest)? }
             forget_old()?
-            redo(member_of(s), mut touched)?
+            if !settled { redo(member_of(s), mut touched)? }
             .Some(sound)
         }?
     } catch {
@@ -83,7 +100,48 @@ priv fn take_in(s: State, due: [authority.Commit], page: authority.Page) -> Inte
         .Applied
     }
     let kept: Vec<Key> = if sound is .Some(_) { touched } else { [] }
-    Integrated { notice: notice(kept)?, outcome }
+    let echoed = if sound is .Some(_) { echoes } else { 0 }
+    Integrated { notice: notice(kept)?, outcome, echoed }
+}
+
+@derive(sql.Row)
+priv struct Waiting { priv operation_id: shop.Id<shop.Operation>, priv effect: str }
+
+/// The oldest command whose commit has not arrived. One status at a time, so that the index finds it
+/// however long the queue is.
+priv fn next_queued() -> Option<Waiting> needs { sql.Db } fails { sql.Error } {
+    for status in [Status.Accepted, Status.Pending] {
+        let found = sql"""
+            SELECT operation_id, effect FROM outbox WHERE status = $status ORDER BY client_sequence LIMIT 1
+            """.query_opt<Waiting>()?
+        if found is .Some(_) { return found }
+    }
+    .None
+}
+
+/// Takes in the commits at the front of `due` that are this device's oldest commands, committed with
+/// the effect they had here. Their records already show, so nothing is undone. Returns how many.
+priv fn take_echoes(due: [authority.Commit]) -> u64 needs { sql.Db } fails { std.json.Bad, sql.Error } {
+    let echoed: u64 = 0
+    for c in due {
+        if c.decision is .Rejected { break }
+        let .Some(oldest) = next_queued()? else { break }
+        if oldest.operation_id != c.operation_id { break }
+        let changes = known_items<shop.Change>(c.changes)?
+        if effect_of(changes) != oldest.effect { break }
+        for change in changes { rebase(change)? }
+        mark_committed(c)?
+        echoed += 1
+    }
+    echoed
+}
+
+priv fn mark_committed(c: authority.Commit) needs { sql.Db } fails { sql.Error } {
+    let status: Status = if c.decision is .Rejected { .Rejected } else { .Integrated }
+    let _ = sql"""
+        UPDATE outbox SET status = $status, commit_sequence = ${c.sequence}
+        WHERE operation_id = ${c.operation_id} AND status IN (${Status.Pending}, ${Status.Accepted})
+        """.exec()?
 }
 
 priv fn take_commit(c: authority.Commit, mut touched: Vec<Key>) needs { sql.Db } fails { std.json.Bad, sql.Error } {
@@ -100,9 +158,5 @@ priv fn take_commit(c: authority.Commit, mut touched: Vec<Key>) needs { sql.Db }
         put_row(change.entity, change.entity_id, image)?
         touched.push(Key { entity: change.entity, id: change.entity_id.clone() })
     }
-    let status: Status = if c.decision is .Rejected { .Rejected } else { .Integrated }
-    let _ = sql"""
-        UPDATE outbox SET status = $status, commit_sequence = ${c.sequence}
-        WHERE operation_id = ${c.operation_id} AND status IN (${Status.Pending}, ${Status.Accepted})
-        """.exec()?
+    mark_committed(c)?
 }
