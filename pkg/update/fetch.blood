@@ -1,0 +1,313 @@
+namespace update
+
+priv const DOWNLOAD_CHUNK_BYTES: u64 = 65_536
+priv const APPIMAGE_FILE_MODE: u32 = 493
+
+/// Where update manifests and installers are fetched from.
+@derive(Eq, Show)
+pub struct Feed {
+    pub base_url: str
+    pub manifest_name: str
+    pub asset_ext: str
+    pub allow_insecure_http: bool = false
+}
+
+/// Public GitHub Releases feed for this repository.
+pub fn Feed.github(owner: str, repo: str, target: std.os.Os) -> Feed fails { Error } {
+    let (manifest_name, asset_ext) = match target {
+        .Linux => ("latest-linux.yml", ".AppImage"),
+        .Windows => ("latest.yml", ".exe"),
+        _ => fail .UnsupportedPlatform,
+    }
+    Feed {
+        base_url: "https://github.com/$owner/$repo/releases/latest/download"
+        manifest_name
+        asset_ext
+        allow_insecure_http: false
+    }
+}
+
+pub fn Feed.manifest_url(feed: Feed) -> str {
+    let base = trim_trailing_slash(feed.base_url)
+    "$base/${feed.manifest_name}"
+}
+
+pub fn Feed.asset_url(feed: Feed, asset_path: str) -> str {
+    let base = trim_trailing_slash(feed.base_url)
+    "$base/$asset_path"
+}
+
+priv fn trim_trailing_slash(s: str) -> str {
+    let n = s.len()
+    if n > 0 && s.byte(n - 1) == '/' {
+        s[0..(n - 1)].clone()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn validate_url(url: str, allow_insecure_http: bool) fails { Error } {
+    if url.starts_with("https://") { return }
+    if allow_insecure_http && url.starts_with("http://") { return }
+    fail .InvalidUrl { message: "Update URL must use https://." }
+}
+
+priv fn map_http_error(err: http.ClientError, context: str) -> Error {
+    match err {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .Network { message: "ETIMEDOUT: update request timed out." },
+            .Connect { .. } => .Network { message: "ECONNREFUSED: could not reach update server." },
+            .Dns { .. } => .Network { message: "ENOTFOUND: could not resolve update server." },
+            .Tls { .. } => .Network { message: "Secure connection to update server failed." },
+            .Transport { .. } => .Network { message: "ECONNRESET: connection dropped during update." },
+            .BodyRead { .. } => .Truncated,
+            .Cancelled => .Network { message: "The update request was cancelled." },
+            .InvalidUrl { .. } => .InvalidUrl { message: "Invalid update URL." },
+            .InvalidHeader { .. } => .InvalidUrl { message: "Invalid update header." },
+            .Insecure => .InvalidUrl { message: "Insecure update connection refused." },
+            .PrivateAddress { .. } => .InvalidUrl { message: "Update server address is not allowed." },
+            .Downgrade { .. } => .InvalidUrl { message: "HTTPS downgrade was refused." },
+            .BadRedirect { .. } | .TooManyRedirects { .. } => .Http { status: 0, message: "Too many or invalid redirects." },
+        },
+        .Response { status, kind, .. } => match kind {
+            .BodyTooLarge { max, .. } => .TooLarge { max },
+            .Status => {
+                if status == 404 && context.contains("latest-linux.yml") {
+                    .PendingRelease { message: "$context returned 404" }
+                } else {
+                    .Http { status, message: "HTTP $status fetching $context" }
+                }
+            },
+            .Decode { .. } | .Malformed { .. } => .InvalidManifest { message: "Malformed response from update server." },
+        },
+    }
+}
+
+priv fn fetch_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 15_000, headers_ms: 30_000, total_ms: 300_000, idle_ms: 30_000 }
+}
+
+priv fn manifest_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 10_000, headers_ms: 15_000, total_ms: 30_000, idle_ms: 15_000 }
+}
+
+/// Fetches and parses the feed's manifest, returning `Some(manifest)` only when strictly newer
+/// than `current`. Never returns a downgrade or equal version.
+pub fn check_feed(feed: Feed, current: semver.Version) -> Option<Manifest>
+    needs { http.Client, std.sys.Clock }
+    fails { Error }
+{
+    let url = feed.manifest_url()
+    validate_url(url, feed.allow_insecure_http)?
+    let req = http.ClientRequest.get(url)
+        .with_timeout(manifest_timeout())
+        .with_max_response_bytes(DEFAULT_MAX_MANIFEST_BYTES)
+    let resp = http.Client.execute(req) catch {
+        err => fail map_http_error(err, feed.manifest_name),
+    }
+    if resp.status == 404 && feed.manifest_name == "latest-linux.yml" {
+        fail .PendingRelease { message: "latest-linux.yml returned 404" }
+    }
+    if !resp.is_ok() {
+        fail .Http { status: resp.status, message: "Unable to fetch ${feed.manifest_name}." }
+    }
+    let text = std.text.from_utf8_slice(resp.bytes()) catch {
+        _ => fail .InvalidManifest { message: "The update manifest is not valid UTF-8." },
+    }
+    let manifest = parse_manifest(text, feed.asset_ext)?
+    if is_newer(current, manifest.version) {
+        .Some(manifest)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
+    let raw = opened.header("content-length") ?? return .None
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    let n = std.num.parse_u64(trimmed) catch { _ => return .None }
+    .Some(n)
+}
+
+/// Streams `url` to a temporary sibling file, hashes SHA-512 on the fly, verifies size and hash,
+/// and atomically commits to `dest_path`. On any error, truncation, or hash mismatch the temp file
+/// is aborted so `dest_path` is never written with partial or tampered bytes.
+pub fn download_verified(
+    url: str,
+    dest_path: str,
+    expected_sha512: [u8; 64],
+    expected_size: Option<u64>,
+    max_bytes: u64,
+    allow_insecure_http: bool,
+    on_progress: |u8| -> (),
+) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { Error } {
+    validate_url(url, allow_insecure_http)?
+    let req = http.ClientRequest.get(url)
+        .with_timeout(fetch_timeout())
+        .with_max_response_bytes(max_bytes)
+    let opened = http.Client.open(req) catch {
+        err => fail map_http_error(err, url),
+    }
+    let content_len = parse_content_length(opened)
+    let target_len: Option<u64> = match expected_size {
+        .Some(n) => .Some(n),
+        .None => content_len,
+    }
+    if target_len is .Some(n) && n > max_bytes {
+        http.OpenedResponse.close_quiet(move opened)
+        fail .TooLarge { max: max_bytes }
+    }
+    let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        http.Client.close_body_quiet(move body)
+        fail .Http { status, message: "Download failed with HTTP $status." }
+    }
+    let temp = std.sys.AtomicFile.create(dest_path, APPIMAGE_FILE_MODE) catch {
+        _ => {
+            http.Client.close_body_quiet(move body)
+            fail .Io { message: "Could not create temporary update file." }
+        },
+    }
+    let hasher = std.crypto.Sha512.new()
+    let written: u64 = 0
+    let last_pct: u8 = 255
+    let stream_err: Option<Error> = .None
+    loop {
+        let chunk = http.Client.read_body(mut body, DOWNLOAD_CHUNK_BYTES) catch {
+            err => {
+                stream_err = .Some(map_http_error(err, url))
+                break
+            },
+        }
+        let n = chunk.data.len()
+        if n > 0 {
+            if written > max_bytes || n > max_bytes - written {
+                stream_err = .Some(.TooLarge { max: max_bytes })
+                break
+            }
+            let data = chunk.data.view_of()
+            temp.write_all(data) catch {
+                _ => {
+                    stream_err = .Some(.Io { message: "Could not write update data to disk." })
+                    break
+                },
+            }
+            hasher.update(data)
+            written += n
+            let pct = clamp_percent(written, target_len)
+            if pct != last_pct {
+                last_pct = pct
+                on_progress(pct)
+            }
+        }
+        if chunk.done { break }
+    }
+    http.Client.close_body_quiet(move body)
+    if stream_err is .Some(e) {
+        std.sys.AtomicFile.abort(move temp)
+        fail e
+    }
+    if expected_size is .Some(exp) && written != exp {
+        std.sys.AtomicFile.abort(move temp)
+        fail .SizeMismatch { expected: exp, actual: written }
+    }
+    if content_len is .Some(exp) && written != exp {
+        std.sys.AtomicFile.abort(move temp)
+        fail .Truncated
+    }
+    let actual = hasher.finish()
+    if !std.crypto.ct_eq(actual, expected_sha512) {
+        std.sys.AtomicFile.abort(move temp)
+        fail .HashMismatch
+    }
+    std.sys.AtomicFile.commit(move temp) catch {
+        _ => fail .Io { message: "Could not commit verified update file." },
+    }
+}
+
+/// Computes the SHA-512 digest of a local file.
+pub fn sha512_of_file(path: str) -> [u8; 64] needs { std.sys.Fs } fails { Error } {
+    let data = std.sys.Fs.read(path) catch {
+        _ => fail .Io { message: "Could not read file for SHA-512 check." },
+    }
+    std.crypto.sha512(data.view_of())
+}
+
+/// Computes where a downloaded AppImage should live beside the running one, matching
+/// `AppImageUpdater.doInstall`: preserves a custom unversioned filename, otherwise uses the
+/// downloaded release's basename.
+pub fn appimage_destination(current_appimage: str, downloaded_path: str) -> str fails { Error } {
+    if !current_appimage.starts_with("/") || current_appimage.contains("\0") {
+        fail .Io { message: "APPIMAGE is not a valid absolute path." }
+    }
+    let dir = std.path.parent(current_appimage) catch {
+        _ => fail .Io { message: "APPIMAGE has no parent directory." },
+    }
+    let cur_name = basename(current_appimage)
+    let new_name = basename(downloaded_path)
+    if new_name == cur_name || version_from_filename(cur_name).is_none() {
+        current_appimage.clone()
+    } else {
+        std.path.join(dir, new_name)
+    }
+}
+
+priv fn basename(path: str) -> str {
+    let n = path.len()
+    let i = n
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' || path.byte(i) == '\\' {
+            return path[(i + 1)..n].clone()
+        }
+    }
+    path.clone()
+}
+
+/// Atomically installs a verified AppImage at its destination. Refuses when a sale is being
+/// written. Never deletes the running AppImage before the replacement is staged in place.
+pub fn install_appimage(
+    downloaded_path: str,
+    current_appimage: str,
+    sale_in_flight: bool,
+) -> str needs { std.sys.Fs } fails { Error } {
+    if sale_in_flight { fail .BusySale }
+    let dest = appimage_destination(current_appimage, downloaded_path)?
+    let bytes = std.sys.Fs.read(downloaded_path) catch {
+        _ => fail .Io { message: "Could not read verified AppImage." },
+    }
+    let staged = std.sys.AtomicFile.create(dest, APPIMAGE_FILE_MODE) catch {
+        _ => fail .Io { message: "Could not stage AppImage replacement." },
+    }
+    staged.write_all(bytes.view_of()) catch {
+        _ => {
+            std.sys.AtomicFile.abort(move staged)
+            fail .Io { message: "Could not write staged AppImage." }
+        },
+    }
+    std.sys.AtomicFile.commit(move staged) catch {
+        _ => fail .Io { message: "Could not replace AppImage atomically." },
+    }
+    if dest != current_appimage {
+        std.sys.Fs.remove(current_appimage) catch { _ => () }
+    }
+    dest
+}
+
+/// Starts a Windows NSIS installer detached with the given arguments. Refuses while a sale is
+/// being written.
+pub fn launch_installer(
+    installer_path: str,
+    args: [str],
+    sale_in_flight: bool,
+) needs { std.sys.Process } fails { Error } {
+    if sale_in_flight { fail .BusySale }
+    let cmd = std.sys.command(installer_path)
+    for arg in args {
+        cmd = cmd.arg(arg)
+    }
+    let _child = std.sys.spawn_io(cmd) catch {
+        _ => fail .LaunchFailed { message: "Could not start the update installer." },
+    }
+}

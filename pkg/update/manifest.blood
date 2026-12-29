@@ -1,0 +1,227 @@
+namespace update
+
+/// Parsed release manifest from `electron-builder`'s `latest.yml` or `latest-linux.yml`.
+@derive(Eq, Show)
+pub struct Manifest {
+    pub version: semver.Version
+    pub raw_version: str
+    pub path: str
+    pub sha512_b64: str
+    pub sha512: [u8; 64]
+    pub size: Option<u64>
+}
+
+@derive(Eq, Show)
+priv struct FileEntry {
+    url: str
+    sha512: str
+    size: Option<u64>
+}
+
+pub fn is_newer(current: semver.Version, candidate: semver.Version) -> bool {
+    candidate.cmp_precedence(current) == .Greater
+}
+
+pub fn parse_version(raw: str) -> semver.Version fails { Error } {
+    let trimmed = raw.trim()
+    let stripped = if trimmed.starts_with("v") && trimmed.len() > 1 {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed
+    }
+    semver.Version.parse(stripped) catch {
+        _ => fail .InvalidVersion { raw: raw.clone() },
+    }
+}
+
+priv fn unquote(raw: str) -> str {
+    let t = raw.trim()
+    let n = t.len()
+    if n >= 2 {
+        let first = t.byte(0)
+        let last = t.byte(n - 1)
+        if (first == '\'' && last == '\'') || (first == '"' && last == '"') {
+            return t[1..(n - 1)].clone()
+        }
+    }
+    t
+}
+
+priv fn safe_asset_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0 || n > 255 { return false }
+    if name == "." || name == ".." || name.contains("..") { return false }
+    if name.byte(0) == '.' || name.byte(0) == '-' { return false }
+    for i in 0..n {
+        let b = name.byte(i)
+        if b < 0x20 || b == 0x7f || b == '/' || b == '\\' || b == ':' { return false }
+    }
+    true
+}
+
+pub fn decode_sha512_base64(raw: str) -> [u8; 64] fails { Error } {
+    let cleaned = raw.trim()
+    let bytes = std.enc.base64_decode_vec(cleaned, .Standard) catch {
+        _ => fail .InvalidManifest { message: "The manifest sha512 value is not valid base64." },
+    }
+    if bytes.len() != 64 {
+        fail .InvalidManifest { message: "The manifest sha512 digest must be 64 bytes." }
+    }
+    let out: [u8; 64] = [0u8; 64]
+    for i in 0..64 {
+        out[i] = bytes[i]
+    }
+    out
+}
+
+priv fn split_kv(line: str) -> Option<(str, str)> {
+    let idx = line.find(":") catch { NotFound => return .None }
+    let key = line[0..idx].trim()
+    let val = if idx + 1 < line.len() { line[(idx + 1)..line.len()].trim() } else { "" }
+    .Some((key, val))
+}
+
+priv fn push_entry(mut entries: Vec<FileEntry>, url: str, sha: str, size: Option<u64>) {
+    if !url.is_empty() && !sha.is_empty() {
+        entries.push(FileEntry { url: url.clone(), sha512: sha.clone(), size })
+    }
+}
+
+priv fn parse_optional_size(raw: str) -> Option<u64> {
+    let s = unquote(raw)
+    if s.is_empty() { return .None }
+    let n = std.num.parse_u64(s) catch { _ => return .None }
+    .Some(n)
+}
+
+/// Parses `latest.yml` or `latest-linux.yml` for the asset ending with `ext` (e.g. `.AppImage`
+/// or `.exe`). Prefers a matching item in `files:`, falling back to top-level `path`/`sha512`.
+pub fn parse_manifest(text: str, ext: str) -> Manifest fails { Error } {
+    let raw_version = ""
+    let top_path = ""
+    let top_sha = ""
+    let entries: Vec<FileEntry> = []
+    let in_files = false
+    let cur_url = ""
+    let cur_sha = ""
+    let cur_size: Option<u64> = .None
+
+    for raw_line in text.lines() {
+        let stripped = raw_line.trim()
+        if stripped.is_empty() || stripped.starts_with("#") { continue }
+        let indent = 0u64
+        while indent < raw_line.len() && (raw_line.byte(indent) == ' ' || raw_line.byte(indent) == '\t') {
+            indent += 1
+        }
+        if indent == 0 {
+            if in_files {
+                push_entry(mut entries, cur_url.clone(), cur_sha.clone(), cur_size)
+                cur_url = ""
+                cur_sha = ""
+                cur_size = .None
+                in_files = false
+            }
+            if stripped == "files:" {
+                in_files = true
+                continue
+            }
+            let .Some((k, v)) = split_kv(stripped) else { continue }
+            if k == "version" {
+                raw_version = unquote(v)
+            } else if k == "path" {
+                top_path = unquote(v)
+            } else if k == "sha512" {
+                top_sha = unquote(v)
+            }
+            continue
+        }
+        if !in_files { continue }
+        if stripped.starts_with("- ") {
+            push_entry(mut entries, cur_url.clone(), cur_sha.clone(), cur_size)
+            cur_url = ""
+            cur_sha = ""
+            cur_size = .None
+            let rest = stripped[2..stripped.len()].trim()
+            if split_kv(rest) is .Some((k, v)) {
+                if k == "url" { cur_url = unquote(v) }
+                else if k == "sha512" { cur_sha = unquote(v) }
+                else if k == "size" { cur_size = parse_optional_size(v) }
+            }
+        } else if split_kv(stripped) is .Some((k, v)) {
+            if k == "url" { cur_url = unquote(v) }
+            else if k == "sha512" { cur_sha = unquote(v) }
+            else if k == "size" { cur_size = parse_optional_size(v) }
+        }
+    }
+    if in_files {
+        push_entry(mut entries, cur_url, cur_sha, cur_size)
+    }
+
+    if raw_version.is_empty() {
+        fail .InvalidManifest { message: "The update manifest is missing version." }
+    }
+    let version = parse_version(raw_version)?
+
+    let chosen_path = ""
+    let chosen_sha = ""
+    let chosen_size: Option<u64> = .None
+    for e in entries {
+        if e.url.ends_with(ext) {
+            chosen_path = e.url.clone()
+            chosen_sha = e.sha512.clone()
+            chosen_size = e.size
+            break
+        }
+    }
+    if chosen_path.is_empty() && top_path.ends_with(ext) {
+        chosen_path = top_path
+        chosen_sha = top_sha
+    }
+    if chosen_path.is_empty() {
+        fail .InvalidManifest { message: "The update manifest has no $ext asset." }
+    }
+    if !safe_asset_name(chosen_path) {
+        fail .InvalidManifest { message: "The update asset filename is not safe." }
+    }
+    if chosen_sha.is_empty() {
+        fail .InvalidManifest { message: "The update manifest is missing sha512." }
+    }
+    let sha512 = decode_sha512_base64(chosen_sha)?
+
+    Manifest {
+        version
+        raw_version
+        path: chosen_path
+        sha512_b64: chosen_sha
+        sha512
+        size: chosen_size
+    }
+}
+
+/// Checks whether a filename has a `x.y.z` version suffix (used to decide whether to preserve a
+/// custom AppImage filename or update to the versioned release filename).
+pub fn version_from_filename(name: str) -> Option<semver.Version> {
+    let base = if name.ends_with(".AppImage") {
+        name[0..(name.len() - 9)].clone()
+    } else if name.ends_with(".exe") {
+        name[0..(name.len() - 4)].clone()
+    } else {
+        name.clone()
+    }
+    let parts = base.split("-")
+    if parts.is_empty() { return .None }
+    let last = parts.get_view(parts.len() - 1) ?? return .None
+    let v = semver.Version.parse(last.clone()) catch { _ => return .None }
+    .Some(v)
+}
+
+/// Builds NSIS installer arguments matching `electron-updater`'s `NsisUpdater.doInstall`.
+pub fn nsis_install_args(silent: bool, force_run: bool, install_dir: Option<str>) -> Vec<str> {
+    let args: Vec<str> = ["--updated"]
+    if silent { args.push("/S") }
+    if force_run { args.push("--force-run") }
+    if install_dir is .Some(dir) {
+        if !dir.is_empty() { args.push("/D=$dir") }
+    }
+    args
+}

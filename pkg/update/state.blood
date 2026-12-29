@@ -1,0 +1,209 @@
+namespace update
+
+/// Matches `packages/contracts/src/updater.ts` and `apps/desktop/electron/updater.ts`.
+pub const CHECK_INTERVAL_MS: u64 = 900_000
+pub const RETRY_CHECK_DELAY_MS: u64 = 30_000
+pub const INITIAL_CHECK_DELAY_MS: u64 = 5_000
+pub const PROGRESS_INTERVAL_MS: u64 = 250
+pub const CHECK_RESULT_TIMEOUT_MS: u64 = 5_000
+pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 536_870_912
+pub const DEFAULT_MAX_MANIFEST_BYTES: u64 = 65_536
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Idle
+    Downloading
+    Downloaded
+}
+
+@derive(Copy, Eq, Show)
+pub enum FailureKind {
+    Network
+    PendingRelease
+    Other
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Checking
+    Available { version: str }
+    NotAvailable
+    Progress { percent: u8 }
+    Downloaded { version: str }
+    Error { message: str, retrying: bool, failure: FailureKind }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToastKind {
+    Info
+    Success
+    Error
+}
+
+@derive(Eq, Show)
+pub struct ToastNotice {
+    pub title: str
+    pub description: str
+    pub kind: ToastKind
+    pub timeout_ms: u64
+}
+
+pub const OFFLINE_DESCRIPTION: str = "Tabaaq will check for updates when you're back online."
+pub const PENDING_RELEASE_MESSAGE: str = "The latest release is still publishing its Linux update details. Tabaaq will retry automatically."
+
+pub fn next_phase(phase: Phase, event: Event) -> Phase {
+    match event {
+        .Available { .. } | .Progress { .. } => .Downloading,
+        .Downloaded { .. } => .Downloaded,
+        .Error { .. } => .Idle,
+        .Checking | .NotAvailable => phase,
+    }
+}
+
+pub fn forwards(phase: Phase, event: Event) -> bool {
+    match event {
+        .Available { .. } | .Error { .. } => phase == .Idle,
+        _ => true,
+    }
+}
+
+pub fn clamp_percent(downloaded: u64, total: Option<u64>) -> u8 {
+    let .Some(len) = total else { return 0 }
+    if len == 0 { return 0 }
+    if downloaded >= len { return 100 }
+    let pct: u64 = (downloaded * 100) / len
+    if pct > 100 { 100 } else { pct.to_u8() }
+}
+
+pub fn can_install(sale_in_flight: bool, phase: Phase) -> bool {
+    !sale_in_flight && phase == .Downloaded
+}
+
+priv fn contains_ascii_ci(hay: str, needle: str) -> bool {
+    let hlen = hay.len()
+    let nlen = needle.len()
+    if nlen == 0 { return true }
+    if nlen > hlen { return false }
+    let limit = hlen - nlen
+    for i in 0..=limit {
+        let matched = true
+        for j in 0..nlen {
+            let a = ascii_lower(hay.byte(i + j))
+            let b = ascii_lower(needle.byte(j))
+            if a != b {
+                matched = false
+                break
+            }
+        }
+        if matched { return true }
+    }
+    false
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn is_connectivity_failure(message: str) -> bool {
+    contains_ascii_ci(message, "net::ERR_INTERNET_DISCONNECTED")
+        || contains_ascii_ci(message, "net::ERR_NETWORK_CHANGED")
+        || contains_ascii_ci(message, "net::ERR_NAME_NOT_RESOLVED")
+        || contains_ascii_ci(message, "net::ERR_NAME_RESOLUTION_FAILED")
+        || contains_ascii_ci(message, "net::ERR_ADDRESS_UNREACHABLE")
+        || contains_ascii_ci(message, "net::ERR_CONNECTION_")
+        || contains_ascii_ci(message, "net::ERR_TIMED_OUT")
+        || contains_ascii_ci(message, "net::ERR_NETWORK_IO_SUSPENDED")
+        || contains_ascii_ci(message, "net::ERR_NETWORK_ACCESS_DENIED")
+        || contains_ascii_ci(message, "Failed to fetch")
+        || contains_ascii_ci(message, "Network request failed")
+        || contains_ascii_ci(message, "Load failed")
+        || contains_ascii_ci(message, "The Internet connection appears to be offline")
+        || contains_ascii_ci(message, "ENOTFOUND")
+        || contains_ascii_ci(message, "ENETUNREACH")
+        || contains_ascii_ci(message, "ENETDOWN")
+        || contains_ascii_ci(message, "ECONNREFUSED")
+        || contains_ascii_ci(message, "ECONNRESET")
+        || contains_ascii_ci(message, "EAI_AGAIN")
+        || contains_ascii_ci(message, "ETIMEDOUT")
+        || contains_ascii_ci(message, "EHOSTUNREACH")
+}
+
+pub fn classify_failure(message: str) -> FailureKind {
+    if is_connectivity_failure(message) { return .Network }
+    if message.contains("latest-linux.yml") && message.contains("404") { return .PendingRelease }
+    .Other
+}
+
+pub fn failure_message(message: str) -> str {
+    match classify_failure(message) {
+        .PendingRelease => PENDING_RELEASE_MESSAGE.clone(),
+        .Network => "You're offline.",
+        .Other => {
+            let lines = message.lines()
+            let first = match lines.get_view(0) {
+                .Some(l) => l.trim(),
+                .None => "",
+            }
+            if first.is_empty() || first.starts_with("net::") || first.starts_with("Error invoking remote method") {
+                "Unable to check for updates."
+            } else {
+                first
+            }
+        }
+    }
+}
+
+pub fn settles_check(event: Event) -> bool {
+    match event {
+        .Available { .. } | .Downloaded { .. } | .NotAvailable | .Error { .. } => true,
+        .Checking | .Progress { .. } => false,
+    }
+}
+
+pub fn offline_toast() -> ToastNotice {
+    ToastNotice {
+        title: "You're offline"
+        description: OFFLINE_DESCRIPTION.clone()
+        kind: .Info
+        timeout_ms: CHECK_RESULT_TIMEOUT_MS
+    }
+}
+
+pub fn update_ready_toast(version: str) -> ToastNotice {
+    ToastNotice {
+        title: "Update ready"
+        description: "Version $version installs when you restart Tabaaq."
+        kind: .Success
+        timeout_ms: 0
+    }
+}
+
+pub fn toast_for_check(event: Event, current_version: str) -> Option<ToastNotice> {
+    match event {
+        .Available { version } => .Some(ToastNotice {
+            title: "Update available"
+            description: "Version $version is downloading in the background. You can keep working."
+            kind: .Info
+            timeout_ms: CHECK_RESULT_TIMEOUT_MS
+        }),
+        .NotAvailable => .Some(ToastNotice {
+            title: "You're up to date"
+            description: "Version $current_version is the latest."
+            kind: .Success
+            timeout_ms: CHECK_RESULT_TIMEOUT_MS
+        }),
+        .Error { message, retrying, failure } => {
+            if failure == .Network {
+                .Some(offline_toast())
+            } else {
+                .Some(ToastNotice {
+                    title: if retrying { "Update check delayed" } else { "Update check failed" }
+                    description: message.clone()
+                    kind: if retrying { .Info } else { .Error }
+                    timeout_ms: CHECK_RESULT_TIMEOUT_MS
+                })
+            }
+        },
+        .Downloaded { .. } | .Checking | .Progress { .. } => .None,
+    }
+}
