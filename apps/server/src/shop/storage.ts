@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 export class StorageFault extends Schema.TaggedError<StorageFault>()("StorageFault", {
   message: Schema.String,
@@ -19,8 +20,8 @@ const unique = JSON.stringify({ error: "unique", changes: 0, columns: [], rows: 
 
 function encode(value: SqlStorageValue) {
   if (value === null) return { t: "Null" };
-  if (Schema.is(Schema.String)(value)) return { t: "Text", v: value };
-  if (!Schema.is(Schema.Number)(value))
+  if (Predicate.isString(value)) return { t: "Text", v: value };
+  if (!Predicate.isNumber(value))
     throw new StorageFault({ message: "Unexpected blob in shop storage" });
   if (Number.isInteger(value) && !Number.isSafeInteger(value))
     throw new StorageFault({ message: "Unsafe integer" });
