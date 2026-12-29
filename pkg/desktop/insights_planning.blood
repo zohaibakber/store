@@ -66,8 +66,8 @@ priv fn planning_policy(p: Planning) -> insights.StockPolicy {
     }
 }
 
-priv fn planning_update(move p: Planning, msg: PlanningMsg, mut t: Turn) -> Option<Planning> {
-    let p = move p
+priv fn planning_update(move current: Planning, msg: PlanningMsg, mut t: Turn) -> Option<Planning> {
+    let p = move current
     match msg {
         .Typed(index, value) => {
             if value.len() <= 5 && all_digits(value) { p.fields[index] = value.clone() }

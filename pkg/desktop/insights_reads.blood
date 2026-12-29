@@ -45,7 +45,7 @@ pub fn insights_answer(read: InsightsRead, forecasts: Forecasts) -> InsightsAnsw
         .RecentInvoices { limit } => .RecentInvoices(recent_lines(limit)?),
         .Summary => .Summary(forecasts.latest.summary()),
         .Products { ids } => .Products(forecasts.latest.products(ids.view_of())),
-        .Restock { filter, cursor, limit } => .Restock(forecasts.latest.restock_page(filter.clone(), cursor, limit)),
+        .Restock { filter, cursor, limit } => .Restock(forecasts.latest.restock_page(filter, cursor, limit)),
         .Activity => .Activity { activity: forecasts.activity(), failed: forecasts.failed() },
         .Policy => .Policy(kept_policy()?),
         .Plan { product } => .Plan(stock_plan(product, forecasts)?),

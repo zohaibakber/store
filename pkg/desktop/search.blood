@@ -84,7 +84,7 @@ pub fn search_update(move s: Option<Search>, move msg: SearchMsg, m: Model, mut 
         }
         .AddToSale => {
             if target_of(open, m) is .Some(product) {
-                visit(product.clone(), .NewInvoice { add: product.id.clone() }, m, mut t)
+                visit(product, .NewInvoice { add: product.id.clone() }, m, mut t)
                 return .None
             }
         }
@@ -200,11 +200,11 @@ priv fn visit(product: RecentProduct, route: Route, m: Model, mut t: Turn) {
     t.go(route)
 }
 
-priv fn run_entry(move s: Search, index: u64, m: Model, mut t: Turn) -> Option<Search> {
-    let s = move s
+priv fn run_entry(move open: Search, index: u64, m: Model, mut t: Turn) -> Option<Search> {
+    let s = move open
     let .Some(entry) = entry_at(search_groups(s, m).view_of(), index) else { return .Some(move s) }
     match entry {
-        .Product { product, .. } => visit(product.clone(), .Product { product_id: product.id.clone(), add_stock: false }, m, mut t)
+        .Product { product, .. } => visit(product, .Product { product_id: product.id.clone(), add_stock: false }, m, mut t)
         .Invoice(invoice) => t.go(.Invoice { invoice_id: invoice.id.clone() })
         .Action(act) => run_act(act, s.page, m, mut t)
     }
@@ -234,7 +234,7 @@ priv fn run_act(act: SearchAct, page: Option<RecentProduct>, m: Model, mut t: Tu
                 } else {
                     .Product { product_id: product.id.clone(), add_stock: act == .AddStock }
                 }
-                visit(product.clone(), route, m, mut t)
+                visit(product, route, m, mut t)
             }
         }
     }

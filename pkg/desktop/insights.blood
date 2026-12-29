@@ -8,6 +8,7 @@ pub struct InsightsScreen {
 
 pub enum InsightsMsg { Home(HomeMsg), Planning(PlanningMsg) }
 
+@derive(Copy)
 pub enum HomeMsg { Range(u64), OpenPlanning }
 
 priv const RECENT_INVOICES: u64 = 5
