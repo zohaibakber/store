@@ -1,27 +1,19 @@
 namespace replica
 
-/// Thrown to take back what a command wrote once it has been seen.
-priv struct Probed { priv decision: shop.Decision }
-
-priv fn probe(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db } fails { sql.Error } {
-    try {
-        sql.savepoint() {
-            let decision = c.decide(by)?
-            fail Probed { decision }
-        }?
-    } catch {
-        Probed { decision } => decision.clone(),
-        _ => ?,
-    }
-}
-
-/// Applies a command on top of the server's records, keeping what each record it changes was before.
-/// A command that no longer applies writes nothing.
+/// Applies a command on top of the server's records, keeping what each record it may change was
+/// before. A command that no longer applies writes nothing.
+///
+/// The records are read from the command rather than by trying it and rolling back, because in
+/// `bsqlite` releasing a savepoint after another was rolled back costs time in proportion to the
+/// database's size.
 priv fn apply(c: shop.Command, by: shop.Member) -> shop.Decision needs { sql.Db } fails { sql.Error } {
-    let seen = probe(c, by)?
-    if seen.outcome is .Rejected { .. } { return seen }
-    for change in seen.changes { keep_base(change.entity, change.entity_id)? }
-    c.decide(by)?
+    let targets = c.footprint()
+    for target in targets { keep_base(target.entity, target.id)? }
+    let decision = c.decide(by)?
+    for change in decision.changes {
+        assert targets.contains(shop.Target { entity: change.entity, id: change.entity_id.clone() })
+    }
+    decision
 }
 
 priv fn keep_base(entity: shop.Entity, id: str) needs { sql.Db } fails { sql.Error } {

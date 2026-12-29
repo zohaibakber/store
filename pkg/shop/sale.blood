@@ -63,6 +63,11 @@ pub fn Sale.is_covered(s: Sale) -> bool {
     next == s.allocations.len()
 }
 
+/// The id of the movement that records a pack opened for this take.
+pub fn Sale.Take.open_pack_movement(take: Sale.Take) -> Id<Movement> {
+    take.open_pack_movement_id.clone() ?? Id.new<Movement>("${take.sale_movement_id}:open-pack")
+}
+
 pub fn Sale.Line.allows(line: Sale.Line, take: Sale.Take) -> bool {
     let picked = match line.batch_id {
         .Some(batch) => batch == take.batch_id,
@@ -161,13 +166,12 @@ priv fn record_take(d: Drawn, invoice: Id<Invoice>, number: Positive, mut c: Com
     })?
     if d.packs_opened > 0 {
         let opened = d.packs_opened.to_i64()
-        let id = take.open_pack_movement_id.clone() ?? Id.new<Movement>("${take.sale_movement_id}:open-pack")
         move_stock(mut c, Movement {
             invoice_id: .Some(invoice.clone())
             pack_delta: -opened
             unit_delta: opened * units_per_pack.n.to_i64()
             note: .Some("Opened for invoice #$number")
-            ..movement_of(c, id, .OpenPack, take.batch_id, take.product_id)
+            ..movement_of(c, take.open_pack_movement(), .OpenPack, take.batch_id, take.product_id)
         })?
     }
     let sold = take.quantity.n.to_i64()

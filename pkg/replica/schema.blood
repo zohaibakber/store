@@ -13,10 +13,10 @@ CREATE TABLE replica(
 CREATE TABLE outbox(
     operation_id TEXT PRIMARY KEY, client_sequence INTEGER NOT NULL, status TEXT NOT NULL,
     payload_hash TEXT NOT NULL, command TEXT NOT NULL, sent INTEGER NOT NULL, commit_sequence INTEGER,
-    result TEXT);
+    result TEXT) WITHOUT ROWID;
 CREATE INDEX outbox_by_status ON outbox(status, client_sequence);
 
-CREATE TABLE base(entity TEXT NOT NULL, id TEXT NOT NULL, row_version INTEGER NOT NULL, row TEXT, PRIMARY KEY (entity, id));
+CREATE TABLE base(entity TEXT NOT NULL, id TEXT NOT NULL, row_version INTEGER NOT NULL, row TEXT, PRIMARY KEY (entity, id)) WITHOUT ROWID;
 
 CREATE TABLE staged(
     snapshot_id TEXT NOT NULL, part_number INTEGER NOT NULL, payload TEXT NOT NULL,
