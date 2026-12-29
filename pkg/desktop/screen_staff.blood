@@ -364,7 +364,7 @@ pub fn staff_update(mut s: StaffSettings, msg: StaffMsg, mut t: Turn) {
         }
         .SaveMinutes(typed) => {
             if minutes_of(typed) is .Some(minutes) {
-                s.doing = "The app locks after $minutes idle minutes"
+                s.doing = "The app locks after ${counted(minutes, "idle minute")}"
                 t.run(.Staff(.SetAutoLock { minutes }))
             }
         }
