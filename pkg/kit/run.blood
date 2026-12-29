@@ -1,8 +1,9 @@
 namespace kit
 
 /// Where the bundled fonts are: `STORE_FONTS`, else a `fonts` folder beside the program.
-pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if std.sys.Env.var("STORE_FONTS") is .Some(dir) { return dir.clone() }
+    if std.os.target() is .Windows { return win_fonts_dir() }
     let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => return "fonts" }
     let parent = std.path.parent(exe) catch { std.NotFound => return "fonts" }
     std.path.join(parent, "fonts")

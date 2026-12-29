@@ -142,12 +142,11 @@ priv fn run_dialog(move zenity_args: Vec<str>, move kdialog_args: Vec<str>) -> O
     fail .Unavailable { message: "no file dialog tool found (install zenity or kdialog)" }
 }
 
-/// Linux implementation using `zenity`, falling back to `kdialog`. On macOS and Windows, wire
-/// `ui.desktop.open_files` / `ui.desktop.save_file` directly (Linux's `ui.desktop` stub returns
-/// `Unsupported`).
-pub layer Dialogs.Live: Dialogs needs { std.sys.Process } {
+/// Linux implementation using `zenity`/`kdialog`, and Windows `GetOpenFileNameW`/`GetSaveFileNameW`.
+pub layer Dialogs.Live: Dialogs needs { std.sys.Process, WinPlatformSys } {
     fn open_file(opts: OpenOptions) -> Option<str> fails { Error } {
         validate_open_opts(opts)?
+        if std.os.target() is .Windows { return win_open_file(opts)? }
         let z = zenity_open_args(opts)
         let k = kdialog_open_args(opts)
         run_dialog(move z, move k)?
@@ -155,6 +154,7 @@ pub layer Dialogs.Live: Dialogs needs { std.sys.Process } {
 
     fn save_file(opts: SaveOptions) -> Option<str> fails { Error } {
         validate_save_opts(opts)?
+        if std.os.target() is .Windows { return win_save_file(opts)? }
         let z = zenity_save_args(opts)
         let k = kdialog_save_args(opts)
         run_dialog(move z, move k)?
