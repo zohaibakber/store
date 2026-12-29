@@ -210,8 +210,8 @@ priv fn Model.apply_gate(mut m: Model, state: staff.State) {
         let id: str = "${actor.id}"
         // Whoever takes over at the counter starts on their own page and never sees another person's recovery code.
         if was_covered && !first && m.settled != id {
-            m.recovery_code = ""
-            m.owner_was_reset = false
+            // A reset has already replaced the old code, so the new one stays until it is written down.
+            if !m.owner_was_reset { m.recovery_code = "" }
             m.history.go(landing(actor.role))
         }
         m.settled = move id
@@ -347,6 +347,8 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if epoch == m.epoch {
                 m.run_screen(.Answer(move outcome), mut cmds)
             } else if outcome is .Failed { message, .. } {
+                if !m.covered() { m.toast(message, mut cmds) }
+            } else if outcome is .PrintFailed { message } {
                 if !m.covered() { m.toast(message, mut cmds) }
             }
         }

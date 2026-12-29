@@ -86,7 +86,8 @@ priv fn one_done(mut s: InvoicePage, outcome: Outcome, mut t: Turn) {
     let job = std.mem.replace(mut s.job, .Idle)
     match outcome {
         .Done => if job is .Saving(name) { t.toast("Saved $name") }
-        .Failed { message, .. } => if job is .Printing { t.toast("Could not print the receipt.") } else { t.toast(message) }
+        .Failed { message, .. } => t.toast(message),
+        .PrintFailed { .. } => t.toast("Could not print the receipt."),
         _ => {}
     }
 }

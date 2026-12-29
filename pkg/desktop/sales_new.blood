@@ -331,6 +331,7 @@ priv fn sale_done(mut s: NewSale, outcome: Outcome, m: Model, mut drafts: SaleDr
             t.toast(message)
             t.focus(sale_search_id())
         }
+        .PrintFailed { message } => t.toast(message),
         _ => {}
     }
 }
