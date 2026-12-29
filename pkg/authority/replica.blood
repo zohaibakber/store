@@ -24,13 +24,13 @@ pub struct Replica {
 @std.Json(rename_all: "camelCase")
 pub struct Register {
     pub replica_id: shop.Id<Replica>
+    @std.Json(omit_empty)
     pub device_label: Option<str>
     pub schema_version: shop.Positive
 }
 
 /// Where a registered replica picks up.
-@derive(Eq, Show, std.Json)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show)
 pub struct Registration {
     pub replica_id: shop.Id<Replica>
     pub next_client_sequence: Sequence

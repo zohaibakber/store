@@ -7,4 +7,12 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: []
+    ffi: Ffi {
+        symbols: ["platform_win_*"]
+        windows: Link {
+            c_sources: ["platform_win.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["shell32", "comdlg32", "winspool"]
+        }
+    }
 }

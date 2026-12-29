@@ -1,0 +1,238 @@
+namespace platform
+
+@target(os: "windows")
+pub extern service WinPlatformSys {
+    fn open_url(url: [u8]) -> i32 = "platform_win_open_url"
+    fn open_file(
+        title: [u8],
+        dir: [u8],
+        ext: [u8],
+        mut out: [u8],
+        mut out_len: u64,
+    ) -> i32 = "platform_win_open_file"
+    fn save_file(
+        title: [u8],
+        dir: [u8],
+        name: [u8],
+        ext: [u8],
+        mut out: [u8],
+        mut out_len: u64,
+    ) -> i32 = "platform_win_save_file"
+    fn list_printers(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_list_printers"
+    fn default_printer(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_default_printer"
+}
+
+priv fn opt_str_or_empty(v: Option<str>) -> str {
+    match v {
+        .Some(s) => s.clone()
+        .None => ""
+    }
+}
+
+priv fn decode_utf8_buf(buf: Vec<u8>, len: u64) -> str fails { Error } {
+    let slice = buf.view_of()[0..len]
+    std.text.from_utf8_slice(slice) catch {
+        std.Malformed { .. } => fail .Failed { message: "Windows returned invalid UTF-8" }
+    }
+}
+
+priv fn win_open_url(url: str) needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows URL handler is only available on Windows" }
+    }
+    let bytes: [u8] = url
+    if WinPlatformSys.open_url(bytes) != 0 {
+        fail .Failed { message: "ShellExecuteW could not open the URL" }
+    }
+}
+
+priv fn win_open_file(opts: OpenOptions) -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows open-file dialog is only available on Windows" }
+    }
+    let title = opt_str_or_empty(opts.title)
+    let dir = opt_str_or_empty(opts.directory)
+    let ext = opt_str_or_empty(opts.extension)
+    let t_b: [u8] = title
+    let d_b: [u8] = dir
+    let e_b: [u8] = ext
+    let cap: u64 = 4096
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.open_file(t_b, d_b, e_b, mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "Windows open-file dialog failed" } }
+    let chosen = decode_utf8_buf(buf, written)?
+    if chosen.is_empty() { .None } else { .Some(chosen) }
+}
+
+priv fn win_save_file(opts: SaveOptions) -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows save-file dialog is only available on Windows" }
+    }
+    let title = opt_str_or_empty(opts.title)
+    let dir = opt_str_or_empty(opts.directory)
+    let name = opt_str_or_empty(opts.default_name)
+    let ext = opt_str_or_empty(opts.extension)
+    let t_b: [u8] = title
+    let d_b: [u8] = dir
+    let n_b: [u8] = name
+    let e_b: [u8] = ext
+    let cap: u64 = 4096
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.save_file(t_b, d_b, n_b, e_b, mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "Windows save-file dialog failed" } }
+    let chosen = decode_utf8_buf(buf, written)?
+    if chosen.is_empty() { .None } else { .Some(chosen) }
+}
+
+priv fn win_list_printers() -> Vec<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows printer enumeration is only available on Windows" }
+    }
+    let cap: u64 = 8192
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.list_printers(mut buf.slice_mut(0, cap), mut written)
+    if rc == -2 && written > 0 {
+        buf = Vec.filled(written, 0u8)
+        let rc2 = WinPlatformSys.list_printers(mut buf.slice_mut(0, written), mut written)
+        if rc2 != 0 { fail .Failed { message: "EnumPrintersW failed" } }
+    } else if rc != 0 {
+        fail .Failed { message: "EnumPrintersW failed" }
+    }
+    if written == 0 { return [] }
+    let text = decode_utf8_buf(buf, written)?
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let name = line.trim()
+        if !name.is_empty() { out.push(name) }
+    }
+    out
+}
+
+priv fn win_default_printer() -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows default printer lookup is only available on Windows" }
+    }
+    let cap: u64 = 1024
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.default_printer(mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "GetDefaultPrinterW failed" } }
+    let name = decode_utf8_buf(buf, written)?
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// Prints a PDF on Windows 10/11 using built-in WinRT `Windows.Data.Pdf` and GDI
+/// (`System.Drawing.Printing.PrintDocument`), requiring no external PDF viewer. All job fields
+/// arrive as UTF-8 lines on stdin so paths and printer names are never interpolated into script.
+priv const WIN_PRINT_SCRIPT: str = r#"$ErrorActionPreference='Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+$pdfIn = [Console]::In.ReadLine()
+$printerIn = [Console]::In.ReadLine()
+$wMmIn = [Console]::In.ReadLine()
+$hMmIn = [Console]::In.ReadLine()
+$copiesIn = [Console]::In.ReadLine()
+$dialogIn = [Console]::In.ReadLine()
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+[void][Windows.Data.Pdf.PdfDocument,Windows.Data.Pdf,ContentType=WindowsRuntime]
+[void][Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$asTaskVoid = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+function Await($op, $t) { $m = $asTaskGeneric.MakeGenericMethod($t); $tk = $m.Invoke($null, @($op)); $tk.Wait(); $tk.Result }
+function AwaitVoid($op) { $tk = $asTaskVoid.Invoke($null, @($op)); $tk.Wait() }
+$pdfPath = [System.IO.Path]::GetFullPath($pdfIn)
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdfPath)) ([Windows.Storage.StorageFile])
+$pdf = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
+$doc = New-Object System.Drawing.Printing.PrintDocument
+$doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+if ($printerIn) { $doc.PrinterSettings.PrinterName = $printerIn }
+$doc.PrinterSettings.Copies = [int16]$copiesIn
+if ($wMmIn -and $hMmIn) {
+  $w = [int][Math]::Round(([double]$wMmIn / 25.4) * 100.0)
+  $h = [int][Math]::Round(([double]$hMmIn / 25.4) * 100.0)
+  $doc.DefaultPageSettings.PaperSize = New-Object System.Drawing.Printing.PaperSize('Roll', $w, $h)
+  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+}
+if ($dialogIn -eq '1') {
+  Add-Type -AssemblyName System.Windows.Forms
+  $dlg = New-Object System.Windows.Forms.PrintDialog
+  $dlg.Document = $doc
+  if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }
+}
+$idx = 0
+$count = [int]$pdf.PageCount
+$doc.add_PrintPage({
+  param($s, $e)
+  $page = $pdf.GetPage([uint32]$script:idx)
+  $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+  $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+  $opts.DestinationWidth = [uint32][Math]::Max(1, [Math]::Round($e.PageBounds.Width * 3))
+  $opts.DestinationHeight = [uint32][Math]::Max(1, [Math]::Round($e.PageBounds.Height * 3))
+  AwaitVoid ($page.RenderToStreamAsync($stream, $opts))
+  $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+  $img = [System.Drawing.Image]::FromStream($netStream)
+  $e.Graphics.DrawImage($img, $e.PageBounds)
+  $img.Dispose(); $netStream.Dispose(); $stream.Dispose(); $page.Dispose()
+  $script:idx++
+  $e.HasMorePages = ($script:idx -lt $count)
+})
+$doc.Print()
+$doc.Dispose()"#
+
+priv fn win_print_payload(job: PrintJob) -> str {
+    let printer = opt_str_or_empty(job.printer)
+    let w = ""
+    let h = ""
+    if job.paper is .Roll { width_mm, height_mm } {
+        std.text.push_u64(mut w, width_mm)
+        std.text.push_u64(mut h, height_mm)
+    }
+    let copies = ""
+    std.text.push_u64(mut copies, job.copies)
+    let dlg = if job.show_dialog { "1" } else { "0" }
+    "${job.pdf_path}\n$printer\n$w\n$h\n$copies\n$dlg\n"
+}
+
+priv fn win_print_pdf(job: PrintJob) needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("powershell.exe")
+    cmd.args = ["-NoProfile", "-NonInteractive", "-STA", "-Command", WIN_PRINT_SCRIPT.clone()]
+    let opts = std.sys.SpawnOptions {
+        stdin: .Pipe
+        stdout: .Capture
+        stderr: .Capture
+        own_group: false
+        reset_sigpipe: false
+        detached: false
+    }
+    let child = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .Unavailable { message: "powershell.exe is not available" }
+        _ => fail .Failed { message: "could not start Windows PDF printer" }
+    }
+    let payload = win_print_payload(job)
+    let write_err: Option<std.sys.IoError> = try {
+        child.write_all(std.bytes.of_str(payload))?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+    child.close_stdin()
+    if write_err is .Some(_) {
+        child.abort()
+        fail .Failed { message: "could not send print job to Windows" }
+    }
+    let out = child.close() catch {
+        _ => fail .Failed { message: "Windows PDF printer did not finish" }
+    }
+    match out.status {
+        .Code { code: 0 } => ()
+        .Code { code: 2 } => fail .Cancelled
+        _ => fail .Failed { message: "Windows PDF printing failed" }
+    }
+}

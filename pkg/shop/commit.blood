@@ -65,12 +65,12 @@ priv fn Commit.restamp(c: Commit, move old: Stamp) -> Stamp {
     }
 }
 
-priv fn Commit.log<T: Record + std.Json>(mut c: Commit, action: Change.Action, saved: Saved<T>) {
+priv fn Commit.log<T: Record + std.Json>(mut c: Commit, action: Change.Action, version: u64, saved: Saved<T>) {
     c.changes.push(Change {
         entity: Record.entity<T>()
         action
         entity_id: saved.id.text.clone()
-        row_version: saved.stamp.row_version
+        row_version: version
         row: std.json.encode(saved)
     })
 }
@@ -82,7 +82,7 @@ pub fn Commit.create<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit,
         sql.Error.UniqueViolation => fail Refusal.conflict("A record this command creates already exists."),
         _ => ?,
     }
-    c.log(.Upsert, saved)
+    c.log(.Upsert, saved.stamp.row_version, saved)
 }
 
 pub fn Commit.update<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, move saved: Saved<T>) needs { sql.Db } fails { Refusal, sql.Error } {
@@ -95,7 +95,7 @@ pub fn Commit.update<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit,
     for i in 1..columns.len() { u.set(columns[i], vals[i].clone())? }
     u.where_eq("id", vals[0].clone())?
     let _ = u.exec()?
-    c.log(.Upsert, next)
+    c.log(.Upsert, next.stamp.row_version, next)
 }
 
 pub fn Commit.save<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, id: Id<T>, move stored: Option<Saved<T>>, move entity: T) needs { sql.Db } fails { Refusal, sql.Error } {
@@ -107,6 +107,11 @@ pub fn Commit.save<T: Record + std.Json + sql.Row + sql.Params>(mut c: Commit, i
 
 pub fn Commit.delete<T: Record + std.Json>(mut c: Commit, move saved: Saved<T>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM ${sql.ident(Record.entity<T>().table())} WHERE id = ${saved.id}".exec()?
-    let Saved { id, entity, stamp } = saved
-    c.log(.Delete, Saved { id, entity, stamp: c.restamp(stamp) })
+    let version = saved.stamp.row_version + 1
+    if Record.entity<T>() is .Product | .Batch {
+        let Saved { id, entity, stamp } = saved
+        c.log(.Delete, version, Saved { id, entity, stamp: c.restamp(stamp) })
+    } else {
+        c.log(.Delete, version, saved)
+    }
 }

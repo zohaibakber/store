@@ -20,6 +20,7 @@ test "a sale becomes an invoice and takes its stock" {
         assert d.outcome == .IssueInvoice { invoice_id: Id.new("invoice-s1"), invoice_number: Positive.new(1) }
         // The invoice, two batches, and for each take its line, the packs it opened and the sale.
         assert d.changes.len() == 9
+        assert d.changes[2].entity == .InvoiceItem
         let invoice = std.json.decode<Saved<Invoice>>(d.changes[0].row)?
         assert invoice.entity == Invoice { invoice_number: Positive.new(1), customer_name: .Some("Ada Lovelace"), total: Money { paisa: 1_800 } }
         assert stock_of("open")? == Stock { packs: 1, units: 5 }

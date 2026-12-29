@@ -1,0 +1,40 @@
+namespace kit
+
+/// Locates the `fonts` folder beside the running Windows executable via `GetModuleFileNameW`.
+priv fn win_fonts_dir() -> str needs { std.sys.Process } {
+    let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "fonts" }
+    let parent = std.path.parent(exe) catch { std.NotFound => return "fonts" }
+    std.path.join(parent, "fonts")
+}
+
+/// Parses `reg query ... /v AppsUseLightTheme` output. `0x0` means Windows dark mode for apps.
+priv fn parse_win_apps_use_light_theme(stdout: str) -> bool {
+    for raw in stdout.lines() {
+        let line = raw.trim()
+        if line.contains("AppsUseLightTheme") {
+            let parts = line.split(" ")
+            let last = ""
+            for part in parts {
+                if !part.is_empty() { last = part.clone() }
+            }
+            return last == "0x0" || last == "0"
+        }
+    }
+    false
+}
+
+/// Reads Windows' `AppsUseLightTheme` registry value without extra FFI.
+priv fn win_system_dark() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("reg")
+    cmd.args = [
+        "query",
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "/v",
+        "AppsUseLightTheme",
+    ]
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return false
+        std.sys.Nonzero { .. } => return false
+    }
+    parse_win_apps_use_light_theme(out.stdout)
+}

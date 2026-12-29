@@ -98,10 +98,9 @@ priv fn popup<Msg>(mut v: ui.View<Msg>, key: str, w: f32, state: ListState, coun
                     pad: ui.Insets.xy(8.0, 6.0)
                     focus_for: id
                 }
-                let shown = if bidi.needs_reorder(name) { fit(mut v, name, TEXT_SM, weight, w - 26.0) } else { name.clone() }
-                control(mut v, "item", name, shown, .Fill, .Fill, st, TEXT_SM, weight, send(.Pick(i)))
+                let look = v.style(st)
+                v.button_box("item", name, .Fill, .Fill, look, send(.Pick(i)))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                control_ink(mut v, name, shown, st, TEXT_SM, weight, false)
             }
         }
     }

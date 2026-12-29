@@ -19,10 +19,10 @@ pub fn select<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, chosen
             pad: ui.Insets { left: 12.0, top: 6.0, right: TRIGGER_PAD, bottom: 6.0 }
             focus_for: id
         }
-        control(mut v, "trigger", value, shown, .Fill, .Fill, st, TEXT_SM, .Regular, send(if state.open { .Pick(state.cursor) } else { .Open }))
+        let look = v.style(st)
+        v.button_box("trigger", shown, .Fill, .Fill, look, send(if state.open { .Pick(state.cursor) } else { .Open }))
         v.describe(if state.open { ui.EXPANDED } else { 0 }, "")
         list_keys(mut v, state, send)
-        control_ink(mut v, value, shown, st, TEXT_SM, .Regular, false)
         let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 0.0 } })
         v.row("mark", ui.Box { h: .Fill, justify: .End, style: inset }) { mut v =>
             v.decorative()
