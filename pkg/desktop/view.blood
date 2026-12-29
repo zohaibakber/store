@@ -45,7 +45,7 @@ priv fn entries(m: Model) -> Vec<Entry> {
 
 priv fn pressed(press: Press) -> Msg {
     match press {
-        .Search => .Search(true)
+        .Search => .Search(.Open)
         .Go(route) => .Go(route.clone())
         .Lock => .Lock
     }
@@ -91,14 +91,14 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         }
         if !m.covered() {
             if m.allowed() { draw_overlay(m.screen, m, mut v) }
-            search_stub(m, mut v, t)
+            if m.search is .Some(search) { search_draw(search, m, mut v) }
             recovery(m, mut v, t)
             kit.toasts(mut v, "toasts", m.toasts.view_of(), t, { id => .Dismiss(id) })
         }
     }
     watch_pointer(m, mut v)
     if !m.covered() {
-        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Search(true))
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Search(.Open))
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
     }
@@ -108,7 +108,7 @@ priv fn dialog_on_show(m: Model) -> Option<Dialog> {
     if m.covered() { return .None }
     if !m.recovery_code.is_empty() {
         .Some(.Recovery)
-    } else if m.search_open {
+    } else if m.search is .Some(_) {
         .Some(.Search)
     } else if m.allowed() {
         screen_dialog(m.screen)
@@ -122,7 +122,7 @@ pub fn focus_of(m: Model) -> Option<ui.Id> {
     if m.gate is .None { return .None }
     match dialog_on_show(m) {
         .Some(.Recovery) => .Some(panel_id(.Recovery).child("written").child("action"))
-        .Some(.Search) => .None
+        .Some(.Search) => if m.search is .Some(search) { search_focus(search) } else { .None }
         .Some(_) => screen_focus(m.screen, m)
         .None => if m.covered() || m.history.current is .SignIn { screen_focus(m.screen, m) } else { .None }
     }
@@ -150,8 +150,12 @@ priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     }
     kit.shell(mut v, "shell", "Tabaaq", items.view_of(), current, t, { i => pressed(list[i].press) }) { mut v =>
         let back: Option<Msg> = if m.history.past.is_empty() { .None } else { .Some(.Back) }
-        let title = if m.history.current is .SettingsSection { .. } { "Settings" } else { m.history.current.title() }
-        kit.page_header(mut v, "header", title, 900.0, back, t) { mut _v => {} }
+        let named: Option<str> = if m.allowed() { screen_title(m.screen, m) } else { .None }
+        let title = if m.history.current is .SettingsSection { .. } { "Settings" } else { named ?? m.history.current.title() }
+        let width = kit.page_width(v.width())
+        kit.page_header(mut v, "header", title, width, back, t) { mut v =>
+            if m.allowed() { draw_actions(m.screen, m, mut v) }
+        }
         let pad = v.style(ui.Style { pad: ui.Insets.all(kit.PAGE_PAD) })
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
                 if !m.allowed() {
@@ -199,13 +203,6 @@ priv fn forbidden(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
         let label = if cashier { "Go to New Sale" } else { "Return home" }
         let route = if cashier { new_sale() } else { home() }
         kit.button(mut v, "leave", label, kit.ButtonSpec { kind: .Default, size: .Sm }, t, .Go(route))
-    }
-}
-
-priv fn search_stub(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
-    if !m.search_open { return }
-    kit.dialog(mut v, Dialog.Search.key(), "Search", t, .Search(false)) { mut v =>
-        kit.text(mut v, "note", "Search is not built yet.", kit.TEXT_SM, .Regular, t.muted_fg)
     }
 }
 

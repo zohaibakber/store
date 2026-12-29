@@ -1,0 +1,25 @@
+namespace desktop
+
+@derive(std.Json)
+pub struct SaleDraft {
+    pub id: str
+    pub customer: str
+    pub discount: str
+}
+
+/// Sales begun and not yet issued. They outlive the screen, and a restart: after changing them, keep
+/// them with [[SaleDrafts.keep]].
+@derive(std.Json, std.Default)
+pub struct SaleDrafts { pub open: Vec<SaleDraft> }
+
+priv const SALE_DRAFTS: str = "sale-drafts"
+
+pub fn SaleDrafts.keep(drafts: SaleDrafts, mut t: Turn) {
+    t.run(.Keep { key: SALE_DRAFTS.clone(), value: std.json.encode(drafts) })
+}
+
+/// The drafts of the last run, or none when they can't be read.
+pub fn SaleDrafts.kept() -> SaleDrafts needs { sql.Db } fails { sql.Error } {
+    let text = kept(SALE_DRAFTS)? ?? return SaleDrafts { open: [] }
+    std.json.decode<SaleDrafts>(text) catch { std.json.Bad { .. } => SaleDrafts { open: [] } }
+}

@@ -55,9 +55,10 @@ A person at a Windows computer still has to try printing on a real roll printer,
 - **The desktop window.** Blood's `ui` is at its best on macOS. On Linux it needs Vulkan and Clang 19. Windows is called experimental, but draws our widgets correctly. No printing or automatic updates turned up in it. Keeping Electron avoids that and leaves the window in TypeScript.
 - **Error reports.** There is no Sentry package. `otel` sends traces and logs instead.
 
-## Worth knowing about Blood 0.0.25
+## Worth knowing about Blood 0.0.26
 
-- 0.0.26 is out and breaks many APIs. Move to it once the packages being written now are merged, before the screens.
+- A generic function over `ui.View<Msg>` may need `Msg: std.Storable`, above all one handed a message by a closure. Without it the error is a misleading "writes through a read borrow".
+- A `main` in a package that another member depends on is not a program root and can't provide services. Put a program in its own package, as `gallery` is.
 - Two desktop apps by Blood's makers are worth reading: [`switchblade`](https://github.com/anomalyco/switchblade), MIT, for services, updates and a Windows installer, and [`crypt`](https://github.com/anomalyco/crypt), which has no licence, so read it and copy nothing.
 - Statements in a transaction must run under `provide { sql.InTx(tx.id()) }`, or they wait for the transaction and fail `Busy`.
 - `std.path.parent`, `file_name` and `extension` split on `/` only. For a path that may be a Windows one, use `std.path.OsPath`.

@@ -10,10 +10,13 @@ Package {
     deps: [
         Dep { name: "access", caps: [.Clock, .Fs, .Random] }
         Dep { name: "account", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "adopt", caps: [.Clock, .Random, .Fs, .Stdio, .Env] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "inventory", caps: [.Clock, .Random] }
         Dep { name: "kit", caps: [.Env, .Fs, .Process], allow_ffi: true }
         Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Net, .Process], allow_ffi: true }
         Dep { name: "remote", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "replica", caps: [.Clock, .Random] }
         Dep { name: "shop", caps: [.Clock] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }

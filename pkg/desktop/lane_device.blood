@@ -1,0 +1,42 @@
+namespace desktop
+
+/// Printers, file dialogs and links, apart from the other lanes because a dialog may stay open for minutes.
+pub fn device_lane(jobs: std.sync.Channel<Job>, out: Outbox)
+    needs { kit.WindowInbox, platform.Browser, platform.Dialogs, platform.Printers, std.sys.Fs }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        if job is .Device { epoch, command } {
+            post(out, .Done { epoch, outcome: run_device(command), changed: [] })
+        }
+    }
+}
+
+priv fn run_device(command: DeviceCommand) -> Outcome
+    needs { platform.Browser, platform.Dialogs, platform.Printers, std.sys.Fs }
+{
+    try {
+        match command {
+            .ListPrinters => .Printers { names: platform.Printers.list()?, chosen: platform.Printers.default_printer()? }
+            .Print { job } => {
+                platform.Printers.print(job)?
+                .Done
+            }
+            .SaveFile { title, name, extension, bytes } => {
+                let options = platform.SaveOptions { title: .Some(title.clone()), default_name: .Some(name.clone()), extension: .Some(extension.clone()) }
+                let path = platform.Dialogs.save_file(options)? ?? return .Cancelled
+                std.sys.Fs.write_atomic(path, bytes)?
+                .Done
+            }
+            .OpenLink { url } => {
+                platform.Browser.open(url)?
+                .Done
+            }
+        }
+    } catch {
+        platform.Error.Cancelled => .Cancelled
+        platform.Error.InvalidInput { message } | platform.Error.Unavailable { message } | platform.Error.Failed { message } => failed(message)
+        platform.Error.TimedOut | platform.Error.AlreadyUsed => failed("Something went wrong. Try again.")
+        std.sys.IoError { .. } => failed("Could not save the file.")
+    }
+}

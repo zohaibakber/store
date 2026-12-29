@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $Root
+# makensis reads relative paths from its script's folder.
+if (-not [IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $Root $OutDir }
 
 $Stage = Join-Path $OutDir "stage"
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

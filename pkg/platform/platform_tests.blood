@@ -67,7 +67,7 @@ test "lp arguments never use a shell and place -- before the path" {
 
 @target(os: "linux")
 test "missing lp reports Unavailable" {
-    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.Clock.Fixed, Printers.Live } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Fixed, Printers.Live("/tmp") } {
         let res = try {
             Printers.print(PrintJob {
                 printer: .Some("NoSuchPrinter")

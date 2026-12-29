@@ -22,13 +22,21 @@ pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs {
 }
 
 priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } {
+    let what = try { return find(read, files)? } catch {
+        staff.Error.Refused(r) => "$r"
+        staff.Error.Storage(e) => "$e"
+        staff.Error.Random(e) => "$e"
+        staff.Error.UnreadableVerifier => "unreadable PIN"
+        e => "$e"
+    }
+    let _ = record(files.logs, "read failed: $what")
+    .Failed("Could not read this device's data.")
+}
+
+priv fn find(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } fails { staff.Error, sql.Error } {
     match read {
-        .Gate => try {
-            .Gate(staff.staff_state()?)
-        } catch {
-            e => .Failed("Could not read this device's data. $e")
-        },
-        .StaffEvents => try {
+        .Gate => .Gate(staff.staff_state()?)
+        .StaffEvents => {
             let now = std.sys.Clock.wall()
             let lines: Vec<ActivityLine> = []
             for event in staff.staff_events()? {
@@ -36,10 +44,17 @@ priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, s
                 lines.push(ActivityLine { event: event.clone(), when })
             }
             .StaffEvents(lines)
-        } catch {
-            e => .Failed("Could not read recent activity. $e")
-        },
-        .Account => .Account(files.profile()),
+        }
+        .Account => .Account(files.profile())
+        .Kept { key } => .Kept(kept(key)?)
+        .Categories => .Categories(inventory.categories()?)
+        .Suppliers => .Suppliers(inventory.suppliers()?)
+        .Products { ids } => .Products(inventory.products_by_id(ids)?)
+        .Matches { query, limit } => .Products(inventory.search_products(query, limit)?)
+        .Catalog(own) => .Catalog(catalog_answer(own)?)
+        .Sales(own) => .Sales(sales_answer(own)?)
+        .Buying(own) => .Buying(buying_answer(own)?)
+        .Insights(own) => .Insights(insights_answer(own)?)
     }
 }
 
@@ -49,25 +64,52 @@ pub fn write_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs 
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => break }
         if job is .Run { epoch, command } {
-            let changed = command.invalidates()
-            let outcome = run_command(command, files)
-            post(out, .Done { epoch, outcome, changed })
+            let Ran { outcome, changed } = run_command(command, files)
+            post(out, .Done { epoch, outcome: move outcome, changed: move changed })
         }
     }
 }
 
-priv fn run_command(command: Command, files: Files) -> Outcome needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+priv fn run_command(command: Command, files: Files) -> Ran needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     try {
-        apply(command, files)?
+        match command {
+            .Catalog(own) => catalog_run(shop_member()?, own)?
+            .Sales(own) => sales_run(shop_member()?, own)?
+            .Buying(own) => buying_run(shop_member()?, own)?
+            .Keep { key, value } => {
+                keep(key, value)?
+                Ran { outcome: .Done, changed: [.Kept] }
+            }
+            .SetAppearance { appearance } => {
+                let outcome: Outcome = if files.save_appearance(appearance) { .Done } else { failed("Could not save the theme.") }
+                Ran { outcome, changed: [.Settings] }
+            }
+            .Staff(own) => Ran { outcome: staff_run(own)?, changed: [.Staff] }
+        }
     } catch {
-        staff.Error.Refused(r) => .Failed { message: refusal_copy(r), retry_after_ms: r.retry_after_ms ?? 0 }
-        staff.Error.Storage(_) | staff.Error.Random(_) | staff.Error.UnreadableVerifier => .Failed { message: "Something went wrong. Try again.", retry_after_ms: 0 }
+        staff.Error.Refused(r) => Ran { outcome: .Failed { message: refusal_copy(r), retry_after_ms: r.retry_after_ms ?? 0 }, changed: [.Staff] }
+        shop.Refusal { message, .. } => Ran { outcome: failed(message), changed: [] }
+        staff.Error.Storage(e) => broken(files, "$e")
+        staff.Error.Random(e) => broken(files, "$e")
+        staff.Error.UnreadableVerifier => broken(files, "unreadable PIN")
+        replica.Error.NotOpen | replica.Error.NotRegistered | replica.Error.OtherReplica | replica.Error.EpochChanged | replica.Error.IncarnationChanged | replica.Error.SentBeforeRegistration | replica.Error.ReceiptMismatch | replica.Error.BadSnapshot { .. } | replica.Error.SnapshotBehind => broken(files, "the shop's records are not in order")
+        std.os.Errno { .. } => broken(files, "no random numbers")
+        e => broken(files, "$e")
     }
+}
+
+priv fn broken(files: Files, what: str) -> Ran needs { std.sys.Fs, std.sys.Clock } {
+    let _ = record(files.logs, "write failed: $what")
+    Ran { outcome: failed("Something went wrong. Try again."), changed: [.Staff] }
+}
+
+priv fn shop_member() -> shop.Member needs { sql.Db } fails { replica.Error, sql.Error } {
+    replica.member()? ?? fail replica.Error.NotOpen
 }
 
 priv fn refused(reason: staff.RefusalReason) -> staff.Error { .Refused(staff.Refusal.of(reason)) }
 
-priv fn apply(command: Command, files: Files) -> Outcome needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { staff.Error } {
+priv fn staff_run(command: StaffCommand) -> Outcome needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random } fails { staff.Error } {
     match command {
         .Unlock { id, pin } => {
             let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
@@ -83,22 +125,22 @@ priv fn apply(command: Command, files: Files) -> Outcome needs { sql.Db, staff.G
             let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
             .RecoveryCode(staff.set_up_owner(parsed, digits)?)
         }
-        .AddStaff { name, role, pin } => {
+        .Add { name, role, pin } => {
             let parsed = staff.Name.parse(name) ?? fail refused(.UnknownStaff)
             let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
             let _ = staff.add_staff(parsed, role, digits)?
             .Done
         }
-        .UpdateStaff { id, name, role, pin } => {
+        .Update { id, name, role, pin } => {
             let parsed = staff.Name.parse(name) ?? fail refused(.UnknownStaff)
             let _ = staff.update_staff(staff.Id.new(id), parsed, role, staff.Pin.parse(pin))?
             .Done
         }
-        .RemoveStaff { id } => {
+        .Remove { id } => {
             staff.remove_staff(staff.Id.new(id))?
             .Done
         }
-        .TurnOffStaff => {
+        .TurnOff => {
             staff.turn_off_staff()?
             .Done
         }
@@ -112,9 +154,6 @@ priv fn apply(command: Command, files: Files) -> Outcome needs { sql.Db, staff.G
             let parsed = staff.AutoLockMinutes.parse(minutes) ?? fail refused(.UnknownStaff)
             staff.set_auto_lock(parsed)?
             .Done
-        }
-        .SetAppearance { appearance } => {
-            if files.save_appearance(appearance) { .Done } else { .Failed { message: "Could not save the theme.", retry_after_ms: 0 } }
         }
     }
 }

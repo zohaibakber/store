@@ -3,6 +3,7 @@ namespace desktop
 /// The small files beside the database: the theme, and who is signed in.
 pub struct Files {
     pub data: str,
+    pub logs: str,
 }
 
 @derive(std.Json, std.Default)
@@ -20,13 +21,9 @@ priv fn Files.read(f: Files, name: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-/// Writes beside the file and renames over it, so a crash leaves the old one whole.
 priv fn Files.write(f: Files, name: str, text: str) -> bool needs { std.sys.Fs } {
-    let target = f.path(name)
-    let next = "$target.next"
     try {
-        std.sys.write_text(next, text)?
-        std.sys.Fs.rename(next, target)?
+        std.sys.Fs.write_atomic(f.path(name), std.bytes.of_str(text))?
         true
     } catch {
         std.sys.IoError { .. } => false

@@ -7,6 +7,7 @@ pub enum ProductSort { Name, Aisle, UnitsPerPack, PurchasePrice, RetailPrice, Un
 pub enum Facet { Name, Aisle, Composition, Strength }
 
 /// Which products a list shows. Empty text filters nothing.
+@derive(Eq)
 pub struct ProductFilter {
     pub search: str = ""
     pub category_id: Option<shop.Id<shop.Category>> = .None
