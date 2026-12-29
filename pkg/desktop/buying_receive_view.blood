@@ -29,7 +29,11 @@ priv fn receive_draw(s: Receive, view: OrderView, m: Model, mut v: ui.View<Msg>)
                         }
                     }
                 }
-                for row in s.rows { receive_row(mut v, t, s, row, view, name_w) }
+                let covered = false
+                for row in s.rows {
+                    receive_row(mut v, t, s, row, view, name_w, covered)
+                    if row.expiry.calendar.open { covered = true }
+                }
             }
         }
         let sum = receive_sum(s, view)
@@ -57,7 +61,8 @@ priv fn receive_heading(mut v: ui.View<Msg>, t: kit.Theme, key: str, title: str,
     }
 }
 
-priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveRow, view: OrderView, name_w: f32) {
+/// `covered` rows lie under an open calendar, which later widgets would otherwise paint over.
+priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveRow, view: OrderView, name_w: f32, covered: bool) {
     let line = view.lines[row.line].item.line.clone()
     let name = name_of(line.product_name)
     let due = purchasing.remaining(view.lines[row.line].item)
@@ -79,19 +84,23 @@ priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveR
             kit.clipped(mut v, "name", name, name_w, kit.TEXT_SM, .Medium, t.fg)
             kit.clipped(mut v, "due", detail, name_w, kit.TEXT_XS, .Regular, if over && !row.extra { t.warning_fg } else { t.muted_fg })
         }
-        if packs {
-            receive_field(mut v, t, row, .Batch, row.batch, 96.0, "Optional", false)
+        if covered {
+            v.row("under", ui.Box { w: .Fixed { pt: 96.0 + 80.0 + kit.CONTROL + 2.0 * 8.0 }, h: .Fixed { pt: kit.CONTROL } }) { mut _v => {} }
         } else {
-            v.row("batch", ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut _v => {} }
+            if packs {
+                receive_field(mut v, t, row, .Batch, row.batch, 96.0, "Optional", false)
+            } else {
+                v.row("batch", ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut _v => {} }
+            }
+            let shown = match row.expiry.typed {
+                .Some(text) => text.clone()
+                .None => month_year(row.expiry.day)
+            }
+            let bad = expiry_unread(row.expiry) && (s.submitted || shown.len() >= 5)
+            receive_field(mut v, t, row, .Expiry, shown, 80.0, "MM/YY", bad)
+            let key = row.key.clone()
+            kit.calendar_button(mut v, "calendar", "Pick an expiry date for $name", row.expiry.day, row.expiry.calendar, t, { msg => receive_msg(.Calendar(key.clone(), msg)) })
         }
-        let shown = match row.expiry.typed {
-            .Some(text) => text.clone()
-            .None => month_year(row.expiry.day)
-        }
-        let bad = expiry_unread(row.expiry) && (s.submitted || shown.len() >= 5)
-        receive_field(mut v, t, row, .Expiry, shown, 80.0, "MM/YY", bad)
-        let key = row.key.clone()
-        kit.calendar_button(mut v, "calendar", "Pick an expiry date for $name", row.expiry.day, row.expiry.calendar, t, { msg => receive_msg(.Calendar(key.clone(), msg)) })
         if packs {
             receive_field(mut v, t, row, .Packs, row.packs, 64.0, "Packs", receive_count(row.packs).is_none())
         } else {
