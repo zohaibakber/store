@@ -245,7 +245,10 @@ pub fn Machine.fail(mut m: Machine, failure: Failure, t: Sample) {
             m.failed = true
             m.step = .Rest { until: .Some(m.cooling) }
         },
-        .Offline => m.rest(t, false),
+        .Offline => {
+            m.failed = true
+            m.rest(t, false)
+        },
         .Storage => {
             m.problem = .Some(.StorageError { message: "Replica storage failed." })
             m.rest(t, true)
@@ -318,8 +321,8 @@ priv fn Machine.finish(mut m: Machine, t: Sample) {
 
 priv fn Machine.rest(mut m: Machine, t: Sample, slow: bool) {
     if m.advanced { m.active = MINUTE }
-    let delay = poll(m.active, m.visible, m.live, slow, t.draw)
-    if !slow && !m.live && m.visible { m.active = std.num.min(MAX_RETRY, m.active * 2) }
+    let delay = poll(m.active, m.visible, m.live && !m.failed, slow, t.draw)
+    if !slow && (!m.live || m.failed) && m.visible { m.active = std.num.min(MAX_RETRY, m.active * 2) }
     m.step = .Rest { until: .Some(t.now.saturating_add(delay)) }
 }
 
