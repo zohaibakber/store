@@ -41,8 +41,7 @@ pub fn data_overlay(s: DataSettings, m: Model, mut v: ui.View<Msg>) {
     let current = backup.catalog_contents(staged.current)
     let incoming = backup.catalog_contents(staged.backup)
     let detail = "This device has $current. They will be replaced by the $incoming in ${staged.file_name}. Anything added since that backup is lost."
-    kit.alert(mut v, Dialog.Confirm.key(), "Replace everything on this device?", t) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Screen(.Data(.CloseDialog)))
+    kit.dialog(mut v, Dialog.Confirm.key(), "Replace everything on this device?", t, .Screen(.Data(.CloseDialog))) { mut v =>
         kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
         v.row("actions", ui.Box { h: .Hug, gap: 8.0, justify: .End }) { mut v =>
             kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, .Screen(.Data(.CloseDialog)))
