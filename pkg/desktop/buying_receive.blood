@@ -1,0 +1,292 @@
+namespace desktop
+
+priv struct ReceiveRow {
+    priv key: str
+    priv line: u64
+    priv extra: bool
+    priv batch: str = ""
+    priv expiry: str = ""
+    priv packs: str = ""
+    priv units: str = ""
+    priv cost: str = ""
+}
+
+pub struct Receive {
+    priv order: str
+    priv rows: Vec<ReceiveRow>
+    priv next: u64
+    /// Ticked or cleared by hand. Without that it follows what was entered.
+    priv close: Option<bool> = .None
+    priv busy: bool = false
+    priv submitted: bool = false
+    priv done: str = ""
+    pub focus: ui.Id
+}
+
+@derive(Copy, Eq)
+pub enum ReceiveCell { Batch, Expiry, Packs, Units, Cost }
+
+pub enum ReceiveMsg {
+    Typed(str, ReceiveCell, str)
+    Move(str, ReceiveCell, bool)
+    Add(u64)
+    Remove(str)
+    Closing
+    Submit
+    Cancel
+}
+
+priv fn receive_msg(move msg: ReceiveMsg) -> Msg { to_buying(.Receive(move msg)) }
+
+priv fn receive_tracks_packs(view: OrderView, line: u64) -> bool {
+    match view.lines[line].product { .Some(product) => product.tracks_packs, .None => false }
+}
+
+priv fn receive_per_pack(view: OrderView, line: u64) -> u64 {
+    match view.lines[line].product { .Some(product) => product.units_per_pack, .None => 1 }
+}
+
+priv fn receive_default_cost(view: OrderView, line: u64) -> str {
+    if view.lines[line].product is .Some(product) && product.purchase_price is .Some(price) {
+        return inventory.rupees_text(price)
+    }
+    if view.lines[line].item.line.pack_cost is .Some(price) { inventory.rupees_text(price) } else { "" }
+}
+
+priv fn receive_start(view: OrderView) -> Receive {
+    let rows: Vec<ReceiveRow> = []
+    for i in 0..view.lines.len() {
+        if view.lines[i].product.is_none() { continue }
+        let due = purchasing.remaining(view.lines[i].item)
+        let packs: u64 = 0
+        let units = due
+        if receive_tracks_packs(view, i) {
+            packs = due / receive_per_pack(view, i)
+            units = due % receive_per_pack(view, i)
+        }
+        rows.push(ReceiveRow {
+            key: "l$i"
+            line: i
+            extra: false
+            packs: if packs == 0 { "" } else { "$packs" }
+            units: if units == 0 { "" } else { "$units" }
+            cost: receive_default_cost(view, i)
+        })
+    }
+    let out = Receive { order: view.id.clone(), rows: move rows, next: 0, focus: ui.key("app") }
+    if receive_first(out, view) is .Some(id) { out.focus = move id }
+    out
+}
+
+priv fn receive_cells(view: OrderView, line: u64) -> Vec<ReceiveCell> {
+    if receive_tracks_packs(view, line) { [.Batch, .Expiry, .Packs, .Units, .Cost] } else { [.Expiry, .Units, .Cost] }
+}
+
+priv fn receive_cell_key(cell: ReceiveCell) -> str {
+    match cell {
+        .Batch => "batch"
+        .Expiry => "expiry"
+        .Packs => "packs"
+        .Units => "units"
+        .Cost => "cost"
+    }
+}
+
+priv fn receive_id(row: str, cell: ReceiveCell) -> ui.Id {
+    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child("rows").child("list").child(row).child(receive_cell_key(cell)).child("input")
+}
+
+priv fn receive_first(s: Receive, view: OrderView) -> Option<ui.Id> {
+    if s.rows.is_empty() { return .None }
+    .Some(receive_id(s.rows[0].key, receive_cells(view, s.rows[0].line)[0]))
+}
+
+/// Typed as `MMYY` or `MMYYYY`: the month the batch runs out in, up to its last day.
+priv fn expiry_of(text: str, offset_minutes: i64) -> Result<Option<u64>, str> {
+    let digits: str = ""
+    for ch in text.chars() {
+        if ch >= '0' && ch <= '9' { digits.push_char(ch) }
+    }
+    if text.trim().is_empty() { return .Ok(.None) }
+    if digits.len() != 4 && digits.len() != 6 { return .Err("Enter the expiry as MM/YY") }
+    let month = inventory.parse_count(digits[0..2]) ?? 0
+    let year = inventory.parse_count(digits[2..]) ?? 0
+    if month < 1 || month > 12 { return .Err("Enter the expiry as MM/YY") }
+    let year = if digits.len() == 4 { 2000 + year } else { year }
+    let after_year = if month == 12 { year + 1 } else { year }
+    let after_month = if month == 12 { 1 } else { month + 1 }
+    let pad: str = if after_month < 10 { "0" } else { "" }
+    let next = std.time.parse_date("$after_year-$pad$after_month-01") catch { std.Malformed { .. } => return .Err("Enter the expiry as MM/YY") }
+    let ms = (std.time.days_from_civil(next) - 1) * 86400000 - offset_minutes * 60000
+    if ms <= 0 { return .Err("Enter the expiry as MM/YY") }
+    .Ok(.Some(ms.to_u64()))
+}
+
+priv fn expiry_typed(old: str, now: str) -> str {
+    let digits: str = ""
+    for ch in now.chars() {
+        if ch >= '0' && ch <= '9' && digits.len() < 6 { digits.push_char(ch) }
+    }
+    if digits.len() < 2 || (digits.len() == 2 && now.len() < old.len()) { return digits }
+    "${digits[0..2]}/${digits[2..]}"
+}
+
+/// Zero when the field is blank, nothing when it is not a count.
+priv fn receive_count(text: str) -> Option<u64> {
+    if text.trim().is_empty() { .Some(0) } else { inventory.parse_count(text) }
+}
+
+priv fn receive_base(row: ReceiveRow, view: OrderView) -> Option<u64> {
+    let packs = if receive_tracks_packs(view, row.line) { receive_count(row.packs) ?? return .None } else { 0 }
+    let units = receive_count(row.units) ?? return .None
+    .Some(packs.saturating_mul(receive_per_pack(view, row.line)).saturating_add(units))
+}
+
+priv fn receive_cost_bad(row: ReceiveRow) -> bool {
+    !row.cost.trim().is_empty() && inventory.parse_rupees(row.cost).is_none()
+}
+
+@derive(Copy)
+priv struct ReceiveSum {
+    priv batches: u64
+    priv units: u64
+    priv paisa: u64
+    priv invalid: bool
+    /// Every line gets at least what it is still owed.
+    priv complete: bool
+}
+
+priv fn receive_sum(s: Receive, view: OrderView) -> ReceiveSum {
+    let out = ReceiveSum { batches: 0, units: 0, paisa: 0, invalid: false, complete: true }
+    let got: Vec<u64> = [0u64 for _ in view.lines]
+    for row in s.rows {
+        let base = receive_base(row, view)
+        if base.is_none() || expiry_of(row.expiry, view.offset_minutes) is .Err(_) || receive_cost_bad(row) {
+            out.invalid = true
+        }
+        let units = base ?? 0
+        if units == 0 { continue }
+        out.batches += 1
+        out.units = out.units.saturating_add(units)
+        got[row.line] = got[row.line].saturating_add(units)
+        let typed = match inventory.parse_rupees(row.cost) {
+            .Some(cost) => Option.Some(cost)
+            .None => inventory.parse_rupees(receive_default_cost(view, row.line))
+        }
+        if typed is .Some(cost) && view.lines[row.line].product is .Some(product) {
+            out.paisa = out.paisa.saturating_add(inventory.estimated_cost(units, .Unit, shop.Positive.new(std.num.max(product.units_per_pack, 1)), cost).paisa)
+        }
+    }
+    for i in 0..view.lines.len() {
+        if purchasing.remaining(view.lines[i].item) > got[i] { out.complete = false }
+    }
+    out
+}
+
+priv fn receive_entries(s: Receive, view: OrderView) -> Vec<inventory.DeliveryEntry> {
+    let out: Vec<inventory.DeliveryEntry> = []
+    for row in s.rows {
+        if (receive_base(row, view) ?? 0) == 0 { continue }
+        let expires: Option<u64> = match expiry_of(row.expiry, view.offset_minutes) { .Ok(at) => at, .Err(_) => .None }
+        let usual = if view.lines[row.line].product is .Some(product) && product.purchase_price is .Some(price) { inventory.rupees_text(price) } else { "" }
+        let cost = row.cost.trim()
+        out.push(inventory.DeliveryEntry {
+            line: shop.Id.new(view.lines[row.line].id)
+            batch_number: if receive_tracks_packs(view, row.line) { row.batch.trim().clone() } else { "" }
+            expires_at: expires
+            packs: if receive_tracks_packs(view, row.line) { row.packs.clone() } else { "" }
+            units: row.units.clone()
+            cost: if cost == usual { "" } else { cost.clone() }
+        })
+    }
+    out
+}
+
+priv fn receive_find(s: Receive, key: str) -> Option<u64> {
+    for i in 0..s.rows.len() { if s.rows[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Whether the sheet stays open.
+priv fn receive_update(mut s: Receive, msg: ReceiveMsg, view: OrderView, blocked: bool, mut t: Turn) -> bool {
+    match msg {
+        .Typed(key, cell, text) => {
+            let .Some(i) = receive_find(s, key) else { return true }
+            match cell {
+                .Batch => { if text.len() <= 64 { s.rows[i].batch = text.clone() } }
+                .Expiry => s.rows[i].expiry = expiry_typed(s.rows[i].expiry, text)
+                .Packs => s.rows[i].packs = text.clone()
+                .Units => s.rows[i].units = text.clone()
+                .Cost => s.rows[i].cost = text.clone()
+            }
+            s.focus = receive_id(key, cell)
+        }
+        .Move(key, cell, back) => {
+            let .Some(i) = receive_find(s, key) else { return true }
+            let next = i
+            loop {
+                if back {
+                    if next == 0 { return true }
+                    next -= 1
+                } else {
+                    if next + 1 >= s.rows.len() { return true }
+                    next += 1
+                }
+                if receive_cells(view, s.rows[next].line).contains(cell) { break }
+            }
+            let id = receive_id(s.rows[next].key, cell)
+            t.focus(id)
+            s.focus = move id
+        }
+        .Add(line) => {
+            let after: u64 = 0
+            let cost: str = ""
+            for i in 0..s.rows.len() {
+                if s.rows[i].line == line {
+                    after = i + 1
+                    cost = s.rows[i].cost.clone()
+                }
+            }
+            s.next += 1
+            let key = "x${s.next}"
+            try { s.rows.insert(after, ReceiveRow { key: key.clone(), line, extra: true, cost: move cost })? } catch { std.NotFound { .. } => return true }
+            let id = receive_id(key, receive_cells(view, line)[0])
+            t.focus(id)
+            s.focus = move id
+        }
+        .Remove(key) => {
+            let .Some(i) = receive_find(s, key) else { return true }
+            try { let _ = s.rows.remove(i)? } catch { std.NotFound { .. } => return true }
+        }
+        .Closing => s.close = .Some(!(s.close ?? receive_sum(s, view).complete))
+        .Cancel => return s.busy
+        .Submit => {
+            if s.busy || blocked { return true }
+            s.submitted = true
+            let sum = receive_sum(s, view)
+            if sum.batches == 0 || sum.invalid { return true }
+            let close = s.close ?? sum.complete
+            s.busy = true
+            s.done = "${counted_batches(sum.batches)} received on order ${view.number}"
+            if close { s.done.push("\nThe order is now closed.") }
+            t.run(.Buying(.Receive { id: s.order.clone(), entries: receive_entries(s, view), close }))
+        }
+    }
+    true
+}
+
+priv fn counted_batches(n: u64) -> str { if n == 1 { "1 batch" } else { "${count_of(n)} batches" } }
+
+priv fn receive_done(mut s: Receive, outcome: Outcome, mut t: Turn) -> bool {
+    s.busy = false
+    match outcome {
+        .Failed { message, .. } => {
+            t.toast(message)
+            true
+        }
+        _ => {
+            for line in std.text.split(s.done, "\n") { t.toast(line) }
+            false
+        }
+    }
+}

@@ -1,0 +1,173 @@
+namespace desktop
+
+priv fn restock_counts(summary: insights.Summary) -> [u64; 7] {
+    let c = summary.counts
+    [c.out + c.critical + c.low, c.out, c.critical, c.low, c.overstock, c.dead, c.out + c.critical + c.low + c.dead + c.overstock + c.healthy]
+}
+
+priv fn restock_how(policy: insights.StockPolicy) -> str {
+    "Forecasts use each product's last 90 days on this device. Reorder points cover a ${rate_text(policy.service_level * 100.0)}% service level over a ${policy.lead_days}-day lead time, and orders last ${policy.cover_days} more days. Check open supplier orders before buying."
+}
+
+priv fn restock_actions(s: RestockList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let width = kit.page_width(v.width())
+    let modal = s.builder.is_some() || s.planning.is_some()
+    let how = v.scope_id().child("how").child("action")
+    kit.icon_button(mut v, "how", "How suggestions work", .InformationCircle, .Md, .Ghost, t, restock_msg(.Nothing))
+    kit.tooltip(mut v, "how-tip", how, restock_how(saved_policy(m)), t)
+    if !modal { v.key(.Char { ch: '/' }, ui.Mods {}, restock_msg(.FocusSearch(v.scope_id().child("search").child("field").child("input")))) }
+    v.col("search", ui.Box { w: .Fixed { pt: if width > 760.0 { 220.0 } else { 150.0 } }, h: .Hug }) { mut v =>
+        if !s.search.is_empty() { v.on_key(.Escape, ui.Mods {}, restock_msg(.ClearSearch)) }
+        kit.input(mut v, "field", "Search products", s.search, kit.FieldLook { icon: .Some(.Search01) }, t, { move text => restock_msg(.Search(move text)) })
+    }
+    let summary = restock_summary(m)
+    let orders = match summary { .Some(found) => found.inventory.reorder_count, .None => 0 }
+    kit.button(mut v, "export", "Export", kit.ButtonSpec { icon: .Some(.Download01), disabled: s.export.is_some() || s.saving || orders == 0 }, t, restock_msg(.Export))
+    kit.button(mut v, "planning", "Planning", kit.ButtonSpec { disabled: summary.is_none() }, t, restock_msg(.OpenPlanning))
+    let count = s.chosen.len()
+    if count > 0 {
+        kit.icon_button(mut v, "clear", "Clear selection", .Cancel01, .Md, .Ghost, t, restock_msg(.ClearChosen))
+    }
+    let label: str = if count == 0 { "Order selected" } else { "Order selected (${count_of(count)})" }
+    kit.button(mut v, "order", label, kit.ButtonSpec { kind: .Default, disabled: count == 0 || buying_blocked(m) }, t, restock_msg(.Order))
+}
+
+priv fn restock_empty_text(view: analytics.View) -> str {
+    match view {
+        .Action => "Nothing needs ordering right now."
+        .Out => "No selling product has run out."
+        .Critical => "Nothing runs out before a delivery could arrive."
+        .Low => "Nothing is at its reorder point."
+        .Overstock => "Nothing has far more stock than it needs."
+        .Dead => "Every stocked product has sold recently."
+        .All => "No products yet."
+    }
+}
+
+priv fn restock_tab(i: u64, counts: Option<[u64; 7]>) -> str {
+    let name = ["Needs action", "Out of stock", "Running out", "Reorder", "Overstocked", "Not selling", "All"][i].clone()
+    match counts { .Some(all) => "$name ${count_of(all[i])}", .None => name }
+}
+
+priv fn restock_draw(s: RestockList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = buying_width(v.width())
+    v.col("restock", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+        blocked_notice(m, mut v)
+        let summary = restock_summary(m)
+        if summary.is_none() {
+            restock_building(m, mut v, t)
+            return
+        }
+        let counts: Option<[u64; 7]> = match summary { .Some(found) => .Some(restock_counts(found)), .None => .None }
+        let chosen: u64 = 0
+        for i in 0u64..7 { if restock_views()[i] == s.view { chosen = i } }
+        kit.tabs(mut v, "views", 7, chosen, t, { i => restock_tab(i, counts) }, { i => restock_msg(.Tab(i)) })
+        match m.answer(restock_page_read(s)) {
+            .Some(.Failed(message)) => buying_failed(mut v, t, message)
+            _ => match restock_page(s, m) {
+                .Some(page) => restock_table(s, page, mut v, t, w)
+                .None => buying_loading(mut v, t)
+            }
+        }
+    }
+}
+
+priv fn restock_building(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let failed = match m.answer(.Insights(.Activity)) {
+        .Some(.Insights(.Activity { failed, .. })) => failed
+        _ => false
+    }
+    v.col("building", ui.Box { h: .Fixed { pt: 240.0 } }) { mut v =>
+        if failed {
+            kit.empty(mut v, "empty", .ChartLineData02, "Insights unavailable", analytics.FAILURE_MESSAGE, t) { mut _v => {} }
+        } else {
+            kit.empty(mut v, "empty", .ChartLineData02, "Building your insights", "Sales, stock and reorder plans are calculated in the background across your whole catalog. This page fills in as soon as the first pass finishes.", t) { mut _v => {} }
+        }
+    }
+}
+
+priv fn restock_table(s: RestockList, page: analytics.RestockPage, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    if page.rows.is_empty() && s.cursors.is_empty() {
+        v.col("none", ui.Box { h: .Fixed { pt: 200.0 } }) { mut v =>
+            let text = if s.settled.is_empty() { restock_empty_text(s.view) } else { "No products match “${s.settled}”." }
+            kit.empty(mut v, "empty", .Package, text, "", t) { mut _v => {} }
+        }
+        return
+    }
+    let demand_shown = w > 760.0
+    let fixed: f32 = 32.0 + 112.0 + 96.0 + 80.0 + 128.0 + if demand_shown { 120.0 } else { 0.0 }
+    let name_w = std.num.max(w - 2.0 - fixed, 140.0)
+    let look = buying_card(mut v, t)
+    v.col("table", ui.Box { h: .Fill, style: look }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H }, align: .Center }) { mut v =>
+            v.row("all", ui.Box { w: .Fixed { pt: 32.0 }, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                let all = restock_all_chosen(s, page)
+                kit.checkbox(mut v, "box", "", all, t, restock_msg(.ChoosePage))
+            }
+            buying_header_cell(mut v, t, "product", "Product", name_w, false)
+            buying_header_cell(mut v, t, "status", "Status", 112.0, false)
+            buying_header_cell(mut v, t, "hand", "On hand", 96.0, true)
+            if demand_shown { buying_header_cell(mut v, t, "demand", "Demand", 120.0, true) }
+            buying_header_cell(mut v, t, "point", "Reorder at", 80.0, true)
+            buying_header_cell(mut v, t, "order", "Suggested order", 128.0, true)
+        }
+        kit.rule(mut v, "headline", t)
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { h: .Hug }) { mut v =>
+                for row in page.rows { restock_row(s, row, mut v, t, name_w, demand_shown) }
+            }
+        }
+        kit.rule(mut v, "footline", t)
+        let total = std.num.max(s.total, s.cursors.len() * RESTOCK_PAGE + page.rows.len())
+        buying_pager(mut v, t, s.cursors.len(), RESTOCK_PAGE, total, restock_msg(.Previous), restock_msg(.Next))
+    }
+}
+
+priv fn restock_row(s: RestockList, row: insights.ProductInsight, mut v: ui.View<Msg>, t: kit.Theme, name_w: f32, demand_shown: bool) {
+    let id = row.product_id.text.clone()
+    let line = restock_line(row)
+    let chosen = restock_chosen(s, id).is_some()
+    v.col(id, ui.Box { h: .Hug }) { mut v =>
+        v.row("cells", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center }) { mut v =>
+            v.row("pick", ui.Box { w: .Fixed { pt: 32.0 }, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                kit.checkbox(mut v, "box", "", chosen, t, restock_msg(.Choose(id.clone(), line.quantity.clone(), row.tracks_packs)))
+            }
+            v.col("name", ui.Box { w: .Fixed { pt: name_w }, h: .Fill, justify: .Center, align: .Start }) { mut v =>
+                let shown = kit.fit(mut v, row.name.text, kit.TEXT_SM, .Medium, name_w - 32.0)
+                kit.button(mut v, "open", shown, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, .Go(.Product { product_id: id.clone(), add_stock: false }))
+                let category = match row.category_name { .Some(name) => name_of(name), .None => "Uncategorized" }
+                v.row("sub", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    kit.clipped(mut v, "text", "$category · Class ${abc_text(row.abc)}", name_w - 16.0, kit.TEXT_XS, .Regular, t.muted_fg)
+                }
+            }
+            v.row("status", ui.Box { w: .Fixed { pt: 112.0 }, h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                kit.badge(mut v, "badge", status_label(row.status), status_tone(row.status), t)
+            }
+            buying_two(mut v, t, "hand", count_of(row.usable_units), cover_text(row), 96.0, true)
+            if demand_shown {
+                let arrow = match row.demand.trend { .Rising => " ↑", .Falling => " ↓", _ => "" }
+                let rate: str = if row.demand.daily_rate <= 0.0 { "—" } else { "${rate_text(row.demand.daily_rate)} / day$arrow" }
+                buying_two(mut v, t, "demand", rate, "${count_of(row.units30d)} in 30 days", 120.0, true)
+            }
+            buying_cell(mut v, "point", if row.reorder_point == 0 { "—" } else { count_of(row.reorder_point) }, 80.0, true, t.fg)
+            match row.order {
+                .Some(order) => buying_two(mut v, t, "order", order_text(order), match order.cost { .Some(cost) => money(cost), .None => "No cost price" }, 128.0, true)
+                .None => buying_cell(mut v, "order", "—", 128.0, true, t.muted_fg)
+            }
+        }
+        kit.rule(mut v, "rule", t)
+    }
+}
+
+priv fn abc_text(abc: insights.Abc) -> str {
+    match abc { .A => "A", .B => "B", .C => "C" }
+}
+
+priv fn restock_overlay(s: RestockList, m: Model, mut v: ui.View<Msg>) {
+    if s.builder is .Some(builder) { builder_draw(builder, m, mut v) }
+    if s.planning is .Some(planning) {
+        planning_draw(planning, m, mut v, { move sent => restock_msg(.Planning(move sent)) })
+    }
+}

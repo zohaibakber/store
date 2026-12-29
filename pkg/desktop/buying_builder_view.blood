@@ -1,0 +1,126 @@
+namespace desktop
+
+priv const BUILDER_W: f32 = 768.0
+
+priv fn builder_base() -> ui.Id { ui.key("app").child(Dialog.Form.key()).child("edge").child("panel") }
+
+priv fn builder_focus() -> ui.Id { builder_base().child("search").child("field").child("input") }
+
+priv fn builder_draw(s: Builder, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let suppliers = builder_suppliers(m)
+    let groups = builder_groups(s, suppliers.view_of())
+    let w = BUILDER_W - 34.0
+    kit.wide_sheet(mut v, Dialog.Form.key(), "New purchase order", BUILDER_W, t, builder_msg(.Close)) { mut v =>
+        v.key(.Enter, ui.Mods { cmd: true }, builder_msg(.Create))
+        kit.paragraph(mut v, "about", "One draft is created per supplier. Nothing is sent until you send it.", kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        blocked_notice(m, mut v)
+        kit.picker(mut v, "search", "Search products to add…", s.query, s.found.len(), s.results, w, "", "No matching products.", t, { mut v, i => builder_result(mut v, t, s.found[i], w) }, { move text => builder_msg(.Query(move text)) }, { sent => builder_msg(.Results(sent)) })
+        v.scroll("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("groups", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 200.0 } }) { mut v =>
+                if s.lines.is_empty() {
+                    v.col("none", ui.Box { h: .Fixed { pt: 200.0 } }) { mut v =>
+                        kit.empty(mut v, "blank", .ShoppingBasket01, "No products yet", "Search above to add products, or select rows on the Restock page and choose Order selected.", t) { mut _v => {} }
+                    }
+                }
+                for i in 0..groups.len() { builder_group(s, mut v, t, groups[i], i, suppliers.view_of(), w) }
+            }
+        }
+        builder_footer(s, m, mut v, t, groups.view_of())
+    }
+}
+
+priv fn builder_result(mut v: ui.View<Msg>, t: kit.Theme, found: FoundProduct, w: f32) {
+    kit.clipped(mut v, "name", found.name, w * 0.45, kit.TEXT_SM, .Regular, t.fg)
+    if !found.strength.is_empty() { kit.clipped(mut v, "strength", found.strength, 120.0, kit.TEXT_SM, .Regular, t.muted_fg) }
+    kit.clipped(mut v, "category", found.category, 140.0, kit.TEXT_XS, .Regular, t.muted_fg)
+    v.space()
+    kit.text(mut v, "price", found.price, kit.TEXT_SM, .Regular, t.muted_fg)
+}
+
+priv fn builder_group(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, group: DraftGroup, index: u64, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
+    let frame = buying_card(mut v, t)
+    v.col_ix(index, ui.Box { h: .Hug, style: frame }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.clipped(mut v, "title", group.title, 360.0, kit.TEXT_SM, .Medium, t.fg)
+                kit.text(mut v, "detail", "${counted(group.lines.len(), "line")} · est. ${money(draft_total(s, group.lines.view_of()))}", kit.TEXT_XS, .Regular, t.muted_fg)
+            }
+            if group.supplier.is_none() {
+                v.col("assign", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, "", "Assign all to…", suppliers, 224.0) }
+            }
+        }
+        kit.rule(mut v, "line", t)
+        for i in group.lines { builder_line(s, mut v, t, s.lines[i], i, suppliers, w) }
+    }
+}
+
+priv fn builder_line(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, line: DraftLine, index: u64, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
+    let .Some(fact) = builder_fact(s, line.product) else { return }
+    let parts: Vec<str> = []
+    if fact.tracks_packs && fact.units_per_pack > 1 { parts.push("${fact.units_per_pack} per pack") }
+    if fact.on_order_units > 0 { parts.push("${counted(fact.on_order_units, "unit")} already on order") }
+    let details: str = std.text.join(parts, " · ")
+    let product = line.product.clone()
+    v.row_ix(index, ui.Box { h: .Fixed { pt: 48.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let name_w = w - 24.0 - 64.0 - 104.0 - 88.0 - 176.0 - 28.0 - 40.0 - 2.0
+        v.col("product", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
+            kit.clipped(mut v, "name", fact.name, name_w, kit.TEXT_SM, .Medium, t.fg)
+            if !details.is_empty() { kit.clipped(mut v, "details", details, name_w, kit.TEXT_XS, .Regular, t.muted_fg) }
+        }
+        v.col("quantity", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut v =>
+            kit.input(mut v, "value", "Quantity of ${fact.name}", line.quantity, kit.FieldLook { numeric: true, size: .Sm, invalid: draft_quantity(line) is .None }, t, { move text => builder_msg(.Quantity(product.clone(), move text)) })
+        }
+        v.row("unit", ui.Box { w: .Fixed { pt: 104.0 }, h: .Hug, align: .Center }) { mut v =>
+            if fact.tracks_packs {
+                kit.segmented(mut v, "choices", "Quantity unit of ${fact.name}", 2, if line.measure is .Pack { 0 } else { 1 }, t, { i => if i == 0 { "Pack" } else { "Unit" } }, { i => builder_msg(.Unit(product.clone(), i)) })
+            } else {
+                kit.text(mut v, "noun", if draft_quantity(line) is .Some(1) { "unit" } else { "units" }, kit.TEXT_XS, .Regular, t.muted_fg)
+            }
+        }
+        let cost = draft_cost(s, line)
+        buying_cell(mut v, "cost", shop.format_price(cost), 88.0, true, if cost.is_none() { t.muted_fg } else { t.fg })
+        v.col("supplier", ui.Box { w: .Fixed { pt: 176.0 }, h: .Hug }) { mut v => supplier_field(s, mut v, t, line.product, "Choose a supplier…", suppliers, 176.0) }
+        kit.icon_button(mut v, "remove", "Remove ${fact.name}", .Cancel01, .Sm, .Ghost, t, builder_msg(.Remove(line.product.clone())))
+    }
+}
+
+priv fn supplier_field(s: Builder, mut v: ui.View<Msg>, t: kit.Theme, key: str, placeholder: str, suppliers: [shop.Saved<shop.Supplier>], w: f32) {
+    let selected = pick_selected(s, key, suppliers)
+    let open: Option<SupplierPick> = if s.pick is .Some(pick) && pick.key == key { .Some(pick.clone()) } else { .None }
+    let typed: str = if open is .Some(pick) { pick.typed.clone() } else { selected.clone() }
+    let state: kit.ListState = if open is .Some(pick) { pick.list } else { kit.ListState {} }
+    let choices = supplier_choices(typed, selected, suppliers, true)
+    let at = key.clone()
+    kit.combobox(mut v, "field", placeholder, typed, choices.names.len(), state, w, t, { i => choices.names[i].clone() }, { move text => builder_msg(.SupplierTyped(at.clone(), move text)) }, { sent => builder_msg(.SupplierList(at.clone(), sent)) })
+}
+
+priv fn builder_footer(s: Builder, m: Model, mut v: ui.View<Msg>, t: kit.Theme, groups: [DraftGroup]) {
+    let unassigned: u64 = 0
+    let orders: u64 = 0
+    let shown: Vec<u64> = []
+    for group in groups {
+        if group.supplier.is_none() { unassigned = group.lines.len() } else { orders += 1 }
+        for i in group.lines { shown.push(i) }
+    }
+    let invalid = false
+    for line in s.lines {
+        if draft_quantity(line) is .None { invalid = true }
+    }
+    let summary: str = if s.lines.is_empty() {
+        ""
+    } else if unassigned > 0 {
+        "${counted(unassigned, "line")} still ${if unassigned == 1 { "needs" } else { "need" }} a supplier"
+    } else if invalid {
+        "Enter a quantity of at least 1 on every line"
+    } else {
+        "${counted(s.lines.len(), "line")} · est. ${money(draft_total(s, shown.view_of()))}"
+    }
+    let go: str = if orders == 0 { "Create orders" } else { "Create ${counted(orders, "order")}" }
+    v.row("footer", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        kit.text(mut v, "summary", summary, kit.TEXT_SM, .Regular, t.muted_fg)
+        v.space()
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, builder_msg(.Close))
+        kit.button(mut v, "create", go, kit.ButtonSpec { kind: .Default, size: .Sm, disabled: !builder_ready(s, m) }, t, builder_msg(.Create))
+    }
+}

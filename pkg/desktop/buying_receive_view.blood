@@ -1,0 +1,109 @@
+namespace desktop
+
+priv const RECEIVE_W: f32 = 896.0
+
+priv fn receive_draw(s: Receive, view: OrderView, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = std.num.min(RECEIVE_W, v.width() - 32.0)
+    let inner = w - 32.0
+    kit.wide_sheet(mut v, Dialog.Form.key(), "Receive delivery", w, t, receive_msg(.Cancel)) { mut v =>
+        v.key(.Enter, ui.Mods { ctrl: true }, receive_msg(.Submit))
+        let supplier = match view.supplier { .Some(one) => name_of(one.name), .None => "Unknown supplier" }
+        note(mut v, t, "about", "Order ${view.number} from $supplier. Leave a line empty to skip it. Ctrl Enter saves.")
+        let name_w = std.num.max(inner - 96.0 - 80.0 - 64.0 - 64.0 - 96.0 - 32.0 - 6.0 * 8.0, 120.0)
+        v.row("head", ui.Box { h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
+            receive_heading(mut v, t, "product", "Product", name_w)
+            receive_heading(mut v, t, "batch", "Batch", 96.0)
+            receive_heading(mut v, t, "expiry", "Expiry", 80.0)
+            receive_heading(mut v, t, "packs", "Packs", 64.0)
+            receive_heading(mut v, t, "units", "Units", 64.0)
+            receive_heading(mut v, t, "cost", "Cost", 96.0)
+        }
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(2.0) }) { mut v =>
+                for i in 0..view.lines.len() {
+                    if view.lines[i].product.is_none() {
+                        v.col("gone$i", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+                            kit.clipped(mut v, "name", view.lines[i].item.line.product_name.text, inner, kit.TEXT_SM, .Medium, t.fg)
+                            note(mut v, t, "why", "This product no longer exists, so its line cannot be received.")
+                        }
+                    }
+                }
+                for row in s.rows { receive_row(mut v, t, s, row, view, name_w) }
+            }
+        }
+        let sum = receive_sum(s, view)
+        let summary = if sum.batches == 0 && !sum.invalid {
+            "Enter what arrived on at least one line"
+        } else if sum.invalid {
+            "Fix the highlighted fields"
+        } else {
+            "${counted_batches(sum.batches)} · ${counted(sum.units, "unit")} · ${money(shop.Money { paisa: sum.paisa })}"
+        }
+        kit.rule(mut v, "rule", t)
+        kit.checkbox(mut v, "closing", "Close the order after this delivery", s.close ?? sum.complete, t, receive_msg(.Closing))
+        v.row("footer", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            kit.clipped(mut v, "summary", summary, std.num.max(w - 320.0, 120.0), kit.TEXT_SM, .Regular, if sum.invalid { t.destructive_fg } else { t.muted_fg })
+            v.space()
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, receive_msg(.Cancel))
+            kit.button(mut v, "save", "Receive delivery", kit.ButtonSpec { kind: .Default, disabled: s.busy }, t, receive_msg(.Submit))
+        }
+    }
+}
+
+priv fn receive_heading(mut v: ui.View<Msg>, t: kit.Theme, key: str, title: str, w: f32) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
+        kit.text(mut v, "text", title, kit.TEXT_XS, .Medium, t.muted_fg)
+    }
+}
+
+priv fn receive_row(mut v: ui.View<Msg>, t: kit.Theme, s: Receive, row: ReceiveRow, view: OrderView, name_w: f32) {
+    let line = view.lines[row.line].item.line.clone()
+    let name = name_of(line.product_name)
+    let due = purchasing.remaining(view.lines[row.line].item)
+    let entered: u64 = 0
+    for other in s.rows {
+        if other.line == row.line { entered = entered.saturating_add(receive_base(other, view) ?? 0) }
+    }
+    let over = entered > due
+    let detail = if row.extra {
+        "Another batch"
+    } else if over {
+        "${counted(entered - due, "unit")} over the ${count_of(due)} due"
+    } else {
+        "${counted(due, "unit")} due"
+    }
+    let packs = receive_tracks_packs(view, row.line)
+    v.row(row.key, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.col("about", ui.Box { w: .Fixed { pt: name_w }, h: .Hug, gap: 2.0 }) { mut v =>
+            kit.clipped(mut v, "name", name, name_w, kit.TEXT_SM, .Medium, t.fg)
+            kit.clipped(mut v, "due", detail, name_w, kit.TEXT_XS, .Regular, if over && !row.extra { t.warning_fg } else { t.muted_fg })
+        }
+        if packs {
+            receive_field(mut v, t, row, .Batch, "Batch number for $name", row.batch, 96.0, "Optional", false)
+        } else {
+            v.row("batch", ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut _v => {} }
+        }
+        receive_field(mut v, t, row, .Expiry, "Expiry for $name", row.expiry, 80.0, "MM/YY", expiry_of(row.expiry, view.offset_minutes) is .Err(_) && (s.submitted || row.expiry.len() >= 5))
+        if packs {
+            receive_field(mut v, t, row, .Packs, "Packs of $name", row.packs, 64.0, "", receive_count(row.packs).is_none())
+        } else {
+            v.row("packs", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut _v => {} }
+        }
+        receive_field(mut v, t, row, .Units, "Units of $name", row.units, 64.0, "", receive_count(row.units).is_none())
+        receive_field(mut v, t, row, .Cost, "Cost of $name", row.cost, 96.0, "", receive_cost_bad(row))
+        if row.extra {
+            kit.icon_button(mut v, "remove", "Remove this batch of $name", .Cancel01, .Sm, .Ghost, t, receive_msg(.Remove(row.key.clone())))
+        } else {
+            kit.icon_button(mut v, "add", "Add another batch of $name", .Add01, .Sm, .Ghost, t, receive_msg(.Add(row.line)))
+        }
+    }
+}
+
+priv fn receive_field(mut v: ui.View<Msg>, t: kit.Theme, row: ReceiveRow, cell: ReceiveCell, label: str, value: str, w: f32, blank: str, invalid: bool) {
+    let key = row.key.clone()
+    let numeric = cell == .Packs || cell == .Units || cell == .Cost
+    let look = kit.FieldLook { w: .Fixed { pt: w }, invalid, numeric }
+    let typed_key = key.clone()
+    kit.cell_field(mut v, receive_cell_key(cell), if blank.is_empty() { label.clone() } else { blank.clone() }, value, look, t, { move text => receive_msg(.Typed(typed_key.clone(), cell, move text)) }, receive_msg(.Move(key.clone(), cell, false)), receive_msg(.Move(key.clone(), cell, true)))
+}

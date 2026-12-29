@@ -1,0 +1,255 @@
+namespace desktop
+
+priv struct SupplierForm {
+    priv existing: Option<str>
+    priv name: str
+    priv phone: str
+    priv note: str
+    priv submitted: bool = false
+}
+
+pub struct SupplierPage {
+    priv form: Option<SupplierForm> = .None
+    priv deleting: Option<(str, str)> = .None
+    /// The toast the command in flight shows when it lands.
+    priv doing: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum SupplierField { Name, Phone, Note }
+
+pub enum SupplierMsg {
+    Add
+    Edit(str)
+    Typed(SupplierField, str)
+    Save
+    AskDelete(str)
+    Delete
+    Close
+}
+
+priv fn supplier_msg(move msg: SupplierMsg) -> Msg { to_buying(.Suppliers(move msg)) }
+
+priv fn suppliers_start() -> SupplierPage { SupplierPage {} }
+
+priv fn suppliers_found(m: Model) -> Option<Vec<shop.Saved<shop.Supplier>>> {
+    match m.answer(.Suppliers) {
+        .Some(.Suppliers(found)) => .Some(found.clone())
+        _ => .None
+    }
+}
+
+priv fn supplier_taken(m: Model, form: SupplierForm) -> bool {
+    let .Some(found) = suppliers_found(m) else { return false }
+    let name = std.text.lower(form.name.trim())
+    for one in found {
+        if form.existing is .Some(id) && id == one.id.text { continue }
+        let other: str = name_of(one.entity.name)
+        if std.text.lower(other.trim()) == name { return true }
+    }
+    false
+}
+
+priv fn suppliers_update(mut s: SupplierPage, msg: SupplierMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Add => {
+            if !buying_blocked(m) {
+                s.form = .Some(SupplierForm { existing: .None, name: "", phone: "", note: "" })
+                t.focus(supplier_field_id("name"))
+            }
+        }
+        .Edit(id) => {
+            let .Some(found) = suppliers_found(m) else { return }
+            for one in found {
+                if one.id.text != id { continue }
+                s.form = .Some(SupplierForm {
+                    existing: .Some(id.clone())
+                    name: name_of(one.entity.name)
+                    phone: match one.entity.phone { .Some(phone) => phone.digits.clone(), .None => "" }
+                    note: match one.entity.note { .Some(text) => text.text.clone(), .None => "" }
+                })
+                t.focus(supplier_field_id("name"))
+            }
+        }
+        .Typed(field, text) => {
+            let .Some(form) = std.mem.take(mut s.form) else { return }
+            let form = move form
+            match field {
+                .Name => { if text.len() <= 200 { form.name = text.clone() } }
+                .Phone => {
+                    let digits: str = ""
+                    for ch in text.chars() {
+                        if ch >= '0' && ch <= '9' && digits.len() < 20 { digits.push_char(ch) }
+                    }
+                    form.phone = move digits
+                }
+                .Note => { if text.len() <= 500 { form.note = text.clone() } }
+            }
+            s.form = .Some(move form)
+        }
+        .Save => {
+            if s.doing.is_some() || buying_blocked(m) { return }
+            let .Some(form) = std.mem.take(mut s.form) else { return }
+            let form = move form
+            form.submitted = true
+            if !form.name.trim().is_empty() && !supplier_taken(m, form) {
+                let name = form.name.trim().clone()
+                s.doing = .Some("$name ${if form.existing.is_some() { "updated" } else { "added" }}")
+                t.run(.Buying(.SaveSupplier { existing: form.existing.clone(), name: move name, phone: form.phone.clone(), note: form.note.trim().clone() }))
+            }
+            s.form = .Some(move form)
+        }
+        .AskDelete(id) => {
+            let .Some(found) = suppliers_found(m) else { return }
+            for one in found {
+                if one.id.text == id { s.deleting = .Some((id.clone(), name_of(one.entity.name))) }
+            }
+        }
+        .Delete => {
+            if s.doing.is_some() { return }
+            if std.mem.take(mut s.deleting) is .Some(gone) {
+                s.doing = .Some("${gone.1} deleted")
+                t.run(.Buying(.DeleteSupplier { id: gone.0.clone() }))
+            }
+        }
+        .Close => {
+            s.form = .None
+            s.deleting = .None
+        }
+    }
+}
+
+priv fn suppliers_done(mut s: SupplierPage, outcome: Outcome, mut t: Turn) {
+    let .Some(done) = std.mem.take(mut s.doing) else { return }
+    match outcome {
+        .Failed { message, .. } => t.toast(message)
+        _ => {
+            t.toast(done)
+            s.form = .None
+        }
+    }
+}
+
+priv fn supplier_field_id(key: str) -> ui.Id {
+    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child(key).child("enter").child(key).child("input")
+}
+
+priv fn suppliers_dialog(s: SupplierPage) -> Option<Dialog> {
+    if s.form.is_some() { .Some(.Form) } else if s.deleting.is_some() { .Some(.Confirm) } else { .None }
+}
+
+priv fn suppliers_focus(s: SupplierPage) -> Option<ui.Id> {
+    if s.form.is_some() { return .Some(supplier_field_id("name")) }
+    if s.deleting.is_some() { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
+    .None
+}
+
+priv fn suppliers_actions(_s: SupplierPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.button(mut v, "add", "Add supplier", kit.ButtonSpec { kind: .Default, icon: .Some(.Add01), disabled: buying_blocked(m) }, t, supplier_msg(.Add))
+}
+
+priv fn suppliers_draw(_s: SupplierPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = buying_width(v.width())
+    let blocked = buying_blocked(m)
+    v.col("suppliers", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+        blocked_notice(m, mut v)
+        match m.answer(.Suppliers) {
+            .Some(.Suppliers(found)) => {
+                if found.is_empty() {
+                    v.col("none", ui.Box { h: .Fixed { pt: 240.0 } }) { mut v =>
+                        kit.empty(mut v, "empty", .UserMultiple, "No suppliers yet", "Add the wholesalers and distributors you buy from, then send them purchase orders.", t) { mut v =>
+                            kit.button(mut v, "add", "Add supplier", kit.ButtonSpec { size: .Sm, disabled: blocked }, t, supplier_msg(.Add))
+                        }
+                    }
+                } else {
+                    suppliers_table(found, mut v, t, w, blocked)
+                }
+            }
+            .Some(.Failed(message)) => buying_failed(mut v, t, message)
+            _ => buying_loading(mut v, t)
+        }
+    }
+}
+
+priv fn suppliers_table(found: Vec<shop.Saved<shop.Supplier>>, mut v: ui.View<Msg>, t: kit.Theme, w: f32, blocked: bool) {
+    let note_w = std.num.max(w - 2.0 - 288.0 - 192.0 - 80.0, 100.0)
+    let look = buying_card(mut v, t)
+    v.col("table", ui.Box { h: .Fill, style: look }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H } }) { mut v =>
+            buying_header_cell(mut v, t, "name", "Name", 288.0, false)
+            buying_header_cell(mut v, t, "phone", "WhatsApp number", 192.0, false)
+            buying_header_cell(mut v, t, "note", "Note", note_w, false)
+        }
+        kit.rule(mut v, "headline", t)
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { h: .Hug }) { mut v =>
+                for one in found {
+                    let name = name_of(one.entity.name)
+                    v.col(one.id.text, ui.Box { h: .Hug }) { mut v =>
+                        v.row("cells", ui.Box { h: .Fixed { pt: kit.ROW_H }, align: .Center }) { mut v =>
+                            buying_cell(mut v, "name", name, 288.0, false, t.fg)
+                            buying_cell(mut v, "phone", match one.entity.phone { .Some(phone) => phone.digits.clone(), .None => "—" }, 192.0, false, t.muted_fg)
+                            buying_cell(mut v, "note", match one.entity.note { .Some(text) => text.text.clone(), .None => "—" }, note_w, false, t.muted_fg)
+                            if !blocked {
+                                kit.icon_button(mut v, "edit", "Edit $name", .PencilEdit02, .Sm, .Ghost, t, supplier_msg(.Edit(one.id.text.clone())))
+                                kit.icon_button(mut v, "delete", "Delete $name", .Delete02, .Sm, .Ghost, t, supplier_msg(.AskDelete(one.id.text.clone())))
+                            }
+                        }
+                        kit.rule(mut v, "rule", t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn suppliers_overlay(s: SupplierPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    if s.form is .Some(form) {
+        let editing = form.existing.is_some()
+        kit.sheet(mut v, Dialog.Form.key(), if editing { "Edit supplier" } else { "Add supplier" }, t, supplier_msg(.Close)) { mut v =>
+            note(mut v, t, "about", "The name appears on purchase orders. The number is used for WhatsApp.")
+            let problem = if form.submitted && form.name.trim().is_empty() {
+                "Name is required"
+            } else if supplier_taken(m, form) {
+                "A supplier with this name already exists."
+            } else {
+                ""
+            }
+            supplier_input(mut v, t, .Name, form.name, !problem.is_empty())
+            if !problem.is_empty() { kit.text(mut v, "problem", problem, kit.TEXT_XS, .Regular, t.destructive_fg) }
+            supplier_input(mut v, t, .Phone, form.phone, false)
+            note(mut v, t, "help", "Digits only, starting with the country code. Used to send orders on WhatsApp.")
+            supplier_input(mut v, t, .Note, form.note, false)
+            v.space()
+            v.row("footer", ui.Box { h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost }, t, supplier_msg(.Close))
+                kit.button(mut v, "save", if editing { "Save" } else { "Add supplier" }, kit.ButtonSpec { kind: .Default, disabled: s.doing.is_some() }, t, supplier_msg(.Save))
+            }
+        }
+        return
+    }
+    if s.deleting is .Some(gone) {
+        kit.dialog(mut v, Dialog.Confirm.key(), "Delete ${gone.1}?", t, supplier_msg(.Close)) { mut v =>
+            note(mut v, t, "detail", "A supplier with purchase orders cannot be deleted, so its order history stays intact.")
+            kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true }, t, supplier_msg(.Delete))
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, supplier_msg(.Close))
+        }
+    }
+}
+
+priv fn supplier_input(mut v: ui.View<Msg>, t: kit.Theme, field: SupplierField, value: str, invalid: bool) {
+    let (key, label, blank): (str, str, str) = match field {
+        .Name => ("name", "Name", "Name")
+        .Phone => ("phone", "WhatsApp number", "923001234567")
+        .Note => ("note", "Note", "Delivery days, payment terms, contact person")
+    }
+    kit.labelled(mut v, key, label, t) { mut v =>
+        v.col("enter", ui.Box { h: .Hug }) { mut v =>
+            v.on_key(.Enter, ui.Mods {}, supplier_msg(.Save))
+            kit.input(mut v, key, blank, value, kit.FieldLook { invalid }, t, { move text => supplier_msg(.Typed(field, move text)) })
+        }
+    }
+}

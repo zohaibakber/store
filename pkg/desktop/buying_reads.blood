@@ -1,0 +1,303 @@
+namespace desktop
+
+pub const ORDERS_PAGE: u64 = 50
+priv const UNKNOWN_SUPPLIER: str = "Unknown supplier"
+/// The first schema whose devices keep suppliers and purchase orders.
+priv const PURCHASING_SCHEMA: u64 = 2
+
+@derive(Eq)
+pub struct OrdersAsk {
+    pub tab: u64
+    pub q: str
+    pub by_number: bool
+    pub ascending: bool
+    pub page: u64
+}
+
+@derive(Eq)
+pub enum BuyingRead {
+    /// Whether another device is too old for suppliers and purchase orders.
+    Blocked
+    Orders(OrdersAsk)
+    Order { id: str }
+    /// What the order builder needs of each product on it.
+    Lines { ids: Vec<str> }
+}
+
+pub struct OrderRow {
+    pub id: str
+    pub number: str
+    pub supplier: str
+    pub progress: purchasing.Progress
+    pub lines: u64
+    pub received: str
+    pub total: str
+    pub created: str
+}
+
+pub struct OrderRows {
+    pub rows: Vec<OrderRow>
+    /// Orders in the tab that match the search.
+    pub matching: u64
+    /// Open, drafts and closed.
+    pub counts: Vec<u64>
+}
+
+pub struct OrderLine {
+    pub item: shop.PurchaseOrder.Item
+    pub id: str
+    /// `.None` once the product is gone.
+    pub product: Option<LineProduct>
+}
+
+@derive(Copy)
+pub struct LineProduct {
+    pub tracks_packs: bool
+    pub units_per_pack: u64
+    pub purchase_price: Option<shop.Money>
+}
+
+pub struct DeliveryRow {
+    pub id: str
+    pub date: str
+    pub product: str
+    pub quantity: str
+    pub note: str
+}
+
+pub struct OrderView {
+    pub id: str
+    pub order: shop.PurchaseOrder
+    pub created_at: u64
+    pub offset_minutes: i64
+    pub number: str
+    pub supplier: Option<shop.Supplier>
+    pub lines: Vec<OrderLine>
+    pub deliveries: Vec<DeliveryRow>
+}
+
+pub struct BuilderFact {
+    pub id: str
+    pub name: str
+    pub units_per_pack: u64
+    pub tracks_packs: bool
+    pub purchase_price: Option<shop.Money>
+    pub learned: Option<str>
+    pub on_order_units: u64
+}
+
+pub enum BuyingAnswer {
+    Blocked(bool)
+    Orders(OrderRows)
+    Order(Option<OrderView>)
+    Lines(Vec<BuilderFact>)
+}
+
+pub enum BuyingCommand {
+    SaveSupplier { existing: Option<str>, name: str, phone: str, note: str }
+    DeleteSupplier { id: str }
+    CreateOrder { supplier: str, lines: Vec<inventory.OrderEntry> }
+    Send { id: str }
+    Close { id: str }
+    Cancel { id: str }
+    Receive { id: str, entries: Vec<inventory.DeliveryEntry>, close: bool }
+}
+
+pub fn buying_tags(read: BuyingRead) -> Vec<Tag> {
+    match read {
+        .Blocked => [.Purchases]
+        .Orders(_) => [.Purchases]
+        .Order { .. } | .Lines { .. } => [.Purchases, .Catalog, .Stock]
+    }
+}
+
+priv fn supplier_name(suppliers: [shop.Saved<shop.Supplier>], id: shop.Id<shop.Supplier>) -> str {
+    for one in suppliers {
+        if one.id == id { return one.entity.name.text.clone() }
+    }
+    UNKNOWN_SUPPLIER.clone()
+}
+
+priv fn tab_of(index: u64) -> inventory.OrderTab {
+    match index { 0 => .Open, 1 => .Drafts, _ => .Closed }
+}
+
+priv fn order_rows(ask: OrdersAsk) -> OrderRows needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let suppliers = inventory.suppliers()?
+    let wanted: str = std.text.lower(ask.q.trim())
+    let ids: Option<Vec<shop.Id<shop.Supplier>>> = .None
+    if !wanted.is_empty() {
+        ids = .Some([one.id.clone() for one in suppliers if std.text.lower(one.entity.name.text).contains(wanted)])
+    }
+    let filter = inventory.OrderFilter { tab: tab_of(ask.tab), supplier_ids: ids.clone() }
+    let column: inventory.OrderSort = if ask.by_number { .OrderNumber } else { .CreatedAt }
+    let direction: inventory.Direction = if ask.ascending { .Asc } else { .Desc }
+    let page = inventory.Page { column, direction, index: ask.page, size: ORDERS_PAGE }
+    let now = std.sys.Clock.wall()
+    let rows: Vec<OrderRow> = []
+    for found in inventory.purchase_order_page(filter, page)? {
+        let order = found.order
+        let items: Vec<shop.PurchaseOrder.Item> = [item.entity.clone() for item in found.items]
+        let ordered: u64 = 0
+        let received: u64 = 0
+        for item in items {
+            ordered += item.line.base_unit_quantity.n
+            received += item.received_base_units
+        }
+        rows.push(OrderRow {
+            id: order.id.text.clone()
+            number: "#${shop.format_order_number(order.entity.order_number)}"
+            supplier: supplier_name(suppliers.view_of(), order.entity.supplier_id)
+            progress: purchasing.progress(order.entity.status, items.view_of())
+            lines: items.len()
+            received: if ordered == 0 { "—" } else { "${count_of(received)} / ${count_of(ordered)}" }
+            total: money(order.entity.total)
+            created: worded(order.stamp.created_at, now)
+        })
+    }
+    let matching = inventory.purchase_order_count(filter)?
+    let counts: Vec<u64> = []
+    for tab in 0u64..3 { counts.push(inventory.purchase_order_count(inventory.OrderFilter { tab: tab_of(tab) })?) }
+    OrderRows { rows, matching, counts }
+}
+
+priv fn date_time_text(unix_ms: u64, offset_minutes: i64) -> str {
+    let at = civil_at(unix_ms.to_i64(), offset_minutes)
+    let hour = at.time.hour
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    "${date_text(unix_ms.to_i64(), offset_minutes)}, $twelve:${std.time.format_civil(at, "%M")} $half"
+}
+
+priv fn signed_count(n: i64, word: str) -> str {
+    let number = shop.format_count(n)
+    let sign = if n > 0 { "+" } else { "" }
+    let plural = if n == 1 || n == -1 { "" } else { "s" }
+    "$sign$number $word$plural"
+}
+
+/// `formatDelta` in `products/stock.ts`.
+priv fn delta_text(packs: i64, units: i64) -> str {
+    let parts: Vec<str> = []
+    if packs != 0 { parts.push(signed_count(packs, "pack")) }
+    if units != 0 { parts.push(signed_count(units, "unit")) }
+    if parts.is_empty() { "0" } else { std.text.join(parts, ", ") }
+}
+
+priv fn line_order(a: OrderLine, b: OrderLine) -> Ordering {
+    let by_name = std.text.cmp(std.text.lower(a.item.line.product_name.text), std.text.lower(b.item.line.product_name.text))
+    if by_name != .Equal { by_name } else { std.text.cmp(a.id, b.id) }
+}
+
+priv fn order_view(id: str) -> Option<OrderView> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if id.is_empty() { return .None }
+    let detail = inventory.purchase_order_detail(shop.Id.new(id))?
+    let .Some(found) = detail.order else { return .None }
+    let order = found.order
+    let ids: Vec<shop.Id<shop.Product>> = [item.entity.line.product_id.clone() for item in found.items]
+    let products = inventory.products_by_id(ids.view_of())?
+    let lines: Vec<OrderLine> = []
+    for item in found.items {
+        let product: Option<LineProduct> = .None
+        for one in products {
+            if one.product.id == item.entity.line.product_id {
+                product = .Some(LineProduct {
+                    tracks_packs: one.category.entity.tracks_packs
+                    units_per_pack: one.product.entity.units_per_pack.n
+                    purchase_price: one.product.entity.purchase_price
+                })
+            }
+        }
+        lines.push(OrderLine { item: item.entity.clone(), id: item.id.text.clone(), product })
+    }
+    lines.sort_by { a, b => line_order(a, b) }
+    let offset = sale_offset_minutes(order.stamp.created_at.to_i64() * 1_000_000)
+    let deliveries: Vec<DeliveryRow> = []
+    for movement in detail.deliveries {
+        let name: str = "—"
+        for line in lines {
+            if line.item.line.product_id == movement.product_id { name = name_of(line.item.line.product_name) }
+        }
+        deliveries.push(DeliveryRow {
+            id: movement.id.text.clone()
+            date: date_time_text(movement.created_at, offset)
+            product: name
+            quantity: delta_text(movement.pack_delta, movement.unit_delta)
+            note: match movement.note { .Some(note) => "${note}", .None => "—" }
+        })
+    }
+    let supplier: Option<shop.Supplier> = .None
+    for one in inventory.suppliers()? {
+        if one.id == order.entity.supplier_id { supplier = .Some(one.entity.clone()) }
+    }
+    .Some(OrderView {
+        id: id.clone()
+        order: order.entity.clone()
+        created_at: order.stamp.created_at
+        offset_minutes: offset
+        number: "#${shop.format_order_number(order.entity.order_number)}"
+        supplier
+        lines
+        deliveries
+    })
+}
+
+priv fn builder_facts(ids: [str]) -> Vec<BuilderFact> needs { sql.Db } fails { sql.Error } {
+    let keys: Vec<shop.Id<shop.Product>> = [shop.Id.new<shop.Product>(id) for id in ids]
+    let learned = inventory.learned_suppliers(keys.view_of())?
+    let open = inventory.open_order_lines(keys.view_of())?
+    let facts: Vec<BuilderFact> = []
+    for one in inventory.products_by_id(keys.view_of())? {
+        let id = one.product.id.clone()
+        let supplier: Option<str> = .None
+        for row in learned {
+            if row.product_id == id { supplier = .Some(row.supplier_id.text.clone()) }
+        }
+        let on_order: u64 = 0
+        for line in open.lines {
+            if line.entity.line.product_id == id { on_order += purchasing.remaining(line.entity) }
+        }
+        facts.push(BuilderFact {
+            id: id.text.clone()
+            name: one.product.entity.name.text.clone()
+            units_per_pack: one.product.entity.units_per_pack.n
+            tracks_packs: one.category.entity.tracks_packs
+            purchase_price: one.product.entity.purchase_price
+            learned: supplier
+            on_order_units: on_order
+        })
+    }
+    facts
+}
+
+priv fn purchasing_blocked() -> bool needs { sql.Db } fails { sql.Error } {
+    let lowest = sql"SELECT coalesce((SELECT lowest_active_schema FROM replica WHERE id = 1), 0)".scalar<u64>()?
+    lowest > 0 && lowest < PURCHASING_SCHEMA
+}
+
+pub fn buying_answer(read: BuyingRead) -> BuyingAnswer needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match read {
+        .Blocked => .Blocked(purchasing_blocked()?)
+        .Orders(ask) => .Orders(order_rows(ask)?)
+        .Order { id } => .Order(order_view(id)?)
+        .Lines { ids } => .Lines(builder_facts(ids.view_of())?)
+    }
+}
+
+pub fn buying_run(by: shop.Member, command: BuyingCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command {
+        .SaveSupplier { existing, name, phone, note } => {
+            let id: Option<shop.Id<shop.Supplier>> = match existing { .Some(text) => .Some(shop.Id.new(text)), .None => .None }
+            saved(inventory.save_supplier(by, id, inventory.SupplierForm { name: name.clone(), phone: phone.clone(), note: note.clone() })?)
+        }
+        .DeleteSupplier { id } => saved(inventory.delete_supplier(by, shop.Id.new(id))?)
+        .CreateOrder { supplier, lines } => saved(inventory.create_order(by, shop.Id.new(supplier), lines.view_of())?)
+        .Send { id } => saved(inventory.send_order(by, shop.Id.new(id))?)
+        .Close { id } => saved(inventory.close_order(by, shop.Id.new(id))?)
+        .Cancel { id } => saved(inventory.cancel_order(by, shop.Id.new(id))?)
+        .Receive { id, entries, close } => saved(inventory.receive_delivery(by, shop.Id.new(id), entries.view_of(), close)?)
+    }
+}

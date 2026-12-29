@@ -1,0 +1,401 @@
+namespace desktop
+
+priv const BUILDER_DEBOUNCE_MS: i64 = 150
+priv const BUILDER_RESULTS: u64 = 20
+
+pub struct DraftLine {
+    pub product: str
+    pub quantity: str
+    pub measure: shop.Measure
+    /// A supplier picked by hand. Without one the line goes to whoever last sold the product.
+    pub supplier: Option<str> = .None
+}
+
+pub struct FoundProduct {
+    pub id: str
+    pub name: str
+    pub strength: str
+    pub category: str
+    pub price: str
+    pub tracks_packs: bool
+}
+
+/// The supplier field that is being typed in. `key` is a product, or blank for every line without one.
+pub struct SupplierPick {
+    pub key: str
+    pub typed: str
+    pub list: kit.ListState
+}
+
+pub enum BuilderWait {
+    Nothing
+    Supplier { products: Vec<str>, name: str }
+    Order { products: Vec<str> }
+}
+
+pub struct Builder {
+    pub lines: Vec<DraftLine>
+    pub facts: Vec<BuilderFact> = []
+    pub query: str = ""
+    pub settled: str = ""
+    pub serial: u64 = 0
+    pub found: Vec<FoundProduct> = []
+    pub results: kit.ListState = kit.ListState {}
+    pub pick: Option<SupplierPick> = .None
+    pub waiting: BuilderWait = .Nothing
+    pub created: Vec<str> = []
+}
+
+pub enum BuilderMsg {
+    Query(str)
+    Settled(u64)
+    Results(kit.ListMsg)
+    Quantity(str, str)
+    Unit(str, u64)
+    Remove(str)
+    SupplierTyped(str, str)
+    SupplierList(str, kit.ListMsg)
+    Create
+    Close
+}
+
+pub enum BuilderExit {
+    Stay
+    Close
+    Created(Vec<str>)
+}
+
+/// One card of the builder: a supplier, or the lines still without one.
+pub struct DraftGroup {
+    pub supplier: Option<str>
+    pub title: str
+    pub lines: Vec<u64>
+}
+
+priv fn builder_msg(move msg: BuilderMsg) -> Msg { to_buying(.Builder(move msg)) }
+
+priv fn builder_start(move lines: Vec<DraftLine>) -> Builder { Builder { lines: move lines } }
+
+priv fn builder_products(s: Builder) -> Vec<str> {
+    let ids: Vec<str> = [line.product.clone() for line in s.lines]
+    ids.sort_by { a, b => std.text.cmp(a, b) }
+    ids
+}
+
+priv fn builder_reads(s: Builder) -> Vec<Read> {
+    let reads: Vec<Read> = [.Buying(.Blocked), .Suppliers]
+    if !s.lines.is_empty() { reads.push(.Buying(.Lines { ids: builder_products(s) })) }
+    if !s.settled.is_empty() { reads.push(.Matches { query: s.settled.clone(), limit: BUILDER_RESULTS }) }
+    reads
+}
+
+priv fn builder_answered(mut s: Builder, m: Model) {
+    if !s.lines.is_empty() {
+        if m.answer(.Buying(.Lines { ids: builder_products(s) })) is .Some(.Buying(.Lines(facts))) {
+            s.facts = [fact.clone() for fact in facts]
+        }
+    }
+    if s.settled.is_empty() {
+        s.found.clear()
+    } else if m.answer(.Matches { query: s.settled.clone(), limit: BUILDER_RESULTS }) is .Some(.Products(products)) {
+        let found: Vec<FoundProduct> = []
+        for one in products {
+            let entity = one.product.entity.clone()
+            found.push(FoundProduct {
+                id: one.product.id.text.clone()
+                name: entity.name.text.clone()
+                strength: entity.strength.clone() ?? ""
+                category: one.category.entity.name.text.clone()
+                price: shop.format_price(entity.purchase_price)
+                tracks_packs: one.category.entity.tracks_packs
+            })
+        }
+        s.found = move found
+    }
+}
+
+priv fn builder_fact(s: Builder, product: str) -> Option<view BuilderFact> {
+    for i in 0..s.facts.len() {
+        if s.facts[i].id == product { return .Some(s.facts[i]) }
+    }
+    .None
+}
+
+priv fn builder_suppliers(m: Model) -> Vec<shop.Saved<shop.Supplier>> {
+    match m.answer(.Suppliers) {
+        .Some(.Suppliers(found)) => [one.clone() for one in found]
+        _ => []
+    }
+}
+
+priv fn supplier_called(suppliers: [shop.Saved<shop.Supplier>], id: str) -> Option<str> {
+    for one in suppliers {
+        if one.id.text == id { return .Some(one.entity.name.text.clone()) }
+    }
+    .None
+}
+
+priv fn line_supplier(s: Builder, line: DraftLine, suppliers: [shop.Saved<shop.Supplier>]) -> Option<str> {
+    let wanted: Option<str> = match line.supplier {
+        .Some(id) => .Some(id.clone())
+        .None => match builder_fact(s, line.product) {
+            .Some(fact) => fact.learned.clone()
+            .None => .None
+        }
+    }
+    let .Some(id) = wanted else { return .None }
+    if supplier_called(suppliers, id) is .Some(_) { .Some(id.clone()) } else { .None }
+}
+
+/// The lines by supplier: those without one first, then by supplier name.
+priv fn builder_groups(s: Builder, suppliers: [shop.Saved<shop.Supplier>]) -> Vec<DraftGroup> {
+    let groups: Vec<DraftGroup> = []
+    for i in 0..s.lines.len() {
+        if builder_fact(s, s.lines[i].product) is .None { continue }
+        let supplier = line_supplier(s, s.lines[i], suppliers)
+        let at: Option<u64> = .None
+        for g in 0..groups.len() {
+            if groups[g].supplier == supplier { at = .Some(g) }
+        }
+        match at {
+            .Some(g) => groups[g].lines.push(i)
+            .None => {
+                let title: str = match supplier {
+                    .Some(id) => supplier_called(suppliers, id) ?? ""
+                    .None => "Needs a supplier"
+                }
+                groups.push(DraftGroup { supplier: supplier.clone(), title, lines: [i] })
+            }
+        }
+    }
+    groups.sort_by { a, b =>
+        if a.supplier.is_none() { .Less }
+        else if b.supplier.is_none() { .Greater }
+        else { std.text.cmp(std.text.lower(a.title), std.text.lower(b.title)) }
+    }
+    groups
+}
+
+priv fn draft_quantity(line: DraftLine) -> Option<u64> {
+    let .Some(n) = inventory.parse_count(line.quantity) else { return .None }
+    if n >= 1 { .Some(n) } else { .None }
+}
+
+priv fn draft_cost(s: Builder, line: DraftLine) -> Option<shop.Money> {
+    let .Some(quantity) = draft_quantity(line) else { return .None }
+    let .Some(fact) = builder_fact(s, line.product) else { return .None }
+    let .Some(price) = fact.purchase_price else { return .None }
+    .Some(inventory.estimated_cost(quantity, line.measure, shop.Positive.new(std.num.max(fact.units_per_pack, 1)), price))
+}
+
+priv fn draft_total(s: Builder, lines: [u64]) -> shop.Money {
+    let sum: u64 = 0
+    for i in lines {
+        if draft_cost(s, s.lines[i]) is .Some(cost) { sum = sum.saturating_add(cost.paisa) }
+    }
+    shop.Money { paisa: sum }
+}
+
+/// The choices under a supplier field: the matching suppliers, and `Add` for a new name.
+pub struct SupplierChoices {
+    pub ids: Vec<str>
+    pub names: Vec<str>
+    pub create: Option<str>
+}
+
+priv fn supplier_choices(typed: str, selected: str, suppliers: [shop.Saved<shop.Supplier>], can_create: bool) -> SupplierChoices {
+    let term: str = typed.trim().clone()
+    let searching = !term.is_empty() && term != selected
+    let wanted: str = std.text.lower(term)
+    let ids: Vec<str> = []
+    let names: Vec<str> = []
+    let taken = false
+    for one in suppliers {
+        let name: str = std.text.lower(one.entity.name.text)
+        if name == wanted { taken = true }
+        if !searching || name.contains(wanted) {
+            let id: str = one.id.text.clone()
+            ids.push(move id)
+            names.push(name_of(one.entity.name))
+        }
+    }
+    let create: Option<str> = .None
+    if can_create && searching && !taken {
+        names.push("Add “$term”")
+        create = .Some(term)
+    }
+    SupplierChoices { ids, names, create }
+}
+
+/// The lines a supplier field speaks for.
+priv fn pick_products(s: Builder, key: str, suppliers: [shop.Saved<shop.Supplier>]) -> Vec<str> {
+    if !key.is_empty() { return [key.clone()] }
+    let products: Vec<str> = []
+    for line in s.lines {
+        if line_supplier(s, line, suppliers) is .None { products.push(line.product.clone()) }
+    }
+    products
+}
+
+priv fn pick_selected(s: Builder, key: str, suppliers: [shop.Saved<shop.Supplier>]) -> str {
+    for line in s.lines {
+        if line.product == key {
+            let .Some(id) = line_supplier(s, line, suppliers) else { return "" }
+            return supplier_called(suppliers, id) ?? ""
+        }
+    }
+    ""
+}
+
+priv fn builder_assign(mut s: Builder, products: [str], id: str) {
+    for line in mut s.lines {
+        for one in products {
+            if one == line.product { line.supplier = .Some(id.clone()) }
+        }
+    }
+}
+
+priv fn builder_add(mut s: Builder, at: u64, mut t: Turn) {
+    if at >= s.found.len() { return }
+    let product = s.found[at].clone()
+    s.query = ""
+    s.settled = ""
+    s.serial += 1
+    s.found.clear()
+    s.results = kit.ListState {}
+    for line in s.lines {
+        if line.product == product.id {
+            t.toast("${product.name} is already on this order")
+            return
+        }
+    }
+    s.lines.push(DraftLine { product: product.id.clone(), quantity: "1", measure: if product.tracks_packs { .Pack } else { .Unit } })
+}
+
+priv fn builder_supplier_list(mut s: Builder, key: str, msg: kit.ListMsg, m: Model, mut t: Turn) {
+    let suppliers = builder_suppliers(m)
+    let selected = pick_selected(s, key, suppliers.view_of())
+    let pick = match std.mem.take(mut s.pick) {
+        .Some(open) => if open.key == key { open.clone() } else { SupplierPick { key: key.clone(), typed: selected.clone(), list: kit.ListState {} } }
+        .None => SupplierPick { key: key.clone(), typed: selected.clone(), list: kit.ListState {} }
+    }
+    let choices = supplier_choices(pick.typed, selected, suppliers.view_of(), !buying_blocked(m))
+    let chosen = pick.list.apply(msg, choices.names.len())
+    let .Some(i) = chosen else {
+        if pick.list.open { s.pick = .Some(move pick) }
+        return
+    }
+    let products = pick_products(s, key, suppliers.view_of())
+    if i < choices.ids.len() {
+        builder_assign(mut s, products.view_of(), choices.ids[i])
+    } else if choices.create is .Some(name) && s.waiting is .Nothing {
+        s.waiting = .Supplier { products: move products, name: name.clone() }
+        t.run(.Buying(.SaveSupplier { existing: .None, name: name.clone(), phone: "", note: "" }))
+    }
+}
+
+/// Saves the next supplier's draft, or finishes when none is left.
+priv fn builder_next(mut s: Builder, m: Model, mut t: Turn) -> BuilderExit {
+    let suppliers = builder_suppliers(m)
+    for group in builder_groups(s, suppliers.view_of()) {
+        let .Some(supplier) = group.supplier else { continue }
+        let lines: Vec<inventory.OrderEntry> = []
+        let products: Vec<str> = []
+        for i in group.lines {
+            let line = s.lines[i]
+            products.push(line.product.clone())
+            lines.push(inventory.OrderEntry { product_id: shop.Id.new(line.product), quantity: line.quantity.clone(), measure: line.measure })
+        }
+        s.waiting = .Order { products: move products }
+        t.run(.Buying(.CreateOrder { supplier: supplier.clone(), lines: move lines }))
+        return .Stay
+    }
+    s.waiting = .Nothing
+    let n = s.created.len()
+    t.toast("${counted(n, "draft order")} created")
+    .Created(std.mem.take(mut s.created))
+}
+
+priv fn builder_ready(s: Builder, m: Model) -> bool {
+    if buying_blocked(m) || !(s.waiting is .Nothing) || s.lines.is_empty() { return false }
+    let suppliers = builder_suppliers(m)
+    for line in s.lines {
+        if draft_quantity(line) is .None || builder_fact(s, line.product) is .None { return false }
+        if line_supplier(s, line, suppliers.view_of()) is .None { return false }
+    }
+    true
+}
+
+priv fn builder_update(mut s: Builder, msg: BuilderMsg, m: Model, mut t: Turn) -> BuilderExit {
+    match msg {
+        .Query(text) => {
+            s.query = text.clone()
+            s.serial += 1
+            s.results.restart()
+            s.results.open = !text.trim().is_empty()
+            s.pick = .None
+            t.after(BUILDER_DEBOUNCE_MS, .Screen(.Buying(.Builder(.Settled(s.serial)))))
+        }
+        .Settled(serial) => {
+            if serial == s.serial { s.settled = s.query.trim().clone() }
+        }
+        .Results(own) => {
+            if s.results.apply(own, s.found.len()) is .Some(at) { builder_add(mut s, at, mut t) }
+        }
+        .Quantity(product, text) => {
+            for line in mut s.lines {
+                if line.product == product { line.quantity = digits(text, 9) }
+            }
+        }
+        .Unit(product, unit) => {
+            for line in mut s.lines {
+                if line.product == product { line.measure = if unit == 0 { .Pack } else { .Unit } }
+            }
+        }
+        .Remove(product) => s.lines.retain({ line => line.product != product })
+        .SupplierTyped(key, text) => {
+            let suppliers = builder_suppliers(m)
+            let selected = pick_selected(s, key, suppliers.view_of())
+            // The field opens showing the supplier it has, and typing starts over.
+            let typed: str = text.clone()
+            let fresh = !(s.pick is .Some(open) && open.key == key)
+            if fresh && !selected.is_empty() && text.starts_with(selected) {
+                let rest: view str = text[selected.len()..]
+                typed = "$rest"
+            }
+            s.results.open = false
+            s.pick = .Some(SupplierPick { key: key.clone(), typed, list: kit.ListState { open: true } })
+        }
+        .SupplierList(key, own) => builder_supplier_list(mut s, key, own, m, mut t)
+        .Create => {
+            if builder_ready(s, m) {
+                s.created.clear()
+                return builder_next(mut s, m, mut t)
+            }
+        }
+        .Close => return .Close
+    }
+    .Stay
+}
+
+priv fn builder_done(mut s: Builder, outcome: Outcome, m: Model, mut t: Turn) -> BuilderExit {
+    let waiting = std.mem.replace(mut s.waiting, .Nothing)
+    if outcome is .Failed { message, .. } {
+        t.toast(message)
+        return .Stay
+    }
+    let .Saved { id } = outcome else { return .Stay }
+    match move waiting {
+        .Supplier { products, name } => {
+            builder_assign(mut s, products.view_of(), id)
+            t.toast("$name added")
+        }
+        .Order { products } => {
+            s.created.push(id.clone())
+            s.lines.retain({ line => !products.contains(line.product) })
+            return builder_next(mut s, m, mut t)
+        }
+        .Nothing => {}
+    }
+    .Stay
+}

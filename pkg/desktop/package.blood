@@ -16,6 +16,7 @@ Package {
         Dep { name: "insights", caps: [.Clock] }
         Dep { name: "inventory", caps: [.Clock, .Random] }
         Dep { name: "kit", caps: [.Env, .Fs, .Process], allow_ffi: true }
+        Dep { name: "purchasing", caps: [.Clock] }
         Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Net, .Process], allow_ffi: true }
         Dep { name: "receipt", caps: [.Clock] }
         Dep { name: "remote", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
