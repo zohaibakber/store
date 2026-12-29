@@ -17,7 +17,7 @@ pub enum InsightsRead {
 }
 
 pub enum InsightsAnswer {
-    RecentInvoices(inventory.History<inventory.Invoice>)
+    RecentInvoices(Vec<RecentLine>)
     Summary(Option<insights.Summary>)
     Products(Option<Vec<insights.ProductInsight>>)
     Restock(Option<analytics.RestockPage>)
@@ -33,13 +33,38 @@ pub fn insights_tags(read: InsightsRead) -> Vec<Tag> {
     }
 }
 
-pub fn insights_answer(read: InsightsRead, forecasts: Forecasts) -> InsightsAnswer needs { sql.Db } fails { sql.Error } {
+pub fn insights_answer(read: InsightsRead, forecasts: Forecasts) -> InsightsAnswer needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     match read {
-        .RecentInvoices { limit } => .RecentInvoices(inventory.invoice_history(limit, .None)?),
+        .RecentInvoices { limit } => .RecentInvoices(recent_lines(limit)?),
         .Summary => .Summary(forecasts.latest.summary()),
         .Products { ids } => .Products(forecasts.latest.products(ids.view_of())),
         .Restock { filter, cursor, limit } => .Restock(forecasts.latest.restock_page(filter.clone(), cursor, limit)),
         .Activity => .Activity { activity: forecasts.activity(), failed: forecasts.failed() },
         .Policy => .Policy(kept_policy()?),
     }
+}
+
+/// One of the latest sales as the dashboard words it.
+pub struct RecentLine {
+    pub id: str
+    pub number: str
+    pub customer: Option<str>
+    pub total: str
+    pub when: str
+}
+
+priv fn recent_lines(limit: u64) -> Vec<RecentLine> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_millis()
+    let lines: Vec<RecentLine> = []
+    for found in inventory.invoice_history(limit, .None)?.rows {
+        let saved = found.invoice
+        lines.push(RecentLine {
+            id: saved.id.text.clone()
+            number: "#${shop.format_order_number(saved.entity.invoice_number)}"
+            customer: saved.entity.customer_name.clone()
+            total: money(saved.entity.total)
+            when: ago_text(saved.stamp.created_at, now)
+        })
+    }
+    lines
 }

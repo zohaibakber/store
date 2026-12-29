@@ -1,0 +1,109 @@
+namespace desktop
+
+priv struct Planning {
+    priv service_level: f64
+    /// The whole-number fields, in the order of [[planning_fields]].
+    priv fields: Vec<str>
+    priv busy: bool = false
+}
+
+pub enum PlanningMsg {
+    Typed(u64, str)
+    Step(u64, bool)
+    ServiceLevel(u64)
+    Reset
+    Save
+    Close
+}
+
+priv struct PlanningField {
+    priv label: str
+    priv detail: str
+    priv unit: str
+    priv min: u64
+    priv max: u64
+}
+
+priv const REORDER_FIELDS: u64 = 3
+
+priv fn planning_fields() -> Vec<PlanningField> {
+    [
+        PlanningField { label: "Supplier lead time", detail: "Days between placing an order and stock on the shelf.", unit: "days", min: 0, max: 90 }
+        PlanningField { label: "Order cover", detail: "How long each order should last after it arrives.", unit: "days", min: 1, max: 120 }
+        PlanningField { label: "Minimum on shelf", detail: "Reorder below this, unless stock already lasts a full order cycle.", unit: "units", min: 0, max: 10_000 }
+        PlanningField { label: "Expiry warning", detail: "How early to flag batches that are about to expire.", unit: "days", min: 7, max: 365 }
+        PlanningField { label: "Dead stock after", detail: "Days without a sale before stock counts as not selling.", unit: "days", min: 14, max: 365 }
+        PlanningField { label: "Overstock beyond", detail: "Cover above this counts as overstocked.", unit: "days", min: 30, max: 730 }
+    ]
+}
+
+priv fn planning_values(policy: insights.StockPolicy) -> Vec<str> {
+    ["${policy.lead_days}", "${policy.cover_days}", "${policy.minimum_units}", "${policy.expiry_warning_days}", "${policy.dead_stock_days}", "${policy.overstock_days}"]
+}
+
+priv fn planning_start(policy: insights.StockPolicy) -> Planning {
+    Planning { service_level: policy.service_level, fields: planning_values(policy) }
+}
+
+/// A field's number, kept within its bounds. An unreadable one keeps the default.
+priv fn planning_number(p: Planning, index: u64) -> u64 {
+    let field = planning_fields()
+    let fallback = planning_values(insights.DEFAULT_STOCK_POLICY)
+    let typed: str = p.fields[index].trim().clone()
+    let value = std.text.parse_u64(typed) ?? std.text.parse_u64(fallback[index]) ?? 0
+    std.num.clamp(value, field[index].min, field[index].max)
+}
+
+priv fn planning_policy(p: Planning) -> insights.StockPolicy {
+    insights.StockPolicy {
+        lead_days: planning_number(p, 0)
+        cover_days: planning_number(p, 1)
+        service_level: p.service_level
+        minimum_units: planning_number(p, 2)
+        expiry_warning_days: planning_number(p, 3)
+        dead_stock_days: planning_number(p, 4)
+        overstock_days: planning_number(p, 5)
+    }
+}
+
+priv fn planning_update(move p: Planning, msg: PlanningMsg, mut t: Turn) -> Option<Planning> {
+    let p = move p
+    match msg {
+        .Typed(index, value) => {
+            if value.len() <= 5 && all_digits(value) { p.fields[index] = value.clone() }
+        }
+        .Step(index, up) => {
+            let now = planning_number(p, index)
+            let next = if up { now + 1 } else { now.saturating_sub(1) }
+            let fields = planning_fields()
+            p.fields[index] = "${std.num.clamp(next, fields[index].min, fields[index].max)}"
+        }
+        .ServiceLevel(index) => p.service_level = SERVICE_LEVELS[index]
+        .Reset => return .Some(planning_start(insights.DEFAULT_STOCK_POLICY))
+        .Save => {
+            if !p.busy {
+                p.busy = true
+                t.run(.Keep { key: STOCK_POLICY.clone(), value: std.json.encode(planning_policy(p)) })
+            }
+        }
+        .Close => return .None
+    }
+    .Some(move p)
+}
+
+priv const SERVICE_LEVELS: [f64; 4] = [0.9, 0.95, 0.975, 0.99]
+
+priv fn service_level_index(level: f64) -> u64 {
+    let best: u64 = 0
+    for i in 1u64..4 {
+        if std.f64.abs(SERVICE_LEVELS[i] - level) < std.f64.abs(SERVICE_LEVELS[best] - level) { best = i }
+    }
+    best
+}
+
+priv fn all_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
+}
