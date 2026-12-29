@@ -1,0 +1,158 @@
+namespace analytics
+
+priv const SETTLE_MILLIS: u64 = 750
+priv const MIN_GAP_MILLIS: u64 = 5_000
+/// How long after the first request the first run waits, so that opening the app comes first.
+priv const START_MILLIS: u64 = 2_000
+priv const RETRY_MILLIS: u64 = 5_000
+priv const RETRIES: u64 = 2
+
+pub const FAILURE_MESSAGE: str = "The insights could not be recalculated."
+
+@derive(Copy, Eq, Show)
+pub enum Activity { Idle, Building, Refreshing }
+
+/// What a run was made from.
+@derive(Eq, Show)
+priv struct Made { priv context: Context, priv today: i64 }
+
+/// When to run again. Tell it what the screens ask for, what changed and how each run went, and it
+/// says when the next one is due. All instants are milliseconds since 1970.
+@derive(Eq, Show)
+pub struct Schedule {
+    priv wanted: Option<Context>
+    priv wanted_at: u64
+    /// Since when the latest run, or the one being made, has not shown the newest records.
+    priv stale_since: Option<u64>
+    priv made: Option<Made>
+    priv running: bool
+    priv finished_at: Option<u64>
+    priv failures: u64
+    /// Whether the retries of some run were all spent and none has succeeded since.
+    priv gave_up: bool
+}
+
+pub fn Schedule.new() -> Schedule {
+    Schedule {
+        wanted: .None
+        wanted_at: 0
+        stale_since: .None
+        made: .None
+        running: false
+        finished_at: .None
+        failures: 0
+        gave_up: false
+    }
+}
+
+priv fn Schedule.mark_stale(mut s: Schedule, now: u64) {
+    if s.stale_since.is_none() { s.stale_since = .Some(now) }
+}
+
+/// Once the retries are spent, only a new request or change starts another round.
+priv fn Schedule.try_again(mut s: Schedule, now: u64) {
+    if s.failures <= RETRIES { return }
+    s.failures = 0
+    s.mark_stale(now)
+}
+
+/// A screen read the figures. Call it on every read, so a new day, policy or time zone is noticed.
+pub fn Schedule.asked(mut s: Schedule, context: Context, now: u64) {
+    if s.wanted != .Some(context) {
+        s.wanted = .Some(context)
+        s.wanted_at = now
+        s.failures = 0
+    } else {
+        s.try_again(now)
+    }
+    if s.made is .Some(made) && !s.running && made.today != insights.day_of(now, context.utc_offset_minutes) {
+        s.mark_stale(now)
+    }
+}
+
+/// The records changed. A change that moved only the outbox, or records no figure is made from, asks
+/// for nothing.
+pub fn Schedule.noticed(mut s: Schedule, notice: replica.Notice, now: u64) {
+    let matters = match notice.changed {
+        .Everything => true,
+        .Records { keys } => keys.view_of().any { key => counts(key.entity) },
+    }
+    if !matters { return }
+    s.try_again(now)
+    s.mark_stale(now)
+}
+
+priv fn counts(entity: shop.Entity) -> bool {
+    match entity {
+        .Category | .Product | .Batch | .Invoice | .InvoiceItem | .PurchaseOrder | .PurchaseOrderItem => true,
+        .StockMovement | .Supplier => false,
+    }
+}
+
+priv fn earlier(a: Option<u64>, b: u64) -> Option<u64> {
+    match a {
+        .Some(at) => .Some(std.num.min(at, b)),
+        .None => .Some(b),
+    }
+}
+
+/// When the next run should start, or `.None` when nothing is owed. A day that turns while the app
+/// is open is owed at local midnight.
+pub fn Schedule.due_at(s: Schedule) -> Option<u64> {
+    let .Some(wanted) = s.wanted else { return .None }
+    if s.running { return .None }
+    if s.failures > 0 {
+        if s.failures > RETRIES { return .None }
+        return .Some((s.finished_at ?? 0) + RETRY_MILLIS)
+    }
+    let since: Option<u64> = s.stale_since
+    if s.made is .Some(made) {
+        if made.context != wanted { since = earlier(since, s.wanted_at) }
+        let midnight = insights.day_start(made.today + 1, made.context.utc_offset_minutes)
+        since = earlier(since, midnight.to_u64())
+    } else {
+        since = earlier(since, s.wanted_at)
+    }
+    let .Some(at) = since else { return .None }
+    match s.finished_at {
+        .Some(finished) => .Some(std.num.max(at, finished + MIN_GAP_MILLIS) + SETTLE_MILLIS),
+        .None => .Some(at + START_MILLIS),
+    }
+}
+
+/// Call when [[analytics.Schedule.due_at]] has passed, and compute what it returns. `.None` when no
+/// screen has asked for anything.
+pub fn Schedule.start(mut s: Schedule) -> Option<Context> {
+    let .Some(context) = s.wanted else { return .None }
+    s.running = true
+    s.stale_since = .None
+    .Some(context)
+}
+
+pub fn Schedule.finished(mut s: Schedule, run: Run, now: u64) {
+    s.made = .Some(Made { context: run.context(), today: run.today() })
+    s.running = false
+    s.finished_at = .Some(now)
+    s.failures = 0
+    s.gave_up = false
+}
+
+pub fn Schedule.failed(mut s: Schedule, now: u64) {
+    s.running = false
+    s.finished_at = .Some(now)
+    s.failures += 1
+    if s.failures > RETRIES { s.gave_up = true }
+    s.mark_stale(now)
+}
+
+/// Whether the screens should show [[analytics.FAILURE_MESSAGE]].
+pub fn Schedule.has_failed(s: Schedule) -> bool { s.gave_up }
+
+pub fn Schedule.activity(s: Schedule, now: u64) -> Activity {
+    let owed = match s.due_at() {
+        .Some(at) => at <= now + MIN_GAP_MILLIS + SETTLE_MILLIS,
+        .None => false,
+    }
+    if !s.running && !owed { return .Idle }
+    if s.made.is_some() { .Refreshing } else { .Building }
+}

@@ -99,7 +99,7 @@ pub fn Theme.of(a: Appearance, system_dark: bool) -> Theme {
 }
 
 /// Whether the desktop asks for dark: Windows `AppsUseLightTheme`, or Linux `GTK_THEME` / GNOME.
-pub fn system_dark() -> bool needs { std.sys.Env, std.sys.Process } {
+pub fn system_dark() -> bool needs { std.sys.Env, std.sys.Process, KitWinSys } {
     if std.os.target() is .Windows { return win_system_dark() }
     if std.sys.Env.var("GTK_THEME") is .Some(name) && name.ends_with(":dark") { return true }
     let cmd = std.sys.command("gsettings")
