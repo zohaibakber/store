@@ -1,0 +1,250 @@
+namespace desktop
+
+priv const SUMMARY_W: f32 = 320.0
+priv const WIDE: f32 = 1040.0
+
+priv fn sale_wide(page: f32) -> bool { page >= WIDE }
+
+priv fn sale_book(m: Model) -> Option<SaleBook> {
+    let .Some(at) = m.drafts.book_of(sale_owner(m)) else { return .None }
+    if m.drafts.books[at].open.is_empty() { .None } else { .Some(m.drafts.books[at].clone()) }
+}
+
+priv fn sale_new_draw(s: NewSale, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let page = kit.page_width(v.width())
+    let w = page - 2.0 * kit.PAGE_PAD
+    let .Some(book) = sale_book(m) else {
+        v.col("sale", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+            kit.skeleton(mut v, "search", .Fill, kit.CONTROL, t)
+            kit.skeleton(mut v, "items", .Fill, 160.0, t)
+        }
+        return
+    }
+    let draft = book.open[book.current()].clone()
+    let sheet = sale_sheet(m, draft)
+    v.col("sale", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        sale_tabs(s, m, mut v, t, book, w)
+        sale_search(s, m, mut v, t, w)
+        if sale_wide(page) {
+            v.row("content", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+                v.col("main", ui.Box { w: .Fixed { pt: w - SUMMARY_W - 16.0 }, h: .Hug }) { mut v => sale_items(s, m, mut v, t, sheet, book, draft, w - SUMMARY_W - 16.0) }
+                v.col("side", ui.Box { w: .Fixed { pt: SUMMARY_W }, h: .Hug }) { mut v => sale_summary(s, m, mut v, t, sheet, draft, false) }
+            }
+        } else {
+            v.col("content", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+                v.col("main", ui.Box { h: .Hug }) { mut v => sale_items(s, m, mut v, t, sheet, book, draft, w) }
+                v.col("side", ui.Box { h: .Hug }) { mut v => sale_summary(s, m, mut v, t, sheet, draft, true) }
+            }
+        }
+    }
+    sale_shortcuts(mut v)
+}
+
+priv fn sale_shortcuts(mut v: ui.View<Msg>) {
+    v.key(.Enter, ui.Mods { cmd: true }, to_sale(.Complete))
+    v.key(.Char { ch: '/' }, ui.Mods {}, to_sale(.FocusSearch))
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, to_sale(.Hold))
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, to_sale(.DiscardShown))
+    v.key(.Tab, ui.Mods { cmd: true }, to_sale(.Cycle { back: false }))
+    v.key(.Tab, ui.Mods { cmd: true, shift: true }, to_sale(.Cycle { back: true }))
+    for i in 0..MAX_SALE_DRAFTS {
+        v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { opt: true }, to_sale(.Jump(i)))
+    }
+}
+
+/// The sales held open, once there is more than the one being typed.
+priv fn sale_tabs(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, book: SaleBook, w: f32) {
+    if book.open.len() < 2 { return }
+    let each = std.num.min((w - 8.0 * (book.open.len().to_f32() - 1.0)) / book.open.len().to_f32(), 184.0)
+    v.row("tabs", ui.Box { h: .Fixed { pt: kit.CONTROL }, gap: 8.0, align: .Center }) { mut v =>
+        for i in 0..book.open.len() {
+            let draft = book.open[i].clone()
+            let id = draft.id.clone()
+            let on = draft.id == book.active
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                let label = kit.fit(mut v, draft.label(), kit.TEXT_SM, .Medium, each - kit.CONTROL_SM - 24.0)
+                kit.button(mut v, "tab", label, kit.ButtonSpec { kind: if on { .Default } else { .Outline } }, t, to_sale(.Show(id.clone())))
+                v.on_key(.Delete, ui.Mods {}, to_sale(.Discard(id.clone())))
+                kit.icon_button(mut v, "discard", "Discard ${draft.label()}", .Cancel01, .Sm, .Ghost, t, to_sale(.Discard(id.clone())))
+            }
+        }
+    }
+}
+
+priv fn sale_search(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let found = sale_suggestions(s, m)
+    let (_, term) = sale_query(s.query)
+    let loading = !term.is_empty() && s.shown.is_empty()
+    let state = if loading { kit.ListState { open: false, ..s.list } } else { s.list }
+    let heading = if term.is_empty() { "Recent products" } else { "" }
+    kit.picker(mut v, "search", "Search products to add…", s.query, found.len(), state, w, heading, "No matching products.", t,
+        { mut v, i => sale_option(mut v, t, found[i], w - 24.0) },
+        { move text => to_sale(.Query(text)) },
+        { msg => to_sale(.Found(msg)) })
+    kit.text(mut v, "hint", "Type 3* before a name to add 3 at once.", kit.TEXT_XS, .Regular, t.muted_fg)
+}
+
+priv fn sale_option(mut v: ui.View<Msg>, t: kit.Theme, item: Suggestion, w: f32) {
+    let price_w: f32 = if item.found is .Some(_) { 96.0 } else { 0.0 }
+    let stock_w: f32 = if item.found is .Some(_) { 104.0 } else { 0.0 }
+    let room = w - price_w - stock_w - 16.0
+    let strength = item.strength ?? ""
+    let name = kit.fit(mut v, item.name, kit.TEXT_SM, .Regular, room * 0.6)
+    let used = kit.measure(mut v, name, kit.TEXT_SM, .Regular)
+    v.row("name", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        kit.text(mut v, "text", name, kit.TEXT_SM, .Regular, t.fg)
+        let left = room - used - 8.0
+        if !strength.is_empty() { kit.clipped(mut v, "strength", strength, left * 0.5, kit.TEXT_SM, .Regular, t.muted_fg) }
+        kit.clipped(mut v, "category", item.category, left * 0.45, kit.TEXT_XS, .Regular, t.muted_fg)
+    }
+    if item.found is .Some((price, stock)) {
+        v.row("price", ui.Box { w: .Fixed { pt: price_w }, h: .Hug, justify: .End }) { mut v =>
+            kit.clipped(mut v, "n", shop.format_price(price), price_w, kit.TEXT_SM, .Regular, t.muted_fg)
+        }
+        v.row("stock", ui.Box { w: .Fixed { pt: stock_w }, h: .Hug, justify: .End }) { mut v =>
+            let words = if stock == 0 { "Out of stock" } else { "${shop.format_count(stock.to_i64())} in stock" }
+            kit.clipped(mut v, "n", words, stock_w, kit.TEXT_SM, .Regular, if stock == 0 { t.destructive_fg } else { t.muted_fg })
+        }
+    }
+}
+
+priv fn sale_total_row(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str) {
+    v.row(key, ui.Box { h: .Hug, align: .Center }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_SM, .Regular, t.muted_fg)
+        v.space()
+        kit.text(mut v, "value", value, kit.TEXT_SM, .Regular, t.fg)
+    }
+}
+
+priv fn sale_summary(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, sheet: Sheet, draft: SaleDraft, wide_fields: bool) {
+    let completing = s.busy == draft.id
+    kit.card(mut v, "summary", "Summary", t) { mut v =>
+        if wide_fields {
+            v.row("fields", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+                sale_customer(mut v, t, draft)
+                sale_discount(mut v, t, sheet, draft)
+            }
+        } else {
+            v.col("fields", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+                sale_customer(mut v, t, draft)
+                sale_discount(mut v, t, sheet, draft)
+            }
+        }
+        kit.rule(mut v, "rule", t)
+        sale_total_row(mut v, t, "subtotal", "Subtotal", sale_money(sheet.subtotal))
+        let off = sheet.subtotal.saturating_sub(sheet.total)
+        sale_total_row(mut v, t, "discount", "Discount", if off > 0 { "−${sale_money(off)}" } else { "—" })
+        v.row("total", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            kit.text(mut v, "label", "Total", kit.TEXT_BASE, .Medium, t.fg)
+            v.space()
+            kit.text(mut v, "value", sale_money(sheet.total), kit.TEXT_2XL, .Medium, t.fg)
+        }
+        kit.button(mut v, "complete", if completing { "Completing…" } else if sheet.ready { "Complete sale   Ctrl Enter" } else { "Complete sale" }, kit.ButtonSpec { kind: .Default, size: .Lg, fill: true, disabled: completing || !sheet.ready }, t, to_sale(.Complete))
+    }
+}
+
+priv fn sale_customer(mut v: ui.View<Msg>, t: kit.Theme, draft: SaleDraft) {
+    v.col("customer", ui.Box { h: .Hug }) { mut v =>
+        kit.labelled(mut v, "field", "Customer", t) { mut v =>
+            kit.input(mut v, "control", "Walk-in customer", draft.customer, kit.FieldLook {}, t, { move text => to_sale(.Customer(text)) })
+        }
+    }
+}
+
+priv fn sale_discount(mut v: ui.View<Msg>, t: kit.Theme, sheet: Sheet, draft: SaleDraft) {
+    v.col("discount", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+        kit.labelled(mut v, "field", "Bulk discount", t) { mut v =>
+            v.row("line", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                kit.input(mut v, "control", "Bulk discount percentage", draft.discount, kit.FieldLook { numeric: true, invalid: !sheet.valid_discount }, t, { move text => to_sale(.Discount(text)) })
+                kit.text(mut v, "percent", "%", kit.TEXT_SM, .Regular, t.muted_fg)
+            }
+        }
+        if !sheet.valid_discount { problem(mut v, t, "error", "Enter a discount between 0% and 100%.") }
+    }
+}
+
+priv fn sale_parked_of(m: Model) -> Vec<Parked> { m.drafts.parked(sale_members(m), sale_owner(m)) }
+
+priv fn sale_parked_label(parked: [Parked]) -> str {
+    let one = parked[0].from.clone()
+    let same = true
+    for i in 0..parked.len {
+        if parked[i].from != one { same = false }
+    }
+    let sales = sale_counted(parked.len, "sale")
+    if same { "${parked[0].name}: $sales" } else { "Other staff: $sales" }
+}
+
+priv fn sale_new_actions(s: NewSale, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let .Some(book) = sale_book(m) else { return }
+    let draft = book.open[book.current()].clone()
+    let page = kit.page_width(v.width())
+    if !sale_wide(page) && !draft.lines.is_empty() {
+        let sheet = sale_sheet(m, draft)
+        kit.text(mut v, "total-label", "Total", kit.TEXT_SM, .Regular, t.muted_fg)
+        kit.text(mut v, "total", sale_money(sheet.total), kit.TEXT_LG, .Medium, t.fg)
+    }
+    let parked = sale_parked_of(m)
+    if !parked.is_empty() {
+        let label = kit.fit(mut v, sale_parked_label(parked.view_of()), kit.TEXT_SM, .Medium, 192.0)
+        kit.button(mut v, "parked", label, kit.ButtonSpec { icon: .Some(.UserGroup) }, t, to_sale(.Parked(true)))
+    }
+    let started = !draft.blank()
+    let enabled = started && book.can_open()
+    v.row("hold-wrap", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        let hold = v.scope_id().child("hold")
+        kit.button(mut v, "hold", "Hold sale", kit.ButtonSpec { disabled: !enabled, icon: .Some(.Pause) }, t, to_sale(.Hold))
+        let tip = if enabled { "Keep this sale open and start another  Ctrl+N" } else if started { SALE_DRAFT_LIMIT } else { "Add a product to this sale before holding it." }
+        kit.tooltip(mut v, "tip", hold.child("action"), tip, t)
+    }
+}
+
+priv fn sale_new_dialog(s: NewSale) -> Option<Dialog> {
+    if !s.discarding.is_empty() { .Some(.Confirm) } else if s.parked { .Some(.Form) } else { .None }
+}
+
+priv fn sale_new_focus(s: NewSale, m: Model) -> Option<ui.Id> {
+    if !s.discarding.is_empty() { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
+    if s.parked || sale_book(m) is .None { return .None }
+    .Some(sale_search_id())
+}
+
+priv fn sale_new_overlay(s: NewSale, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    if !s.discarding.is_empty() {
+        let .Some(book) = sale_book(m) else { return }
+        let .Some(i) = book.index_of(s.discarding) else { return }
+        let draft = book.open[i].clone()
+        let sheet = sale_sheet(m, draft)
+        let detail = if draft.lines.is_empty() {
+            "${draft.label()} has no items yet. It will not be saved."
+        } else {
+            "${draft.label()} has ${sale_counted(draft.lines.len(), "line")} worth ${sale_money(sheet.total)}. It will not be saved."
+        }
+        kit.dialog(mut v, Dialog.Confirm.key(), "Discard this sale?", t, to_sale(.Cancel)) { mut v =>
+            kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sale(.Cancel))
+            kit.button(mut v, "discard", "Discard", kit.ButtonSpec { kind: .Destructive, fill: true }, t, to_sale(.Confirm))
+        }
+    } else if s.parked {
+        let parked = sale_parked_of(m)
+        if parked.is_empty() { return }
+        kit.dialog(mut v, Dialog.Form.key(), sale_parked_label(parked.view_of()), t, to_sale(.Cancel)) { mut v =>
+            v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min(parked.len().to_f32() * 48.0, 384.0) } }) { mut v =>
+                for i in 0..parked.len() {
+                    let held = parked[i].from.clone()
+                    let id = parked[i].id.clone()
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, gap: 12.0, align: .Center }) { mut v =>
+                        v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            kit.clipped(mut v, "label", parked[i].label, 264.0, kit.TEXT_SM, .Regular, t.fg)
+                            kit.clipped(mut v, "who", "${parked[i].name} · ${sale_counted(parked[i].lines, "line")}", 264.0, kit.TEXT_XS, .Regular, t.muted_fg)
+                        }
+                        kit.button(mut v, "take", "Take over", kit.ButtonSpec { disabled: !s.taking.is_empty() }, t, to_sale(.TakeOver { from: held.clone(), id: id.clone() }))
+                    }
+                }
+            }
+        }
+    }
+}

@@ -141,7 +141,7 @@ priv fn with_lanes(config: Config) -> u8
     let drafts = SaleDrafts.kept() catch {
         e => {
             let _ = record(config.logs, "drafts failed to load: $e")
-            SaleDrafts { open: [] }
+            SaleDrafts.default()
         }
     }
     let code: u8 = 0

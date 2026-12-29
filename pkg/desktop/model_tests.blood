@@ -9,7 +9,7 @@ priv fn unlocked() -> staff.State {
 }
 
 priv fn started(state: staff.State) -> Model {
-    let m = Model.new(home(), .Light, false, SaleDrafts { open: [] })
+    let m = Model.new(home(), .Light, false, SaleDrafts.default())
     reply(mut m, .Gate, .Gate(state.clone()))
     m
 }

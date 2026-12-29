@@ -1,16 +1,48 @@
 namespace desktop
 
+pub const MAX_SALE_DRAFTS: u64 = 9
+pub const SALE_DRAFT_LIMIT: str = "9 sales are open. Complete or discard one first."
+
+@derive(std.Json)
+pub struct SaleLine {
+    pub key: u64
+    pub product: str
+    /// Empty takes the first to expire.
+    pub batch: str
+    /// As typed.
+    pub quantity: str
+    pub pack: bool
+    /// As typed. `.None` follows the product's price.
+    pub price: Option<str>
+}
+
+/// A sale begun. Its id becomes the invoice's, so issuing it twice makes one invoice.
 @derive(std.Json)
 pub struct SaleDraft {
     pub id: str
+    pub ordinal: u64
     pub customer: str
     pub discount: str
+    pub lines: Vec<SaleLine>
+}
+
+/// The sales one person has open. `owner` is empty while nobody signs in to this device with a PIN.
+@derive(std.Json)
+pub struct SaleBook {
+    pub owner: str
+    pub sequence: u64
+    pub active: str
+    pub open: Vec<SaleDraft>
 }
 
 /// Sales begun and not yet issued. They outlive the screen, and a restart: after changing them, keep
 /// them with [[SaleDrafts.keep]].
 @derive(std.Json, std.Default)
-pub struct SaleDrafts { pub open: Vec<SaleDraft> }
+pub struct SaleDrafts {
+    /// How many ids have been taken, which is what asks for a new one.
+    pub used: u64
+    pub books: Vec<SaleBook>
+}
 
 priv const SALE_DRAFTS: str = "sale-drafts"
 
@@ -20,6 +52,191 @@ pub fn SaleDrafts.keep(drafts: SaleDrafts, mut t: Turn) {
 
 /// The drafts of the last run, or none when they can't be read.
 pub fn SaleDrafts.kept() -> SaleDrafts needs { sql.Db } fails { sql.Error } {
-    let text = kept(SALE_DRAFTS)? ?? return SaleDrafts { open: [] }
-    std.json.decode<SaleDrafts>(text) catch { std.json.Bad { .. } => SaleDrafts { open: [] } }
+    let text = kept(SALE_DRAFTS)? ?? return SaleDrafts { used: 0, books: [] }
+    std.json.decode<SaleDrafts>(text) catch { std.json.Bad { .. } => SaleDrafts { used: 0, books: [] } }
+}
+
+pub fn SaleDraft.blank(draft: SaleDraft) -> bool { draft.lines.is_empty() && draft.customer.trim().is_empty() }
+
+pub fn SaleDraft.label(draft: SaleDraft) -> str {
+    let name = draft.customer.trim().clone()
+    if name.is_empty() { "Sale ${draft.ordinal}" } else { name }
+}
+
+priv fn sale_empty(id: str, ordinal: u64) -> SaleDraft {
+    SaleDraft { id: id.clone(), ordinal, customer: "", discount: "0", lines: [] }
+}
+
+pub fn SaleDrafts.book_of(drafts: SaleDrafts, owner: str) -> Option<u64> {
+    for i in 0..drafts.books.len() {
+        if drafts.books[i].owner == owner { return .Some(i) }
+    }
+    .None
+}
+
+pub fn SaleBook.index_of(book: SaleBook, id: str) -> Option<u64> {
+    for i in 0..book.open.len() {
+        if book.open[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Where the sale on show is in the book, which always has at least one.
+pub fn SaleBook.current(book: SaleBook) -> u64 { book.index_of(book.active) ?? 0 }
+
+pub fn SaleBook.held(book: SaleBook) -> u64 {
+    let n: u64 = 0
+    for draft in book.open {
+        if !draft.blank() { n += 1 }
+    }
+    n
+}
+
+priv fn sale_blank_index(book: SaleBook) -> Option<u64> {
+    for i in 0..book.open.len() {
+        if book.open[i].blank() { return .Some(i) }
+    }
+    .None
+}
+
+pub fn SaleBook.can_open(book: SaleBook) -> bool {
+    book.open.len() < MAX_SALE_DRAFTS || sale_blank_index(book) is .Some(_)
+}
+
+priv fn sale_next_ordinal(book: SaleBook) -> u64 {
+    let highest: u64 = 0
+    for draft in book.open { highest = std.num.max(highest, draft.ordinal) }
+    highest + 1
+}
+
+/// The book of `owner` with a sale on show, making one with the id `spare` when there is none.
+/// The answer is true when `spare` was taken.
+pub fn SaleDrafts.ensure(mut drafts: SaleDrafts, owner: str, spare: str) -> bool {
+    match drafts.book_of(owner) {
+        .None => {
+            drafts.books.push(SaleBook { owner: owner.clone(), sequence: 1, active: spare.clone(), open: [sale_empty(spare, 1)] })
+            drafts.used += 1
+            true
+        }
+        .Some(i) => {
+            if !drafts.books[i].open.is_empty() { return false }
+            drafts.books[i].open.push(sale_empty(spare, 1))
+            drafts.books[i].active = spare.clone()
+            drafts.used += 1
+            true
+        }
+    }
+}
+
+/// Puts another sale on show and keeps this one. Does nothing to a sale not yet begun.
+pub fn SaleDrafts.open(mut drafts: SaleDrafts, at: u64, spare: str) -> bool {
+    let current = drafts.books[at].current()
+    if drafts.books[at].open[current].blank() { return false }
+    if sale_blank_index(drafts.books[at]) is .Some(blank) {
+        drafts.books[at].active = drafts.books[at].open[blank].id.clone()
+        return true
+    }
+    if drafts.books[at].open.len() >= MAX_SALE_DRAFTS { return false }
+    let ordinal = sale_next_ordinal(drafts.books[at])
+    drafts.books[at].open.push(sale_empty(spare, ordinal))
+    drafts.books[at].active = spare.clone()
+    drafts.used += 1
+    true
+}
+
+/// Removes a sale, showing its neighbour. The last one leaves an empty sale with the id `spare`, or
+/// none until there is one.
+pub fn SaleDrafts.close(mut drafts: SaleDrafts, at: u64, id: str, spare: str) {
+    let .Some(found) = drafts.books[at].index_of(id) else { return }
+    let was_active = drafts.books[at].active == id
+    let _ = (try drafts.books[at].open.remove(found)).ok()
+    if drafts.books[at].open.is_empty() {
+        if spare.is_empty() { return }
+        drafts.books[at].open.push(sale_empty(spare, 1))
+        drafts.books[at].active = spare.clone()
+        drafts.used += 1
+    } else if was_active {
+        let next = std.num.min(found, drafts.books[at].open.len() - 1)
+        drafts.books[at].active = drafts.books[at].open[next].id.clone()
+    }
+}
+
+/// Moves a sale into another book, over its empty sale when it has one. False when that book is full.
+pub fn SaleDrafts.hand(mut drafts: SaleDrafts, from: u64, to: u64, id: str) -> bool {
+    if !drafts.books[to].can_open() { return false }
+    let .Some(found) = drafts.books[from].index_of(id) else { return false }
+    let draft = drafts.books[from].open.remove(found) catch { std.NotFound => return false }
+    if drafts.books[from].active == id && !drafts.books[from].open.is_empty() {
+        drafts.books[from].active = drafts.books[from].open[0].id.clone()
+    }
+    for i in 0..draft.lines.len() { draft.lines[i].key = drafts.books[to].sequence + i }
+    drafts.books[to].sequence += draft.lines.len()
+    drafts.books[to].active = draft.id.clone()
+    if sale_blank_index(drafts.books[to]) is .Some(blank) {
+        draft.ordinal = drafts.books[to].open[blank].ordinal
+        drafts.books[to].open[blank] = move draft
+    } else {
+        draft.ordinal = sale_next_ordinal(drafts.books[to])
+        drafts.books[to].open.push(move draft)
+    }
+    true
+}
+
+/// What the staff change did to the books: without PINs everybody's held sales come back to the
+/// person at the counter, and a new owner keeps what was begun before there were PINs. Sales that don't
+/// fit stay where they were until there is room.
+pub fn SaleDrafts.reclaim(mut drafts: SaleDrafts, owner: str, is_owner: bool) -> bool {
+    let .Some(mine) = drafts.book_of(owner) else { return false }
+    let changed = false
+    for other in 0..drafts.books.len() {
+        if other == mine { continue }
+        let unowned = owner.is_empty() || (is_owner && drafts.books[other].owner.is_empty() && drafts.books[mine].held() == 0)
+        if !unowned { continue }
+        let ids: Vec<str> = []
+        for draft in drafts.books[other].open {
+            if !draft.blank() { ids.push(draft.id.clone()) }
+        }
+        for id in ids {
+            if drafts.hand(other, mine, id) { changed = true }
+        }
+    }
+    changed
+}
+
+/// Adds `quantity` of a product, to its line on the sale when it has one that takes any batch.
+pub fn SaleDrafts.add(mut drafts: SaleDrafts, at: u64, product: str, quantity: u64) {
+    let d = drafts.books[at].current()
+    for i in 0..drafts.books[at].open[d].lines.len() {
+        if drafts.books[at].open[d].lines[i].product == product && drafts.books[at].open[d].lines[i].batch.is_empty() {
+            let had = inventory.parse_count(drafts.books[at].open[d].lines[i].quantity) ?? 0
+            drafts.books[at].open[d].lines[i].quantity = "${std.num.min(had + quantity, shop.MAX_AMOUNT)}"
+            return
+        }
+    }
+    let key = drafts.books[at].sequence
+    drafts.books[at].sequence += 1
+    drafts.books[at].open[d].lines.push(SaleLine { key, product: product.clone(), batch: "", quantity: "$quantity", pack: false, price: .None })
+}
+
+/// The sales left open by staff other than `owner`, in the order of `staff`.
+pub fn SaleDrafts.parked(drafts: SaleDrafts, staff: [staff.Member], owner: str) -> Vec<Parked> {
+    let out: Vec<Parked> = []
+    for member in staff {
+        let id = "${member.id}"
+        if id == owner { continue }
+        let .Some(at) = drafts.book_of(id) else { continue }
+        for draft in drafts.books[at].open {
+            if draft.blank() { continue }
+            out.push(Parked { from: id.clone(), name: member.name.clone(), id: draft.id.clone(), label: draft.label(), lines: draft.lines.len() })
+        }
+    }
+    out
+}
+
+pub struct Parked {
+    pub from: str
+    pub name: str
+    pub id: str
+    pub label: str
+    pub lines: u64
 }

@@ -1,0 +1,290 @@
+namespace desktop
+
+priv const COL_NO: f32 = 32.0
+priv const COL_BATCH: f32 = 112.0
+priv const COL_QTY: f32 = 152.0
+priv const COL_PRICE: f32 = 88.0
+priv const COL_TOTAL: f32 = 96.0
+priv const COL_REMOVE: f32 = 40.0
+priv const LINE_H: f32 = 48.0
+priv const DAY_MS: i64 = 86_400_000
+
+priv struct BatchChoice {
+    priv id: str
+    priv label: str
+}
+
+priv fn sale_stock_of(batch: shop.Batch, line: SaleLine, product: inventory.Product) -> u64 {
+    batch.stock().available(sale_measure(line), product.product.entity.units_per_pack)
+}
+
+/// The batches a line may be taken from: those with stock, and the one it names.
+priv fn sale_batches(product: inventory.Product, line: SaleLine) -> Vec<shop.Saved<shop.Batch>> {
+    let out: Vec<shop.Saved<shop.Batch>> = []
+    for batch in product.batches {
+        if sale_stock_of(batch.entity, line, product) > 0 || batch.id.text == line.batch { out.push(batch.clone()) }
+    }
+    out
+}
+
+priv fn sale_month(ms: u64, offset_minutes: i64) -> str {
+    let local = ms.to_i64() + offset_minutes * 60_000
+    std.time.format_civil(std.time.utc(std.time.Timestamp { ns: local * 1_000_000 }), "%b '%y")
+}
+
+priv fn sale_batch_label(batch: shop.Batch, offset_minutes: i64) -> str {
+    let month: Option<str> = match batch.expires_at {
+        .Some(at) => .Some(sale_month(at.n, offset_minutes))
+        .None => .None
+    }
+    let number = batch.batch_number ?? ""
+    if month is .Some(m) {
+        if number.is_empty() { "Exp $m" } else { "$number · $m" }
+    } else if number.is_empty() {
+        "—"
+    } else {
+        number.clone()
+    }
+}
+
+priv fn sale_batch_choices(product: inventory.Product, line: SaleLine) -> Vec<BatchChoice> {
+    let out: Vec<BatchChoice> = [BatchChoice { id: "", label: "Auto" }]
+    let found = line.batch.is_empty()
+    for batch in sale_batches(product, line) {
+        if batch.id.text == line.batch { found = true }
+        out.push(BatchChoice { id: batch.id.text.clone(), label: sale_batch_label(batch.entity, 0) })
+    }
+    if !found { out.push(BatchChoice { id: line.batch.clone(), label: "Unavailable" }) }
+    out
+}
+
+priv fn sale_head(mut v: ui.View<Msg>, t: kit.Theme, product_w: f32) {
+    v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        sale_head_cell(mut v, t, "no", "#", COL_NO, true)
+        sale_head_cell(mut v, t, "product", "Product", product_w, false)
+        sale_head_cell(mut v, t, "batch", "Batch", COL_BATCH, false)
+        sale_head_cell(mut v, t, "qty", "Qty", COL_QTY, false)
+        sale_head_cell(mut v, t, "price", "Price", COL_PRICE, true)
+        sale_head_cell(mut v, t, "total", "Total", COL_TOTAL, true)
+    }
+}
+
+priv fn sale_head_cell(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, w: f32, end: bool) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, justify: if end { .End } else { .Start } }) { mut v =>
+        kit.text(mut v, "label", label, kit.TEXT_XS, .Medium, t.muted_fg)
+    }
+}
+
+priv fn sale_cell(mut v: ui.View<Msg>, key: str, w: f32, end: bool, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, align: .Center, justify: if end { .End } else { .Start } }) { mut v => body(mut v) }
+}
+
+priv fn sale_under(row: SaleRow, elsewhere: str, today: u64) -> str {
+    let .Some(product) = row.product else { return "" }
+    let parts: Vec<str> = []
+    if product.product.entity.strength is .Some(s) { parts.push(s.clone()) }
+    let suggested = sale_suggested(product, row.line.pack)
+    let changed = !suggested.is_empty() && !row.price.is_empty() && inventory.parse_rupees(row.price) != inventory.parse_rupees(suggested)
+    if changed {
+        if inventory.suggested_price(product.product.entity, sale_measure(row.line)) is .Some(usual) {
+            parts.push("usually ${shop.format_price(.Some(usual))}")
+        }
+    }
+    if !elsewhere.is_empty() {
+        parts.push(elsewhere.clone())
+    } else if !changed {
+        let category: str = product.category.entity.name.text.clone()
+        parts.push(category.clone())
+    }
+    std.text.join(parts, " · ")
+}
+
+/// What other open sales hold of the line's product.
+priv fn sale_elsewhere(book: SaleBook, draft: str, product: inventory.Product) -> str {
+    let units: u64 = 0
+    let sales: u64 = 0
+    for other in book.open {
+        if other.id == draft { continue }
+        let counted = false
+        for line in other.lines {
+            if line.product != product.product.id.text { continue }
+            let per: u64 = if line.pack { product.product.entity.units_per_pack.n } else { 1 }
+            units += (inventory.parse_count(line.quantity) ?? 0) * per
+            if !counted {
+                sales += 1
+                counted = true
+            }
+        }
+    }
+    if units == 0 { return "" }
+    let amount = if product.category.entity.tracks_packs { sale_counted(units, "unit") } else { shop.format_count(units.to_i64()) }
+    "$amount in ${if sales > 1 { "other sales" } else { "another sale" }}"
+}
+
+priv fn sale_batch_cell(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, row: SaleRow, product: inventory.Product, today: u64, offset: i64) {
+    let batches = sale_batches(product, row.line)
+    let chosen = row.line.batch.is_empty()
+    for batch in batches {
+        if batch.id.text == row.line.batch { chosen = true }
+    }
+    if batches.len() <= 1 && chosen {
+        v.col("batch", ui.Box { w: .Fixed { pt: COL_BATCH }, h: .Hug }) { mut v =>
+            if batches.is_empty() {
+                kit.text(mut v, "none", "—", kit.TEXT_XS, .Regular, t.muted_fg)
+                return
+            }
+            let batch = batches[0].entity.clone()
+            kit.clipped(mut v, "number", batch.batch_number ?? "—", COL_BATCH, kit.TEXT_SM, .Regular, t.fg)
+            if batch.expires_at is .Some(at) {
+                let left = at.n.to_i64() - today.to_i64()
+                let days = if left > 0 { (left + DAY_MS - 1) / DAY_MS } else { 0 }
+                let color = if left <= 30 * DAY_MS { t.destructive_fg } else if left <= 90 * DAY_MS { t.warning_fg } else { t.muted_fg }
+                let words = if days > 90 { "Exp ${sale_month(at.n, offset)}" } else if left <= 0 { "Expired" } else { "${days}d left" }
+                kit.clipped(mut v, "expiry", words, COL_BATCH, kit.TEXT_XS, .Regular, color)
+            }
+        }
+        return
+    }
+    let choices = sale_batch_choices(product, row.line)
+    let current: Option<u64> = choices.find_index({ c => c.id == row.line.batch })
+    let state = if s.menu is .Some(menu) && menu.key == row.line.key && !menu.unit { menu.list } else { kit.ListState {} }
+    let key = row.line.key
+    v.row("batch", ui.Box { w: .Fixed { pt: COL_BATCH }, h: .Hug }) { mut v =>
+        kit.select(mut v, "pick", "Batch", choices.len(), current, state, COL_BATCH, t, { i => sale_batch_text(choices[i], batches, offset) }, { msg => to_sale(.Menu { key, unit: false, msg }) })
+    }
+}
+
+priv fn sale_batch_text(choice: BatchChoice, batches: Vec<shop.Saved<shop.Batch>>, offset: i64) -> str {
+    for batch in batches {
+        if batch.id.text == choice.id { return sale_batch_label(batch.entity, offset) }
+    }
+    choice.label.clone()
+}
+
+priv fn sale_line(s: NewSale, mut v: ui.View<Msg>, t: kit.Theme, index: u64, row: SaleRow, book: SaleBook, draft: str, product_w: f32, today: u64, offset: i64) {
+    let key = row.line.key
+    v.col("l$key", ui.Box { h: .Hug }) { mut v =>
+        kit.rule(mut v, "rule", t)
+        v.row("cells", ui.Box { h: .Fixed { pt: LINE_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            sale_cell(mut v, "no", COL_NO, true) { mut v => kit.text(mut v, "n", "${index + 1}", kit.TEXT_XS, .Regular, t.muted_fg) }
+            v.col("product", ui.Box { w: .Fixed { pt: product_w }, h: .Hug }) { mut v =>
+                if row.product is .Some(p) {
+                    kit.clipped(mut v, "name", p.product.entity.name.text, product_w, kit.TEXT_SM, .Medium, t.fg)
+                    if row.error is .Some(error) {
+                        kit.clipped(mut v, "error", error, product_w, kit.TEXT_XS, .Regular, t.destructive_fg)
+                    } else {
+                        let under = sale_under(row, sale_elsewhere(book, draft, p), today)
+                        kit.clipped(mut v, "under", under, product_w, kit.TEXT_XS, .Regular, t.muted_fg)
+                    }
+                } else if row.loading {
+                    kit.skeleton(mut v, "loading", .Fixed { pt: std.num.min(product_w, 192.0) }, 16.0, t)
+                } else {
+                    kit.clipped(mut v, "gone", "Product no longer available", product_w, kit.TEXT_SM, .Medium, t.fg)
+                    kit.clipped(mut v, "why", "Remove this line to complete the sale.", product_w, kit.TEXT_XS, .Regular, t.destructive_fg)
+                }
+            }
+            if row.product is .Some(p) {
+                sale_batch_cell(s, mut v, t, row, p, today, offset)
+                v.row("qty-cell", ui.Box { w: .Fixed { pt: COL_QTY }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.row("qty", ui.Box { w: .Fixed { pt: 64.0 }, h: .Hug }) { mut v =>
+                        kit.input(mut v, "qty", "Quantity of ${p.product.entity.name}", row.line.quantity, kit.FieldLook { size: .Sm, numeric: true, invalid: row.error is .Some(_) }, t, { move text => to_sale(.Quantity { key, text }) })
+                        sale_field_keys(mut v, key)
+                        v.on_key(.Up, ui.Mods {}, to_sale(.Step { key, up: true }))
+                        v.on_key(.Down, ui.Mods {}, to_sale(.Step { key, up: false }))
+                    }
+                    if p.category.entity.tracks_packs {
+                        let state = if s.menu is .Some(menu) && menu.key == key && menu.unit { menu.list } else { kit.ListState {} }
+                        kit.select(mut v, "unit", "Unit", 2, .Some(if row.line.pack { 1 } else { 0 }), state, 80.0, t, { i => if i == 0 { "Unit" } else { "Pack" } }, { msg => to_sale(.Menu { key, unit: true, msg }) })
+                    } else {
+                        kit.text(mut v, "unit", if inventory.parse_count(row.line.quantity) == .Some(1) { "unit" } else { "units" }, kit.TEXT_XS, .Regular, t.muted_fg)
+                    }
+                }
+                v.row("price", ui.Box { w: .Fixed { pt: COL_PRICE }, h: .Hug }) { mut v =>
+                    kit.input(mut v, "price", "Unit price of ${p.product.entity.name} in PKR", row.price, kit.FieldLook { size: .Sm, numeric: true }, t, { move text => to_sale(.Price { key, text }) })
+                    sale_field_keys(mut v, key)
+                }
+            } else {
+                v.row("gap", ui.Box { w: .Fixed { pt: COL_BATCH + COL_QTY + COL_PRICE + 16.0 }, h: .Hug }) { mut _v => {} }
+            }
+            sale_cell(mut v, "total", COL_TOTAL, true) { mut v =>
+                let text = if row.total is .Some(total) { shop.format_price(.Some(total)) } else { "—" }
+                kit.clipped(mut v, "n", text, COL_TOTAL, kit.TEXT_SM, .Medium, t.fg)
+            }
+            let name = if row.product is .Some(p) { "Remove ${p.product.entity.name}" } else { "Remove line" }
+            kit.icon_button(mut v, "remove", name, .Delete02, .Sm, .Ghost, t, to_sale(.Remove(key)))
+        }
+    }
+}
+
+/// Enter goes back to the search; Ctrl+Backspace removes the line. Called right after the field.
+priv fn sale_field_keys(mut v: ui.View<Msg>, key: u64) {
+    v.on_key(.Enter, ui.Mods {}, to_sale(.FocusSearch))
+    v.on_key(.Backspace, ui.Mods { cmd: true }, to_sale(.Remove(key)))
+}
+
+priv fn sale_items(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, sheet: Sheet, book: SaleBook, draft: SaleDraft, w: f32) {
+    let detail = if sheet.rows.is_empty() { "" } else { "${sale_counted(sheet.rows.len(), "line")} · ${sale_counted(sheet.units, "unit")}" }
+    let fixed = COL_NO + COL_BATCH + COL_QTY + COL_PRICE + COL_TOTAL + COL_REMOVE + 6.0 * 8.0 + 16.0
+    let product_w = std.num.max(w - fixed, 96.0)
+    let today = sale_today(m)
+    let offset = sale_offset(m)
+    kit.section(mut v, "items", "Items", detail, t, { mut _v => {} }) { mut v =>
+        sale_head(mut v, t, product_w)
+        if sheet.rows.is_empty() {
+            sale_quick_add(s, m, mut v, t, w - 32.0)
+        }
+        for i in 0..sheet.rows.len() {
+            sale_line(s, mut v, t, i, sheet.rows[i], book, draft.id, product_w, today, offset)
+        }
+    }
+}
+
+priv fn sale_quick_add(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let recents = if s.recents is .Some(found) { found.clone() } else { [] }
+    let pad = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+    v.col("empty", ui.Box { h: .Hug, gap: 8.0, style: pad }) { mut v =>
+        if recents.is_empty() {
+            kit.paragraph(mut v, "text", "No items yet. Search above and press Enter to add.", kit.TEXT_SM, .Regular, t.muted_fg, .Center)
+            return
+        }
+        kit.text(mut v, "text", "No items yet. Add a recent product:", kit.TEXT_XS, .Regular, t.muted_fg)
+        let widths: Vec<f32> = []
+        for r in recents {
+            let label = sale_chip_label(r)
+            widths.push(std.num.min(kit.measure(mut v, label, kit.TEXT_SM, .Medium) + 24.0, 256.0))
+        }
+        let start: u64 = 0
+        let row: u64 = 0
+        while start < recents.len() {
+            let used: f32 = 0.0
+            let end = start
+            while end < recents.len() && (end == start || used + widths[end] + 8.0 <= w) {
+                used += widths[end] + 8.0
+                end += 1
+            }
+            v.row_ix(row, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                for i in start..end { sale_chip(m, mut v, t, i, recents[i], widths[i]) }
+            }
+            start = end
+            row += 1
+        }
+    }
+}
+
+priv fn sale_chip_label(r: Recent) -> str {
+    if r.strength is .Some(strength) { "${r.name} $strength" } else { r.name.clone() }
+}
+
+priv fn sale_chip(m: Model, mut v: ui.View<Msg>, t: kit.Theme, i: u64, r: Recent, w: f32) {
+    let (product, _) = sale_product(m, r.id)
+    let why = if product is .Some(p) {
+        if sale_stock(p) > 0 { "" } else if p.batches.is_empty() { "Not stocked" } else { "Out of stock" }
+    } else {
+        ""
+    }
+    v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let shown = kit.fit(mut v, sale_chip_label(r), kit.TEXT_SM, .Medium, w - 24.0)
+        kit.button(mut v, "chip", shown, kit.ButtonSpec { disabled: !why.is_empty() }, t, to_sale(.Recent(r.id.clone())))
+        if !why.is_empty() { kit.text(mut v, "why", why, kit.TEXT_XS, .Regular, t.muted_fg) }
+    }
+}

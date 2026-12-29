@@ -120,7 +120,7 @@ priv fn stamp_of(m: Model, read: Read) -> u64 {
 pub fn Model.sync_reads(mut m: Model) {
     let wanted: Vec<Read> = [.Gate, .Account]
     if !m.covered() && m.allowed() {
-        for read in screen_reads(m.screen) {
+        for read in screen_reads(m.screen, m) {
             if !wanted.contains(read) { wanted.push(read.clone()) }
         }
     }
@@ -156,6 +156,7 @@ priv fn Model.arrive(mut m: Model) {
     m.epoch += 1
     m.screen = if m.covered() { .Lock(Lock.start()) } else { ScreenState.start(m.history.current) }
     m.search = .None
+    m.slots.retain({ slot => slot.read is .Gate || slot.read is .Account })
 }
 
 priv fn Model.bump(mut m: Model, tags: [Tag]) {
@@ -185,6 +186,7 @@ priv fn Model.apply_gate(mut m: Model, state: staff.State) {
 enum ToScreen {
     Message(ScreenMsg)
     Answer(Outcome)
+    Read
 }
 
 priv fn Model.turn(m: Model) -> Turn {
@@ -198,6 +200,7 @@ priv fn Model.run_screen(mut m: Model, move input: ToScreen, mut cmds: ui.Cmds<M
     m.screen = match move input {
         .Message(msg) => update_screen(move now, move msg, m, mut drafts, mut turn)
         .Answer(outcome) => screen_done(move now, outcome, m, mut drafts, mut turn)
+        .Read => screen_answered(move now, m, mut drafts, mut turn)
     }
     m.drafts = move drafts
     m.settle(move turn, mut cmds)
@@ -221,6 +224,8 @@ priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
         let Later { ms, what } = move later
         cmds.after(std.time.millis(ms), .Due { epoch: turn.epoch, what: move what })
     }
+    if turn.replaces is .Some(route) { m.history.current = route.clone() }
+    if turn.focus is .Some(id) { cmds.focus(id) }
     if turn.goto is .Some(route) {
         m.history.go(route)
         m.arrive()
@@ -273,7 +278,10 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Account(profile) => m.profile = profile.clone()
                     _ => {}
                 }
-                if i < m.slots.len() && m.slots[i].ticket == ticket { m.slots[i].answer = .Some(move answer) }
+                if i < m.slots.len() && m.slots[i].ticket == ticket {
+                    m.slots[i].answer = .Some(move answer)
+                    m.run_screen(.Read, mut cmds)
+                }
             }
         }
         .Done { epoch, outcome, changed } => {
