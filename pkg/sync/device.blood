@@ -25,10 +25,6 @@ pub fn Device.stop(mut d: Device) {
 
 pub fn Device.wake(mut d: Device, now: u64) { d.machine.wake(true, now) }
 
-pub fn Device.connection(mut d: Device, live: bool, visible: bool, t: Sample) {
-    d.machine.connection(live, visible, t)
-}
-
 priv enum Request {
     Register(authority.Register)
     Submit(authority.Submission)
@@ -56,8 +52,7 @@ priv enum Work {
 priv fn prepare(mut d: Device, t: Sample) -> Work needs { sql.Db } fails { replica.Error, sql.Error } {
     if d.action() is .Stopped { return .Idle }
     if d.action() is .Sleep { until } && t.now < until { return .Idle }
-    let p = replica.position()?
-    d.machine.inspect(p, t.now)
+    if d.action() is .Inspect || d.action() is .Sleep { .. } { d.machine.inspect(replica.position()?, t) }
     loop {
         match d.action() {
             .Register => {
@@ -67,20 +62,26 @@ priv fn prepare(mut d: Device, t: Sample) -> Work needs { sql.Db } fails { repli
             },
             .Upload => {
                 if replica.claim()? is .Some(input) { return .Send(.Submit(input)) }
-                d.machine.drained(p, t.now)
+                d.machine.drained(replica.position()?, t)
             },
-            .Pull { digest } => return .Send(.Pull(authority.Pull {
-                epoch: p.epoch.clone()
-                subscription: .Operational
-                after_commit_sequence: p.cursor
-                digest_version: if digest { .Some(authority.DIGEST_VERSION) } else { .None }
-                max_bytes: .None
-            })),
-            .Snapshot => return .Send(.Snapshot(authority.Acquire {
-                epoch: p.epoch.clone()
-                subscription: .Operational
-                replica_id: .Some(p.replica_id.clone())
-            })),
+            .Pull { digest } => {
+                let p = replica.position()?
+                return .Send(.Pull(authority.Pull {
+                    epoch: p.epoch.clone()
+                    subscription: .Operational
+                    after_commit_sequence: p.cursor
+                    digest_version: if digest { .Some(authority.DIGEST_VERSION) } else { .None }
+                    max_bytes: .None
+                }))
+            },
+            .Snapshot => {
+                let p = replica.position()?
+                return .Send(.Snapshot(authority.Acquire {
+                    epoch: p.epoch.clone()
+                    subscription: .Operational
+                    replica_id: .Some(p.replica_id.clone())
+                }))
+            },
             .Download => {
                 let .Some(m) = d.snapshot else { fail sql.Error.Usage }
                 let number = d.missing[d.missing.len() - 1]
@@ -126,7 +127,7 @@ priv fn receive(mut d: Device, request: Request, reply: Reply, t: Sample) -> Opt
             let notice = replica.registered(r)?
             d.incarnation = .Some(r.incarnation.clone())
             d.machine.hint(r.horizon.n)
-            d.machine.registered(replica.position()?, t.now)
+            d.machine.registered(replica.position()?, t)
             .Some(notice)
         },
         .Submitted(answer) => {
@@ -137,7 +138,11 @@ priv fn receive(mut d: Device, request: Request, reply: Reply, t: Sample) -> Opt
                 d.incarnation = .Some(page.incarnation.clone())
                 d.machine.hint(page.horizon.n)
             }
-            d.machine.uploaded(answer.receipt.commit_sequence.n, outdated(answer.receipt))
+            let through: Option<u64> = match answer.page {
+                .Some(page) if result.outcome is .Applied && page.horizon == page.next_commit_sequence => .Some(page.horizon.n),
+                _ => .None,
+            }
+            d.machine.uploaded(answer.receipt.commit_sequence.n, through, outdated(answer.receipt))
             .Some(result.notice)
         },
         .Pulled(page) => {

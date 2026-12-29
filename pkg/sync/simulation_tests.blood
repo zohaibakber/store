@@ -62,7 +62,7 @@ priv struct Network {
     priv rng: std.rand.Rng
     priv queue: Vec<Envelope> = []
     priv serial: u64 = 0
-    priv decisions: Set<str>
+    priv decisions: Set<shop.Id<shop.Operation>>
     priv token: u64 = 0
     priv noisy: bool = false
 }
@@ -82,7 +82,7 @@ priv fn decide(mut net: Network, origin: u64, request: Request) -> Reply needs {
         .Submit(s) => {
             let submitted = authority.submit(by, s)?
             if submitted.commit is .Some(c) {
-                assert net.decisions.insert(c.operation_id.text.clone())
+                assert net.decisions.insert(c.operation_id.clone())
                 for i in 0..3 {
                     if i != origin { net.post(i, 0, .Frame(authority.Frame.of_commit(s.epoch, c))) }
                 }
@@ -150,11 +150,11 @@ priv fn records() -> Vec<shop.Image> needs { sql.Db } fails { sql.Error } {
 /// frame is repaired. A stopped machine or a spinning recovery loop cannot pass.
 priv fn quiet(mut net: Network, mut tills: Vec<Till>) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.test.Asserts } fails { sql.Error, replica.Error, std.os.Errno, std.NotFound } {
     net.noisy = false
-    for round in 0..2 {
+    for _ in 0..3 {
         std.sys.Clock.Test.advance(std.time.seconds(1200))
         let done = false
         for _ in 0..100 {
-            let t = sample()
+            let t = Sample { now: (std.sys.Clock.wall().ns / 1_000_000).to_u64(), draw: net.rng.next() }
             for i in 0..3 {
                 provide { sql.sqlite.Open("/till-$i.db", .{}) } { turn(mut net, mut tills[i], i, t)? }
             }
@@ -177,7 +177,8 @@ test "every sale is decided once and every till converges" (seed: u64) {
         std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
         let _ = sql.migrate([shop.schema(), authority.schema()])?
         let _ = authority.register(cashier(), authority.Register { replica_id: shop.Id.new("owner"), schema_version: shop.Positive.new(2), device_label: .None })?
-        assert stock().decide(cashier())?.outcome is .CatalogWrite { .. }
+        let initial = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { stock().decide(cashier())? } }?
+        assert initial.outcome is .CatalogWrite { .. }
         let net = Network { rng: std.rand.seeded(seed), decisions: Set.new() }
         let tills: Vec<Till> = []
         for i in 0..3 {
@@ -197,7 +198,7 @@ test "every sale is decided once and every till converges" (seed: u64) {
         net.noisy = true
         for step in 0..150 {
             std.sys.Clock.Test.advance(std.time.seconds(2))
-            let t = sample()
+            let t = Sample { now: (std.sys.Clock.wall().ns / 1_000_000).to_u64(), draw: net.rng.next() }
             let i = net.rng.next() % 3
             if step == 75 {
                 let _ = sql"DELETE FROM leases".exec()?
@@ -229,6 +230,12 @@ test "every sale is decided once and every till converges" (seed: u64) {
                 let p = replica.position()?
                 std.test.assert_eq("seed $seed till $i pending", p.pending, 0)
                 std.test.assert_eq("seed $seed till $i cursor", p.cursor.n, 9)
+                for n in 0..3 {
+                    let id = shop.Id.new<shop.Operation>("$i-$n")
+                    assert net.decisions.contains(id)
+                    let .Some(result) = replica.progress(id)? else { fail sql.Error.NotFound }
+                    assert result.status is .Integrated || result.status is .Rejected
+                }
                 std.test.assert_eq("seed $seed till $i records", records()?, rows)
             }
         }

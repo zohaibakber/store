@@ -44,6 +44,7 @@ priv fn contiguous(frame: authority.Frame, cursor: u64) -> bool {
 }
 
 /// Reconnect attempts have their own clock so a broken socket never delays HTTP.
+@derive(Copy)
 pub struct Socket {
     priv backoff: u64 = 1_000
     priv opened: Option<u64> = .None

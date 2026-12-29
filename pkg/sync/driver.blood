@@ -21,7 +21,7 @@ priv fn send(request: Request, token: str) -> Reply needs { remote.Sync } fails 
 }
 
 priv fn unauthorized(e: remote.Failure) -> bool {
-    e.is_signed_out() || e is .Refused { status: 401, .. }
+    e.is_signed_out() || e is .Unavailable { status: .Some(401), .. } || e is .Refused { status: 401, .. }
 }
 
 priv fn exchange(request: Request, status: Status) -> Reply needs { remote.Session, remote.Sync, Observer } fails { remote.Failure } {
@@ -33,7 +33,7 @@ priv fn exchange(request: Request, status: Status) -> Reply needs { remote.Sessi
             refreshing.refreshing = true
             Observer.status(refreshing)
             defer Observer.status(status)
-            let fresh = remote.Session.force_refresh()?
+            let fresh = remote.Session.force_refresh(token)?
             send(request, fresh)?
         },
     }
@@ -52,17 +52,6 @@ priv fn failure_of(e: remote.Failure) -> Failure {
         .Refused { .. } => .Refused,
         .Malformed { .. } => .Malformed,
         _ => .Offline,
-    }
-}
-
-priv fn local_failure(e: replica.Error) -> Failure {
-    match e {
-        .EpochChanged | .IncarnationChanged => .Restored,
-        .BadSnapshot { .. } | .SnapshotBehind => .Malformed,
-        .OtherReplica => .Protocol(shop.Refusal.invalid("The authority registered a different replica identity.")),
-        .SentBeforeRegistration => .Protocol(shop.Refusal.invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved.")),
-        .ReceiptMismatch => .Protocol(shop.Refusal.invalid("The receipt does not match the command.")),
-        _ => .Storage,
     }
 }
 
@@ -87,10 +76,15 @@ priv fn advance(mut d: Device) needs { sql.Db, std.sys.Clock, std.sys.Random, re
 pub fn Device.tick(mut d: Device) -> Action needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
     if std.tasks.scope_cancelled() { d.stop() }
     if d.action() is .Stopped { return .Stopped }
-    advance(mut d) catch {
-        sql.Error => d.machine.failed(.Storage, sample()),
-        e => d.machine.failed(local_failure(e), sample()),
+    let failure: Option<Failure> = try { advance(mut d)?; .None } catch {
+        replica.Error.EpochChanged | replica.Error.IncarnationChanged => .Some(.Restored),
+        replica.Error.BadSnapshot { .. } | replica.Error.SnapshotBehind => .Some(.Malformed),
+        replica.Error.OtherReplica => .Some(.Protocol(shop.Refusal.invalid("The authority registered a different replica identity."))),
+        replica.Error.SentBeforeRegistration => .Some(.Protocol(shop.Refusal.invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved."))),
+        replica.Error.ReceiptMismatch => .Some(.Protocol(shop.Refusal.invalid("The receipt does not match the command."))),
+        _ => .Some(.Storage),
     }
+    if failure is .Some(reason) { d.machine.failed(reason, sample()) }
     Observer.status(d.status())
     d.action()
 }

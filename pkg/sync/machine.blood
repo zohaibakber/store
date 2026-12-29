@@ -39,6 +39,9 @@ pub struct Machine {
     priv problem: Option<Health> = .None
     priv blocked_upload: bool = false
     priv transfer: Option<Transfer> = .None
+    priv renewed: bool = false
+    priv submitted_through: Option<u64> = .None
+    priv resume_upload: bool = false
     priv recovered: bool = false
     priv advanced: bool = false
     priv again: bool = false
@@ -72,7 +75,11 @@ priv fn Machine.sleep(mut m: Machine, t: Sample, slow: bool) {
     m.transfer = .None
 }
 
-pub fn Machine.connection(mut m: Machine, live: bool, visible: bool, t: Sample) {
+@derive(Copy, Eq, Show)
+pub struct Connection { pub live: bool, pub visible: bool }
+
+pub fn Machine.connection(mut m: Machine, connection: Connection, t: Sample) {
+    let Connection { live, visible } = connection
     if m.action is .Stopped || (m.live == live && m.visible == visible) { return }
     m.live = live
     m.visible = visible
@@ -93,34 +100,45 @@ pub fn Machine.wake(mut m: Machine, explicit: bool, now: u64) {
     m.action = .Inspect
 }
 
-pub fn Machine.inspect(mut m: Machine, p: replica.Position, now: u64) {
-    if m.action is .Sleep { until } && now >= until { m.wake(false, now) }
+pub fn Machine.inspect(mut m: Machine, p: replica.Position, t: Sample) {
+    if m.action is .Sleep { until } && t.now >= until { m.wake(false, t.now) }
     if !(m.action is .Inspect) { return }
     m.cooling = false
     m.again = false
     m.advanced = false
     m.recovered = false
+    m.resume_upload = false
+    m.renewed = false
+    m.submitted_through = .None
     if p.announce {
         m.action = .Register
     } else {
-        m.registered(p, now)
+        m.registered(p, t)
     }
 }
 
-pub fn Machine.registered(mut m: Machine, p: replica.Position, now: u64) {
-    if m.blocked_upload { m.drained(p, now) } else { m.action = .Upload }
+pub fn Machine.registered(mut m: Machine, p: replica.Position, t: Sample) {
+    if m.action is .Register { m.renewed = true }
+    if m.blocked_upload { m.drained(p, t) } else { m.action = .Upload }
 }
 
-priv fn Machine.pull(mut m: Machine, p: replica.Position, now: u64) {
+priv fn Machine.pull(mut m: Machine, p: replica.Position, t: Sample) {
     let following = p.coverage is .Downloaded && p.cursor.n >= (m.horizon ?? 0)
-    m.action = .Pull { digest: following && due(p.verified_at, now) }
+    m.action = .Pull { digest: following && due(p.verified_at, t.now) }
 }
 
-pub fn Machine.drained(mut m: Machine, p: replica.Position, now: u64) {
+pub fn Machine.drained(mut m: Machine, p: replica.Position, t: Sample) {
     if p.coverage is .NeedsSnapshot || (p.coverage is .Empty && p.cursor.n == 0) {
         m.action = .Snapshot
     } else {
-        m.pull(p, now)
+        if m.submitted_through == .Some(p.cursor.n) && m.horizon == .Some(p.cursor.n) && !due(p.verified_at, t.now) && !m.again {
+            m.caught_up = .Some(t.now)
+            m.problem = .None
+            m.suspects = 0
+            m.sleep(t, false)
+        } else {
+            m.pull(p, t)
+        }
     }
 }
 
@@ -128,9 +146,10 @@ pub fn Machine.hint(mut m: Machine, horizon: u64) {
     m.horizon = .Some(std.num.max(m.horizon ?? 0, horizon))
 }
 
-pub fn Machine.uploaded(mut m: Machine, horizon: u64, outdated: bool) {
+pub fn Machine.uploaded(mut m: Machine, horizon: u64, through: Option<u64>, outdated: bool) {
     m.hint(horizon)
     m.advanced = true
+    m.submitted_through = through
     m.action = if outdated { .Register } else { .Upload }
 }
 
@@ -143,7 +162,7 @@ pub fn Machine.pulled(mut m: Machine, p: replica.Position, outcome: replica.Outc
     } else {
         m.advanced = m.advanced || outcome is .Applied
         if p.cursor.n < (m.horizon ?? 0) && outcome is .Applied {
-            m.pull(p, t.now)
+            m.pull(p, t)
             return
         }
         m.horizon = .Some(horizon)
@@ -171,7 +190,7 @@ pub fn Machine.installed(mut m: Machine) {
     m.transfer = .None
     m.recovered = true
     m.advanced = true
-    m.action = .Pull { digest: false }
+    m.action = if m.resume_upload { .Upload } else { .Pull { digest: false } }
 }
 
 priv fn Machine.suspend(mut m: Machine, message: str) {
@@ -189,8 +208,13 @@ pub fn Machine.failed(mut m: Machine, failure: Failure, t: Sample) {
                 m.problem = .Some(.UpdateRequired { message: UPDATE })
                 m.stop()
             },
-            .SnapshotRequired => m.repair(t),
-            .SnapshotUnavailable => m.sleep(t, true),
+            .ReplicaUnknown if !m.renewed && m.action is .Upload => m.action = .Register,
+            .SnapshotRequired if m.recovered && m.action is .Upload => m.suspend(r.message),
+            .SnapshotRequired => {
+                m.resume_upload = m.action is .Upload
+                m.repair(t)
+            },
+            .SnapshotUnavailable => m.failed(.Refused, t),
             .ReplicaSequenceGap => {
                 m.problem = .Some(.RecoveryRequired { message: r.message.clone() })
                 m.blocked_upload = true
