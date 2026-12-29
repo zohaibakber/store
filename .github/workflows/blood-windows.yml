@@ -62,6 +62,9 @@ jobs:
           blood --version
           clang --version
 
+      - name: Fetch packages
+        run: blood pkg fetch
+
       - name: Check
         if: matrix.kind == 'test'
         run: blood check
