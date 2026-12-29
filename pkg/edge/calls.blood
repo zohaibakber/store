@@ -1,0 +1,158 @@
+namespace edge
+
+@derive(std.Json)
+@std.Json(tag: "method", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Call {
+    Register { request: authority.Register }
+    Submit { body: str }
+    Receipt { operation_id: shop.Id<shop.Operation> }
+    Pull { request: authority.Pull }
+    AcquireSnapshot { request: authority.Acquire }
+    ReadSnapshotPart { snapshot_id: shop.Id<authority.Snapshot>, part_number: u64 }
+    LiveHorizon { replica_id: shop.Id<authority.Replica> }
+    StageImportPart { import_id: shop.Id<authority.Import>, part_number: shop.Positive, body: str }
+    CommitImport { import_id: shop.Id<authority.Import>, request: authority.Import }
+    ImportStatus { import_id: shop.Id<authority.Import> }
+    Maintain
+    Digest
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Request { pub organization_id: shop.Id<shop.Organization>, pub user_id: shop.Id<shop.User>, pub call: Call }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Fanout {
+    pub epoch: str
+    pub horizon: authority.Sequence
+    pub group: str
+    pub byte_length: u64
+    pub origin_replica_id: str
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "camelCase")
+pub enum Answer {
+    Ok { json: str, publish: Option<Fanout>, delay: Option<u64> }
+    Refused { error: shop.Refusal }
+    Malformed
+    Broken
+}
+
+priv const SOON: u64 = 300_000
+
+priv fn read<T: std.Json>(v: T) -> Answer { .Ok { json: std.json.encode(v), publish: .None, delay: .None } }
+
+priv fn wrote<T: std.Json>(v: T) -> Answer { .Ok { json: std.json.encode(v), publish: .None, delay: .Some(SOON) } }
+
+priv fn submit(by: shop.Member, body: str) -> Answer needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    let s = std.json.decode<authority.Submission>(body) catch { std.json.Bad { .. } => return .Malformed }
+    let result = authority.submit(by, s)?
+    let publish: Option<Fanout> = .None
+    if result.commit is .Some(c) {
+        let changes = std.json.decode<Vec<shop.Change>>(c.changes) catch { std.json.Bad { .. } => fail .Decode }
+        let id: str = c.operation_id.text.clone()
+        let size = 128 + id.len()
+        for change in changes { size += 96 + change.entity.name().len() + change.entity_id.len() + change.row.len() }
+        // The existing server budgets groups by row bytes plus frame overhead.
+        let _ = sql"UPDATE commits SET byte_length = $size WHERE sequence = ${c.sequence}".exec()?
+        publish = .Some(Fanout {
+            epoch: s.epoch.clone()
+            horizon: c.sequence
+            group: std.json.encode(c)
+            byte_length: size
+            origin_replica_id: s.replica_id.text.clone()
+        })
+    }
+    .Ok { json: std.json.encode(result.answer), publish, delay: .Some(SOON) }
+}
+
+@derive(std.Json)
+pub struct Horizon { pub epoch: str, pub horizon: authority.Sequence }
+
+@derive(std.Json)
+pub struct Part { pub json: str, pub sha256: str }
+
+@derive(std.Json)
+@std.Json(tag: "_tag", rename_all: "snake_case")
+pub enum SnapshotReply { Ready { manifest: authority.Manifest } }
+
+priv fn answer(r: Request) -> Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    let by = shop.Member { organization_id: r.organization_id.clone(), user_id: r.user_id.clone() }
+    match r.call {
+        .Register { request } => wrote(authority.register(by, request)?),
+        .Submit { body } => submit(by, body)?,
+        .Receipt { operation_id } => read(authority.receipt(by, operation_id)?),
+        .Pull { request } => read(authority.pull(by, request)?),
+        .AcquireSnapshot { request } => wrote(SnapshotReply.Ready { manifest: authority.acquire_snapshot(by, request)? }),
+        .ReadSnapshotPart { snapshot_id, part_number } => {
+            let p = authority.snapshot_part(by, snapshot_id, part_number)?
+            read(Part { json: p.payload, sha256: p.sha256 })
+        },
+        .LiveHorizon { replica_id } => {
+            let s = authority.live_state(by, replica_id)?
+            let _ = sql"UPDATE replicas SET last_seen_at = ${now_ms()} WHERE replica_id = $replica_id".exec()?
+            read(Horizon { epoch: s.epoch, horizon: s.horizon })
+        },
+        .StageImportPart { import_id, part_number, body } => stage(by, import_id, part_number, body)?,
+        .CommitImport { import_id, request } => {
+            let result = import_reply(authority.commit_import(by, import_id, request)?)
+            let s = authority.state(by)?
+            let publish = Fanout { epoch: s.epoch, horizon: s.horizon, group: "", byte_length: 0, origin_replica_id: "" }
+            .Ok { json: std.json.encode(result), publish: .Some(publish), delay: .Some(SOON) }
+        },
+        .ImportStatus { import_id } => match authority.import_status(by, import_id)? {
+            .Committed { result } => read(authority.Import.Status.Committed { result: import_reply(result) }),
+            status => read(status),
+        },
+        .Maintain => maintain()?,
+        .Digest => read(authority.digest()?),
+    }
+}
+
+/// The import response lists movements last, unlike a snapshot.
+priv fn import_reply(result: authority.Import.Result) -> authority.Import.Result {
+    let entity_counts = [c for c in result.entity_counts if c.entity != shop.Entity.StockMovement]
+    for c in result.entity_counts { if c.entity is .StockMovement { entity_counts.push(c) } }
+    authority.Import.Result { entity_counts, ..result.clone() }
+}
+
+priv fn stage(by: shop.Member, id: shop.Id<authority.Import>, number: shop.Positive, body: str) -> Answer needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    if number.n <= authority.MAX_IMPORT_PARTS && body.len() <= authority.MAX_PART_BYTES {
+        let part = std.json.decode<authority.Snapshot.Part>(body) catch {
+            std.json.Bad { .. } => fail shop.Refusal.invalid("The import part is not valid JSON."),
+        }
+        if part.snapshot_id.text != id.text || part.part_number != number || part.rows.is_empty() || part.rows.len() > authority.MAX_PART_ROWS {
+            fail shop.Refusal.invalid("The import part does not name this import and part, or holds no rows or more than ${authority.MAX_PART_ROWS}.")
+        }
+    }
+    wrote(authority.stage_import_part(by, id, number, body)?)
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn handled(request: [u8]) -> Answer needs { Host } fails { sql.Error } {
+    provide { HostDb(), HostClock(), HostRandom() } {
+        let text = request.to_str() catch { std.Malformed { .. } => return .Broken }
+        let r = std.json.decode<Request>(text) catch { std.json.Bad { .. } => return .Malformed }
+        try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(r)? } }? } catch {
+            shop.Refusal { code, message } => .Refused { error: shop.Refusal { code, message } },
+            std.os.Errno { .. } => .Broken,
+            _ => ?,
+        }
+    }
+}
+
+@export("edge_call")
+pub fn call(request: [u8]) needs { Host, HostReply } {
+    HostReply.reply(std.bytes.of_str(std.json.encode(handled(request) ?? Answer.Broken)).view_of())
+}
+
+@export("edge_schema")
+pub fn schema() needs { HostReply } {
+    let scripts: Vec<str> = [shop.schema().up, authority.schema().up]
+    HostReply.reply(std.bytes.of_str(std.json.encode(scripts)).view_of())
+}
+
+pub shareable extern service HostReply { fn reply(s: [u8]) = "edge_reply" }
