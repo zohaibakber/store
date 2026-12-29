@@ -6,16 +6,16 @@ pub enum PaperSize {
     Roll { width_mm: u64, height_mm: u64 }
 }
 
-@derive(Eq, Show)
+@derive(Show)
 pub struct PrintJob {
     pub printer: Option<str> = .None
-    pub pdf_path: str
+    pub document: receipt.Document
     pub paper: PaperSize = .A4
     pub copies: u64 = 1
-    pub show_dialog: bool = false
+    pub show_dialog: bool = true
 }
 
-/// Lists printers, reports the default, and submits a PDF file without invoking a shell.
+/// Lists printers, reports the default, and prints a laid-out [[receipt.Document]].
 pub service Printers {
     fn list() -> Vec<str> fails { Error }
     fn default_printer() -> Option<str> fails { Error }
@@ -23,7 +23,9 @@ pub service Printers {
 }
 
 pub fn validate_print_job(job: PrintJob) fails { Error } {
-    validate_file_path(job.pdf_path)?
+    if job.document.pages.is_empty() {
+        fail .InvalidInput { message: "print document has no pages" }
+    }
     if job.printer is .Some(name) {
         validate_printer_name(name)?
     }
@@ -38,6 +40,26 @@ pub fn validate_print_job(job: PrintJob) fails { Error } {
             }
         },
     }
+}
+
+priv fn clone_document(doc: receipt.Document) -> receipt.Document {
+    let pages: Vec<receipt.Page> = Vec.with_capacity(doc.pages.len())
+    for page in doc.pages {
+        let ops: Vec<receipt.Draw> = Vec.with_capacity(page.ops.len())
+        for op in page.ops {
+            let copy = match op {
+                .Text { x, y, size, font, color, align, text } => receipt.Draw.Text {
+                    x, y, size, font, color, align, text: text.clone()
+                }
+                .Rule { x1, y, x2, dashed, color } => receipt.Draw.Rule {
+                    x1, y, x2, dashed, color
+                }
+            }
+            ops.push(move copy)
+        }
+        pages.push(receipt.Page { width_pt: page.width_pt, height_pt: page.height_pt, ops })
+    }
+    receipt.Document { pages }
 }
 
 priv fn media_option(paper: PaperSize) -> str {
@@ -74,8 +96,8 @@ pub fn parse_lpstat_default(stdout: str) -> Option<str> {
     .None
 }
 
-/// Builds the argument list passed to `lp` for a validated [[PrintJob]].
-pub fn lp_args(job: PrintJob) -> Vec<str> {
+/// Builds the argument list passed to `lp` for a validated [[PrintJob]] and temporary PDF path.
+pub fn lp_args(job: PrintJob, pdf_path: str) -> Vec<str> {
     let args: Vec<str> = []
     if job.printer is .Some(name) {
         args.push("-d")
@@ -88,12 +110,28 @@ pub fn lp_args(job: PrintJob) -> Vec<str> {
     args.push("-o")
     args.push(media_option(job.paper))
     args.push("--")
-    args.push(job.pdf_path.clone())
+    args.push(pdf_path.clone())
     args
 }
 
-/// POSIX (`lp`/`lpstat`) and Windows (`EnumPrintersW`/`GetDefaultPrinterW` + WinRT PDF/GDI).
-pub layer Printers.Live: Printers needs { std.sys.Process, WinPlatformSys } {
+priv fn linux_print_pdf(job: PrintJob) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Error } {
+    let pdf = receipt.to_pdf(job.document)
+    let tmp_root = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    let now_ns = std.sys.Clock.now()
+    let path = std.path.join(tmp_root, "tabaaq-print-$now_ns.pdf")
+    try {
+        std.sys.Fs.write(path, pdf)?
+    } catch {
+        std.sys.IoError { .. } => fail .Failed { message: "could not write temporary PDF for printing" }
+    }
+    defer { let _ = try std.sys.Fs.remove(path) }
+    let cmd = std.sys.command("lp")
+    cmd.args = lp_args(job, path)
+    let _ = run_cmd(cmd)?
+}
+
+/// POSIX (`lp`/`lpstat` with a private temporary PDF) and Windows (direct GDI drawing).
+pub layer Printers.Live: Printers needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, WinPlatformSys } {
     fn list() -> Vec<str> fails { Error } {
         if std.os.target() is .Windows { return win_list_printers()? }
         let cmd = std.sys.command("lpstat")
@@ -114,20 +152,13 @@ pub layer Printers.Live: Printers needs { std.sys.Process, WinPlatformSys } {
     fn print(job: PrintJob) fails { Error } {
         validate_print_job(job)?
         if std.os.target() is .Windows {
-            win_print_pdf(job)?
+            win_print_gdi(job)?
             return
         }
-        let cmd = std.sys.command("lp")
-        cmd.args = lp_args(job)
-        let _ = run_cmd(cmd)?
+        linux_print_pdf(job)?
     }
 }
 
-/// Windows (untried) notes: `powershell -NoProfile -Command` can list printers via
-/// `Get-Printer | Select-Object -ExpandProperty Name`, find the default via
-/// `(Get-CimInstance Win32_Printer | Where-Object Default).Name`, and print a PDF via
-/// `Start-Process -FilePath $pdf -Verb PrintTo -ArgumentList $printer`. Not wired here because
-/// this host is Linux and cannot execute Windows commands.
 pub struct MemoryPrinters {
     pub printers: Vec<str>
     pub default_name: Option<str>
@@ -154,8 +185,18 @@ pub layer Printers.Memory(state: view Mutex<MemoryPrinters>): Printers {
 
     fn print(job: PrintJob) fails { Error } {
         validate_print_job(job)?
+        let copy = PrintJob {
+            printer: match job.printer {
+                .Some(n) => .Some(n.clone())
+                .None => .None
+            }
+            document: clone_document(job.document)
+            paper: job.paper
+            copies: job.copies
+            show_dialog: job.show_dialog
+        }
         state.with { s =>
-            s.submitted.push(job.clone())
+            s.submitted.push(move copy)
         }
     }
 }

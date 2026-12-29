@@ -20,6 +20,16 @@ pub extern service WinPlatformSys {
     ) -> i32 = "platform_win_save_file"
     fn list_printers(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_list_printers"
     fn default_printer(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_default_printer"
+    fn print_gdi(
+        printer: [u8],
+        output_file: [u8],
+        is_roll: i32,
+        width_mm: u32,
+        height_mm: u32,
+        copies: u32,
+        show_dialog: i32,
+        stream: [u8],
+    ) -> i32 = "platform_win_print_gdi"
 }
 
 priv fn opt_str_or_empty(v: Option<str>) -> str {
@@ -127,112 +137,101 @@ priv fn win_default_printer() -> Option<str> needs { WinPlatformSys } fails { Er
     if name.is_empty() { .None } else { .Some(name) }
 }
 
-/// Prints a PDF on Windows 10/11 using built-in WinRT `Windows.Data.Pdf` and GDI
-/// (`System.Drawing.Printing.PrintDocument`), requiring no external PDF viewer. All job fields
-/// arrive as UTF-8 lines on stdin so paths and printer names are never interpolated into script.
-priv const WIN_PRINT_SCRIPT: str = r#"$ErrorActionPreference='Stop'
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
-$pdfIn = [Console]::In.ReadLine()
-$printerIn = [Console]::In.ReadLine()
-$wMmIn = [Console]::In.ReadLine()
-$hMmIn = [Console]::In.ReadLine()
-$copiesIn = [Console]::In.ReadLine()
-$dialogIn = [Console]::In.ReadLine()
-Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-[void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
-[void][Windows.Data.Pdf.PdfDocument,Windows.Data.Pdf,ContentType=WindowsRuntime]
-[void][Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-$asTaskVoid = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
-function Await($op, $t) { $m = $asTaskGeneric.MakeGenericMethod($t); $tk = $m.Invoke($null, @($op)); $tk.Wait(); $tk.Result }
-function AwaitVoid($op) { $tk = $asTaskVoid.Invoke($null, @($op)); $tk.Wait() }
-$pdfPath = [System.IO.Path]::GetFullPath($pdfIn)
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdfPath)) ([Windows.Storage.StorageFile])
-$pdf = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
-$doc = New-Object System.Drawing.Printing.PrintDocument
-$doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
-if ($printerIn) { $doc.PrinterSettings.PrinterName = $printerIn }
-$doc.PrinterSettings.Copies = [int16]$copiesIn
-if ($wMmIn -and $hMmIn) {
-  $w = [int][Math]::Round(([double]$wMmIn / 25.4) * 100.0)
-  $h = [int][Math]::Round(([double]$hMmIn / 25.4) * 100.0)
-  $doc.DefaultPageSettings.PaperSize = New-Object System.Drawing.Printing.PaperSize('Roll', $w, $h)
-  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+priv fn push_f64_le(mut out: std.bytes.Bytes, v: f64) {
+    out.push_u64_le(v.to_bits())
 }
-if ($dialogIn -eq '1') {
-  Add-Type -AssemblyName System.Windows.Forms
-  $dlg = New-Object System.Windows.Forms.PrintDialog
-  $dlg.Document = $doc
-  if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }
-}
-$idx = 0
-$count = [int]$pdf.PageCount
-$doc.add_PrintPage({
-  param($s, $e)
-  $page = $pdf.GetPage([uint32]$script:idx)
-  $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
-  $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
-  $opts.DestinationWidth = [uint32][Math]::Max(1, [Math]::Round($e.PageBounds.Width * 3))
-  $opts.DestinationHeight = [uint32][Math]::Max(1, [Math]::Round($e.PageBounds.Height * 3))
-  AwaitVoid ($page.RenderToStreamAsync($stream, $opts))
-  $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
-  $img = [System.Drawing.Image]::FromStream($netStream)
-  $e.Graphics.DrawImage($img, $e.PageBounds)
-  $img.Dispose(); $netStream.Dispose(); $stream.Dispose(); $page.Dispose()
-  $script:idx++
-  $e.HasMorePages = ($script:idx -lt $count)
-})
-$doc.Print()
-$doc.Dispose()"#
 
-priv fn win_print_payload(job: PrintJob) -> str {
+priv fn push_f32_le(mut out: std.bytes.Bytes, v: f32) {
+    out.push_u32_le(v.to_bits())
+}
+
+/// Encodes a laid-out `receipt.Document` into a flat little-endian command stream for `print_win.c`,
+/// with `Align` already resolved against `receipt.latin_width_pt` and per-UTF-16-unit advances
+/// matching `receipt.latin_char_width_em` so GDI columns land where the PDF puts them.
+priv fn encode_gdi_stream(doc: receipt.Document) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(doc.pages.len() * 1024 + 16)
+    out.push_u32_le(doc.pages.len().to_u32())
+    for page in doc.pages {
+        push_f64_le(mut out, page.width_pt)
+        push_f64_le(mut out, page.height_pt)
+        out.push_u32_le(page.ops.len().to_u32())
+        for op in page.ops {
+            match op {
+                .Text { x, y, size, font, color, align, text } => {
+                    let total_w = receipt.latin_width_pt(text, size, font)
+                    let drawn_x = match align {
+                        .Left => x
+                        .Center => x - total_w / 2.0
+                        .Right => x - total_w
+                    }
+                    out.push_byte(1u8)
+                    push_f64_le(mut out, drawn_x)
+                    push_f64_le(mut out, y)
+                    push_f64_le(mut out, size)
+                    out.push_byte(if font == .Bold { 1u8 } else { 0u8 })
+                    out.push_byte(if color == .Muted { 1u8 } else { 0u8 })
+                    out.push_u32_le(text.len().to_u32())
+                    out.push_str(text)
+                    let advs: Vec<f32> = []
+                    for cp in text.chars() {
+                        let adv = (receipt.latin_char_width_em(cp, font) * size).to_f32()
+                        if cp > 0xFFFF {
+                            advs.push(adv)
+                            advs.push(0.0f32)
+                        } else {
+                            advs.push(adv)
+                        }
+                    }
+                    out.push_u32_le(advs.len().to_u32())
+                    for a in advs { push_f32_le(mut out, a) }
+                }
+                .Rule { x1, y, x2, dashed, color } => {
+                    out.push_byte(2u8)
+                    push_f64_le(mut out, x1)
+                    push_f64_le(mut out, y)
+                    push_f64_le(mut out, x2)
+                    out.push_byte(if dashed { 1u8 } else { 0u8 })
+                    out.push_byte(if color == .Muted { 1u8 } else { 0u8 })
+                }
+            }
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn win_print_gdi_with_output(job: PrintJob, output_file: str) needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows GDI printing is only available on Windows" }
+    }
     let printer = opt_str_or_empty(job.printer)
-    let w = ""
-    let h = ""
-    if job.paper is .Roll { width_mm, height_mm } {
-        std.text.push_u64(mut w, width_mm)
-        std.text.push_u64(mut h, height_mm)
+    let p_b: [u8] = printer
+    let o_b: [u8] = output_file
+    let (is_roll, w_mm, h_mm): (i32, u32, u32) = match job.paper {
+        .A4 => (0i32, 0u32, 0u32)
+        .Roll { width_mm, height_mm } => (1i32, width_mm.to_u32(), height_mm.to_u32())
     }
-    let copies = ""
-    std.text.push_u64(mut copies, job.copies)
-    let dlg = if job.show_dialog { "1" } else { "0" }
-    "${job.pdf_path}\n$printer\n$w\n$h\n$copies\n$dlg\n"
+    let stream = encode_gdi_stream(job.document)
+    let rc = WinPlatformSys.print_gdi(
+        p_b,
+        o_b,
+        is_roll,
+        w_mm,
+        h_mm,
+        job.copies.to_u32(),
+        if job.show_dialog { 1i32 } else { 0i32 },
+        stream.view_of(),
+    )
+    if rc == 1 { fail .Cancelled }
+    if rc != 0 { fail .Failed { message: "Windows GDI printing failed" } }
 }
 
-priv fn win_print_pdf(job: PrintJob) needs { std.sys.Process } fails { Error } {
-    let cmd = std.sys.command("powershell.exe")
-    cmd.args = ["-NoProfile", "-NonInteractive", "-STA", "-Command", WIN_PRINT_SCRIPT.clone()]
-    let opts = std.sys.SpawnOptions {
-        stdin: .Pipe
-        stdout: .Capture
-        stderr: .Capture
-        own_group: false
-        reset_sigpipe: false
-        detached: false
-    }
-    let child = std.sys.spawn_io(cmd, opts) catch {
-        std.sys.IoError { kind: .NotFound, .. } => fail .Unavailable { message: "powershell.exe is not available" }
-        _ => fail .Failed { message: "could not start Windows PDF printer" }
-    }
-    let payload = win_print_payload(job)
-    let write_err: Option<std.sys.IoError> = try {
-        child.write_all(std.bytes.of_str(payload))?
-        .None
-    } catch {
-        e => .Some(e)
-    }
-    child.close_stdin()
-    if write_err is .Some(_) {
-        child.abort()
-        fail .Failed { message: "could not send print job to Windows" }
-    }
-    let out = child.close() catch {
-        _ => fail .Failed { message: "Windows PDF printer did not finish" }
-    }
-    match out.status {
-        .Code { code: 0 } => ()
-        .Code { code: 2 } => fail .Cancelled
-        _ => fail .Failed { message: "Windows PDF printing failed" }
-    }
+priv fn win_print_gdi(job: PrintJob) needs { WinPlatformSys } fails { Error } {
+    win_print_gdi_with_output(job, "")?
+}
+
+/// Test-only hook setting `DOCINFOW.lpszOutput` so Windows CI can print to "Microsoft Print to PDF".
+priv fn win_print_to_file(job: PrintJob, output_path: str) needs { WinPlatformSys } fails { Error } {
+    validate_print_job(job)?
+    validate_file_path(output_path)?
+    win_print_gdi_with_output(job, output_path)?
 }

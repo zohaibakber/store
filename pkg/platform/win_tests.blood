@@ -1,17 +1,155 @@
 namespace platform
 
+priv fn sample_receipt() -> receipt.Receipt {
+    receipt.Receipt {
+        number: "INV-0128"
+        issued_at_ms: 1_700_000_000_000
+        issued_at_text: "14 Nov 2023, 10:13 PM"
+        customer: .Some("Amina Khan")
+        lines: [
+            receipt.Line {
+                name: "Panadol 500mg Tablets"
+                batch: .Some("B-2026-09")
+                quantity: "2 × strip"
+                unit_price: "Rs 120.00"
+                amount: "Rs 240.00"
+            },
+            receipt.Line {
+                name: "Augmentin 625mg"
+                batch: .None
+                quantity: "1 × box"
+                unit_price: "Rs 480.00"
+                amount: "Rs 480.00"
+            },
+        ]
+        subtotal: "Rs 720.00"
+        discount: .Some("Rs 20.00")
+        total: "Rs 700.00"
+    }
+}
+
+priv fn pdf_starts_with_header(bytes: Vec<u8>) -> bool {
+    bytes.len() > 200
+        && bytes[0] == '%'
+        && bytes[1] == 'P'
+        && bytes[2] == 'D'
+        && bytes[3] == 'F'
+        && bytes[4] == '-'
+}
+
+/// If `/MediaBox` is visible uncompressed in the PDF bytes, checks that the driver honoured A4
+/// (~595 x 842 pt). Compressed object streams pass without failing.
+priv fn pdf_a4_size_ok(bytes: Vec<u8>) -> bool {
+    let needle: [u8] = "/MediaBox"
+    let n = bytes.len()
+    if n < needle.len() + 24 { return true }
+    let i: u64 = 0
+    while i + needle.len() < n {
+        let hit = true
+        for k in 0..needle.len() {
+            if bytes[i + k] != needle[k] { hit = false; break }
+        }
+        if hit {
+            let end = if i + 64 < n { i + 64 } else { n }
+            let box_str = std.text.from_utf8_slice(bytes.view_of()[i..end]) catch {
+                std.Malformed { .. } => return true
+            }
+            return box_str.contains("595") && (box_str.contains("841") || box_str.contains("842"))
+        }
+        i += 1
+    }
+    true
+}
+
 @target(os: "windows")
-test "Windows lists printers and queries the default printer" {
-    provide { std.sys.SystemProcess, WinPlatformSys, Printers.Live } {
+test "Windows lists printers and includes Microsoft Print to PDF" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.Clock.Fixed, WinPlatformSys, Printers.Live } {
         let printers = Printers.list()?
+        let has_pdf = false
         for name in printers {
             assert !name.is_empty()
+            if name == "Microsoft Print to PDF" { has_pdf = true }
         }
+        assert has_pdf
         let def = Printers.default_printer()?
         if def is .Some(name) {
             assert !name.is_empty()
         }
-        assert printers.len() >= 0
+    }
+}
+
+@target(os: "windows")
+test "Windows prints A4 and 58mm receipts to PDF via GDI" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, WinPlatformSys } {
+        let keep_dir = std.sys.Env.var_non_empty("STORE_TEST_OUT")
+        let r = sample_receipt()
+        let a4_settings = receipt.Settings {
+            store_name: "Tabaaq Pharmacy"
+            phone: "+92 300 0000000"
+            address: "12 Main Boulevard, Lahore"
+            paper: .A4
+        }
+        let roll_settings = receipt.Settings {
+            store_name: "Tabaaq Pharmacy"
+            phone: "+92 300 0000000"
+            paper: .Thermal
+            roll_width: .Mm58
+        }
+        let a4_doc = receipt.layout(r, a4_settings, .Some("Tabaaq Pharmacy"), .A4)
+        let roll_doc = receipt.layout(r, roll_settings, .Some("Tabaaq Pharmacy"), .Thermal)
+        let roll_h_mm = (roll_doc.pages[0].height_pt / receipt.PT_PER_MM + 0.5).to_u64()
+
+        if keep_dir is .Some(out_dir) {
+            std.sys.Fs.make_dir_all(out_dir)?
+            let a4_path = std.path.join(out_dir, "receipt-a4.pdf")
+            let roll_path = std.path.join(out_dir, "receipt-58mm.pdf")
+            win_print_to_file(PrintJob {
+                printer: .Some("Microsoft Print to PDF")
+                document: a4_doc
+                paper: .A4
+                copies: 1
+                show_dialog: false
+            }, a4_path)?
+            win_print_to_file(PrintJob {
+                printer: .Some("Microsoft Print to PDF")
+                document: roll_doc
+                paper: .Roll { width_mm: 58, height_mm: roll_h_mm }
+                copies: 1
+                show_dialog: false
+            }, roll_path)?
+            let a4_bytes = std.sys.Fs.read(a4_path)?
+            let roll_bytes = std.sys.Fs.read(roll_path)?
+            assert pdf_starts_with_header(a4_bytes) && pdf_a4_size_ok(a4_bytes)
+            assert pdf_starts_with_header(roll_bytes)
+            return
+        }
+
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-win-print-")?
+        let a4_path = std.path.join(tmp.path(), "receipt-a4.pdf")
+        let roll_path = std.path.join(tmp.path(), "receipt-58mm.pdf")
+        let ok: Option<bool> = try {
+            win_print_to_file(PrintJob {
+                printer: .Some("Microsoft Print to PDF")
+                document: a4_doc
+                paper: .A4
+                copies: 1
+                show_dialog: false
+            }, a4_path)?
+            win_print_to_file(PrintJob {
+                printer: .Some("Microsoft Print to PDF")
+                document: roll_doc
+                paper: .Roll { width_mm: 58, height_mm: roll_h_mm }
+                copies: 1
+                show_dialog: false
+            }, roll_path)?
+            let a4_bytes = std.sys.Fs.read(a4_path)?
+            let roll_bytes = std.sys.Fs.read(roll_path)?
+            pdf_starts_with_header(a4_bytes)
+                && pdf_a4_size_ok(a4_bytes)
+                && pdf_starts_with_header(roll_bytes)
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert ok == .Some(true)
     }
 }
 
@@ -25,13 +163,11 @@ test "Windows resolves AppData folders and creates a private directory" {
 
         let tmp = std.r#test.TempDir.with_prefix("tabaaq-win-priv-")?
         let dir = std.path.join(tmp.path(), "private")
-        let is_dir: bool = try {
+        let is_dir: Option<bool> = try {
             Places.ensure_private(dir)?
             std.sys.Fs.stat(dir)?.kind == .Dir
-        } catch {
-            _ => false
         }
         std.r#test.TempDir.close(move tmp)?
-        assert is_dir
+        assert is_dir == .Some(true)
     }
 }

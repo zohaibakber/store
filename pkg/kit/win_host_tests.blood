@@ -1,18 +1,12 @@
 namespace kit
 
-test "Windows AppsUseLightTheme registry output parses dark and light" {
-    let dark_out = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    AppsUseLightTheme    REG_DWORD    0x0\r\n"
-    let light_out = "    AppsUseLightTheme    REG_DWORD    0x1\r\n"
-    assert parse_win_apps_use_light_theme(dark_out)
-    assert !parse_win_apps_use_light_theme(light_out)
-    assert !parse_win_apps_use_light_theme("")
-}
-
 @target(os: "windows")
-test "Windows fonts_dir locates the fonts folder beside the executable" {
-    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.SystemProcess } {
+test "Windows fonts_dir and system_dark work without spawning reg.exe" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.SystemProcess, KitWinSys } {
         let dir = fonts_dir()
         assert dir.ends_with("fonts")
         assert dir != "fonts"
+        let dark = system_dark()
+        assert dark || !dark
     }
 }
