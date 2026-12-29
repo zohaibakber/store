@@ -97,6 +97,8 @@ pub enum NetCommand {
 pub enum Outcome {
     Done
     RecoveryCode(str)
+    /// A recovery code issued at the lock screen, so it arrives while the app still looks locked.
+    OwnerReset(str)
     Route(account.Route)
     GoogleCode { code: str, verifier: str }
     SignedIn(Profile)

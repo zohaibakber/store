@@ -27,6 +27,7 @@ pub struct Model {
     pub system_dark: bool = false,
     pub search_open: bool = false,
     pub recovery_code: str = "",
+    pub owner_was_reset: bool = false,
     pub touch_due: bool = true,
     pub touched: bool = false,
     pub restart_idle: bool = false,
@@ -257,7 +258,14 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Done { epoch, outcome, changed } => {
             m.bump(changed.view_of())
             if outcome is .SignedIn(profile) { m.profile = .Some(profile.clone()) }
-            if outcome is .RecoveryCode(code) && !m.covered() { m.recovery_code = code.clone() }
+            if outcome is .RecoveryCode(code) && !m.covered() {
+                m.recovery_code = code.clone()
+                m.owner_was_reset = false
+            }
+            if outcome is .OwnerReset(code) {
+                m.recovery_code = code.clone()
+                m.owner_was_reset = true
+            }
             if epoch == m.epoch {
                 m.run_screen(.Answer(move outcome), mut cmds)
             } else if outcome is .Failed { message, .. } {

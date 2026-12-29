@@ -55,6 +55,21 @@ pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, t: Them
     }
 }
 
+/// A modal card with no way out but its own buttons: no close button, no Escape, an inert backdrop.
+pub fn alert<Msg>(mut v: ui.View<Msg>, key: str, title: str, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    let shade = scrim(mut v, t)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card = panel(mut v, t, RADIUS_LG)
+            v.col("panel", ui.Box { w: .Fixed { pt: DIALOG_W }, h: .Hug, gap: 16.0, style: card }) { mut v =>
+                v.describe_dialog()
+                paragraph(mut v, "title", title, DIALOG_W - 34.0, TEXT_LG, .Medium, t.fg, .Start)
+                body(mut v)
+            }
+        }
+    }
+}
+
 /// A modal panel down the right edge.
 pub fn sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
     let shade = scrim(mut v, t)

@@ -105,7 +105,7 @@ priv fn apply(command: Command, files: Files) -> Outcome needs { sql.Db, staff.G
         .RecoverOwner { code, pin } => {
             let parsed = staff.RecoveryCode.parse(code) ?? fail refused(.WrongRecoveryCode)
             let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
-            .RecoveryCode(staff.recover_owner(parsed, digits)?)
+            .OwnerReset(staff.recover_owner(parsed, digits)?)
         }
         .RenewRecoveryCode => .RecoveryCode(staff.renew_recovery_code()?)
         .SetAutoLock { minutes } => {

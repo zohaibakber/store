@@ -112,7 +112,8 @@ priv fn dialog_on_show(m: Model) -> Option<Dialog> {
 pub fn focus_of(m: Model) -> Option<ui.Id> {
     if m.gate is .None { return .None }
     match dialog_on_show(m) {
-        .Some(.Recovery) | .Some(.Search) => .None
+        .Some(.Recovery) => .Some(panel_id(.Recovery).child("written").child("action"))
+        .Some(.Search) => .None
         .Some(_) => screen_focus(m.screen, m)
         .None => if m.covered() || m.history.current is .SignIn { screen_focus(m.screen, m) } else { .None }
     }
@@ -201,8 +202,10 @@ priv fn search_stub(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 
 priv fn recovery(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     if m.recovery_code.is_empty() { return }
-    kit.dialog(mut v, Dialog.Recovery.key(), "Write down your recovery code", t, .WrittenDown) { mut v =>
-        kit.text(mut v, "code", m.recovery_code, kit.TEXT_LG, .Medium, t.fg)
+    let title = if m.owner_was_reset { "The owner PIN is reset. Write down the new recovery code." } else { "Write down your recovery code" }
+    kit.alert(mut v, Dialog.Recovery.key(), title, t) { mut v =>
+        kit.paragraph(mut v, "code", m.recovery_code, TEXT_W, kit.TEXT_LG, .Medium, t.fg, .Center)
+        kit.paragraph(mut v, "why", "This code is the only way back in if the owner PIN is forgotten. It is shown once. Write it down and keep it away from this computer.", TEXT_W, kit.TEXT_SM, .Regular, t.muted_fg, .Center)
         kit.button(mut v, "written", "I have written it down", kit.ButtonSpec { kind: .Default, fill: true }, t, .WrittenDown)
     }
 }

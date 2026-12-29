@@ -44,7 +44,10 @@ test "a locked app shows and answers nothing else" {
     assert !drawn(m, "shell")
     assert drawn(m, "alone")
     assert drawn(started(unlocked()), "shell")
-    assert started(.Locked { staff: [] }).screen is .Lock(_)
+    let reset = started(.Locked { staff: [] })
+    assert reset.screen is .Lock(_)
+    send(mut reset, .Done { epoch: reset.epoch, outcome: .OwnerReset("the only copy"), changed: [] })
+    assert reset.recovery_code == "the only copy"
 }
 
 priv fn drawn(m: Model, key: str) -> bool {
