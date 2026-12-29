@@ -154,6 +154,6 @@ priv fn traded() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Re
     for c in a_day_of_trade() {
         n += 1
         let s = sent(cashier(), submission("till", n, n - 1, c))?
-        if s.answer.receipt.decision is .Rejected { fail shop.Refusal.invalid(s.answer.receipt.result) }
+        if s.answer.receipt.result is .Rejected { code, message } { fail shop.Refusal { code, message: message.clone() } }
     }
 }

@@ -14,7 +14,12 @@ pub fn font(size: f32, weight: Weight) -> ui.Font {
         .Medium => FACE_MEDIUM
         .Mono => FACE_MONO
     }
-    ui.Font.sized(size, face)
+    ui.Font { line_height: line_height(size), trim_line_height: false, ..ui.Font.sized(size, face) }
+}
+
+/// The line box of a step of the scale. The face's own is too short for the tail of a small g.
+priv fn line_height(size: f32) -> f32 {
+    if size <= TEXT_XS { 16.0 } else if size <= TEXT_SM { 20.0 } else if size <= TEXT_BASE { 24.0 } else if size <= TEXT_LG { 28.0 } else { 32.0 }
 }
 
 /// A face whose every character is a bullet.

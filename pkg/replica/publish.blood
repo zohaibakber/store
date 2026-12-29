@@ -109,7 +109,7 @@ priv fn pack_part(id: shop.Id<authority.Import>, number: u64, move rows: Vec<sho
     let payload = std.json.encode(authority.Snapshot.Part {
         snapshot_id: shop.Id.new<authority.Snapshot>("$id")
         part_number: pos
-        rows
+        rows: authority.Known { items: rows }
     })
     let sha256 = authority.sha256_hex(payload)
     BuiltPart { number: pos, payload, sha256 }

@@ -20,19 +20,10 @@ pub fn missing(m: authority.Manifest) -> Vec<u64> needs { sql.Db } fails { sql.E
 @derive(Copy, Eq, Show, sql.Row)
 priv struct Held { priv part_number: u64 }
 
-@derive(std.Json)
-@std.Json(rename_all: "camelCase")
-priv struct StagedPart {
-    priv snapshot_id: shop.Id<authority.Snapshot>
-    priv part_number: shop.Positive
-    @std.Json(raw)
-    priv rows: str
-}
-
 priv fn damaged(reason: str) -> Error { .BadSnapshot { reason: reason.clone() } }
 
-priv fn read_part(payload: str) -> StagedPart fails { Error } {
-    std.json.decode<StagedPart>(payload) catch { std.json.Bad { .. } => fail damaged("A part is not readable.") }
+priv fn read_part(payload: str) -> authority.Snapshot.Part fails { Error } {
+    std.json.decode<authority.Snapshot.Part>(payload) catch { std.json.Bad { .. } => fail damaged("A part is not readable.") }
 }
 
 /// Keeps one downloaded part until the whole snapshot is here. Parts of any other snapshot are dropped.
@@ -69,7 +60,7 @@ pub fn install(m: authority.Manifest) -> Notice needs { sql.Db } fails { Error, 
             let _ = sql"DELETE FROM base".exec()?
             let counts = Map.new<str, u64>()
             for p in m.parts { install_part(m, p.part_number, mut counts)? }
-            for expected in m.entity_counts {
+            for expected in m.entity_counts.items {
                 if (counts.lookup(expected.entity.name()) ?? 0) != expected.row_count {
                     fail damaged("The rows do not add up to the manifest's counts.")
                 }
@@ -100,8 +91,7 @@ priv fn install_part(m: authority.Manifest, number: u64, mut counts: Map<str, u6
     let held = sql"SELECT payload FROM staged WHERE snapshot_id = ${m.snapshot_id} AND part_number = $number".scalar_opt<str>()?
     let .Some(payload) = held else { fail damaged("A part is missing.") }
     let part = read_part(payload)?
-    let rows = known_items<shop.Image>(part.rows) catch { std.json.Bad { .. } => fail damaged("A part is not readable.") }
-    for image in rows {
+    for image in part.rows.items {
         image.insert() catch {
             std.json.Bad { .. } => fail damaged("A row is not readable."),
             sql.Error.UniqueViolation => fail damaged("A record is in the snapshot twice."),

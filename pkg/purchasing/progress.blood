@@ -1,0 +1,34 @@
+namespace purchasing
+
+/// How far an order has come: its status, and what its deliveries have brought of its lines.
+@derive(Copy, Eq, Show)
+pub enum Progress { Draft, Sent, PartlyReceived, Received, Closed, Cancelled }
+
+pub fn progress(status: shop.PurchaseOrder.Status, items: [shop.PurchaseOrder.Item]) -> Progress {
+    if status is .Closed { return .Closed }
+    if status is .Cancelled { return .Cancelled }
+    let touched = false
+    let complete = true
+    for item in items {
+        if item.received_base_units > 0 { touched = true }
+        if item.received_base_units < item.line.base_unit_quantity.n { complete = false }
+    }
+    if !touched { return if status is .Draft { .Draft } else { .Sent } }
+    if complete { .Received } else { .PartlyReceived }
+}
+
+pub fn Progress.label(progress: Progress) -> str {
+    match progress {
+        .Draft => "Draft",
+        .Sent => "Sent",
+        .PartlyReceived => "Partly received",
+        .Received => "Received",
+        .Closed => "Closed",
+        .Cancelled => "Cancelled",
+    }
+}
+
+/// What a line still has to bring, in base units.
+pub fn remaining(item: shop.PurchaseOrder.Item) -> u64 {
+    item.line.base_unit_quantity.n.saturating_sub(item.received_base_units)
+}

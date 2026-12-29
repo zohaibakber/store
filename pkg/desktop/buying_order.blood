@@ -1,0 +1,307 @@
+namespace desktop
+
+pub struct OrderPage {
+    pub id: str
+    /// The route asked for the receive sheet and it has not opened yet.
+    pub wants_receive: bool
+    pub receive: Option<Receive> = .None
+    pub confirming: bool = false
+    pub sending: SendState = SendState {}
+}
+
+@derive(Copy)
+pub enum OrderPageMsg {
+    Close
+    Keep
+    Confirm
+    Receive
+}
+
+priv fn order_msg(move msg: OrderPageMsg) -> Msg { to_buying(.Order(move msg)) }
+
+priv fn order_start(id: str, receive: bool) -> OrderPage { OrderPage { id: id.clone(), wants_receive: receive } }
+
+priv fn order_reads(s: OrderPage) -> Vec<Read> { [.Buying(.Blocked), .Buying(.Order { id: s.id.clone() })] }
+
+priv fn order_found(s: OrderPage, m: Model) -> Option<OrderView> {
+    match m.answer(.Buying(.Order { id: s.id.clone() })) {
+        .Some(.Buying(.Order(found))) => found.clone()
+        _ => .None
+    }
+}
+
+/// What may still be done to an order.
+@derive(Copy)
+priv struct OrderCan {
+    priv send: bool
+    priv receive: bool
+    priv close: bool
+    /// Nothing has arrived, so finishing it cancels it.
+    priv cancels: bool
+}
+
+priv fn order_can(view: OrderView, blocked: bool) -> OrderCan {
+    let status = view.order.status
+    let received: u64 = 0
+    for line in view.lines { received += line.item.received_base_units }
+    let cancels = received == 0
+    let target: shop.PurchaseOrder.Status = if cancels { .Cancelled } else { .Closed }
+    OrderCan {
+        send: !blocked && status != .Sent && status.can_become(.Sent)
+        receive: !blocked && status.is_open() && !view.lines.is_empty()
+        close: !blocked && status != target && status.can_become(target)
+        cancels
+    }
+}
+
+priv fn order_answered(mut s: OrderPage, m: Model, mut t: Turn) {
+    if !s.wants_receive { return }
+    if m.answer(.Buying(.Blocked)) is .None { return }
+    if order_found(s, m) is .Some(view) {
+        s.wants_receive = false
+        if order_can(view, buying_blocked(m)).receive { order_open_receive(mut s, view, mut t) }
+    }
+}
+
+priv fn order_open_receive(mut s: OrderPage, view: OrderView, mut t: Turn) {
+    let receive = receive_start(view)
+    if receive_first(receive, view) is .Some(id) { t.focus(id) }
+    s.receive = .Some(move receive)
+}
+
+priv fn order_update(mut s: OrderPage, msg: OrderPageMsg, m: Model, mut t: Turn) {
+    let .Some(view) = order_found(s, m) else { return }
+    let can = order_can(view, buying_blocked(m))
+    match msg {
+        .Close => s.confirming = can.close
+        .Keep => s.confirming = false
+        .Confirm => {
+            s.confirming = false
+            if can.close {
+                if can.cancels { t.run(.Buying(.Cancel { id: s.id.clone() })) } else { t.run(.Buying(.Close { id: s.id.clone() })) }
+                s.sending.finishing = .Some("Order ${view.number} ${if can.cancels { "cancelled" } else { "closed" }}")
+            }
+        }
+        .Receive => {
+            if can.receive && s.receive.is_none() && !s.confirming { order_open_receive(mut s, view, mut t) }
+        }
+    }
+}
+
+priv fn order_receive(mut s: OrderPage, msg: ReceiveMsg, m: Model, mut t: Turn) {
+    let .Some(view) = order_found(s, m) else { return }
+    let .Some(open) = std.mem.take(mut s.receive) else { return }
+    let open = move open
+    if receive_update(mut open, msg, view, buying_blocked(m), mut t) { s.receive = .Some(move open) }
+}
+
+priv fn order_done(mut s: OrderPage, outcome: Outcome, mut t: Turn) {
+    if s.receive.is_some() {
+        let .Some(open) = std.mem.take(mut s.receive) else { return }
+        let open = move open
+        if receive_done(mut open, outcome, mut t) { s.receive = .Some(move open) }
+        return
+    }
+    if s.sending.finishing is .Some(title) {
+        let title = title.clone()
+        s.sending.finishing = .None
+        match outcome {
+            .Failed { message, .. } => t.toast(message)
+            _ => t.toast(title)
+        }
+        return
+    }
+    send_done(mut s.sending, s.id, outcome, mut t)
+}
+
+priv fn order_title(s: OrderPage, m: Model) -> Option<str> {
+    let .Some(view) = order_found(s, m) else { return .None }
+    .Some("Order ${view.number}")
+}
+
+priv fn order_actions(s: OrderPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let .Some(view) = order_found(s, m) else { return }
+    if s.receive.is_none() && !s.confirming {
+        v.key(.Char { ch: 'r' }, ui.Mods {}, order_msg(.Receive))
+    }
+    let width = kit.page_width(v.width())
+    let progress = purchasing.progress(view.order.status, [line.item.clone() for line in view.lines].view_of())
+    if width > 640.0 { kit.badge(mut v, "status", progress.label(), progress_tone(progress), t) }
+    if !view.order.status.is_open() { return }
+    let can = order_can(view, buying_blocked(m))
+    kit.button(mut v, "close", "Close", kit.ButtonSpec { disabled: !can.close }, t, order_msg(.Close))
+    kit.button(mut v, "receive", "Receive", kit.ButtonSpec { kind: if can.send { .Outline } else { .Default }, icon: .Some(.PackageReceive), disabled: !can.receive }, t, order_msg(.Receive))
+    send_actions(s.sending, view, can.send, s.receive.is_none() && !s.confirming, mut v, t)
+}
+
+priv fn order_draw(s: OrderPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = buying_width(v.width())
+    match m.answer(.Buying(.Order { id: s.id.clone() })) {
+        .Some(.Buying(.Order(found))) => match found {
+            .Some(view) => order_body(mut v, m, t, view, w)
+            .None => {
+                v.col("missing", ui.Box { h: .Fixed { pt: 240.0 } }) { mut v =>
+                    kit.empty(mut v, "empty", .AlertCircle, "Order not found", "", t) { mut v =>
+                        kit.button(mut v, "back", "Back to purchases", kit.ButtonSpec { size: .Sm }, t, .Go(purchases()))
+                    }
+                }
+            }
+        }
+        .Some(.Failed(message)) => buying_failed(mut v, t, message)
+        _ => buying_loading(mut v, t)
+    }
+}
+
+priv fn order_details(view: OrderView) -> str {
+    let supplier: str = "Unknown supplier"
+    let parts: Vec<str> = []
+    if view.supplier is .Some(one) {
+        supplier = name_of(one.name)
+        if one.phone is .Some(phone) {
+            let digits: str = phone.digits.clone()
+            parts.push(move digits)
+        }
+    }
+    parts.push("Created ${date_text(view.created_at.to_i64(), view.offset_minutes)}")
+    if view.order.sent_at is .Some(at) { parts.push("Sent ${date_text(at.n.to_i64(), view.offset_minutes)}") }
+    if view.order.expected_at is .Some(at) { parts.push("Expected ${date_text(at.n.to_i64(), view.offset_minutes)}") }
+    "$supplier · ${std.text.join(parts, " · ")}"
+}
+
+priv fn order_body(mut v: ui.View<Msg>, m: Model, t: kit.Theme, view: OrderView, w: f32) {
+    v.col("order", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        kit.clipped(mut v, "details", order_details(view), w, kit.TEXT_SM, .Regular, t.muted_fg)
+        blocked_notice(m, mut v)
+        if view.order.note is .Some(note) {
+            kit.paragraph(mut v, "note", note.text, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        }
+        order_lines(mut v, t, view, w)
+        order_deliveries(mut v, t, view, w)
+    }
+}
+
+priv fn order_lines(mut v: ui.View<Msg>, t: kit.Theme, view: OrderView, w: f32) {
+    let ordered: u64 = 0
+    let received: u64 = 0
+    for line in view.lines {
+        ordered += line.item.line.base_unit_quantity.n
+        received += line.item.received_base_units
+    }
+    let detail = "${counted(view.lines.len(), "line")} · ${counted(received, "unit")} of ${counted(ordered, "unit")} received"
+    kit.section(mut v, "lines", "Lines", detail, t, { mut _v => {} }) { mut v =>
+        if view.lines.is_empty() {
+            v.col("none", ui.Box { h: .Fixed { pt: 160.0 } }) { mut v =>
+                kit.empty(mut v, "empty", .Package, "No lines on this order", "Cancel it and start a new order from Restock.", t) { mut _v => {} }
+            }
+            return
+        }
+        let name_w = std.num.max(w - 2.0 - 192.0 - 112.0 - 112.0 - 112.0, 160.0)
+        v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H } }) { mut v =>
+            buying_header_cell(mut v, t, "product", "Product", name_w, false)
+            buying_header_cell(mut v, t, "ordered", "Ordered", 192.0, true)
+            buying_header_cell(mut v, t, "received", "Received", 112.0, true)
+            buying_header_cell(mut v, t, "remaining", "Remaining", 112.0, true)
+            buying_header_cell(mut v, t, "cost", "Pack cost", 112.0, true)
+        }
+        kit.rule(mut v, "headline", t)
+        for i in 0..view.lines.len() {
+            let item = view.lines[i].item.clone()
+            let remaining = purchasing.remaining(item)
+            let quantity = item.line.quantity.n
+            let ordered_text = if item.line.quantity_type is .Pack {
+                "${counted(quantity, "pack")} · ${counted(item.line.base_unit_quantity.n, "unit")}"
+            } else {
+                counted(quantity, "unit")
+            }
+            v.row_ix(i, ui.Box { h: .Fixed { pt: kit.ROW_H } }) { mut v =>
+                v.row("name", ui.Box { w: .Fixed { pt: name_w }, h: .Fill, align: .Center }) { mut v =>
+                    let shown = kit.fit(mut v, item.line.product_name.text, kit.TEXT_SM, .Medium, name_w - 32.0)
+                    kit.button(mut v, "open", shown, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, .Go(.Product { product_id: item.line.product_id.text.clone(), add_stock: false }))
+                }
+                buying_cell(mut v, "ordered", ordered_text, 192.0, true, t.fg)
+                buying_cell(mut v, "received", if item.received_base_units == 0 { "—" } else { counted(item.received_base_units, "unit") }, 112.0, true, if item.received_base_units == 0 { t.muted_fg } else { t.fg })
+                buying_cell(mut v, "remaining", if remaining == 0 { "—" } else { counted(remaining, "unit") }, 112.0, true, if remaining == 0 { t.muted_fg } else { t.fg })
+                buying_cell(mut v, "cost", shop.format_price(item.line.pack_cost), 112.0, true, if item.line.pack_cost.is_none() { t.muted_fg } else { t.fg })
+            }
+            kit.rule(mut v, "row-rule", t)
+        }
+        v.row("total", ui.Box { h: .Fixed { pt: kit.ROW_H }, align: .Center }) { mut v =>
+            buying_cell(mut v, "label", "Total", name_w, false, t.fg)
+            v.space()
+            buying_cell(mut v, "amount", money(view.order.total), 160.0, true, t.fg)
+        }
+    }
+}
+
+priv fn order_deliveries(mut v: ui.View<Msg>, t: kit.Theme, view: OrderView, w: f32) {
+    let count = view.deliveries.len()
+    kit.section(mut v, "deliveries", "Deliveries", if count == 0 { "" } else { counted(count, "receipt") }, t, { mut _v => {} }) { mut v =>
+        if count == 0 {
+            v.col("none", ui.Box { h: .Fixed { pt: 160.0 } }) { mut v =>
+                let detail = if view.order.status.is_open() { "Press R when the delivery arrives." } else { "No stock was received against this order." }
+                kit.empty(mut v, "empty", .Package, "Nothing received yet", detail, t) { mut _v => {} }
+            }
+            return
+        }
+        let note_w: f32 = 200.0
+        let name_w = std.num.max(w - 2.0 - 176.0 - 160.0 - note_w, 160.0)
+        v.row("head", ui.Box { h: .Fixed { pt: kit.TABLE_HEAD_H } }) { mut v =>
+            buying_header_cell(mut v, t, "date", "Date", 176.0, false)
+            buying_header_cell(mut v, t, "product", "Product", name_w, false)
+            buying_header_cell(mut v, t, "quantity", "Quantity", 160.0, true)
+            buying_header_cell(mut v, t, "note", "Note", note_w, false)
+        }
+        kit.rule(mut v, "headline", t)
+        for i in 0..count {
+            let row = view.deliveries[i]
+            v.row_ix(i, ui.Box { h: .Fixed { pt: kit.ROW_H } }) { mut v =>
+                buying_cell(mut v, "date", row.date, 176.0, false, t.muted_fg)
+                buying_cell(mut v, "product", row.product, name_w, false, t.fg)
+                buying_cell(mut v, "quantity", row.quantity, 160.0, true, t.fg)
+                buying_cell(mut v, "note", row.note, note_w, false, t.muted_fg)
+            }
+            kit.rule(mut v, "row-rule", t)
+        }
+    }
+}
+
+priv fn order_dialog(s: OrderPage) -> Option<Dialog> {
+    if s.receive.is_some() { .Some(.Form) } else if s.confirming { .Some(.Confirm) } else { .None }
+}
+
+priv fn order_focus(s: OrderPage) -> Option<ui.Id> {
+    if s.receive is .Some(receive) { return .Some(receive.focus) }
+    if s.confirming { return .Some(panel_id(.Confirm).child("keep").child("action")) }
+    .None
+}
+
+priv fn order_overlay(s: OrderPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let .Some(view) = order_found(s, m) else { return }
+    if s.receive is .Some(receive) {
+        receive_draw(receive, view, m, mut v)
+        return
+    }
+    if !s.confirming { return }
+    let can = order_can(view, buying_blocked(m))
+    let ordered: u64 = 0
+    let received: u64 = 0
+    for line in view.lines {
+        ordered += line.item.line.base_unit_quantity.n
+        received += line.item.received_base_units
+    }
+    let detail = if can.cancels {
+        "Nothing was received, so the order is cancelled. It keeps its number and can no longer be changed or received."
+    } else if received < ordered {
+        "${counted(ordered - received, "unit")} not yet received will no longer count as on order."
+    } else {
+        "Everything on this order has been received."
+    }
+    kit.dialog(mut v, Dialog.Confirm.key(), "Close order ${view.number}?", t, order_msg(.Keep)) { mut v =>
+        note(mut v, t, "detail", detail)
+        kit.button(mut v, "go", "Close order", kit.ButtonSpec { kind: .Default, fill: true }, t, order_msg(.Confirm))
+        kit.button(mut v, "keep", "Keep order", kit.ButtonSpec { kind: .Ghost, fill: true }, t, order_msg(.Keep))
+    }
+}

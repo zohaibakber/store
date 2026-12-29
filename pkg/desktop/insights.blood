@@ -120,5 +120,5 @@ pub fn insights_dialog(s: InsightsScreen) -> Option<Dialog> {
 }
 
 pub fn insights_overlay(s: InsightsScreen, m: Model, mut v: ui.View<Msg>) {
-    if s.planning is .Some(planning) { planning_draw(planning, m, mut v) }
+    if s.planning is .Some(planning) { planning_draw(planning, m, mut v, { move sent => planning_msg(move sent) }) }
 }

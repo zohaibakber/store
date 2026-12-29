@@ -1,0 +1,19 @@
+namespace kit
+
+/// [[sheet]] at a width the caller picks, for a form that is a table. Its body is at
+/// `key/edge/panel`.
+pub fn wide_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, w: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let shade = scrim(mut v, t)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        backdrop(mut v, close.clone())
+        v.row("edge", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            let card = panel(mut v, t, 0.0)
+            v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 16.0, style: card }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, close.clone())
+                heading(mut v, title, t, close.clone())
+                body(mut v)
+            }
+        }
+    }
+}

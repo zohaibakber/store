@@ -18,20 +18,6 @@ pub struct OnOrderLine {
     priv line_id: str
 }
 
-priv fn order_progress(status: shop.PurchaseOrder.Status, lines: [shop.Saved<shop.PurchaseOrder.Item>], order: shop.Id<shop.PurchaseOrder>) -> str {
-    if status is .Closed { return "Closed" }
-    if status is .Cancelled { return "Cancelled" }
-    let touched = false
-    let complete = true
-    for item in lines {
-        if item.entity.line.purchase_order_id != order { continue }
-        if item.entity.received_base_units > 0 { touched = true }
-        if item.entity.received_base_units < item.entity.line.base_unit_quantity.n { complete = false }
-    }
-    if !touched { return if status is .Draft { "Draft" } else { "Sent" } }
-    if complete { "Received" } else { "Partly received" }
-}
-
 /// Every line of each order on the way, so an order's progress counts its other products too.
 priv fn all_lines(found: inventory.OpenLines) -> Vec<shop.Saved<shop.PurchaseOrder.Item>> needs { sql.Db } fails { sql.Error } {
     let lines: Vec<shop.Saved<shop.PurchaseOrder.Item>> = []
@@ -52,7 +38,7 @@ priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> Stoc
     let runs_out: Option<str> = .None
     if insight is .Some(known) {
         service_level = insights.service_level_for(kept_policy()?, known.abc)
-        if known.stockout_at is .Some(at) {
+        if known.stockout_at is .Some(at) && at >= 0.0 && at <= MAX_DATE_MS.to_f64() {
             runs_out = .Some(date_text(std.f64.floor(at).to_i64(), utc_offset_minutes(std.sys.Clock.wall())))
         }
     }
@@ -64,13 +50,14 @@ priv fn stock_plan(product: shop.Id<shop.Product>, forecasts: Forecasts) -> Stoc
     for item in found.lines {
         for order in found.orders {
             if order.id != item.entity.line.purchase_order_id { continue }
-            let remaining = item.entity.line.base_unit_quantity.n.saturating_sub(item.entity.received_base_units)
+            let remaining = purchasing.remaining(item.entity)
             on_order += remaining
             let supplier: str = "Unknown supplier"
             for one in suppliers {
                 if one.id == order.entity.supplier_id { supplier = name_of(one.entity.name) }
             }
-            let progress = order_progress(order.entity.status, everything.view_of(), order.id)
+            let ordered: Vec<shop.PurchaseOrder.Item> = [line.entity.clone() for line in everything if line.entity.line.purchase_order_id == order.id]
+            let progress = purchasing.progress(order.entity.status, ordered.view_of()).label()
             lines.push(OnOrderLine {
                 order_id: order.id.text.clone()
                 order_number: order.entity.order_number.n

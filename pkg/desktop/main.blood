@@ -317,6 +317,14 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
                 let _ = lanes.requests.try_send(.Focused(focused))
             }
             idle_at = idle_deadline(model, idle_at, runner.now_ns())
+            if std.mem.take(mut model.copy) is .Some(text) {
+                let copied = ui.engine.host_clipboard_write(runner.window_handle(ui.app.MAIN), text)
+                let outcome: Outcome = if copied { .Done } else { .Failed { message: "Could not copy.", retry_after_ms: 0 } }
+                let done: Msg = .Done { epoch: model.epoch, outcome, changed: [] }
+                let _ = runner.send(mut model, ui.app.MAIN, move done, { mut m, move msg, mut cmds => step(mut m, move msg, mut cmds) })
+                runner.invalidate(ui.app.MAIN)
+                runner.wake_now()
+            }
             dispatch(mut model, lanes, waits, mut attempts)
         }
     }

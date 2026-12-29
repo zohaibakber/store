@@ -1,29 +1,5 @@
 namespace replica
 
-/// The items of a JSON list that this build can read. A newer server also sends records of kinds it
-/// does not know, which are left out.
-priv fn known_items<T: std.Json>(text: str) -> Vec<T> fails { std.json.Bad } {
-    let whole = try std.json.decode<Vec<T>>(text)
-    if whole is .Ok(items) { return items }
-    let items: Vec<T> = []
-    let parsed = std.json.Value.parse(text) ?? .Null
-    let .List { items: values } = parsed else { fail std.json.Bad { at: 0, expected: "list", found: .Missing } }
-    for i in 0..values.len() {
-        let value = values[i]
-        if is_known_kind(value) { items.push(std.json.decode<T>(std.json.encode(value))?) }
-    }
-    items
-}
-
-priv fn is_known_kind(value: std.json.Value) -> bool {
-    let .Some(kind) = value.get_view("entity") else { return true }
-    let text = std.json.encode(kind)
-    for e in shop.Entity.values() {
-        if text == "\"${e.name()}\"" { return true }
-    }
-    false
-}
-
 /// Writes the record as the server sent it, or removes it.
 priv fn put_row(entity: shop.Entity, id: str, image: Option<shop.Image>) needs { sql.Db } fails { std.json.Bad, sql.Error } {
     entity.remove(id)?

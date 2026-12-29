@@ -1,0 +1,85 @@
+namespace edge
+
+pub shareable extern service Host {
+    fn run(request: [u8]) -> i64 = "edge_run"
+    fn take(mut out: [u8]) = "edge_take"
+    fn now_ms() -> i64 = "edge_now"
+    fn random(mut out: [u8]) = "edge_random"
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "t")
+pub enum Cell { Null, Int { v: i64 }, Real { v: f64 }, Text { v: str } }
+
+@derive(std.Json)
+pub struct Statement { pub kind: str, pub sql: str, pub params: Vec<Cell> }
+
+@derive(std.Json)
+pub struct Reply { pub error: Option<str>, pub changes: i64, pub columns: Vec<str>, pub rows: Vec<Vec<Cell>> }
+
+priv fn cell(v: sql.Val) -> Cell fails { sql.Error } {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Int { v: if b { 1 } else { 0 } },
+        .Int(i) => .Int { v: i },
+        .Real(r) => .Real { v: r },
+        .Text(s) => .Text { v: s.clone() },
+        _ => fail .Decode,
+    }
+}
+
+priv fn val(c: Cell) -> sql.Val {
+    match c { .Null => .Null, .Int { v } => .Int(v), .Real { v } => .Real(v), .Text { v } => .Text(v.clone()) }
+}
+
+priv fn asked(kind: str, s: str, params: [sql.Val]) -> Reply needs { Host } fails { sql.Error } {
+    let cells: Vec<Cell> = Vec.new()
+    for p in params { cells.push(cell(p)?) }
+    let n = Host.run(std.bytes.of_str(std.json.encode(Statement { kind: kind.clone(), sql: s.clone(), params: cells })).view_of())
+    let buf = Vec.filled(n.to_u64(), 0u8)
+    Host.take(mut buf[0..buf.len()])
+    let text = buf.view_of().to_str() catch { _ => fail .Decode }
+    let r = std.json.decode<Reply>(text) catch { std.json.Bad { .. } => fail .Decode }
+    match r.error.clone() {
+        .None => move r,
+        .Some(e) => { if e == "unique" { fail .UniqueViolation } else { fail .Internal } },
+    }
+}
+
+pub layer HostDb: sql.Db needs { Host } {
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(_tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], _stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        if kind is .Exec { return .Exec { changes: asked("exec", s, params)?.changes } }
+        let r = asked("rows", s, params)?
+        let items: Vec<sql.Record> = Vec.new()
+        for row in r.rows {
+            let vals: Vec<sql.Val> = Vec.new()
+            for c in row { vals.push(val(c)) }
+            items.push(sql.Record { vals })
+        }
+        .Rows { rows: sql.Rows { columns: r.columns.clone(), items } }
+    }
+    fn run_savepoint(_tx: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } {
+        let kind = match op { .Save => "save", .Release => "release", .Rollback => "undo" }
+        let _ = asked(kind, "$seq", [])?
+    }
+    fn exec_script(s: str) fails { sql.Error } { let _ = asked("script", s, [])? }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { let _ = asked("begin", "", [])?; 1 }
+    fn commit(_tx: u64) fails { sql.Error } { let _ = asked("commit", "", [])? }
+    fn rollback(_tx: u64) fails { sql.Error } { let _ = asked("rollback", "", [])? }
+}
+
+pub layer HostClock: std.sys.Clock needs { Host } {
+    fn now() -> u64 { Host.now_ms().to_u64() * 1_000_000 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Host.now_ms() * 1_000_000 } }
+    fn sleep(_d: std.time.Duration) { () }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+}
+
+pub layer HostRandom: std.sys.Random needs { Host } {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let out = Vec.filled(n, 0u8)
+        Host.random(mut out[0..n])
+        out
+    }
+}

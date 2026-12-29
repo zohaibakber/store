@@ -1,0 +1,254 @@
+namespace desktop
+
+priv enum SendStep {
+    Idle
+    /// The order text is on its way to WhatsApp or the clipboard.
+    HandOff { whatsapp: bool, draft: bool }
+    Marking { toast: str, detail: str }
+    Pdf { name: str }
+}
+
+pub struct SendState {
+    step: SendStep = .Idle
+    pub menu: kit.ListState = kit.ListState {}
+    /// The toast a close or cancel shows when it lands.
+    pub finishing: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum SendMsg {
+    Primary
+    Menu(kit.ListMsg)
+}
+
+priv fn send_msg(move msg: SendMsg) -> Msg { to_buying(.Send(move msg)) }
+
+@derive(Copy)
+priv enum SendItem { Unavailable, Whatsapp, Copy, Pdf, MarkSent }
+
+priv fn send_label(item: SendItem, why: str) -> str {
+    match item {
+        .Unavailable => why.clone()
+        .Whatsapp => "Send on WhatsApp"
+        .Copy => "Copy order text"
+        .Pdf => "Save as PDF"
+        .MarkSent => "Mark as sent"
+    }
+}
+
+priv fn send_quantity(line: shop.PurchaseOrder.Line) -> str {
+    counted(line.quantity.n, if line.quantity_type is .Pack { "pack" } else { "unit" })
+}
+
+priv fn send_text(view: OrderView) -> str {
+    let offset = view.offset_minutes
+    purchasing.order_text(
+        .None,
+        view.order,
+        view.created_at,
+        [line.item.line.clone() for line in view.lines].view_of(),
+        match view.supplier { .Some(one) => .Some(one.clone()), .None => .None },
+        { ms => date_text(ms.to_i64(), offset) },
+        { line => send_quantity(line) },
+    )
+}
+
+priv fn send_link(view: OrderView, text: str) -> purchasing.WhatsAppLink {
+    let phone: Option<str> = .None
+    if view.supplier is .Some(one) && one.phone is .Some(number) { phone = .Some(number.digits.clone()) }
+    purchasing.whatsapp_link(phone, text)
+}
+
+priv fn send_unavailable(link: purchasing.WhatsAppLink) -> str {
+    match link {
+        .Ready { .. } => ""
+        .NoPhone => "This supplier has no WhatsApp number."
+        .TooLong => "This order is too long for a WhatsApp link."
+    }
+}
+
+priv fn send_items(view: OrderView, can_mark: bool) -> Vec<SendItem> {
+    if view.lines.is_empty() { return [] }
+    let draft = view.order.status is .Draft
+    let deliver = !draft || can_mark
+    let items: Vec<SendItem> = []
+    let link = send_link(view, send_text(view))
+    if !(link is .Ready { .. }) { items.push(.Unavailable) }
+    if deliver && link is .Ready { .. } { items.push(.Whatsapp) }
+    if deliver { items.push(.Copy) }
+    items.push(.Pdf)
+    if draft && deliver { items.push(.MarkSent) }
+    items
+}
+
+priv fn send_actions(s: SendState, view: OrderView, can_mark: bool, keys: bool, mut v: ui.View<Msg>, t: kit.Theme) {
+    let link = send_link(view, send_text(view))
+    let whatsapp = link is .Ready { .. }
+    let draft = view.order.status is .Draft
+    let busy = !(s.step is .Idle)
+    let deliver = !view.lines.is_empty() && !busy && (!draft || can_mark)
+    if keys && !s.menu.open && deliver { v.key(.Char { ch: 's' }, ui.Mods {}, send_msg(.Primary)) }
+    kit.button(mut v, "send", if whatsapp { "Send" } else { "Copy order" }, kit.ButtonSpec { kind: if draft { .Default } else { .Outline }, icon: .Some(if whatsapp { .Whatsapp } else { .Copy01 }), disabled: !deliver }, t, send_msg(.Primary))
+    let items = if busy { [] } else { send_items(view, can_mark) }
+    let why = send_unavailable(link)
+    kit.menu(mut v, "more", "More ways to send", .ArrowDown01, items.len(), s.menu, 300.0, t, { i => send_label(items[i], why) }, { sent => send_msg(.Menu(sent)) })
+}
+
+priv fn send_hand_off(mut s: SendState, view: OrderView, whatsapp: bool, mut t: Turn) {
+    let text = send_text(view)
+    s.step = .HandOff { whatsapp, draft: view.order.status is .Draft }
+    if whatsapp {
+        if send_link(view, text) is .Ready { url } { t.ask(.OpenLink { url: url.clone() }) }
+    } else {
+        t.clip(text)
+    }
+}
+
+/// The order as an A4 page, or several.
+priv fn send_document(view: OrderView) -> receipt.Document {
+    let width: f64 = 595.0
+    let height: f64 = 842.0
+    let margin: f64 = 48.0
+    let right = width - margin
+    let pages: Vec<receipt.Page> = []
+    let ops: Vec<receipt.Draw> = []
+    let y: f64 = margin + 12.0
+    let supplier: str = "Unknown supplier"
+    let phone: str = ""
+    if view.supplier is .Some(one) {
+        supplier = name_of(one.name)
+        if one.phone is .Some(number) {
+            let digits: str = number.digits.clone()
+            phone = " · $digits"
+        }
+    }
+    ops.push(.Text { x: margin, y, size: 16.0, font: .Bold, color: .Black, align: .Left, text: "Purchase order ${view.number}" })
+    ops.push(.Text { x: right, y, size: 10.0, font: .Regular, color: .Black, align: .Right, text: date_text(view.created_at.to_i64(), view.offset_minutes) })
+    y += 18.0
+    if view.order.expected_at is .Some(at) {
+        ops.push(.Text { x: right, y, size: 10.0, font: .Regular, color: .Black, align: .Right, text: "Expected ${date_text(at.n.to_i64(), view.offset_minutes)}" })
+    }
+    y += 14.0
+    ops.push(.Text { x: margin, y, size: 11.0, font: .Regular, color: .Black, align: .Left, text: "To $supplier$phone" })
+    y += 28.0
+    send_table_head(mut ops, y, margin, right)
+    y += 18.0
+    for i in 0..view.lines.len() {
+        let line = view.lines[i].item.line.clone()
+        let wrapped = receipt.wrap_text(line.product_name.text, 280.0, 10.0, .Regular)
+        if y + wrapped.len().to_f64() * 13.0 > height - margin {
+            pages.push(receipt.Page { width_pt: width, height_pt: height, ops: std.mem.take(mut ops) })
+            y = margin + 12.0
+            send_table_head(mut ops, y, margin, right)
+            y += 18.0
+        }
+        ops.push(.Text { x: margin, y, size: 10.0, font: .Regular, color: .Black, align: .Left, text: "${i + 1}" })
+        ops.push(.Text { x: right - 90.0, y, size: 10.0, font: .Regular, color: .Black, align: .Right, text: send_quantity(line) })
+        if line.pack_cost is .Some(cost) {
+            ops.push(.Text { x: right, y, size: 10.0, font: .Regular, color: .Black, align: .Right, text: shop.format_price(.Some(cost)) })
+        }
+        for part in wrapped {
+            ops.push(.Text { x: margin + 28.0, y, size: 10.0, font: .Regular, color: .Black, align: .Left, text: part.clone() })
+            y += 13.0
+        }
+        ops.push(.Rule { x1: margin, y: y - 8.0, x2: right, dashed: false, color: .Muted })
+        y += 5.0
+    }
+    y += 12.0
+    if purchasing.order_cost_total(view.order, [line.item.line.clone() for line in view.lines].view_of()) is .Some(total) {
+        ops.push(.Text { x: right, y, size: 12.0, font: .Bold, color: .Black, align: .Right, text: "Total ${money(total)}" })
+        y += 20.0
+    }
+    if view.order.note is .Some(note) {
+        for part in receipt.wrap_text(note.text, right - margin, 10.0, .Regular) {
+            ops.push(.Text { x: margin, y, size: 10.0, font: .Regular, color: .Black, align: .Left, text: part.clone() })
+            y += 13.0
+        }
+    }
+    pages.push(receipt.Page { width_pt: width, height_pt: height, ops: move ops })
+    receipt.Document { pages: move pages }
+}
+
+priv fn send_table_head(mut ops: Vec<receipt.Draw>, y: f64, margin: f64, right: f64) {
+    ops.push(.Text { x: margin, y, size: 9.0, font: .Bold, color: .Muted, align: .Left, text: "#" })
+    ops.push(.Text { x: margin + 28.0, y, size: 9.0, font: .Bold, color: .Muted, align: .Left, text: "Product" })
+    ops.push(.Text { x: right - 90.0, y, size: 9.0, font: .Bold, color: .Muted, align: .Right, text: "Quantity" })
+    ops.push(.Text { x: right, y, size: 9.0, font: .Bold, color: .Muted, align: .Right, text: "Pack cost" })
+    ops.push(.Rule { x1: margin, y: y + 6.0, x2: right, dashed: false, color: .Muted })
+}
+
+priv fn send_pick(mut s: SendState, item: SendItem, view: OrderView, mut t: Turn) {
+    match item {
+        .Unavailable => {}
+        .Whatsapp => send_hand_off(mut s, view, true, mut t)
+        .Copy => send_hand_off(mut s, view, false, mut t)
+        .Pdf => {
+            let name = "order-${shop.format_order_number(view.order.order_number)}.pdf"
+            s.step = .Pdf { name: name.clone() }
+            t.ask(.SaveFile { title: "Save as PDF", name, extension: "pdf", bytes: receipt.to_pdf(send_document(view)) })
+        }
+        .MarkSent => {
+            s.step = .Marking { toast: "Order ${view.number} marked as sent", detail: "" }
+            t.run(.Buying(.Send { id: view.id.clone() }))
+        }
+    }
+}
+
+priv fn order_send(mut page: OrderPage, msg: SendMsg, m: Model, mut t: Turn) {
+    let .Some(view) = order_found(page, m) else { return }
+    if !(page.sending.step is .Idle) { return }
+    let can = order_can(view, buying_blocked(m))
+    let draft = view.order.status is .Draft
+    match msg {
+        .Primary => {
+            if !view.lines.is_empty() && (!draft || can.send) {
+                send_hand_off(mut page.sending, view, send_link(view, send_text(view)) is .Ready { .. }, mut t)
+            }
+        }
+        .Menu(own) => {
+            let items = send_items(view, can.send)
+            if page.sending.menu.apply(own, items.len()) is .Some(i) {
+                page.sending.menu = kit.ListState {}
+                send_pick(mut page.sending, items[i], view, mut t)
+            }
+        }
+    }
+}
+
+priv fn send_done(mut s: SendState, id: str, outcome: Outcome, mut t: Turn) {
+    let step = std.mem.replace(mut s.step, .Idle)
+    match move step {
+        .Idle => {
+            if outcome is .Failed { message, .. } { t.toast(message) }
+        }
+        .HandOff { whatsapp, draft } => {
+            if outcome is .Failed { .. } {
+                t.toast(if whatsapp { "Could not open WhatsApp." } else { "Could not copy the order." })
+                return
+            }
+            let done: str = if whatsapp { "Order opened in WhatsApp" } else { "Order text copied" }
+            if draft {
+                s.step = .Marking { toast: done, detail: "marked" }
+                t.run(.Buying(.Send { id: id.clone() }))
+            } else {
+                t.toast(done)
+            }
+        }
+        .Marking { toast, detail } => {
+            match outcome {
+                .Failed { message, .. } => t.toast(message)
+                _ => {
+                    t.toast(toast)
+                    if !detail.is_empty() { t.toast("The order is marked as sent") }
+                }
+            }
+        }
+        .Pdf { name } => {
+            match outcome {
+                .Failed { .. } => t.toast("Could not save the PDF.")
+                .Cancelled => {}
+                _ => t.toast("Saved $name")
+            }
+        }
+    }
+}

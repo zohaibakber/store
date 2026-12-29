@@ -55,7 +55,7 @@ pub struct LegacyOutbox {
     pub command_json: str
     pub sent: bool
     pub commit_sequence: Option<authority.Sequence>
-    pub result: Option<str>
+    pub result: Option<shop.Outcome>
 }
 
 @derive(Eq, Show, sql.Row)
@@ -346,7 +346,7 @@ priv fn decode_outbox_row(r: RawOutbox) -> LegacyOutbox fails { Error } {
         _ => true,
     }
     let commit_sequence = parse_opt_seq(r.commit_sequence, "command_outbox.commitSequence")?
-    let result: Option<str> = match r.receipt_json {
+    let result: Option<shop.Outcome> = match r.receipt_json {
         .None => .None,
         .Some(text) => {
             let receipt = std.json.decode<authority.Receipt>(text) catch {

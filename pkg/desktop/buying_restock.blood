@@ -1,0 +1,306 @@
+namespace desktop
+
+priv const RESTOCK_PAGE: u64 = 50
+priv const EXPORT_PAGE: u64 = 100
+
+priv struct Export {
+    priv cursor: Option<analytics.Cursor> = .None
+    priv rows: Vec<str> = []
+}
+
+pub struct RestockList {
+    priv view: analytics.View
+    priv search: str = ""
+    priv settled: str = ""
+    priv serial: u64 = 0
+    /// Where each page after the first starts.
+    priv cursors: Vec<analytics.Cursor> = []
+    priv chosen: Vec<DraftLine> = []
+    priv builder: Option<Builder> = .None
+    priv planning: Option<Planning> = .None
+    priv export: Option<Export> = .None
+    priv saving: bool = false
+    /// Counted by the first page only.
+    priv total: u64 = 0
+}
+
+pub enum RestockMsg {
+    Nothing
+    FocusSearch(ui.Id)
+    Tab(u64)
+    Search(str)
+    Settled(u64)
+    ClearSearch
+    Choose(str, str, bool)
+    ChoosePage
+    ClearChosen
+    Order
+    Previous
+    Next
+    Export
+    OpenPlanning
+    Planning(PlanningMsg)
+}
+
+priv fn restock_msg(move msg: RestockMsg) -> Msg { to_buying(.Restock(move msg)) }
+
+priv fn restock_views() -> [analytics.View; 7] { [.Action, .Out, .Critical, .Low, .Overstock, .Dead, .All] }
+
+priv fn restock_slug(view: analytics.View) -> str {
+    match view {
+        .Action => ""
+        .Out => "out"
+        .Critical => "critical"
+        .Low => "low"
+        .Overstock => "overstock"
+        .Dead => "dead"
+        .All => "all"
+    }
+}
+
+priv fn restock_start(view: str) -> RestockList {
+    for one in restock_views() {
+        if restock_slug(one) == view { return RestockList { view: one } }
+    }
+    RestockList { view: .Action }
+}
+
+priv fn restock_page_read(s: RestockList) -> Read {
+    let cursor: Option<analytics.Cursor> = if s.cursors.is_empty() { .None } else { .Some(s.cursors[s.cursors.len() - 1]) }
+    .Insights(.Restock { filter: analytics.Filter { view: s.view, search: s.settled.clone(), orders_only: false }, cursor, limit: RESTOCK_PAGE })
+}
+
+priv fn export_read(export: Export) -> Read {
+    .Insights(.Restock { filter: analytics.Filter { view: .All, search: "", orders_only: true }, cursor: export.cursor, limit: EXPORT_PAGE })
+}
+
+priv fn restock_reads(s: RestockList) -> Vec<Read> {
+    let out: Vec<Read> = [.Buying(.Blocked), .Insights(.Summary), .Insights(.Policy), .Insights(.Activity), restock_page_read(s)]
+    if s.export is .Some(export) { out.push(export_read(export)) }
+    if s.builder is .Some(builder) {
+        for read in builder_reads(builder) { out.push(read.clone()) }
+    }
+    out
+}
+
+priv fn restock_summary(m: Model) -> Option<insights.Summary> {
+    match m.answer(.Insights(.Summary)) {
+        .Some(.Insights(.Summary(found))) => found.clone()
+        _ => .None
+    }
+}
+
+priv fn restock_page(s: RestockList, m: Model) -> Option<analytics.RestockPage> {
+    match m.answer(restock_page_read(s)) {
+        .Some(.Insights(.Restock(found))) => found.clone()
+        _ => .None
+    }
+}
+
+priv fn restock_line(row: insights.ProductInsight) -> DraftLine {
+    let quantity = match row.order { .Some(order) => std.num.max(order.quantity, 1), .None => 1 }
+    DraftLine { product: row.product_id.text.clone(), quantity: "$quantity", measure: if row.tracks_packs { .Pack } else { .Unit } }
+}
+
+priv fn restock_chosen(s: RestockList, id: str) -> Option<u64> {
+    for i in 0..s.chosen.len() { if s.chosen[i].product == id { return .Some(i) } }
+    .None
+}
+
+priv fn restock_all_chosen(s: RestockList, page: analytics.RestockPage) -> bool {
+    for row in page.rows {
+        if restock_chosen(s, row.product_id.text).is_none() { return false }
+    }
+    !page.rows.is_empty()
+}
+
+priv fn restock_unchoose(mut s: RestockList, id: str) {
+    let kept: Vec<DraftLine> = []
+    for line in s.chosen {
+        if line.product != id { kept.push(DraftLine { product: line.product.clone(), quantity: line.quantity.clone(), measure: line.measure }) }
+    }
+    s.chosen = move kept
+}
+
+priv fn restock_reset(mut s: RestockList) {
+    s.cursors = []
+}
+
+priv fn restock_update(mut s: RestockList, msg: RestockMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Nothing => {}
+        .FocusSearch(id) => t.focus(id)
+        .Tab(i) => {
+            let view = restock_views()[i]
+            s.view = view
+            restock_reset(mut s)
+            t.replace(.Restock { view: restock_slug(view) })
+        }
+        .Search(text) => {
+            s.search = text.clone()
+            s.serial += 1
+            t.after(100, .Screen(.Buying(.Restock(.Settled(s.serial)))))
+        }
+        .Settled(serial) => {
+            if serial == s.serial && s.settled != s.search.trim() {
+                s.settled = s.search.trim().clone()
+                restock_reset(mut s)
+            }
+        }
+        .ClearSearch => {
+            s.search = ""
+            s.settled = ""
+            s.serial += 1
+            restock_reset(mut s)
+        }
+        .Choose(id, quantity, packs) => {
+            if restock_chosen(s, id).is_some() {
+                restock_unchoose(mut s, id)
+            } else {
+                s.chosen.push(DraftLine { product: id.clone(), quantity: quantity.clone(), measure: if packs { .Pack } else { .Unit } })
+            }
+        }
+        .ChoosePage => {
+            let .Some(page) = restock_page(s, m) else { return }
+            let all = restock_all_chosen(s, page)
+            for row in page.rows {
+                let at = restock_chosen(s, row.product_id.text)
+                if all {
+                    if at.is_some() { restock_unchoose(mut s, row.product_id.text) }
+                } else if at.is_none() {
+                    s.chosen.push(restock_line(row))
+                }
+            }
+        }
+        .ClearChosen => s.chosen = []
+        .Order => {
+            if !buying_blocked(m) && !s.chosen.is_empty() {
+                let lines: Vec<DraftLine> = [DraftLine { product: line.product.clone(), quantity: line.quantity.clone(), measure: line.measure } for line in s.chosen]
+                s.builder = .Some(builder_start(move lines))
+                t.focus(builder_focus())
+            }
+        }
+        .Previous => s.cursors.truncate(s.cursors.len().saturating_sub(1))
+        .Next => {
+            if restock_page(s, m) is .Some(page) && page.next is .Some(next) { s.cursors.push(next) }
+        }
+        .Export => {
+            let orders = match restock_summary(m) { .Some(summary) => summary.inventory.reorder_count, .None => 0 }
+            if s.export.is_none() && !s.saving && orders > 0 { s.export = .Some(Export {}) }
+        }
+        .OpenPlanning => {
+            s.planning = .Some(planning_start(saved_policy(m)))
+            t.focus(planning_focus())
+        }
+        .Planning(own) => {
+            let open = std.mem.take(mut s.planning)
+            if open is .Some(planning) { s.planning = planning_update(move planning, own, mut t) }
+        }
+    }
+}
+
+priv fn restock_created(mut s: RestockList, exit: BuilderExit, mut t: Turn) {
+    match exit {
+        .Stay => {}
+        .Close => s.builder = .None
+        .Created(ids) => {
+            s.builder = .None
+            s.chosen = []
+            if ids.len() == 1 {
+                t.go(.Purchase { order_id: ids[0].clone(), receive: false })
+            } else {
+                t.go(.Purchases { tab: "drafts", new: false, q: "" })
+            }
+        }
+    }
+}
+
+priv fn restock_built(mut s: RestockList, msg: BuilderMsg, m: Model, mut t: Turn) {
+    let .Some(builder) = std.mem.take(mut s.builder) else { return }
+    let builder = move builder
+    let exit = builder_update(mut builder, msg, m, mut t)
+    s.builder = .Some(move builder)
+    restock_created(mut s, exit, mut t)
+}
+
+priv fn restock_done(mut s: RestockList, outcome: Outcome, m: Model, mut t: Turn) {
+    if s.builder is .Some(_) {
+        let .Some(builder) = std.mem.take(mut s.builder) else { return }
+        let builder = move builder
+        let exit = builder_done(mut builder, outcome, m, mut t)
+        s.builder = .Some(move builder)
+        restock_created(mut s, exit, mut t)
+        return
+    }
+    if s.saving {
+        s.saving = false
+        match outcome {
+            .Failed { .. } => t.toast("Couldn't export the buy list")
+            .Cancelled => {}
+            _ => t.toast("Saved buy-list.csv")
+        }
+        return
+    }
+    let open = std.mem.take(mut s.planning)
+    if outcome is .Failed { message, .. } {
+        t.toast(message)
+        if open is .Some(planning) {
+            planning.busy = false
+            s.planning = .Some(move planning)
+        }
+    } else if open is .Some(planning) {
+        if planning.busy { t.toast("Planning settings saved") } else { s.planning = .Some(move planning) }
+    }
+}
+
+priv fn restock_answered(mut s: RestockList, m: Model, mut t: Turn) {
+    if s.builder is .Some(_) {
+        let .Some(builder) = std.mem.take(mut s.builder) else { return }
+        let builder = move builder
+        builder_answered(mut builder, m)
+        s.builder = .Some(move builder)
+    }
+    if !s.cursors.is_empty() && restock_page(s, m) is .Some(page) && page.cursor_expired {
+        restock_reset(mut s)
+    }
+    if restock_page(s, m) is .Some(page) && page.total is .Some(n) { s.total = n }
+    restock_export_step(mut s, m, mut t)
+}
+
+priv fn restock_export_step(mut s: RestockList, m: Model, mut t: Turn) {
+    let .Some(export) = std.mem.take(mut s.export) else { return }
+    let export = move export
+    match m.answer(export_read(export)) {
+        .Some(.Insights(.Restock(found))) => {
+            let .Some(page) = found else { return }
+            if page.cursor_expired {
+                t.toast("Couldn't export the buy list")
+                t.toast("The insights were recalculated. Try again in a moment.")
+                return
+            }
+            for row in page.rows { export.rows.push(buy_line(row)) }
+            if page.next is .Some(next) {
+                export.cursor = .Some(next)
+                s.export = .Some(move export)
+                return
+            }
+            s.saving = true
+            t.ask(.SaveFile { title: "Export", name: "buy-list.csv", extension: "csv", bytes: std.bytes.of_str(buy_list(export.rows.view_of())) })
+        }
+        .Some(.Failed(message)) => {
+            t.toast("Couldn't export the buy list")
+            t.toast(message.clone())
+        }
+        _ => s.export = .Some(move export)
+    }
+}
+
+priv fn restock_dialog(s: RestockList) -> Option<Dialog> {
+    if s.builder.is_some() || s.planning.is_some() { .Some(.Form) } else { .None }
+}
+
+priv fn restock_focus(s: RestockList) -> Option<ui.Id> {
+    if s.builder.is_some() { return .Some(builder_focus()) }
+    if s.planning.is_some() { return .Some(planning_focus()) }
+    .None
+}

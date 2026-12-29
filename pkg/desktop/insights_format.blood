@@ -1,6 +1,7 @@
 namespace desktop
 
 priv const NANOS_IN_MILLI: i64 = 1_000_000
+pub const MAX_DATE_MS: i64 = 8_640_000_000_000
 
 priv fn insights_round(value: f64) -> i64 { std.f64.floor(value + 0.5).to_i64() }
 
@@ -95,7 +96,8 @@ priv fn hour_text(hour: u64) -> str {
 }
 
 priv fn civil_at(unix_ms: i64, offset_minutes: i64) -> std.time.DateTime {
-    std.time.at_offset(std.time.Timestamp { ns: unix_ms * NANOS_IN_MILLI }, offset_minutes * 60)
+    let clamped = std.num.max(-MAX_DATE_MS, std.num.min(unix_ms, MAX_DATE_MS))
+    std.time.at_offset(std.time.Timestamp { ns: clamped * NANOS_IN_MILLI }, offset_minutes * 60)
 }
 
 /// `formatDate` in `lib/format-date.ts`: `4 Mar 2026`.

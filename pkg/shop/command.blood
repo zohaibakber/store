@@ -29,6 +29,20 @@ pub enum Outcome {
     Rejected { code: Refusal.Code, message: str }
 }
 
+impl sql.FromVal for Outcome {
+    fn from_val(v: sql.Val) -> Outcome fails { sql.Error } {
+        std.json.decode<Outcome>(sql.FromVal.from_val<str>(v)?) ?? fail .Decode
+    }
+}
+
+impl sql.ToVal for Outcome {
+    fn to_val(x: Outcome) -> sql.Val fails { sql.Error } { sql.text(std.json.encode(x)) }
+}
+
+impl sql.Param for Outcome {
+    fn write_sql(x: Outcome, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}
+
 /// A command's outcome and the changes it made, which are none when it was refused.
 @derive(Eq, Show)
 pub struct Decision { pub outcome: Outcome, pub changes: Vec<Change> }
