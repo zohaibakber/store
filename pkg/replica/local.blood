@@ -51,8 +51,9 @@ pub fn open_local() -> Position needs { sql.Db, std.sys.Random } fails { Error, 
     position()?
 }
 
-/// Decides `c` once on the device and commits it immediately. Nothing is added to `outbox` and no
-/// row is kept in `base`, so a shop that never signs in never accumulates a queue.
+/// Decides `c` once on the device and commits it immediately. No row is kept in `base`, and nothing
+/// is added to `outbox` unless a publish is unfinished, so a shop that never signs in never
+/// accumulates a queue.
 pub fn decide_local(c: shop.Command) -> LocalDecision needs { sql.Db } fails { Error, shop.Refusal, sql.Error } {
     sql.tx_write() { tx =>
         provide { sql.InTx(tx.id()) } {
@@ -66,6 +67,12 @@ pub fn decide_local(c: shop.Command) -> LocalDecision needs { sql.Db } fails { E
             let decision = c.decide(local_member())?
             if decision.outcome is .Rejected { code, message } {
                 fail shop.Refusal { code, message: message.clone() }
+            }
+            if has_marker()? {
+                let _ = sql"""
+                    INSERT OR IGNORE INTO outbox VALUES(${c.id()}, ${s.next_client_sequence}, 'pending',
+                        ${authority.payload_hash(c)}, ${std.json.encode(c)}, 0, NULL, NULL, '')
+                    """.exec()?
             }
             let _ = sql"""
                 UPDATE replica SET applied = applied + 1, next_client_sequence = next_client_sequence + 1

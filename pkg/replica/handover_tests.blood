@@ -1,0 +1,125 @@
+namespace replica
+
+priv fn served_join(request: authority.Register) -> (authority.Registration, authority.Manifest, Vec<authority.Snapshot.Payload>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let welcome = authority.register(sample_member(), request)?
+            let manifest = authority.acquire_snapshot(sample_member(), authority.Acquire { epoch: welcome.epoch.clone(), subscription: .Operational, replica_id: .Some(request.replica_id.clone()) })?
+            let parts = [authority.snapshot_part(sample_member(), manifest.snapshot_id, p.part_number)? for p in manifest.parts]
+            (welcome, manifest, parts)
+        }
+    }?
+}
+
+priv fn served_take(s: authority.Submission) -> authority.Answer needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { authority.submit(sample_member(), s)?.answer } }?
+}
+
+test "every sale made while a shop is being moved reaches the organization once" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let dir = std.r#test.TempDir.with_prefix("handover")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // The answer to the commit is lost; a sale is made while it is in flight; the move is refused once.
+        for run in 0..3 {
+            let server = dir.join("server-$run.db")?
+            let local = dir.join("local-$run.db")?
+            let organization = dir.join("org-$run.db")?
+            let mock = std.sync.Shared.new_mutex<MockServer>(MockServer {
+                non_empty: run == 2
+                drop_after_commit: run == 0
+                sale_during_commit: run == 1
+                staged: []
+                committed_id: .None
+                committed_req: .None
+                committed_result: .None
+            })
+            defer std.sync.Shared.release_mutex<MockServer>(move mock)
+
+            provide { sql.sqlite.Open(local, .{}) } {
+                let _ = sql.migrate([shop.schema(), schema()])?
+                let _ = open_local()?
+                let _ = decide_local(add_cat_cmd("op-1", "cat-1", "Tablets", 1_700_000_000_000))?
+                let _ = decide_local(add_product_and_batch_cmd("op-2", 1_700_000_001_000))?
+                let _ = decide_local(sale_cmd("op-3", "inv-1", 1, 1_700_000_002_000))?
+
+                provide { MockPublish(mock) } {
+                    let first = publish(sample_member())?
+                    if run == 0 {
+                        assert first is .Unconfirmed { .. }
+                        assert !(discard_publish()?)
+                    } else if run == 1 {
+                        assert first is .Published { .. }
+                    } else {
+                        assert first is .Refused { .. }
+                        std.sync.Shared.with_mutex<MockServer, ()>(mock, { mut s => s.non_empty = false })
+                    }
+                    if run != 1 {
+                        let _ = decide_local(sale_cmd("op-4", "inv-2", 2, 1_700_000_003_000))?
+                        let _ = decide_local(sale_cmd("op-5", "inv-3", 3, 1_700_000_004_000))?
+                        assert publish(sample_member())? is .Published { .. }
+                    }
+                }
+            }
+
+            let parts: Vec<RecordedPart> = []
+            let cid: Option<shop.Id<authority.Import>> = .None
+            let creq: Option<authority.Import> = .None
+            std.sync.Shared.with_mutex<MockServer, ()>(mock, { mut s =>
+                for p in s.staged {
+                    if s.committed_id == .Some(p.id.clone()) { parts.push(RecordedPart { id: p.id.clone(), number: p.number, payload: p.payload.clone() }) }
+                }
+                cid = s.committed_id.clone()
+                creq = s.committed_req.clone()
+            })
+            let .Some(imported) = cid else { assert false; return }
+            let .Some(request) = creq else { assert false; return }
+            provide { sql.sqlite.Open(server, .{}) } {
+                let _ = sql.migrate([shop.schema(), authority.schema()])?
+                sql.tx_write() { tx =>
+                    provide { sql.InTx(tx.id()) } {
+                        for p in parts { let _ = authority.stage_import_part(sample_member(), p.id, p.number, p.payload)? }
+                        let _ = authority.commit_import(sample_member(), imported, request)?
+                    }
+                }?
+            }
+
+            provide { sql.sqlite.Open(organization, .{}) } {
+                let _ = sql.migrate([shop.schema(), schema()])?
+                let _ = open(sample_member())?
+                let joining = registration()?
+                let (welcome, manifest, downloaded): (authority.Registration, authority.Manifest, Vec<authority.Snapshot.Payload>) =
+                    provide { sql.sqlite.Open(server, .{}) } { served_join(joining)? }
+                let _ = registered(welcome)?
+                for number in missing(manifest)? { stage(manifest, number, downloaded[number - 1])? }
+                let _ = install(manifest)?
+            }
+
+            let owed: Vec<shop.Command> = provide { sql.sqlite.Open(local, .{}) } { kept_commands()? }
+            assert owed.len() == if run == 0 { 2 } else if run == 1 { 1 } else { 0 }
+            // A stop after the first command is taken over, before it is forgotten.
+            if !owed.is_empty() {
+                provide { sql.sqlite.Open(organization, .{}) } { let _ = take_over(sample_member(), owed[0])? }
+            }
+            let again: Vec<shop.Command> = provide { sql.sqlite.Open(local, .{}) } { kept_commands()? }
+            for command in again {
+                provide { sql.sqlite.Open(organization, .{}) } { let _ = take_over(sample_member(), command)? }
+                provide { sql.sqlite.Open(local, .{}) } { handed_over(command.id())? }
+            }
+            provide { sql.sqlite.Open(local, .{}) } { assert kept_commands()?.is_empty() }
+
+            provide { sql.sqlite.Open(organization, .{}) } {
+                while claim()? is .Some(submission) {
+                    let answer: authority.Answer = provide { sql.sqlite.Open(server, .{}) } { served_take(submission)? }
+                    let _ = settle(answer)?
+                }
+                assert activity()?.rejected_count == 0
+                let _ = take_over(sample_member(), add_cat_cmd("op-gone", "cat-9", "Tablets", 1_700_000_005_000))?
+                assert activity()?.rejected_count == 1
+                assert activity()?.unsent == 0
+            }
+            provide { sql.sqlite.Open(server, .{}) } {
+                assert sql"SELECT count(*) FROM invoices".scalar<u64>()? == if run == 1 { 2 } else { 3 }
+            }
+        }
+    }
+}

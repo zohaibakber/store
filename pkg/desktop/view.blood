@@ -222,11 +222,10 @@ priv fn settings_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 }
 
 priv fn forbidden(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
-    let cashier = m.role() is .Some(.Cashier)
+    let route = landing(m.role() ?? .Owner)
     kit.empty(mut v, "forbidden", .SquareLock02, "Your role does not allow this", "Ask the owner or a manager.", t) { mut v =>
-        let label = if cashier { "Go to New Sale" } else { "Return home" }
-        let route = if cashier { new_sale() } else { home() }
-        kit.button(mut v, "leave", label, kit.ButtonSpec { kind: .Default, size: .Sm }, t, .Go(route))
+        let label = if route is .NewInvoice { .. } { "Go to New Sale" } else { "Return home" }
+        kit.button(mut v, "leave", label, kit.ButtonSpec { kind: .Default, size: .Sm }, t, .Go(route.clone()))
     }
 }
 

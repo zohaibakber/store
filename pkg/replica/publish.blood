@@ -33,10 +33,6 @@ pub enum PublishOutcome {
     /// The server refused the move (such as an organization that already has inventory).
     /// The local shop is untouched.
     Refused { message: str }
-    /// A sale or edit occurred while publishing; retry to send the updated shop.
-    ChangedWhilePublishing
-    /// The server had already committed an earlier publish, and local changes were made after it.
-    MovedBeforeChanges
     /// The local shop has more data than fits in one import.
     TooLarge { message: str }
     /// Network or server error before the move could be confirmed; calling `publish` again resumes.
@@ -49,7 +45,7 @@ priv struct PublishMarker {
     priv organization_id: shop.Id<shop.Organization>
     priv user_id: shop.Id<shop.User>
     priv import_id: shop.Id<authority.Import>
-    priv version: u64
+    priv commit: Option<authority.Import>
 }
 
 @derive(Eq, Show)
@@ -61,7 +57,6 @@ priv struct BuiltPart {
 
 priv struct BuiltExport {
     priv import_id: shop.Id<authority.Import>
-    priv version: u64
     priv rows: u64
     priv parts: Vec<BuiltPart>
     priv digest: authority.Digest
@@ -78,11 +73,11 @@ priv fn read_marker() -> Option<PublishMarker> needs { sql.Db } fails { sql.Erro
 
 priv fn write_marker(m: PublishMarker) needs { sql.Db } fails { sql.Error } {
     let payload = std.json.encode(m)
-    sql.tx_write() { tx =>
-        provide { sql.InTx(tx.id()) } {
-            let _ = sql"INSERT OR REPLACE INTO staged VALUES($PUBLISH_MARKER_ID, 0, $payload)".exec()?
-        }
-    }?
+    let _ = sql"INSERT OR REPLACE INTO staged VALUES($PUBLISH_MARKER_ID, 0, $payload)".exec()?
+}
+
+priv fn has_marker() -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT 1 FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".scalar_opt<i64>()? is .Some(_)
 }
 
 /// The organization an unfinished publish was started for.
@@ -91,11 +86,42 @@ pub fn publishing() -> Option<shop.Id<shop.Organization>> needs { sql.Db } fails
     .Some(marker.organization_id.clone())
 }
 
-/// Clears any unfinished publish marker so a fresh publish can be started.
-pub fn discard_publish() needs { sql.Db } fails { sql.Error } {
+/// Cancels an unfinished publish, unless the server may already have accepted it.
+pub fn discard_publish() -> bool needs { sql.Db } fails { sql.Error } {
+    if read_marker()? is .Some(marker) && marker.commit is .Some(_) { return false }
+    drop_publish()?
+    true
+}
+
+priv fn drop_publish() needs { sql.Db } fails { sql.Error } {
     sql.tx_write() { tx =>
         provide { sql.InTx(tx.id()) } {
-            let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
+            if stored_state()? is .Some(s) && state_is_local(s) {
+                let _ = sql"DELETE FROM outbox".exec()?
+                let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
+            }
+        }
+    }?
+}
+
+/// Reads the export and marks the publish in one transaction: every command decided after it is kept
+/// for the organization.
+priv fn start_export(target: shop.Member) -> Result<BuiltExport, PublishOutcome> needs { sql.Db } fails { Error, sql.Error } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let built = build_export()?
+            let _ = sql"DELETE FROM outbox".exec()?
+            if built is .Ok(exported) {
+                write_marker(PublishMarker {
+                    organization_id: target.organization_id.clone()
+                    user_id: target.user_id.clone()
+                    import_id: exported.import_id.clone()
+                    commit: .None
+                })?
+            } else {
+                let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
+            }
+            built
         }
     }?
 }
@@ -165,12 +191,7 @@ priv fn build_export() -> Result<BuiltExport, PublishOutcome> needs { sql.Db } f
         parts.push(move built)
     }
 
-    let d = authority.digest()?
-    // Ensure no local write occurred while scanning the tables.
-    if load_state()?.version != s.version {
-        return .Err(.ChangedWhilePublishing)
-    }
-    .Ok(BuiltExport { import_id: id, version: s.version, rows: total_rows, parts, digest: d })
+    .Ok(BuiltExport { import_id: id, rows: total_rows, parts, digest: authority.digest()? })
 }
 
 priv fn total_shop_rows() -> u64 needs { sql.Db } fails { sql.Error } {
@@ -182,19 +203,14 @@ priv fn total_shop_rows() -> u64 needs { sql.Db } fails { sql.Error } {
 }
 
 /// Rewrites every record's author/organization to `target` (matching `shop.Image.restore` on the
-/// server) and turns this database into an ordinary replica, only if no local writes happened since
-/// `expected_version`.
-priv fn finalize_published(target: shop.Member, expected_version: u64, horizon: authority.Sequence, rows: u64) -> PublishOutcome needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+/// server) and turns this database into a replica. The commands kept while publishing stay queued
+/// for [[take_over]].
+priv fn finalize_published(target: shop.Member, horizon: authority.Sequence, rows: u64) -> PublishOutcome needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
     let at = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     sql.tx_write() { tx =>
         provide { sql.InTx(tx.id()) } {
             let s = load_state()?
             if !state_is_local(s) { return .NotLocal }
-            if s.version != expected_version {
-                let _ = sql"DELETE FROM staged WHERE snapshot_id = $PUBLISH_MARKER_ID".exec()?
-                return .MovedBeforeChanges
-            }
-
             for e in shop.Entity.values() {
                 if e is .StockMovement {
                     let _ = sql"""
@@ -223,7 +239,6 @@ priv fn finalize_published(target: shop.Member, expected_version: u64, horizon: 
                     coverage = ${Coverage.Downloaded},
                     verified_at = $at
                 """.exec()?
-            let _ = sql"DELETE FROM outbox".exec()?
             let _ = sql"DELETE FROM base".exec()?
             let _ = sql"DELETE FROM staged".exec()?
             let ver = next_version()?
@@ -236,9 +251,32 @@ priv fn finalize_published(target: shop.Member, expected_version: u64, horizon: 
     }?
 }
 
+/// Asks the server to accept an import whose answer was lost. `.None` means it never will, so the
+/// shop is to be read again.
+priv fn recommit(target: shop.Member, id: shop.Id<authority.Import>, input: authority.Import) -> Option<PublishOutcome> needs { sql.Db, PublishTarget, std.sys.Clock } fails { Error, sql.Error } {
+    let committed = PublishTarget.commit_import(id, input) catch {
+        PublishError.Unconfirmed { message } => return .Some(.Unconfirmed { message }),
+        PublishError.Refused { .. } => {
+            let status = PublishTarget.import_status(id) catch {
+                PublishError.Refused { message } => return .Some(.Refused { message }),
+                PublishError.Unconfirmed { message } => return .Some(.Unconfirmed { message }),
+            }
+            match status {
+                .Committed { result } => return .Some(finalize_published(target, result.horizon, total_shop_rows()?)?),
+                .Other { message } => {
+                    drop_publish()?
+                    return .Some(.Refused { message })
+                },
+                .None => return .None,
+            }
+        },
+    }
+    .Some(finalize_published(target, committed.horizon, total_shop_rows()?)?)
+}
+
 /// One entry point for `pkg/sync` to publish a local shop into `target`.
 /// Handles accounts that already have a shop, interrupted or repeated publishes, sales made while
-/// publishing, and transitions the database into an ordinary replica once committed.
+/// publishing, and transitions the database into a replica once committed.
 pub fn publish(target: shop.Member) -> PublishOutcome needs { sql.Db, PublishTarget, std.sys.Clock } fails { Error, sql.Error } {
     let s = load_state()?
     if !state_is_local(s) { return .NotLocal }
@@ -249,40 +287,32 @@ pub fn publish(target: shop.Member) -> PublishOutcome needs { sql.Db, PublishTar
         }
         let status = PublishTarget.import_status(marker.import_id) catch {
             PublishError.Refused { message } => {
-                discard_publish()?
+                let _ = discard_publish()?
                 return .Refused { message }
             },
             PublishError.Unconfirmed { message } => return .Unconfirmed { message },
         }
         match status {
-            .Committed { result } => {
-                let rows = total_shop_rows()?
-                return finalize_published(target, marker.version, result.horizon, rows)?
-            },
+            .Committed { result } => return finalize_published(target, result.horizon, total_shop_rows()?)?,
             .Other { message } => {
-                discard_publish()?
+                drop_publish()?
                 return .Refused { message }
             },
-            .None => {},
+            .None => if marker.commit is .Some(input) {
+                if recommit(target, marker.import_id, input)? is .Some(outcome) { return outcome }
+            },
         }
     }
 
-    let exported = match build_export()? {
+    let exported = match start_export(target)? {
         .Ok(exp) => exp,
         .Err(outcome) => return outcome,
     }
 
-    write_marker(PublishMarker {
-        organization_id: target.organization_id.clone()
-        user_id: target.user_id.clone()
-        import_id: exported.import_id.clone()
-        version: exported.version
-    })?
-
     for part in exported.parts {
         let receipt = PublishTarget.stage_part(exported.import_id, part.number, part.payload) catch {
             PublishError.Refused { message } => {
-                discard_publish()?
+                drop_publish()?
                 return .Refused { message }
             },
             PublishError.Unconfirmed { message } => return .Unconfirmed { message },
@@ -290,15 +320,6 @@ pub fn publish(target: shop.Member) -> PublishOutcome needs { sql.Db, PublishTar
         if receipt.sha256 != part.sha256 {
             return .Unconfirmed { message: "The server received something other than what this device sent. Try again." }
         }
-        if load_state()?.version != exported.version {
-            discard_publish()?
-            return .ChangedWhilePublishing
-        }
-    }
-
-    if load_state()?.version != exported.version {
-        discard_publish()?
-        return .ChangedWhilePublishing
     }
 
     let req = authority.Import {
@@ -307,13 +328,19 @@ pub fn publish(target: shop.Member) -> PublishOutcome needs { sql.Db, PublishTar
         digest: exported.digest.digest.clone()
         digest_version: exported.digest.version
     }
+    write_marker(PublishMarker {
+        organization_id: target.organization_id.clone()
+        user_id: target.user_id.clone()
+        import_id: exported.import_id.clone()
+        commit: .Some(req.clone())
+    })?
     let committed = PublishTarget.commit_import(exported.import_id, req) catch {
         PublishError.Refused { message } => {
-            discard_publish()?
+            drop_publish()?
             return .Refused { message }
         },
         PublishError.Unconfirmed { message } => return .Unconfirmed { message },
     }
 
-    finalize_published(target, exported.version, committed.horizon, exported.rows)?
+    finalize_published(target, committed.horizon, exported.rows)?
 }
