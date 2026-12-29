@@ -25,6 +25,10 @@ static wchar_t *utf8_to_wide(const uint8_t *src, size_t len) {
         return NULL;
     }
     buf[need] = L'\0';
+    if (wcslen(buf) != (size_t)need) {
+        free(buf);
+        return NULL;
+    }
     return buf;
 }
 
@@ -46,10 +50,12 @@ static int32_t wide_to_utf8_out(const wchar_t *wstr, uint8_t *out, size_t out_ca
 
 HWND platform_win_own_foreground_hwnd(void) {
     HWND fg = GetForegroundWindow();
-    if (!fg) return NULL;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    return (pid == GetCurrentProcessId()) ? fg : NULL;
+    if (fg) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId()) return fg;
+    }
+    return GetActiveWindow();
 }
 
 static wchar_t *build_filter_wide(const uint8_t *ext, size_t ext_len) {
@@ -80,7 +86,7 @@ int32_t platform_win_open_url(const uint8_t *url, size_t len) {
     if (!wurl) return -1;
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool need_uninit = SUCCEEDED(hr);
-    HINSTANCE res = ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+    HINSTANCE res = ShellExecuteW(platform_win_own_foreground_hwnd(), L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
     if (need_uninit) CoUninitialize();
     free(wurl);
     return ((INT_PTR)res > 32) ? 0 : -1;
@@ -97,20 +103,25 @@ int32_t platform_win_open_file(
     wchar_t *wtitle = utf8_to_wide(title, title_len);
     wchar_t *wdir = utf8_to_wide(dir, dir_len);
     wchar_t *wflt = build_filter_wide(ext, ext_len);
-    wchar_t file_buf[4096];
-    file_buf[0] = L'\0';
+    wchar_t *file_buf = (wchar_t *)calloc(32768u, sizeof(wchar_t));
+    if (!file_buf) {
+        free(wtitle);
+        free(wdir);
+        free(wflt);
+        return -1;
+    }
 
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = platform_win_own_foreground_hwnd();
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = (DWORD)(sizeof(file_buf) / sizeof(file_buf[0]));
+    ofn.nMaxFile = 32768u;
     ofn.lpstrTitle = wtitle;
     ofn.lpstrInitialDir = wdir;
     ofn.lpstrFilter = wflt;
     ofn.nFilterIndex = wflt ? 1u : 0u;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool need_uninit = SUCCEEDED(hr);
@@ -121,8 +132,9 @@ int32_t platform_win_open_file(
     free(wtitle);
     free(wdir);
     free(wflt);
-    if (!ok) return (err == 0u) ? 0 : -1;
-    return wide_to_utf8_out(file_buf, out, out_cap, out_len);
+    int32_t rc = ok ? wide_to_utf8_out(file_buf, out, out_cap, out_len) : ((err == 0u) ? 0 : -1);
+    free(file_buf);
+    return rc;
 }
 
 int32_t platform_win_save_file(
@@ -139,13 +151,18 @@ int32_t platform_win_save_file(
     wchar_t *wname = utf8_to_wide(name, name_len);
     wchar_t *wext = utf8_to_wide(ext, ext_len);
     wchar_t *wflt = build_filter_wide(ext, ext_len);
-    wchar_t file_buf[4096];
-    file_buf[0] = L'\0';
+    wchar_t *file_buf = (wchar_t *)calloc(32768u, sizeof(wchar_t));
+    if (!file_buf) {
+        free(wtitle);
+        free(wdir);
+        free(wname);
+        free(wext);
+        free(wflt);
+        return -1;
+    }
     if (wname) {
         size_t nlen = wcslen(wname);
-        if (nlen >= sizeof(file_buf) / sizeof(file_buf[0])) {
-            nlen = (sizeof(file_buf) / sizeof(file_buf[0])) - 1u;
-        }
+        if (nlen >= 32768u) nlen = 32767u;
         memcpy(file_buf, wname, nlen * sizeof(wchar_t));
         file_buf[nlen] = L'\0';
     }
@@ -155,13 +172,13 @@ int32_t platform_win_save_file(
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = platform_win_own_foreground_hwnd();
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = (DWORD)(sizeof(file_buf) / sizeof(file_buf[0]));
+    ofn.nMaxFile = 32768u;
     ofn.lpstrTitle = wtitle;
     ofn.lpstrInitialDir = wdir;
     ofn.lpstrFilter = wflt;
     ofn.lpstrDefExt = wext;
     ofn.nFilterIndex = wflt ? 1u : 0u;
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool need_uninit = SUCCEEDED(hr);
@@ -174,8 +191,9 @@ int32_t platform_win_save_file(
     free(wname);
     free(wext);
     free(wflt);
-    if (!ok) return (err == 0u) ? 0 : -1;
-    return wide_to_utf8_out(file_buf, out, out_cap, out_len);
+    int32_t rc = ok ? wide_to_utf8_out(file_buf, out, out_cap, out_len) : ((err == 0u) ? 0 : -1);
+    free(file_buf);
+    return rc;
 }
 
 int32_t platform_win_list_printers(uint8_t *out, size_t out_cap, size_t *out_len) {

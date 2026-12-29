@@ -66,7 +66,7 @@ priv fn win_open_file(opts: OpenOptions) -> Option<str> needs { WinPlatformSys }
     let t_b: [u8] = title
     let d_b: [u8] = dir
     let e_b: [u8] = ext
-    let cap: u64 = 4096
+    let cap: u64 = 32768
     let buf: Vec<u8> = Vec.filled(cap, 0u8)
     let written: u64 = 0
     let rc = WinPlatformSys.open_file(t_b, d_b, e_b, mut buf.slice_mut(0, cap), mut written)
@@ -88,7 +88,7 @@ priv fn win_save_file(opts: SaveOptions) -> Option<str> needs { WinPlatformSys }
     let d_b: [u8] = dir
     let n_b: [u8] = name
     let e_b: [u8] = ext
-    let cap: u64 = 4096
+    let cap: u64 = 32768
     let buf: Vec<u8> = Vec.filled(cap, 0u8)
     let written: u64 = 0
     let rc = WinPlatformSys.save_file(t_b, d_b, n_b, e_b, mut buf.slice_mut(0, cap), mut written)
