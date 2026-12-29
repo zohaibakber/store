@@ -69,6 +69,12 @@ test "a locked app shows and answers nothing else" {
     }
     reply(mut idle, .Gate, .Gate(cashier))
     assert idle.recovery_code == ""
+
+    send(mut idle, .Lock)
+    send(mut idle, .Done { epoch: idle.epoch, outcome: .OwnerReset("the only copy"), changed: [] })
+    reply(mut idle, .Gate, .Gate(unlocked()))
+    assert idle.recovery_code == "the only copy"
+    assert modal_of(idle) is .Some(_)
 }
 
 priv fn drawn(m: Model, key: str) -> bool {
