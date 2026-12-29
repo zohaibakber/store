@@ -11,12 +11,17 @@ pub enum Health {
     RecoveryRequired { message: str }
 }
 
+/// What a person can be shown about syncing.
 @derive(Eq, Show)
 pub struct Status {
     pub health: Health
+    /// The sign-in is being renewed.
     pub refreshing: bool
     pub live: bool
     pub last_caught_up_at: Option<u64>
+    pub pending: u64
+    /// Nothing has arrived from the server yet.
+    pub first_sync_pending: bool
 }
 
 priv const UPDATE: str = "This version of the app is too old to sync. Update it to continue. Pending changes are saved on this device."

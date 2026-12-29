@@ -1,6 +1,6 @@
 namespace sync
 
-/// Called on the device's task, after each local commit and when health changes.
+/// Hears from the syncing task. Screens reread what a notice names.
 pub service Observer {
     fn changed(notice: replica.Notice)
     fn status(status: Status)
@@ -20,71 +20,61 @@ priv fn send(request: Request, token: str) -> Reply needs { remote.Sync } fails 
     }
 }
 
-priv fn unauthorized(e: remote.Failure) -> bool {
-    e.is_signed_out() || e is .Unavailable { status: .Some(401), .. } || e is .Refused { status: 401, .. }
-}
-
-priv fn exchange(request: Request, status: Status) -> Reply needs { remote.Session, remote.Sync, Observer } fails { remote.Failure } {
+/// One round trip, sent again once with a renewed token if the first was refused.
+priv fn exchange(d: Device, request: Request) -> Reply needs { sql.Db, remote.Session, remote.Sync, Observer } fails { remote.Failure } {
     let token = remote.Session.access_token()?
     send(request, token) catch {
         e => {
             if !unauthorized(e) || std.tasks.scope_cancelled() { fail e }
-            let refreshing = status.clone()
-            refreshing.refreshing = true
-            Observer.status(refreshing)
-            defer Observer.status(status)
+            report(d, true)
             let fresh = remote.Session.force_refresh(token)?
             send(request, fresh)?
         },
     }
 }
 
-priv fn failure_of(e: remote.Failure) -> Failure {
-    if unauthorized(e) { return .SignedOut }
-    match e {
-        .Unavailable { retry_after_secs: .Some(seconds), .. } => .RetryAfter { millis: std.num.min(seconds, 300) * 1_000 },
-        .Refused { code: .Shop { code }, message, .. } => .Protocol(shop.Refusal { code, message: message.clone() }),
-        .Refused { code: .Other { code }, message, .. } => {
-            if code == "INCARNATION_MISMATCH" { return .Restored }
-            if code == "ENTITY_WRITE_FAILED" { return .Protocol(shop.Refusal { code: .InvalidOperation, message: message.clone() }) }
-            .Refused
-        },
-        .Refused { .. } => .Refused,
-        .Malformed { .. } => .Malformed,
-        _ => .Offline,
-    }
-}
-
-priv fn advance(mut d: Device) needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } fails { replica.Error, sql.Error } {
-    match prepare(mut d, sample())? {
-        .Idle => {},
-        .Changed(n) => Observer.changed(n),
-        .Send(request) => {
-            Observer.status(d.status())
-            let reply = exchange(request, d.status()) catch { e => Reply.Failed(failure_of(e)) }
-            if std.tasks.scope_cancelled() {
-                d.stop()
-                return
-            }
-            if receive(mut d, request, reply, sample())? is .Some(n) { Observer.changed(n) }
-        },
-    }
-}
-
-/// Performs at most one HTTP round trip, with one retry on an expired access token.
-/// Call again until Sleep or Stopped, and on a wake or the sleep deadline.
-pub fn Device.tick(mut d: Device) -> Action needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
-    if std.tasks.scope_cancelled() { d.stop() }
-    if d.action() is .Stopped { return .Stopped }
-    let failure: Option<Failure> = try { advance(mut d)?; .None } catch {
-        replica.Error.EpochChanged | replica.Error.IncarnationChanged => .Some(.Restored),
-        replica.Error.BadSnapshot { .. } | replica.Error.SnapshotBehind => .Some(.Malformed),
-        replica.Error.OtherReplica => .Some(.Protocol(shop.Refusal.invalid("The authority registered a different replica identity."))),
-        replica.Error.SentBeforeRegistration => .Some(.Protocol(shop.Refusal.invalid("Commands sent before registration conflict with the authority's replica sequence; unsent commands are preserved."))),
-        replica.Error.ReceiptMismatch => .Some(.Protocol(shop.Refusal.invalid("The receipt does not match the command."))),
+/// Performs at most one round trip. Call again until the step is a rest, and on a wake or when the
+/// rest ends.
+priv fn tick(mut d: Device) -> Step needs { sql.Db, std.sys.Clock, std.sys.Random, remote.Session, remote.Sync, Observer } {
+    let failure: Option<Failure> = try {
+        match prepare(mut d, sample())? {
+            .Idle => {},
+            .Changed(n) => Observer.changed(n),
+            .Send(request) => {
+                report(d, false)
+                let reply = exchange(d, request) catch { e => Reply.Failed(e) }
+                if std.tasks.scope_cancelled() { return .Rest { until: .None } }
+                if receive(mut d, request, reply, sample())? is .Some(n) { Observer.changed(n) }
+            },
+        }
+        .None
+    } catch {
+        replica.Error.NotOpen => .Some(.Storage),
+        replica.Error.NotRegistered => .Some(.Storage),
+        replica.Error.OtherReplica => .Some(failure_from(.OtherReplica)),
+        replica.Error.EpochChanged => .Some(.Restored),
+        replica.Error.IncarnationChanged => .Some(.Restored),
+        replica.Error.SentBeforeRegistration => .Some(failure_from(.SentBeforeRegistration)),
+        replica.Error.ReceiptMismatch => .Some(failure_from(.ReceiptMismatch)),
+        replica.Error.BadSnapshot { .. } => .Some(.Malformed),
+        replica.Error.SnapshotBehind => .Some(.Malformed),
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation => .Some(.Storage),
         _ => .Some(.Storage),
     }
-    if failure is .Some(reason) { d.machine.failed(reason, sample()) }
-    Observer.status(d.status())
-    d.action()
+    if failure is .Some(reason) {
+        d.snapshot = .None
+        d.machine.fail(reason, sample())
+    }
+    report(d, false)
+    d.machine.step()
+}
+
+priv fn report(d: Device, refreshing: bool) needs { sql.Db, Observer } {
+    let status = d.machine.status(refreshing)
+    let position: Option<replica.Position> = try replica.position()
+    if position is .Some(p) {
+        status.pending = p.pending
+        status.first_sync_pending = p.coverage is .Empty
+    }
+    Observer.status(status)
 }

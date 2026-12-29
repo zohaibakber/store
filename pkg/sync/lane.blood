@@ -1,84 +1,114 @@
 namespace sync
 
-/// Create one per open shop. Close it on sign-out or quit, then join the lane and release it.
-/// Cancelling the task running [[run]] also interrupts outstanding network I/O.
+/// Speaks to the task running [[sync.run]]. Make one per open shop, cancel it on sign-out or quit,
+/// join the task, then release it.
 pub struct Control {
     priv events: std.sync.Channel<Signal>
     priv reconnect: std.sync.Channel<()>
+    priv stop: std.sync.Channel<()>
 }
 
 priv enum Signal {
     Queued
-    Reconnect
+    Network
     Visible(bool)
     Live(remote.LiveEvent)
     Disconnected
 }
 
 pub fn Control.new() -> Control {
-    Control { events: std.sync.Channel<Signal>.new(0), reconnect: std.sync.Channel<()>.new(1) }
-}
-
-pub fn Control.queued(c: Control) { let _ = c.events.try_send(.Queued) }
-
-pub fn Control.reconnect(c: Control) {
-    let _ = c.events.try_send(.Reconnect)
-    let _ = c.reconnect.try_send(())
-}
-
-pub fn Control.visible(c: Control, visible: bool) { let _ = c.events.try_send(.Visible(visible)) }
-
-pub fn Control.cancel(c: Control) {
-    c.events.close()
-    c.reconnect.close()
-}
-
-pub fn Control.release(move c: Control) {
-    let Control { events, reconnect } = move c
-    events.release()
-    reconnect.release()
-}
-
-priv fn following(c: Control) -> bool { !c.events.is_closed() && !std.tasks.scope_cancelled() }
-
-priv fn listen(c: Control, base: remote.BaseUrl, id: str)
-    needs { remote.Session, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
-{
-    let socket = Socket.new()
-    while following(c) {
-        let offered = try remote.Session.access_token()
-        if offered is .Ok(token) {
-            socket.opened(sample().now)
-            let closed = remote.run_live(base, id, token, .None, remote.LiveOptions.default()) { event =>
-                let _ = c.events.try_send(.Live(event.clone()))
-            }
-            if !following(c) || closed is .Cancelled { return }
-            let _ = c.events.try_send(.Disconnected)
-            if closed is .TokenExpired || closed is .Revoked || closed is .Refused { status: 401 } {
-                if (try remote.Session.force_refresh(token)) is .Err(_) { let _ = c.events.try_send(.Reconnect) }
-            }
-        }
-        let t = sample()
-        socket.closed(t)
-        let _ = c.reconnect.recv_timeout(socket.retry_at().saturating_sub(t.now) * 1_000_000)
+    Control {
+        events: std.sync.Channel<Signal>.new(0)
+        reconnect: std.sync.Channel<()>.new(1)
+        stop: std.sync.Channel<()>.new(1)
     }
 }
 
-priv fn signal(mut d: Device, event: Signal, t: Sample) needs { sql.Db, std.sys.Clock, Observer } {
+/// A command was committed to the replica's queue.
+pub fn Control.queued(c: Control) { let _ = c.events.try_send(.Queued) }
+
+/// The network or the session changed, or the person came back to the window.
+pub fn Control.changed(c: Control) {
+    let _ = c.events.try_send(.Network)
+    let _ = c.reconnect.try_send(())
+}
+
+/// A hidden window polls less often.
+pub fn Control.visible(c: Control, visible: bool) { let _ = c.events.try_send(.Visible(visible)) }
+
+pub fn Control.cancel(c: Control) { let _ = c.stop.try_send(()) }
+
+pub fn Control.release(move c: Control) {
+    let Control { events, reconnect, stop } = move c
+    events.release()
+    reconnect.release()
+    stop.release()
+}
+
+/// Keeps the replica in `sql.Db` equal to the server until [[sync.Control.cancel]], which also
+/// interrupts a request that is in the air. Commands are queued by other tasks, which then call
+/// [[sync.Control.queued]].
+pub fn run(c: Control, base: remote.BaseUrl, label: Option<str>)
+    needs { sql.Db, remote.Session, remote.Sync, Observer, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }
+{
+    scope {
+        let ready = std.sync.Channel<str>.new(1)
+        defer ready.release()
+        scope {
+            let reader = fork { listen(c, base, ready) }
+            let lane = fork { drive(c, label, ready) }
+            let _ = try c.stop.recv()
+            ready.close()
+            lane.cancel()
+            reader.cancel()
+        }
+    }
+}
+
+priv fn drive(c: Control, label: Option<str>, ready: std.sync.Channel<str>)
+    needs { sql.Db, remote.Session, remote.Sync, Observer, std.sys.Clock, std.sys.Random }
+{
+    let d = Device.new(label)
+    let listening = false
+    while !std.tasks.scope_cancelled() {
+        let step = tick(mut d)
+        if !listening && d.incarnation.is_some() {
+            let position: Option<replica.Position> = try replica.position()
+            if position is .Some(p) {
+                let _ = ready.try_send("${p.replica_id}")
+                listening = true
+            }
+        }
+        if step is .Rest { until } {
+            let now = sample().now
+            let wait = match until {
+                .Some(at) => at.saturating_sub(now),
+                .None => 3_600_000,
+            }
+            if c.events.recv_timeout(wait.saturating_mul(1_000_000)) is .Ok(event) { signal(mut d, event) }
+        } else if c.events.try_recv() is .Ok(event) {
+            signal(mut d, event)
+        }
+    }
+}
+
+priv fn signal(mut d: Device, event: Signal) needs { sql.Db, std.sys.Clock, std.sys.Random, Observer } {
+    let t = sample()
     match event {
-        .Queued | .Reconnect => d.wake(t.now),
+        .Queued => d.machine.wake(.Local, t.now),
+        .Network => d.machine.wake(.Network, t.now),
         .Visible(visible) => {
-            d.machine.connection(Connection { live: d.machine.live, visible }, t)
-            if visible { d.wake(t.now) }
+            d.machine.connection(d.machine.live, visible, t)
+            if visible { d.machine.wake(.Network, t.now) }
         },
-        .Disconnected => d.machine.connection(Connection { live: false, visible: d.machine.visible }, t),
+        .Disconnected => d.machine.connection(false, d.machine.visible, t),
         .Live(message) => {
-            d.machine.connection(Connection { live: true, visible: d.machine.visible }, t)
+            d.machine.connection(true, d.machine.visible, t)
             match message {
-                .Unreadable { .. } => d.machine.wake(false, t.now),
+                .Unreadable { .. } => d.machine.wake(.Live, t.now),
                 .Frame { frame } => {
-                    let notice = d.frame(frame, t) catch { _ => {
-                        d.machine.wake(false, t.now)
+                    let notice = hear(mut d, frame, t) catch { _ => {
+                        d.machine.wake(.Live, t.now)
                         .None
                     } }
                     if notice is .Some(n) { Observer.changed(n) }
@@ -86,39 +116,32 @@ priv fn signal(mut d: Device, event: Signal, t: Sample) needs { sql.Db, std.sys.
             }
         },
     }
+    report(d, false)
 }
 
-/// The only task that applies server answers. Local commands use their own writer and wake
-/// this lane after committing. The socket reader can enqueue hints while an upload is in flight.
-pub fn run(c: Control, base: remote.BaseUrl, label: Option<str>)
-    needs { sql.Db, remote.Session, remote.Sync, Observer, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }
+/// Waits for the replica to be registered, then keeps a live socket open. What it hears goes to the
+/// driving task, which applies it between requests.
+priv fn listen(c: Control, base: remote.BaseUrl, ready: std.sync.Channel<str>)
+    needs { remote.Session, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
-    let d = Device.new(label)
-    let ready = std.sync.Channel<str>.new(1)
-    defer ready.release()
-    scope {
-        let reader = fork {
-            if (try ready.recv()).ok() is .Some(id) { listen(c, base, id) }
-        }
-        let started = false
-        while following(c) {
-            let action = d.tick()
-            if action is .Stopped { break }
-            if !started && (d.incarnation.is_some() || action is .Upload) {
-                if (try replica.position()).ok() is .Some(p) {
-                    let _ = ready.try_send("${p.replica_id}")
-                    started = true
-                }
+    let .Ok(id) = try ready.recv() else { return }
+    let socket = Socket.new()
+    let refreshed = false
+    while !std.tasks.scope_cancelled() {
+        if (try remote.Session.access_token()) is .Ok(token) {
+            socket.opened(sample().now)
+            let closed = remote.run_live(base, id, token, .None, remote.LiveOptions.default()) { event =>
+                let _ = c.events.try_send(.Live(event.clone()))
             }
-            if action is .Sleep { until } {
-                let wait = until.saturating_sub(sample().now).saturating_mul(1_000_000)
-                if c.events.recv_timeout(wait) is .Ok(event) { signal(mut d, event, sample()) }
-            } else if c.events.try_recv() is .Ok(event) {
-                signal(mut d, event, sample())
+            if closed is .Cancelled || std.tasks.scope_cancelled() { return }
+            let _ = c.events.try_send(.Disconnected)
+            let refused = closed is .Refused { status: 401 } || closed is .Refused { status: 403 }
+            if closed is .TokenExpired | .Revoked || (refused && !refreshed) {
+                let _ = try remote.Session.force_refresh(token)
             }
+            refreshed = refused
         }
-        ready.close()
-        c.cancel()
-        reader.cancel()
+        let wait = socket.closed(sample())
+        let _ = c.reconnect.recv_timeout(wait * 1_000_000)
     }
 }

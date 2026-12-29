@@ -1,16 +1,30 @@
 namespace sync
 
+/// The one thing to do next.
 @derive(Copy, Eq, Show)
-pub enum Action {
-    Inspect
+pub enum Step {
+    /// Read the replica and tell [[sync.Machine.begin]] where it stands.
+    Look
     Register
+    /// Send the oldest unsent command, or tell [[sync.Machine.drained]] that there is none.
     Upload
     Pull { digest: bool }
-    Snapshot
-    Download
+    Acquire
+    Part
     Install
-    Sleep { until: u64 }
-    Stopped
+    /// Wait until then, or for a wake when `.None`.
+    Rest { until: Option<u64> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Wake {
+    /// A command was queued here.
+    Local
+    /// The network or the session changed, or the window came back.
+    Network
+    /// The server says there is something new.
+    Live
+    Timer
 }
 
 @derive(Eq, Show)
@@ -25,212 +39,205 @@ pub enum Failure {
     Protocol(shop.Refusal)
 }
 
-/// One action runs at a time. Feed its result back only after the replica has committed it.
-/// A restart forgets all of this and begins again at the durable position.
+/// Decides what a device does, and when. It has no I/O, clock or randomness, and forgets everything
+/// on a restart, which begins again from the replica's own position.
 pub struct Machine {
-    priv action: Action = .Inspect
+    priv step: Step = .Look
     priv live: bool = false
     priv visible: bool = true
-    priv horizon: Option<u64> = .None
+    /// The furthest position the server is known to have reached.
+    priv horizon: u64 = 0
     priv caught_up: Option<u64> = .None
     priv active: u64 = MINUTE
-    priv cooling: bool = false
+    /// A server asked for quiet until then.
+    priv cooling: u64 = 0
     priv suspects: u64 = 0
     priv problem: Option<Health> = .None
-    priv blocked_upload: bool = false
-    priv transfer: Option<Transfer> = .None
+    /// The server will not take the command at the head of the queue. Pulls carry on.
+    priv held: bool = false
+    priv transfer: Transfer = Transfer { parts_done: 0, parts_total: 0 }
     priv renewed: bool = false
-    priv submitted_through: Option<u64> = .None
-    priv resume_upload: bool = false
     priv recovered: bool = false
     priv advanced: bool = false
+    priv failed: bool = false
     priv again: bool = false
+    /// The last upload's answer left this replica with everything.
+    priv reached: bool = false
 }
 
 pub fn Machine.new() -> Machine { Machine {} }
 
-pub fn Machine.action(m: Machine) -> Action { m.action }
+pub fn Machine.step(m: Machine) -> Step { m.step }
 
-pub fn Machine.status(m: Machine) -> Status {
-    let syncing = !(m.action is .Sleep { .. } || m.action is .Stopped)
+pub fn Machine.status(m: Machine, refreshing: bool) -> Status {
+    let transfer: Option<Transfer> = if m.step is .Part | .Install { .Some(m.transfer) } else { .None }
+    let running = Health.Running { syncing: !(m.step is .Rest { .. }), transfer }
     Status {
-        health: m.problem.clone() ?? Health.Running { syncing, transfer: m.transfer }
-        refreshing: false
+        health: m.problem.clone() ?? running
+        refreshing
         live: m.live
         last_caught_up_at: m.caught_up
+        pending: 0
+        first_sync_pending: false
     }
 }
 
-pub fn Machine.stop(mut m: Machine) {
-    m.live = false
-    m.action = .Stopped
-    m.transfer = .None
-}
-
-priv fn Machine.sleep(mut m: Machine, t: Sample, slow: bool) {
-    if m.advanced { m.active = MINUTE }
-    let delay = poll(m.active, m.visible, m.live, slow, t.draw)
-    if !slow && !m.live && m.visible { m.active = std.num.min(MAX_RETRY, m.active * 2) }
-    m.action = .Sleep { until: t.now.saturating_add(delay) }
-    m.transfer = .None
-}
-
-@derive(Copy, Eq, Show)
-pub struct Connection { pub live: bool, pub visible: bool }
-
-pub fn Machine.connection(mut m: Machine, connection: Connection, t: Sample) {
-    let Connection { live, visible } = connection
-    if m.action is .Stopped || (m.live == live && m.visible == visible) { return }
-    m.live = live
-    m.visible = visible
-    if m.action is .Sleep { .. } && !m.cooling && m.problem.is_none() { m.sleep(t, false) }
-}
-
-/// Explicit wakes are local writes, focus and restored connectivity. None cuts short Retry-After.
-pub fn Machine.wake(mut m: Machine, explicit: bool, now: u64) {
-    let .Sleep { until } = m.action else {
-        if explicit && !(m.action is .Stopped) { m.again = true }
+pub fn Machine.wake(mut m: Machine, wake: Wake, now: u64) {
+    let person = wake is .Local | .Network
+    let .Rest { until } = m.step else {
+        m.again = m.again || wake != .Timer
         return
     }
-    if m.cooling && now < until { return }
-    if explicit {
+    if now < m.cooling { return }
+    // A halted device waits for the person, not for the server or the clock.
+    if until is .None && !person { return }
+    if person {
+        m.held = false
         m.active = MINUTE
-        m.blocked_upload = false
     }
-    m.action = .Inspect
+    m.step = .Look
 }
 
-pub fn Machine.inspect(mut m: Machine, p: replica.Position, t: Sample) {
-    if m.action is .Sleep { until } && t.now >= until { m.wake(false, t.now) }
-    if !(m.action is .Inspect) { return }
-    m.cooling = false
-    m.again = false
-    m.advanced = false
-    m.recovered = false
-    m.resume_upload = false
+pub fn Machine.connection(mut m: Machine, live: bool, visible: bool, t: Sample) {
+    if m.live == live && m.visible == visible { return }
+    m.live = live
+    m.visible = visible
+    if m.step is .Rest { until: .Some(_) } && t.now >= m.cooling && m.problem.is_none() && !m.failed {
+        m.rest(t, false)
+    }
+}
+
+pub fn Machine.begin(mut m: Machine, p: replica.Position) {
+    m.cooling = 0
     m.renewed = false
-    m.submitted_through = .None
-    if p.announce {
-        m.action = .Register
-    } else {
-        m.registered(p, t)
-    }
+    m.recovered = false
+    m.advanced = false
+    m.failed = false
+    m.again = false
+    m.reached = false
+    m.step = if p.announce { .Register } else { .Upload }
 }
 
-pub fn Machine.registered(mut m: Machine, p: replica.Position, t: Sample) {
-    if m.action is .Register { m.renewed = true }
-    if m.blocked_upload { m.drained(p, t) } else { m.action = .Upload }
+pub fn Machine.registered(mut m: Machine, horizon: u64) {
+    m.hint(horizon)
+    m.renewed = true
+    m.step = .Upload
 }
 
-priv fn Machine.pull(mut m: Machine, p: replica.Position, t: Sample) {
-    let following = p.coverage is .Downloaded && p.cursor.n >= (m.horizon ?? 0)
-    m.action = .Pull { digest: following && due(p.verified_at, t.now) }
-}
-
+/// Nothing is left to send, or sending is held.
 pub fn Machine.drained(mut m: Machine, p: replica.Position, t: Sample) {
     if p.coverage is .NeedsSnapshot || (p.coverage is .Empty && p.cursor.n == 0) {
-        m.action = .Snapshot
+        m.step = .Acquire
+        return
+    }
+    let following = p.coverage is .Downloaded && p.cursor.n >= m.horizon
+    if m.reached && following && !m.again && !due(p.verified_at, t.now) {
+        m.finish(t)
     } else {
-        if m.submitted_through == .Some(p.cursor.n) && m.horizon == .Some(p.cursor.n) && !due(p.verified_at, t.now) && !m.again {
-            m.caught_up = .Some(t.now)
-            m.problem = .None
-            m.suspects = 0
-            m.sleep(t, false)
-        } else {
-            m.pull(p, t)
-        }
+        m.step = .Pull { digest: following && !m.recovered && due(p.verified_at, t.now) }
     }
 }
 
-pub fn Machine.hint(mut m: Machine, horizon: u64) {
-    m.horizon = .Some(std.num.max(m.horizon ?? 0, horizon))
-}
-
-pub fn Machine.uploaded(mut m: Machine, horizon: u64, through: Option<u64>, outdated: bool) {
+/// The oldest command is decided. `reached` says that its answer brought this replica to the
+/// server's position, and `outdated` that it was refused for this build's age.
+pub fn Machine.uploaded(mut m: Machine, horizon: u64, reached: bool, outdated: bool) {
     m.hint(horizon)
     m.advanced = true
-    m.submitted_through = through
-    m.action = if outdated { .Register } else { .Upload }
+    m.reached = reached
+    m.step = if outdated && !m.renewed { .Register } else { .Upload }
 }
+
+/// Whether the replica may send: a command held back stays queued.
+pub fn Machine.sends(m: Machine) -> bool { !m.held }
 
 pub fn Machine.pulled(mut m: Machine, p: replica.Position, outcome: replica.Outcome, horizon: u64, t: Sample) {
-    m.hint(horizon)
+    m.horizon = horizon
     if outcome is .NeedsSnapshot {
         m.repair(t)
-    } else if outcome is .Gap || (p.cursor.n < horizon && outcome is .Current) {
-        m.failed(.Malformed, t)
+    } else if outcome is .Gap || (outcome is .Current && p.cursor.n < horizon) {
+        m.fail(.Malformed, t)
     } else {
         m.advanced = m.advanced || outcome is .Applied
-        if p.cursor.n < (m.horizon ?? 0) && outcome is .Applied {
-            m.pull(p, t)
-            return
+        if p.cursor.n < horizon {
+            m.step = .Pull { digest: false }
+        } else {
+            m.finish(t)
         }
-        m.horizon = .Some(horizon)
-        m.caught_up = .Some(t.now)
-        m.suspects = 0
-        if !m.blocked_upload { m.problem = .None }
-        if m.again { m.action = .Inspect } else { m.sleep(t, false) }
     }
 }
 
-priv fn Machine.repair(mut m: Machine, t: Sample) {
-    if m.recovered || m.action is .Snapshot || m.transfer.is_some() {
-        m.sleep(t, true)
-    } else {
-        m.action = .Snapshot
-    }
+/// A snapshot's manifest came, with `missing` of its `total` parts still to download.
+pub fn Machine.manifest(mut m: Machine, total: u64, missing: u64) {
+    m.transfer = Transfer { parts_done: total - missing, parts_total: total }
+    m.step = if missing == 0 { .Install } else { .Part }
 }
 
-pub fn Machine.progress(mut m: Machine, transfer: Transfer) {
-    m.transfer = .Some(transfer)
-    m.action = if transfer.parts_done < transfer.parts_total { .Download } else { .Install }
+pub fn Machine.staged(mut m: Machine) {
+    m.transfer.parts_done += 1
+    if m.transfer.parts_done == m.transfer.parts_total { m.step = .Install }
 }
 
-pub fn Machine.installed(mut m: Machine) {
-    m.transfer = .None
+pub fn Machine.installed(mut m: Machine, horizon: u64) {
+    m.horizon = horizon
     m.recovered = true
     m.advanced = true
-    m.action = if m.resume_upload { .Upload } else { .Pull { digest: false } }
+    m.reached = false
+    m.step = .Upload
 }
 
-priv fn Machine.suspend(mut m: Machine, message: str) {
-    m.problem = .Some(.RecoveryRequired { message: message.clone() })
-    m.stop()
+/// Whether the commits in a live frame can be applied as they are. Otherwise they are only a hint,
+/// and an epoch is only believed when a pull confirms it.
+pub fn Machine.frame(mut m: Machine, p: replica.Position, frame: authority.Frame, t: Sample) -> bool {
+    if m.step is .Rest { until: .None } || t.now < m.cooling { return false }
+    let following = p.coverage is .Downloaded && p.cursor.n == m.horizon
+    match frame {
+        .Resume { .. } => {},
+        .Wake { epoch, horizon } | .Hello { epoch, horizon } => {
+            if epoch == p.epoch {
+                if horizon.n <= p.cursor.n { return false }
+                m.hint(horizon.n)
+            }
+        },
+        .Transactions { epoch, to_commit_sequence, .. } => {
+            if epoch == p.epoch {
+                if to_commit_sequence.n <= p.cursor.n { return false }
+                m.hint(to_commit_sequence.n)
+                if following && contiguous(frame, p.cursor.n) { return true }
+            }
+        },
+    }
+    m.wake(.Live, t.now)
+    false
 }
 
-pub fn Machine.failed(mut m: Machine, failure: Failure, t: Sample) {
+priv fn contiguous(frame: authority.Frame, cursor: u64) -> bool {
+    let .Transactions { from_commit_sequence, to_commit_sequence, transactions, schema_version, .. } = frame else { return false }
+    if schema_version > replica.SCHEMA_VERSION || from_commit_sequence.n > cursor + 1 { return false }
+    let next = from_commit_sequence.n
+    for c in transactions {
+        if c.sequence.n != next { return false }
+        next += 1
+    }
+    next == to_commit_sequence.n + 1
+}
+
+pub fn Machine.fail(mut m: Machine, failure: Failure, t: Sample) {
     match failure {
-        .SignedOut => m.suspend(SIGN_IN),
-        .Restored => m.suspend(RESTORED),
-        .Protocol(r) => match r.code {
-            .EpochMismatch => m.suspend(RESTORED),
-            .SchemaVersionUnsupported => {
-                m.problem = .Some(.UpdateRequired { message: UPDATE })
-                m.stop()
-            },
-            .ReplicaUnknown if !m.renewed && m.action is .Upload => m.action = .Register,
-            .SnapshotRequired if m.recovered && m.action is .Upload => m.suspend(r.message),
-            .SnapshotRequired => {
-                m.resume_upload = m.action is .Upload
-                m.repair(t)
-            },
-            .SnapshotUnavailable => m.failed(.Refused, t),
-            .ReplicaSequenceGap => {
-                m.problem = .Some(.RecoveryRequired { message: r.message.clone() })
-                m.blocked_upload = true
-                if m.action is .Upload { m.action = .Pull { digest: false } } else { m.sleep(t, true) }
-            },
-            _ => m.suspend(r.message),
+        .SignedOut => {
+            m.problem = .Some(.RecoveryRequired { message: SIGN_IN })
+            m.rest(t, true)
         },
+        .Restored => m.halt(.RecoveryRequired { message: RESTORED }),
+        .Protocol(r) => m.turned_down(r, t),
         .RetryAfter { millis } => {
-            m.cooling = true
-            m.transfer = .None
-            m.action = .Sleep { until: t.now.saturating_add(std.num.min(MAX_RETRY, millis)) }
+            m.cooling = t.now.saturating_add(std.num.min(MAX_RETRY, millis))
+            m.failed = true
+            m.step = .Rest { until: .Some(m.cooling) }
         },
-        .Offline => m.sleep(t, false),
+        .Offline => m.rest(t, false),
         .Storage => {
             m.problem = .Some(.StorageError { message: "Replica storage failed." })
-            m.sleep(t, true)
+            m.rest(t, true)
         },
         .Malformed | .Refused => {
             m.suspects = std.num.min(m.suspects + 1, 3)
@@ -238,7 +245,68 @@ pub fn Machine.failed(mut m: Machine, failure: Failure, t: Sample) {
                 let message = if failure is .Malformed { GARBLED } else { REFUSED }
                 m.problem = .Some(.RecoveryRequired { message })
             }
-            m.sleep(t, true)
+            // A command the server cannot take must not stop the others' sales from arriving.
+            if m.step is .Upload {
+                m.failed = true
+                m.step = .Pull { digest: false }
+            } else {
+                m.rest(t, true)
+            }
         },
     }
+}
+
+/// The server turned a request down without deciding anything.
+priv fn Machine.turned_down(mut m: Machine, r: shop.Refusal, t: Sample) {
+    match r.code {
+        .EpochMismatch => m.halt(.RecoveryRequired { message: RESTORED }),
+        .SchemaVersionUnsupported => m.halt(.UpdateRequired { message: UPDATE }),
+        .ReplicaUnknown if !m.renewed => m.step = .Register,
+        .SnapshotRequired => m.repair(t),
+        .SnapshotUnavailable => m.fail(.Refused, t),
+        _ => {
+            let problem = Health.RecoveryRequired { message: r.message.clone() }
+            if m.step is .Upload {
+                m.problem = .Some(problem)
+                m.failed = true
+                m.held = true
+                m.step = .Pull { digest: false }
+            } else {
+                m.halt(problem)
+            }
+        },
+    }
+}
+
+priv fn Machine.repair(mut m: Machine, t: Sample) {
+    if m.recovered {
+        m.fail(.Malformed, t)
+    } else {
+        m.step = .Acquire
+    }
+}
+
+priv fn Machine.halt(mut m: Machine, problem: Health) {
+    m.problem = .Some(problem.clone())
+    m.step = .Rest { until: .None }
+}
+
+priv fn Machine.finish(mut m: Machine, t: Sample) {
+    m.caught_up = .Some(t.now)
+    if !m.failed && !m.held {
+        m.problem = .None
+        m.suspects = 0
+    }
+    if m.again { m.step = .Look } else { m.rest(t, m.failed) }
+}
+
+priv fn Machine.rest(mut m: Machine, t: Sample, slow: bool) {
+    if m.advanced { m.active = MINUTE }
+    let delay = poll(m.active, m.visible, m.live, slow, t.draw)
+    if !slow && !m.live && m.visible { m.active = std.num.min(MAX_RETRY, m.active * 2) }
+    m.step = .Rest { until: .Some(t.now.saturating_add(delay)) }
+}
+
+priv fn Machine.hint(mut m: Machine, horizon: u64) {
+    m.horizon = std.num.max(m.horizon, horizon)
 }

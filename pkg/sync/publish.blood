@@ -1,0 +1,70 @@
+namespace sync
+
+/// A local shop ready to move into an account: the records as the JSON of
+/// [[authority.Snapshot.Part]]s under `import_id`, numbered from 1, with the digest over them.
+@derive(Eq, Show)
+pub struct Publication {
+    pub import_id: shop.Id<authority.Import>
+    pub organization_id: shop.Id<shop.Organization>
+    pub parts: Vec<str>
+    pub digest: str
+    pub digest_version: u64
+}
+
+@derive(Eq, Show)
+pub enum Published {
+    /// The account now holds these records. The device can become its replica.
+    Moved { result: authority.Import.Result }
+    /// This shop moved earlier, and the device's records have changed since.
+    MovedBeforeChanges
+    /// The server will not take these records. The local shop stays as it is.
+    Refused { message: str }
+    /// The server's answer did not come. Publishing again is safe and finds out.
+    Unconfirmed { failure: remote.Failure }
+}
+
+/// Sends a local shop to the account that is signed in. Repeating it, or stopping half way, is
+/// harmless: the server takes an import once. `sent` counts the parts that have arrived.
+pub fn publish(p: Publication, sent: u64 -> ()) -> Published needs { remote.Session, remote.Sync } {
+    try {
+        move_shop(p, sent)?
+    } catch {
+        remote.Failure.Refused { code, status, message } if unauthorized(.Refused { code: code.clone(), status, message: message.clone() }) =>
+            Published.Unconfirmed { failure: .Refused { code: code.clone(), status, message: message.clone() } },
+        remote.Failure.Refused { message, .. } => .Refused { message: message.clone() },
+        e => .Unconfirmed { failure: e },
+    }
+}
+
+priv fn move_shop(p: Publication, sent: u64 -> ()) -> Published needs { remote.Session, remote.Sync } fails { remote.Failure } {
+    if settled(p)? is .Some(done) { return done }
+    for i in 0..p.parts.len() {
+        let number = shop.Positive.new(i + 1)
+        let _ = remote.with_session { token => try remote.Sync.stage_import_part(token, p.import_id, number, p.parts[i]) }?
+        sent(i + 1)
+    }
+    let input = authority.Import {
+        organization_id: p.organization_id.clone()
+        part_count: shop.Positive.new(p.parts.len())
+        digest: p.digest.clone()
+        digest_version: p.digest_version
+    }
+    try {
+        .Moved { result: remote.with_session({ token => try remote.Sync.commit_import(token, p.import_id, input) })? }
+    } catch {
+        // The server may have committed it and the answer been lost.
+        e => settled(p)? ?? fail e,
+    }
+}
+
+priv fn settled(p: Publication) -> Option<Published> needs { remote.Session, remote.Sync } fails { remote.Failure } {
+    match remote.with_session({ token => try remote.Sync.import_status(token, p.import_id) })? {
+        .Committed { result } => if result.digest == p.digest {
+            .Some(.Moved { result: result.clone() })
+        } else {
+            .Some(.MovedBeforeChanges)
+        },
+        .Other { message } => .Some(.Refused { message: message.clone() }),
+        .None => .None,
+    }
+}
