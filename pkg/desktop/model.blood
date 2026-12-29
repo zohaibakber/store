@@ -28,6 +28,8 @@ pub struct Model {
     pub search: Option<Search> = .None,
     pub drafts: SaleDrafts,
     pub shop: ShopView,
+    pub updates: UpdateView = UpdateView {},
+    pub writes_in_flight: u64 = 0,
     pub recovery_code: str = "",
     pub owner_was_reset: bool = false,
     pub touch_due: bool = true,
@@ -59,6 +61,7 @@ pub enum Msg {
     Dismiss(u64)
     Shop(ShopNews)
     Sidebar(SidebarMsg)
+    Update(UpdateMsg)
 }
 
 pub fn Model.new(route: Route, appearance: kit.Appearance, system_dark: bool, move drafts: SaleDrafts) -> Model {
@@ -225,6 +228,7 @@ priv fn Model.settle(mut m: Model, move turn: Turn, mut cmds: ui.Cmds<Msg>) {
     for title in turn.toasts { m.toast(title, mut cmds) }
     for job in turn.jobs {
         if job is .Run { command: .SetAppearance { appearance }, .. } { m.appearance = appearance }
+        if job is .Run { .. } { m.writes_in_flight += 1 }
     }
     m.jobs.append_move(std.mem.take(mut turn.jobs))
     for later in move std.mem.take(mut turn.later) {
@@ -296,6 +300,7 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Done { epoch, outcome, changed } => {
+            if m.writes_in_flight > 0 { m.writes_in_flight -= 1 }
             m.bump(changed.view_of())
             if outcome is .SignedIn(profile) {
                 m.profile = .Some(profile.clone())
@@ -340,6 +345,7 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Dismiss(id) => m.toasts.retain({ toast => toast.id != id })
         .Shop(news) => m.take_news(move news, mut cmds)
         .Sidebar(own) => m.run_sidebar(own, mut cmds)
+        .Update(own) => m.run_update_msg(own, mut cmds)
     }
     m.sync_reads()
 }
@@ -396,6 +402,7 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
             m.toasts[last].detail = "$counts from this device now sync with $name."
         }
         .Backup(news) => m.take_backup_news(move news, mut cmds)
+        .Update(event) => m.apply_update_event(event, mut cmds)
         .Unavailable(message) => {
             m.shop.adopting = false
             m.shop.unavailable = message.clone()
@@ -403,7 +410,7 @@ priv fn Model.take_news(mut m: Model, move news: ShopNews, mut cmds: ui.Cmds<Msg
     }
 }
 
-priv fn Model.toast_with(mut m: Model, title: str, detail: str, tone: kit.Tone, mut cmds: ui.Cmds<Msg>) {
+pub fn Model.toast_with(mut m: Model, title: str, detail: str, tone: kit.Tone, mut cmds: ui.Cmds<Msg>) {
     m.toast_ids += 1
     m.toasts.push(kit.Toast { id: m.toast_ids, title: title.clone(), detail: detail.clone(), tone })
     cmds.after(std.time.millis(TOAST_MS), .Dismiss(m.toast_ids))

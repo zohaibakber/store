@@ -1,0 +1,96 @@
+namespace desktop
+
+/// In-app view of the desktop updater state, mirroring `apps/desktop/src/shell/AppUpdater.ts`.
+pub struct UpdateView {
+    pub phase: update.Phase = .Idle
+    pub version: str = ""
+    pub staged_path: Option<str> = .None
+    pub checking: bool = false
+}
+
+pub enum UpdateMsg {
+    Check
+    Install
+    Event(update.Event)
+    Ready { version: str, staged_path: str }
+    CheckFinished
+}
+
+priv fn update_tone(kind: update.ToastKind) -> kit.Tone {
+    match kind {
+        .Info => .Neutral
+        .Success => .Success
+        .Error => .Danger
+    }
+}
+
+/// Applies an updater event to `m.updates` and emits the exact `AppUpdater` toast when due.
+pub fn Model.apply_update_event(mut m: Model, event: update.Event, mut cmds: ui.Cmds<Msg>) {
+    let should_forward = update.forwards(m.updates.phase, event)
+    m.updates.phase = update.next_phase(m.updates.phase, event)
+    match event {
+        .Available { version } => m.updates.version = version.clone()
+        .Downloaded { version } => m.updates.version = version.clone()
+        _ => {}
+    }
+    if !should_forward { return }
+    let was_checking = m.updates.checking
+    let settled = update.settles_check(event)
+    if was_checking && settled {
+        m.updates.checking = false
+    }
+    match event {
+        .Downloaded { version } => {
+            let notice = update.update_ready_toast(version)
+            m.toast_with(notice.title, notice.description, update_tone(notice.kind), mut cmds)
+        }
+        _ => {
+            if was_checking && settled {
+                if update.toast_for_check(event, VERSION) is .Some(notice) {
+                    m.toast_with(notice.title, notice.description, update_tone(notice.kind), mut cmds)
+                }
+            }
+        }
+    }
+}
+
+/// Runs a requested update check or install against `update.Feed.github`.
+pub fn Model.run_update_msg(mut m: Model, msg: UpdateMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Check => {
+            if m.updates.checking { return }
+            m.updates.checking = true
+            m.toast_with("Checking for updates\u{2026}", "", .Neutral, mut cmds)
+            m.jobs.push(.Shop(.CheckUpdate))
+        }
+        .Install => {
+            if !update.can_install(m.writes_in_flight > 0, m.updates.phase) { return }
+            m.jobs.push(.Shop(.InstallUpdate))
+        }
+        .Event(event) => m.apply_update_event(event, mut cmds)
+        .Ready { version, staged_path } => {
+            m.updates.staged_path = .Some(staged_path.clone())
+            m.apply_update_event(.Downloaded { version: version.clone() }, mut cmds)
+        }
+        .CheckFinished => m.updates.checking = false
+    }
+}
+
+/// Checks the configured release feed and reports the result as an `update.Event`.
+pub fn check_for_updates(current_version: str) -> update.Event
+    needs { http.Client }
+{
+    let current = match (try update.parse_version(current_version)) {
+        .Ok(v) => v
+        .Err(err) => return update.error_event(err)
+    }
+    let feed = match (try update.Feed.github("zohaibakber", "store", std.os.target())) {
+        .Ok(f) => f
+        .Err(err) => return update.error_event(err)
+    }
+    match (try update.check_feed(feed, current)) {
+        .Ok(.Some(manifest)) => .Available { version: manifest.raw_version }
+        .Ok(.None) => .NotAvailable
+        .Err(err) => update.error_event(err)
+    }
+}

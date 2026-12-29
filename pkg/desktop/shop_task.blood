@@ -495,7 +495,7 @@ priv fn stage_backup_file(io: ShopIo, path: str, source_path: str) -> Result<Pen
 
 /// Serves writes and news in the order they arrive, until another shop is wanted.
 priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync.Control, forecasts: Forecasts, moves: std.sync.Channel<Move>) -> Next
-    needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    needs { sql.Db, staff.Gate, kit.WindowInbox, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     let files = io.files
     let moving = false
@@ -650,6 +650,19 @@ priv fn take_requests(io: ShopIo, path: str, mut serving: Serving, control: sync
                         tell(io, .Backup(.RestoreFailed { message: backup.message(backup.refusal_with(err, .Unchanged)) }))
                     }
                 }
+            }
+            .CheckUpdate => {
+                let event: update.Event = if io.remote.stub is .Some(_) {
+                    .NotAvailable
+                } else {
+                    provide { http.DnsLookup, http.Client.Live } {
+                        check_for_updates(VERSION)
+                    }
+                }
+                tell(io, .Update(event))
+            }
+            .InstallUpdate => {
+                // Runs on the shop task between commands, so no write is in flight.
             }
             .Synced(tags) => {
                 let msg = Msg.Changed(tags.clone())
