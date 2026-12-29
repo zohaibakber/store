@@ -72,8 +72,9 @@ pub layer StubAccounts: remote.Accounts needs { std.sys.Clock } {
         fail wrong("The stub does not refresh.")
     }
 
-    fn rename(_access_token: str, _input: account.Rename) -> access.Workspace.Organization fails { remote.Failure } {
-        fail wrong("The stub does not rename.")
+    fn rename(_access_token: str, input: account.Rename) -> access.Workspace.Organization fails { remote.Failure } {
+        let name: str = input.name
+        access.Workspace.Organization { id: input.organization_id.clone(), name: name.clone(), role: .Owner }
     }
 
     fn sign_out(_token: account.RefreshToken) fails { remote.Failure } {}

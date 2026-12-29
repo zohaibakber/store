@@ -6,6 +6,7 @@ pub enum ScreenState {
     SignIn(SignIn)
     Lock(Lock)
     Account
+    Organization(OrganizationSettings)
     General
     Staff(StaffSettings)
     Data(DataSettings)
@@ -19,6 +20,7 @@ pub enum ScreenMsg {
     SignIn(SignInMsg)
     Lock(LockMsg)
     Account(AccountMsg)
+    Organization(OrganizationMsg)
     General(GeneralMsg)
     Staff(StaffMsg)
     Data(DataMsg)
@@ -81,7 +83,7 @@ pub fn ScreenState.start(route: Route) -> ScreenState {
             .Staff => .Staff(StaffSettings.start()),
             .Receipts => .Sales(sales_start(route)),
             .Data => .Data(data_start()),
-            .Organization => .Placeholder,
+            .Organization => .Organization(organization_start()),
         },
         .Products { .. } | .NewProduct | .Product { .. } | .EditProduct { .. } | .Categories => .Catalog(catalog_start(route)),
         .NewInvoice { .. } | .Invoices { .. } | .Invoice { .. } => .Sales(sales_start(route)),
@@ -97,6 +99,7 @@ pub fn draw_screen(state: ScreenState, m: Model, mut v: ui.View<Msg>) {
         .SignIn(s) => sign_in_draw(s, m, mut v),
         .Lock(s) => lock_draw(s, m, mut v),
         .Account => account_draw(m, mut v),
+        .Organization(s) => organization_draw(s, m, mut v),
         .General => general_draw(m, mut v),
         .Staff(s) => staff_draw(s, m, mut v),
         .Data(s) => data_draw(s, m, mut v),
@@ -135,6 +138,11 @@ pub fn update_screen(move state: ScreenState, move msg: ScreenMsg, m: Model, mut
         .Account => {
             if msg is .Account(own) { account_update(own, mut t) }
             .Account
+        }
+        .Organization(s) => {
+            let s = move s
+            if msg is .Organization(own) { organization_update(mut s, move own, m, mut t) }
+            .Organization(s)
         }
         .General => {
             if msg is .General(own) { general_update(own, mut t) }
@@ -189,6 +197,11 @@ pub fn screen_done(move state: ScreenState, outcome: Outcome, m: Model, mut draf
         .Account => {
             if outcome is .Failed { message, .. } { t.toast(message) }
             .Account
+        }
+        .Organization(s) => {
+            let s = move s
+            organization_done(mut s, outcome, mut t)
+            .Organization(s)
         }
         .General => {
             if outcome is .Failed { message, .. } { t.toast(message) }

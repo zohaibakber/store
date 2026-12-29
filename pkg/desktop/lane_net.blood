@@ -58,6 +58,34 @@ priv fn run_net(command: NetCommand, files: Files) -> Outcome
                 let exchange = account.ExchangeGoogle { code: code.clone(), code_verifier: account.Verifier(verifier.clone()), client: client() }
                 signed_in(remote.Accounts.exchange_google(exchange)?, "", "", files)?
             }
+            .RenameOrganization { organization_id, name } => {
+                let trimmed = name.trim()
+                if shop.utf16_len(trimmed) < 2 || shop.utf16_len(trimmed) > 60 {
+                    return failed("Enter a valid organization name.")
+                }
+                let updated = remote.with_session({ token =>
+                    try remote.Accounts.rename(token, account.Rename {
+                        organization_id: shop.Id.new(organization_id.clone())
+                        name: account.OrganizationName(trimmed.clone())
+                    })
+                })?
+                if files.profile() is .Some(p) {
+                    if p.organization is .Some(o) && "${o.organization_id}" == "${updated.id}" {
+                        let next_org = Membership {
+                            organization_id: "${updated.id}"
+                            organization_name: updated.name.clone()
+                            user_id: o.user_id.clone()
+                            role: updated.role
+                        }
+                        let _ = files.save_profile(Profile {
+                            name: p.name.clone()
+                            email: p.email.clone()
+                            organization: .Some(next_org)
+                        })
+                    }
+                }
+                .Renamed { organization_id: "${updated.id}", name: updated.name.clone() }
+            }
             .SignOut => {
                 let _ = files.forget_profile()
                 remote.Session.sign_out()?

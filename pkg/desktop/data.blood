@@ -143,6 +143,7 @@ pub enum NetCommand {
     Code { email: str, challenge_id: str, code: str }
     Register { email: str, name: str, password: str }
     Google { code: str, verifier: str }
+    RenameOrganization { organization_id: str, name: str }
     SignOut
 }
 
@@ -172,6 +173,7 @@ pub enum Outcome {
     Route(account.Route)
     GoogleCode { code: str, verifier: str }
     SignedIn(Profile)
+    Renamed { organization_id: str, name: str }
     Failed { message: str, retry_after_ms: u64 }
 }
 
