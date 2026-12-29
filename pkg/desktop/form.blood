@@ -1,7 +1,5 @@
 namespace desktop
 
-/// The width running text has in the narrowest place a screen puts it.
-priv const TEXT_W: f32 = 352.0
 
 pub fn digits(text: str, max: u64) -> str {
     let out = ""
@@ -14,17 +12,17 @@ pub fn digits(text: str, max: u64) -> str {
 pub fn heading(mut v: ui.View<Msg>, t: kit.Theme, title: str, detail: str) {
     v.col("heading", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         kit.text(mut v, "title", title, kit.TEXT_LG, .Medium, t.fg)
-        if !detail.is_empty() { kit.paragraph(mut v, "detail", detail, TEXT_W, kit.TEXT_SM, .Regular, t.muted_fg, .Center) }
+        if !detail.is_empty() { kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Center) }
     }
 }
 
 pub fn note(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
-    kit.paragraph(mut v, key, text, TEXT_W, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+    kit.paragraph(mut v, key, text, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
 }
 
 pub fn problem(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
     if text.is_empty() { return }
-    kit.paragraph(mut v, key, text, TEXT_W, kit.TEXT_SM, .Regular, t.destructive_fg, .Start)
+    kit.paragraph(mut v, key, text, kit.TEXT_SM, .Regular, t.destructive_fg, .Start)
 }
 
 pub fn field(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, send: |move str| -> Msg) {

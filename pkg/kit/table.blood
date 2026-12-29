@@ -151,7 +151,7 @@ priv fn cells<Msg>(mut v: ui.View<Msg>, cols: [Column], w: [f32], h: f32, size: 
             // A figure that does not fit gets smaller before any digit is cut.
             let px = if cols[c].numeric && measure(mut v, cell.text, size, weight) > room { TEXT_XS } else { size }
             let shown = fit(mut v, cell.text, px, weight, room)
-            ink(mut v, "text", cell.text, shown, px, weight, ink_color, cols[c].numeric)
+            ink(mut v, "text", shown, px, weight, ink_color, cols[c].numeric)
         }
     }
 }

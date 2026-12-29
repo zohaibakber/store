@@ -1,7 +1,5 @@
 namespace kit
 
-/// The width a description is wrapped to, for text `ui` cannot lay out by itself.
-priv const DETAIL_W: f32 = 320.0
 
 /// A hairline across the container.
 pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme) {
@@ -29,7 +27,7 @@ pub fn setting_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, detail: str, 
     v.row(key, ui.Box { h: .Hug, align: .Center, gap: 16.0, pad: ui.Insets.xy(PAGE_PAD, 12.0) }) { mut v =>
         v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             text(mut v, "title", title, TEXT_SM, .Medium, t.fg)
-            if !detail.is_empty() { paragraph(mut v, "detail", detail, DETAIL_W, TEXT_XS, .Regular, t.muted_fg, .Start) }
+            if !detail.is_empty() { paragraph(mut v, "detail", detail, TEXT_XS, .Regular, t.muted_fg, .Start) }
         }
         v.row("control", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v => control(mut v) }
     }

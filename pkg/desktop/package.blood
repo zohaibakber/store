@@ -9,8 +9,8 @@ Package {
         Dep { name: "access", caps: [.Clock, .Fs, .Random] }
         Dep { name: "account", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "kit", caps: [.Env, .Fs, .Process] }
-        Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Net, .Process] }
+        Dep { name: "kit", caps: [.Env, .Fs, .Process], allow_ffi: true }
+        Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Net, .Process], allow_ffi: true }
         Dep { name: "remote", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "shop", caps: [.Clock] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

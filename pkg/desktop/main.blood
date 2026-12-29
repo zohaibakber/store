@@ -16,7 +16,7 @@ priv struct Config {
 pub fn main() -> u8 {
     let started_ns = std.perf.now_ns()
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
-        provide { platform.Places.Live } {
+        provide { platform.Places.Live, platform.WinPlatformSys, kit.WinSys } {
             start(started_ns)
         }
     }
@@ -25,7 +25,7 @@ pub fn main() -> u8 {
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
 priv fn start(started_ns: u64) -> u8
-    needs { platform.Places, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+    needs { kit.WinSys, platform.Places, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
     let config = try { configure(started_ns)? } catch {
         e => {
@@ -47,7 +47,7 @@ priv fn start(started_ns: u64) -> u8
     code
 }
 
-priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.Env, std.sys.Fs } fails { platform.Error } {
+priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.Env, std.sys.Process } fails { platform.Error } {
     let dirs = platform.Places.dirs("tabaaq")?
     let data = std.sys.Env.var("STORE_DATA_DIR") ?? dirs.data.clone()
     let logs = std.sys.Env.var("STORE_DATA_DIR") ?? dirs.logs.clone()
@@ -80,7 +80,7 @@ priv fn take_instance(data: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
 }
 
 priv fn with_database(config: Config) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+    needs { kit.WinSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
     try {
         provide { sql.sqlite.Open(std.path.join(config.data, "store.db"), .{}), staff.Gate.Live(staff.KDF_COST) } {
@@ -100,7 +100,7 @@ priv fn with_database(config: Config) -> u8
 priv fn migrations() -> Vec<sql.Migration> { [staff.schema()] }
 
 priv fn with_lanes(config: Config) -> u8
-    needs { sql.Db, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+    needs { kit.WinSys, sql.Db, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
 {
     let base = try { remote.BaseUrl.parse(config.auth_url)? } catch {
         e => {
@@ -182,9 +182,9 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
     needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     if stub {
-        provide { StubAccounts, platform.Browser.Live } { browser_lane(jobs, out, stub, waits) }
+        provide { StubAccounts, SpawnedBrowser } { browser_lane(jobs, out, stub, waits) }
     } else {
-        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), platform.Browser.Live } {
+        provide { http.DnsLookup, http.Client.Live, remote.Accounts.Live(base), SpawnedBrowser } {
             browser_lane(jobs, out, stub, waits)
         }
     }
@@ -192,7 +192,7 @@ priv fn run_browser_lane(jobs: std.sync.Channel<Attempt>, out: Outbox, base: rem
 
 /// Runs the window until it closes. Everything the model asks for leaves from here.
 priv fn window(config: Config, files: Files, wake: std.os.Fd, answers: std.sync.Channel<Msg>, lanes: Lanes, waits: Waits) -> u8
-    needs { staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.sys.Process, ui.WindowHost }
+    needs { kit.WinSys, staff.Gate, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.sys.Process, ui.WindowHost }
 {
     let model = Model.new(home(), files.appearance(), kit.system_dark())
     {

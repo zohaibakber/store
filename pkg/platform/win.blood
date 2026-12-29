@@ -1,0 +1,237 @@
+namespace platform
+
+@target(os: "windows")
+pub extern service WinPlatformSys {
+    fn open_url(url: [u8]) -> i32 = "platform_win_open_url"
+    fn open_file(
+        title: [u8],
+        dir: [u8],
+        ext: [u8],
+        mut out: [u8],
+        mut out_len: u64,
+    ) -> i32 = "platform_win_open_file"
+    fn save_file(
+        title: [u8],
+        dir: [u8],
+        name: [u8],
+        ext: [u8],
+        mut out: [u8],
+        mut out_len: u64,
+    ) -> i32 = "platform_win_save_file"
+    fn list_printers(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_list_printers"
+    fn default_printer(mut out: [u8], mut out_len: u64) -> i32 = "platform_win_default_printer"
+    fn print_gdi(
+        printer: [u8],
+        output_file: [u8],
+        is_roll: i32,
+        width_mm: u32,
+        height_mm: u32,
+        copies: u32,
+        show_dialog: i32,
+        stream: [u8],
+    ) -> i32 = "platform_win_print_gdi"
+}
+
+priv fn opt_str_or_empty(v: Option<str>) -> str {
+    match v {
+        .Some(s) => s.clone()
+        .None => ""
+    }
+}
+
+priv fn decode_utf8_buf(buf: Vec<u8>, len: u64) -> str fails { Error } {
+    let slice = buf.view_of()[0..len]
+    std.text.from_utf8_slice(slice) catch {
+        std.Malformed { .. } => fail .Failed { message: "Windows returned invalid UTF-8" }
+    }
+}
+
+priv fn win_open_url(url: str) needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows URL handler is only available on Windows" }
+    }
+    let bytes: [u8] = url
+    if WinPlatformSys.open_url(bytes) != 0 {
+        fail .Failed { message: "ShellExecuteW could not open the URL" }
+    }
+}
+
+priv fn win_open_file(opts: OpenOptions) -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows open-file dialog is only available on Windows" }
+    }
+    let title = opt_str_or_empty(opts.title)
+    let dir = opt_str_or_empty(opts.directory)
+    let ext = opt_str_or_empty(opts.extension)
+    let t_b: [u8] = title
+    let d_b: [u8] = dir
+    let e_b: [u8] = ext
+    let cap: u64 = 32768
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.open_file(t_b, d_b, e_b, mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "Windows open-file dialog failed" } }
+    let chosen = decode_utf8_buf(buf, written)?
+    if chosen.is_empty() { .None } else { .Some(chosen) }
+}
+
+priv fn win_save_file(opts: SaveOptions) -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows save-file dialog is only available on Windows" }
+    }
+    let title = opt_str_or_empty(opts.title)
+    let dir = opt_str_or_empty(opts.directory)
+    let name = opt_str_or_empty(opts.default_name)
+    let ext = opt_str_or_empty(opts.extension)
+    let t_b: [u8] = title
+    let d_b: [u8] = dir
+    let n_b: [u8] = name
+    let e_b: [u8] = ext
+    let cap: u64 = 32768
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.save_file(t_b, d_b, n_b, e_b, mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "Windows save-file dialog failed" } }
+    let chosen = decode_utf8_buf(buf, written)?
+    if chosen.is_empty() { .None } else { .Some(chosen) }
+}
+
+priv fn win_list_printers() -> Vec<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows printer enumeration is only available on Windows" }
+    }
+    let cap: u64 = 8192
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.list_printers(mut buf.slice_mut(0, cap), mut written)
+    if rc == -2 && written > 0 {
+        buf = Vec.filled(written, 0u8)
+        let rc2 = WinPlatformSys.list_printers(mut buf.slice_mut(0, written), mut written)
+        if rc2 != 0 { fail .Failed { message: "EnumPrintersW failed" } }
+    } else if rc != 0 {
+        fail .Failed { message: "EnumPrintersW failed" }
+    }
+    if written == 0 { return [] }
+    let text = decode_utf8_buf(buf, written)?
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let name = line.trim()
+        if !name.is_empty() { out.push(name) }
+    }
+    out
+}
+
+priv fn win_default_printer() -> Option<str> needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows default printer lookup is only available on Windows" }
+    }
+    let cap: u64 = 1024
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = WinPlatformSys.default_printer(mut buf.slice_mut(0, cap), mut written)
+    if rc == 0 { return .None }
+    if rc != 1 { fail .Failed { message: "GetDefaultPrinterW failed" } }
+    let name = decode_utf8_buf(buf, written)?
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn push_f64_le(mut out: std.bytes.Bytes, v: f64) {
+    out.push_u64_le(v.to_bits())
+}
+
+priv fn push_f32_le(mut out: std.bytes.Bytes, v: f32) {
+    out.push_u32_le(v.to_bits())
+}
+
+/// Encodes a laid-out `receipt.Document` into a flat little-endian command stream for `print_win.c`,
+/// with `Align` already resolved against `receipt.latin_width_pt` and per-UTF-16-unit advances
+/// matching `receipt.latin_char_width_em` so GDI columns land where the PDF puts them.
+priv fn encode_gdi_stream(doc: receipt.Document) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(doc.pages.len() * 1024 + 16)
+    out.push_u32_le(doc.pages.len().to_u32())
+    for page in doc.pages {
+        push_f64_le(mut out, page.width_pt)
+        push_f64_le(mut out, page.height_pt)
+        out.push_u32_le(page.ops.len().to_u32())
+        for op in page.ops {
+            match op {
+                .Text { x, y, size, font, color, align, text } => {
+                    let total_w = receipt.latin_width_pt(text, size, font)
+                    let drawn_x = match align {
+                        .Left => x
+                        .Center => x - total_w / 2.0
+                        .Right => x - total_w
+                    }
+                    out.push_byte(1u8)
+                    push_f64_le(mut out, drawn_x)
+                    push_f64_le(mut out, y)
+                    push_f64_le(mut out, size)
+                    out.push_byte(if font == .Bold { 1u8 } else { 0u8 })
+                    out.push_byte(if color == .Muted { 1u8 } else { 0u8 })
+                    out.push_u32_le(text.len().to_u32())
+                    out.push_str(text)
+                    let advs: Vec<f32> = []
+                    for cp in text.chars() {
+                        let adv = (receipt.latin_char_width_em(cp, font) * size).to_f32()
+                        if cp > 0xFFFF {
+                            advs.push(adv)
+                            advs.push(0.0f32)
+                        } else {
+                            advs.push(adv)
+                        }
+                    }
+                    out.push_u32_le(advs.len().to_u32())
+                    for a in advs { push_f32_le(mut out, a) }
+                }
+                .Rule { x1, y, x2, dashed, color } => {
+                    out.push_byte(2u8)
+                    push_f64_le(mut out, x1)
+                    push_f64_le(mut out, y)
+                    push_f64_le(mut out, x2)
+                    out.push_byte(if dashed { 1u8 } else { 0u8 })
+                    out.push_byte(if color == .Muted { 1u8 } else { 0u8 })
+                }
+            }
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn win_print_gdi_with_output(job: PrintJob, output_file: str) needs { WinPlatformSys } fails { Error } {
+    if !(std.os.target() is .Windows) {
+        fail .Unavailable { message: "Windows GDI printing is only available on Windows" }
+    }
+    let printer = opt_str_or_empty(job.printer)
+    let p_b: [u8] = printer
+    let o_b: [u8] = output_file
+    let (is_roll, w_mm, h_mm): (i32, u32, u32) = match job.paper {
+        .A4 => (0i32, 0u32, 0u32)
+        .Roll { width_mm, height_mm } => (1i32, width_mm.to_u32(), height_mm.to_u32())
+    }
+    let stream = encode_gdi_stream(job.document)
+    let rc = WinPlatformSys.print_gdi(
+        p_b,
+        o_b,
+        is_roll,
+        w_mm,
+        h_mm,
+        job.copies.to_u32(),
+        if job.show_dialog { 1i32 } else { 0i32 },
+        stream.view_of(),
+    )
+    if rc == 1 { fail .Cancelled }
+    if rc != 0 { fail .Failed { message: "Windows GDI printing failed" } }
+}
+
+priv fn win_print_gdi(job: PrintJob) needs { WinPlatformSys } fails { Error } {
+    win_print_gdi_with_output(job, "")?
+}
+
+/// Test-only hook setting `DOCINFOW.lpszOutput` so Windows CI can print to "Microsoft Print to PDF".
+priv fn win_print_to_file(job: PrintJob, output_path: str) needs { WinPlatformSys } fails { Error } {
+    validate_print_job(job)?
+    validate_file_path(output_path)?
+    win_print_gdi_with_output(job, output_path)?
+}

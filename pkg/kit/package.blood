@@ -6,9 +6,16 @@ Package {
     caps: [.Env, .Fs, .Process]
     test_caps: [.Env, .Fs, .Process, .Stdio]
     deps: [
-        Dep { name: "bidi" }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["kit_win_*"]
+        windows: Link {
+            c_sources: ["win_host.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["advapi32"]
+        }
+    }
 }

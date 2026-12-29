@@ -1,0 +1,82 @@
+namespace backup
+
+priv fn new_op_id() -> str needs { std.sys.Random } fails { Error } {
+    let u = try {
+        std.Uuid.v4()?
+    } catch {
+        _ => fail .Storage { detail: "A backup identifier could not be created." },
+    }
+    u.text().replace("-", "")
+}
+
+priv fn finalize_partial(partial: str, destination_path: str) -> Saved needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let key_res = try { std.crypto.SipKey.random()? }
+    let .Ok(key) = key_res else {
+        fail .BackupWriteFailed { detail: "The backup file could not be opened." }
+    }
+    let db = try {
+        bsqlite.Database.open_rw_with_key(partial, key)?
+    } catch {
+        _ => fail .BackupWriteFailed { detail: "The backup file could not be opened." },
+    }
+    let mode_res = try {
+        set_rollback_journal(mut db)?
+    }
+    bsqlite.Database.close(move db)
+    if mode_res is .Err(_) {
+        fail .Busy
+    }
+    remove_sidecars_quiet(partial)
+    sync_file(partial)?
+    rename_file(partial, destination_path, "The backup could not be moved into place.")?
+    sync_parent_dir(destination_path)?
+    let bytes = file_size(destination_path)? ?? 0
+    Saved {
+        path: destination_path.clone()
+        file_name: file_name_of(destination_path)
+        bytes
+    }
+}
+
+priv fn copy_db_snapshot(source_path: str, partial: str) needs { std.sys.Fs } fails { Error } {
+    let _ = copy_file(source_path, partial)?
+    let wal_src = "$source_path-wal"
+    let wal_sz = file_size(wal_src)?
+    if wal_sz is .Some(n) {
+        if n > 0 {
+            let _ = copy_file(wal_src, "$partial-wal")?
+        }
+    }
+}
+
+/// Saves a consistent single-file backup while `sql.Db` stays open for sales.
+///
+/// Holds the writer briefly inside `sql.tx_write` while copying the main file (and any non-empty
+/// `-wal`), then releases the writer before checkpointing the copy to rollback (`DELETE`) mode,
+/// flushing it to disk, and renaming it over `destination_path`, which may not be the workspace itself.
+pub fn back_up(database_path: str, destination_path: str) -> Saved needs { sql.Db, std.sys.Fs, std.sys.Random } fails { Error } {
+    if same_file(database_path, destination_path)? {
+        fail .BackupWriteFailed { detail: "The backup can't replace the workspace it was made from." }
+    }
+    let op_id = new_op_id()?
+    let partial = "$destination_path.$op_id.partial"
+    let copy_res: Option<()> = try {
+        sql.tx_write() { _tx =>
+            copy_db_snapshot(database_path, partial)?
+        }?
+    }
+    if copy_res is .None {
+        remove_with_sidecars(partial)
+        fail .BackupWriteFailed { detail: "The workspace could not be read for backup." }
+    }
+    let fin_res = try {
+        finalize_partial(partial, destination_path)?
+    }
+    match fin_res {
+        .Ok(saved) => saved,
+        .Err(err) => {
+            remove_with_sidecars(partial)
+            fail err
+        },
+    }
+}

@@ -1,0 +1,450 @@
+namespace replica
+
+priv const REPLICAS: u64 = 3
+priv const STEPS: u64 = 160
+
+priv fn cashier() -> shop.Member { shop.Member { organization_id: shop.Id.new("org-1"), user_id: shop.Id.new("cashier") } }
+
+priv struct Actor { priv path: str, priv name: str }
+
+/// What the network holds: answers and pages that may arrive late, twice or never.
+priv struct Wire { priv answers: Vec<Posted>, priv pages: Vec<Paged>, priv commands: u64 }
+
+priv struct Posted { priv to: u64, priv answer: authority.Answer }
+priv struct Paged { priv to: u64, priv page: authority.Page }
+
+priv fn pick(mut r: std.rand.Rng, n: u64) -> u64 { r.next() % n }
+
+priv fn ids(table: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT id FROM ${sql.ident(table)} ORDER BY id")?
+}
+
+priv fn one_of(mut r: std.rand.Rng, xs: Vec<str>) -> Option<str> {
+    if xs.is_empty() { return .None }
+    xs.get_cloned(pick(mut r, xs.len()))
+}
+
+priv fn version_of(table: str, id: str) -> shop.Positive needs { sql.Db } fails { sql.Error } {
+    shop.Positive.new(sql"SELECT row_version FROM ${sql.ident(table)} WHERE id = $id".scalar<u64>()?)
+}
+
+priv fn expected(table: str, id: str) -> Option<shop.Positive> needs { sql.Db } fails { sql.Error } {
+    let found = sql"SELECT row_version FROM ${sql.ident(table)} WHERE id = $id".scalar_opt<u64>()?
+    let .Some(v) = found else { return .None }
+    .Some(shop.Positive.new(v))
+}
+
+priv fn a_product(category: str, units: u64, name: str) -> shop.Product {
+    shop.Product {
+        name: shop.Name.new(name)
+        category_id: shop.Id.new(category)
+        aisle: .None
+        composition: .None
+        strength: .None
+        units_per_pack: shop.Positive.new(units)
+        purchase_price: .None
+        retail_price: .None
+        unit_price: .None
+        visible: true
+    }
+}
+
+priv fn opening_stock() -> shop.Command {
+    let writes: Vec<shop.Write> = [
+        .Category(.Upsert { id: shop.Id.new("c0"), expected_row_version: .None, row: shop.Category { name: shop.Name.new("General"), tracks_packs: true } }),
+        .Supplier(.Upsert { id: shop.Id.new("s0"), expected_row_version: .None, row: shop.Supplier { name: shop.Name.new("Acme"), phone: .None, note: .None } }),
+    ]
+    for n in 0..3 {
+        writes.push(.Product(.Upsert { id: shop.Id.new("p$n"), expected_row_version: .None, row: a_product("c0", 10, "Stocked $n") }))
+        writes.push(.Batch(.Upsert {
+            id: shop.Id.new("b$n")
+            expected_row_version: .None
+            movement_id: shop.Id.new("m-open-$n")
+            note: .None
+            row: shop.Batch { product_id: shop.Id.new("p$n"), batch_number: .None, expires_at: .None, pack_quantity: 3, unit_quantity: 4 }
+            receipt: .None
+        }))
+    }
+    catalog("op-open", writes)
+}
+
+priv fn catalog(id: str, writes: Vec<shop.Write>) -> shop.Command {
+    .CatalogWrite { payload: shop.CatalogWrite {
+        command_id: shop.Id.new(id)
+        device_id: shop.Id.new("till")
+        occurred_at: shop.Positive.new(1_700_000_000_000)
+        writes: writes.clone()
+    } }
+}
+
+/// A command made from what this replica shows. Ids and names come from small pools, so that devices
+/// collide.
+priv fn invent(mut r: std.rand.Rng, id: str) -> Option<shop.Command> needs { sql.Db } fails { sql.Error } {
+    let kind = pick(mut r, 12)
+    if kind == 0 {
+        let category = "c${pick(mut r, 4)}"
+        return .Some(catalog(id, [.Category(.Upsert {
+            id: shop.Id.new(category)
+            expected_row_version: expected("categories", category)?
+            row: shop.Category { name: shop.Name.new("Name ${pick(mut r, 5)}"), tracks_packs: true }
+        })]))
+    }
+    if kind == 1 {
+        let .Some(category) = one_of(mut r, ids("categories")?) else { return .None }
+        return .Some(catalog(id, [.Category(.Delete { id: shop.Id.new(category), expected_row_version: version_of("categories", category)? })]))
+    }
+    if kind == 2 {
+        let .Some(category) = one_of(mut r, ids("categories")?) else { return .None }
+        let product = "p${pick(mut r, 4)}"
+        return .Some(catalog(id, [.Product(.Upsert {
+            id: shop.Id.new(product)
+            expected_row_version: expected("products", product)?
+            row: a_product(category, 10, "Product $id")
+        })]))
+    }
+    if kind == 3 {
+        let .Some(product) = one_of(mut r, ids("products")?) else { return .None }
+        return .Some(catalog(id, [.Batch(.Upsert {
+            id: shop.Id.new("b-$id")
+            expected_row_version: .None
+            movement_id: shop.Id.new("m-$id")
+            note: .None
+            row: shop.Batch { product_id: shop.Id.new(product), batch_number: .None, expires_at: .None, pack_quantity: pick(mut r, 3), unit_quantity: pick(mut r, 8) }
+            receipt: .None
+        })]))
+    }
+    if kind == 4 {
+        let .Some(batch) = one_of(mut r, ids("batches")?) else { return .None }
+        let product = sql"SELECT product_id FROM batches WHERE id = $batch".scalar<str>()?
+        return .Some(catalog(id, [.Batch(.Upsert {
+            id: shop.Id.new(batch)
+            expected_row_version: .Some(version_of("batches", batch)?)
+            movement_id: shop.Id.new("m-$id")
+            note: .None
+            row: shop.Batch { product_id: shop.Id.new(product), batch_number: .None, expires_at: .None, pack_quantity: pick(mut r, 3), unit_quantity: pick(mut r, 8) }
+            receipt: .None
+        })]))
+    }
+    if kind == 5 {
+        let supplier = "s${pick(mut r, 3)}"
+        return .Some(catalog(id, [.Supplier(.Upsert {
+            id: shop.Id.new(supplier)
+            expected_row_version: expected("suppliers", supplier)?
+            row: shop.Supplier { name: shop.Name.new("Supplier ${pick(mut r, 4)}"), phone: .None, note: .None }
+        })]))
+    }
+    if kind == 6 {
+        let .Some(supplier) = one_of(mut r, ids("suppliers")?) else { return .None }
+        return .Some(catalog(id, [.PurchaseOrder(.Upsert {
+            id: shop.Id.new("o-$id")
+            expected_row_version: .None
+            row: shop.PurchaseOrder {
+                order_number: shop.Positive.new(1 + pick(mut r, 3))
+                supplier_id: shop.Id.new(supplier)
+                status: .Draft
+                note: .None
+                sent_at: .None
+                expected_at: .None
+                total: shop.Money { paisa: 100 }
+            }
+        })]))
+    }
+    let .Some(batch) = one_of(mut r, ids("batches")?) else { return .None }
+    let product = sql"SELECT product_id FROM batches WHERE id = $batch".scalar<str>()?
+    let measure: shop.Measure = if pick(mut r, 3) == 0 { .Pack } else { .Unit }
+    let quantity = shop.Positive.new(1 + pick(mut r, if measure is .Pack { 2 } else { 12 }))
+    let price = shop.Money { paisa: 100 }
+    .Some(.IssueInvoice { payload: shop.Sale {
+        command_id: shop.Id.new(id)
+        device_id: shop.Id.new("till")
+        occurred_at: shop.Positive.new(1_700_000_000_000)
+        invoice_id: shop.Id.new("i-$id")
+        invoice_number: shop.Positive.new(1 + pick(mut r, 4))
+        input: shop.Sale.Cart {
+            customer_name: .None
+            items: [shop.Sale.Line { product_id: shop.Id.new(product), batch_id: .None, quantity, quantity_type: measure, sale_price: price }]
+        }
+        allocations: [shop.Sale.Take {
+            invoice_item_id: shop.Id.new("l-$id")
+            sale_movement_id: shop.Id.new("m-$id")
+            open_pack_movement_id: .None
+            product_id: shop.Id.new(product)
+            batch_id: shop.Id.new(batch)
+            quantity
+            quantity_type: measure
+            sale_price: price
+            packs_opened: 0
+        }]
+    } })
+}
+
+priv fn served_submit(s: authority.Submission) -> authority.Answer needs { sql.Db, std.sys.Clock } fails { shop.Refusal, sql.Error } {
+    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { authority.submit(cashier(), s)?.answer } }?
+}
+
+priv fn served_register(r: authority.Register) -> authority.Registration needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { authority.register(cashier(), r)? } }?
+}
+
+priv fn served_pull(after: authority.Sequence, digest: bool) -> authority.Page needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    let pull = authority.Pull {
+        epoch: "1"
+        subscription: .Operational
+        after_commit_sequence: after
+        digest_version: if digest { .Some(authority.DIGEST_VERSION) } else { .None }
+        max_bytes: .None
+    }
+    sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { authority.pull(cashier(), pull)? } }?
+}
+
+priv struct Download { priv manifest: authority.Manifest, priv parts: Vec<authority.Snapshot.Payload> }
+
+priv fn served_snapshot(replica: shop.Id<authority.Replica>) -> Download needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let manifest = authority.acquire_snapshot(cashier(), authority.Acquire { epoch: "1", subscription: .Operational, replica_id: .Some(replica.clone()) })?
+            let parts: Vec<authority.Snapshot.Payload> = []
+            for p in manifest.parts { parts.push(authority.snapshot_part(cashier(), manifest.snapshot_id, p.part_number)?) }
+            Download { manifest, parts }
+        }
+    }?
+}
+
+priv fn everything() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<str> = []
+    for e in shop.Entity.values() {
+        for image in e.images("", 100_000)? { rows.push("${e.name()} ${image.row_version} ${image.row}") }
+    }
+    rows
+}
+
+/// Every batch holds what its movements add up to, so nothing was sold that was not there.
+priv fn require_stock_accounted() needs { sql.Db, std.test.Asserts } fails { sql.Error } {
+    for id in ids("batches")? {
+        let held = sql"SELECT pack_quantity + 0 FROM batches WHERE id = $id".scalar<i64>()?
+        let units = sql"SELECT unit_quantity + 0 FROM batches WHERE id = $id".scalar<i64>()?
+        let packs_moved = sql"SELECT coalesce(sum(pack_delta), 0) FROM stock_movements WHERE batch_id = $id".scalar<i64>()?
+        let units_moved = sql"SELECT coalesce(sum(unit_delta), 0) FROM stock_movements WHERE batch_id = $id".scalar<i64>()?
+        std.test.assert_eq("packs of $id", held, packs_moved)
+        std.test.assert_eq("units of $id", units, units_moved)
+    }
+}
+
+@derive(Copy)
+priv struct Tally {
+    priv enqueued: u64
+    priv uploaded: u64
+}
+
+test "replicas and the server end with the same records" (seed: u64) {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let dir = std.r#test.TempDir.with_prefix("replica")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let server = dir.join("server.db")?
+        let replicas: Vec<str> = [dir.join("r$i.db")? for i in 0..REPLICAS]
+        let r = std.rand.seeded(seed)
+        let wire = Wire { answers: [], pages: [], commands: 0 }
+        let tally = Tally { enqueued: 0, uploaded: 0 }
+
+        provide { sql.sqlite.Open(server, .{}) } { let _ = sql.migrate([shop.schema(), authority.schema()])? }
+        for i in 0..REPLICAS {
+            provide { sql.sqlite.Open(replicas[i], .{}) } {
+                let _ = sql.migrate([shop.schema(), schema()])?
+                let _ = open(cashier())?
+                let _ = sql"UPDATE replica SET replica_id = ${"replica-$i"}".exec()?
+            }
+        }
+        // The server's shop exists once somebody has registered.
+        let first: authority.Register = provide { sql.sqlite.Open(replicas[0], .{}) } { registration()? }
+        let welcome: authority.Registration = provide { sql.sqlite.Open(server, .{}) } { served_register(first)? }
+        provide { sql.sqlite.Open(replicas[0], .{}) } { let _ = registered(welcome)? }
+        let opening: authority.Submission = provide { sql.sqlite.Open(replicas[0], .{}) } {
+            let _ = enqueue(cashier(), opening_stock())?
+            claim()? ?? fail Error.NotRegistered
+        }
+        let stocked: authority.Answer = provide { sql.sqlite.Open(server, .{}) } { served_submit(opening)? }
+        provide { sql.sqlite.Open(replicas[0], .{}) } { let _ = settle(stocked)? }
+        for i in 1..REPLICAS {
+            let request: authority.Register = provide { sql.sqlite.Open(replicas[i], .{}) } { registration()? }
+            let answer: authority.Registration = provide { sql.sqlite.Open(server, .{}) } { served_register(request)? }
+            let page: authority.Page = provide { sql.sqlite.Open(server, .{}) } { served_pull(authority.Sequence { n: 0 }, true)? }
+            // The last replica stays offline at first, so it works from nothing.
+            if i + 1 < REPLICAS {
+                provide { sql.sqlite.Open(replicas[i], .{}) } {
+                    let _ = registered(answer)?
+                    let _ = integrate(page)?
+                }
+            }
+        }
+
+        // After STEPS random steps the network turns calm, and each replica catches up in turn until
+        // none has anything left to do.
+        for step in 0..STEPS + 360 {
+            let calm = step >= STEPS
+            let i = if calm { (step - STEPS) / 40 % REPLICAS } else { pick(mut r, REPLICAS) }
+            let path = replicas[i].clone()
+            let action = if calm {
+                let turn = (step - STEPS) % 40
+                if turn == 0 { 7 } else if turn < 25 { 8 } else if turn == 25 { 17 } else { 13 }
+            } else {
+                pick(mut r, 20)
+            }
+            if calm && (step - STEPS) % 120 == 0 { std.sys.Clock.Test.advance(std.time.seconds(16 * 60)) }
+
+            if action < 7 {
+                provide { sql.sqlite.Open(path, .{}) } {
+                    wire.commands += 1
+                    if invent(mut r, "op-${wire.commands}")? is .Some(command) {
+                        let before = everything()?
+                        let done: Option<bool> = try { let _ = enqueue(cashier(), command)?; .Some(true) } catch {
+                            shop.Refusal { .. } => .None,
+                            _ => ?,
+                        }
+                        if done is .Some(_) {
+                            tally.enqueued += 1
+                        } else {
+                            assert everything()? == before
+                        }
+                    }
+                }
+            } else if action == 7 {
+                let request: authority.Register = provide { sql.sqlite.Open(path, .{}) } { registration()? }
+                let answer: authority.Registration = provide { sql.sqlite.Open(server, .{}) } { served_register(request)? }
+                // Sometimes the answer is lost.
+                if calm || pick(mut r, 4) != 0 { provide { sql.sqlite.Open(path, .{}) } { let _ = registered(answer)? } }
+            } else if action < 12 {
+                let claimed: Option<authority.Submission> = provide { sql.sqlite.Open(path, .{}) } {
+                    let held = claim()?
+                    assert claim()? == held
+                    held
+                }
+                if claimed is .Some(submission) {
+                    let answer: authority.Answer = provide { sql.sqlite.Open(server, .{}) } {
+                        if pick(mut r, 5) == 0 { let _ = served_submit(submission)? }
+                        served_submit(submission)?
+                    }
+                    tally.uploaded += 1
+                    let fate = if calm { 2 } else { pick(mut r, 5) }
+                    if fate == 0 {
+                        // Lost: the device will claim the command again.
+                    } else if fate == 1 {
+                        wire.answers.push(Posted { to: i, answer })
+                    } else {
+                        provide { sql.sqlite.Open(path, .{}) } { let _ = settle(answer)? }
+                        wire.answers.push(Posted { to: i, answer })
+                    }
+                }
+            } else if action == 12 {
+                if !wire.answers.is_empty() {
+                    let at = pick(mut r, wire.answers.len())
+                    provide { sql.sqlite.Open(replicas[wire.answers[at].to], .{}) } {
+                        let _ = settle(wire.answers[at].answer)?
+                    }
+                }
+            } else if action < 16 {
+                let at: Position = provide { sql.sqlite.Open(path, .{}) } { position()? }
+                if !at.announce || at.cursor.n > 0 {
+                    let page: authority.Page = provide { sql.sqlite.Open(server, .{}) } { served_pull(at.cursor, calm || pick(mut r, 2) == 0)? }
+                    if calm || pick(mut r, 3) != 0 {
+                        provide { sql.sqlite.Open(path, .{}) } { deliver(page)? }
+                    }
+                    wire.pages.push(Paged { to: i, page })
+                }
+            } else if action == 16 {
+                if !wire.pages.is_empty() {
+                    let at = pick(mut r, wire.pages.len())
+                    provide { sql.sqlite.Open(replicas[wire.pages[at].to], .{}) } { deliver(wire.pages[at].page)? }
+                }
+            } else if action == 17 {
+                let at: Position = provide { sql.sqlite.Open(path, .{}) } { position()? }
+                if !at.announce && (!calm || at.coverage == .NeedsSnapshot) {
+                    let download: Download = provide { sql.sqlite.Open(server, .{}) } { served_snapshot(at.replica_id)? }
+                    let interrupted = if calm { 3 } else { pick(mut r, 4) }
+                    provide { sql.sqlite.Open(path, .{}) } { take_snapshot(download, interrupted)? }
+                }
+            } else if action == 18 {
+                provide { sql.sqlite.Open(path, .{}) } {
+                    if pick(mut r, 3) == 0 {
+                        // Damage a record that no command is holding, which the digest must catch.
+                        let damaged = sql"""
+                            UPDATE products SET row_version = row_version + 7
+                            WHERE id = (SELECT id FROM products ORDER BY id LIMIT 1)
+                                AND id NOT IN (SELECT id FROM base)
+                            """.exec()?
+                        if damaged > 0 { let _ = require_snapshot()? }
+                    } else {
+                        let _ = require_snapshot()?
+                    }
+                }
+            } else {
+                std.sys.Clock.Test.advance(std.time.seconds(16 * 60))
+            }
+
+            // A replica that stands where the server does holds the server's records under its
+            // pending commands. This is what catches an effect that was not taken back exactly.
+            if !calm {
+                let (digest, horizon): (authority.Digest, u64) = provide { sql.sqlite.Open(server, .{}) } {
+                    (authority.digest()?, sql"SELECT coalesce(max(horizon), 0) FROM state".scalar<u64>()?)
+                }
+                provide { sql.sqlite.Open(path, .{}) } {
+                    let at = position()?
+                    if at.cursor.n == horizon && at.coverage == .Downloaded { assert check(digest)? }
+                }
+            }
+        }
+
+        let (rows, digest): (Vec<str>, authority.Digest) = provide { sql.sqlite.Open(server, .{}) } {
+            require_stock_accounted()?
+            (everything()?, authority.digest()?)
+        }
+        for i in 0..REPLICAS {
+            provide { sql.sqlite.Open(replicas[i], .{}) } {
+                let at = position()?
+                std.test.assert_eq("pending", at.pending, 0)
+                assert at.coverage == .Downloaded
+                std.test.assert_eq("rows", everything()?, rows)
+                std.test.assert_eq("digest", authority.digest()?, digest)
+                assert check(digest)?
+                require_stock_accounted()?
+            }
+        }
+        assert tally.enqueued > 0 && tally.uploaded > 0
+    }
+}
+
+priv fn deliver(page: authority.Page) needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    if position()?.announce { return }
+    let _ = integrate(page)?
+}
+
+/// Downloads and installs a snapshot. `interrupted` stops the download half way (0), or loses a
+/// part before the install (1).
+priv fn take_snapshot(download: Download, interrupted: u64) needs { sql.Db, std.test.Asserts } fails { Error, sql.Error } {
+    let m = download.manifest
+    for number in missing(m)? {
+        if interrupted == 0 && number == m.parts.len() { return }
+        stage(m, number, download.parts[number - 1])?
+    }
+    assert missing(m)?.is_empty()
+    if interrupted == 1 {
+        // A part that has gone fails the install half way, which must leave everything as it was.
+        let before = everything()?
+        let cursor = position()?.cursor
+        let _ = sql"DELETE FROM staged WHERE part_number = ${m.parts.len()}".exec()?
+        let failed: Option<bool> = try { let _ = install(m)?; .Some(false) } catch {
+            Error.BadSnapshot { .. } => .Some(true),
+            Error.SnapshotBehind => .Some(true),
+            _ => ?,
+        }
+        assert failed == .Some(true)
+        assert everything()? == before
+        assert position()?.cursor == cursor
+    } else {
+        let installed = try { let _ = install(m)?; true } catch {
+            Error.SnapshotBehind => false,
+            _ => ?,
+        }
+        // Only a sound copy may turn down a snapshot that is behind it.
+        assert installed || position()?.coverage != .NeedsSnapshot
+    }
+}

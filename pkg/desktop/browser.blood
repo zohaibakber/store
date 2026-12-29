@@ -1,0 +1,17 @@
+namespace desktop
+
+/// Opens the browser by starting a program, with `platform`'s check on the address. The waiting
+/// lane is a worker, which may not call the C service that `platform.Browser.Live` uses on Windows.
+pub layer SpawnedBrowser: platform.Browser needs { std.sys.Process } {
+    fn open(url: str) fails { platform.Error } {
+        platform.validate_https_url(url)?
+        let cmd = if std.os.target() is .Windows { std.sys.command("rundll32") } else { std.sys.command("xdg-open") }
+        cmd.args = if std.os.target() is .Windows { ["url.dll,FileProtocolHandler", url.clone()] } else { [url.clone()] }
+        try {
+            let _ = std.sys.Process.run(cmd)?
+        } catch {
+            std.sys.IoError { .. } => fail .Failed { message: "the browser could not be started" }
+            std.sys.Nonzero { .. } => fail .Failed { message: "the browser could not be started" }
+        }
+    }
+}

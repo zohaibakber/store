@@ -61,7 +61,7 @@ pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
     problem(mut v, t, "error", s.error)
     match s.step {
         .Password(p) => {
-            heading(mut v, t, "Enter your password", "Signing in as ${kit.isolate(p.email)}.")
+            heading(mut v, t, "Enter your password", "Signing in as ${p.email}.")
             password_field(mut v, t, p.password, p.visible)
             problem(mut v, t, "invalid", s.invalid)
             primary(mut v, t, "submit", "Sign in", busy, to_sign_in(.Submit))
@@ -72,14 +72,14 @@ pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
                 .Some(sent) => " Development code: $sent"
                 .None => ""
             }
-            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${kit.isolate(c.email)}.$code")
+            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${c.email}.$code")
             field(mut v, t, "code", "One-time code", c.code, { move value => to_sign_in(.Code(value)) })
             problem(mut v, t, "invalid", s.invalid)
             primary(mut v, t, "submit", "Verify", busy, to_sign_in(.Submit))
             another_email(mut v, t)
         }
         .Registration(r) => {
-            heading(mut v, t, "Create your account", "Create an account for ${kit.isolate(r.email)}.")
+            heading(mut v, t, "Create your account", "Create an account for ${r.email}.")
             field(mut v, t, "name", "Name", r.name, { move value => to_sign_in(.Name(value)) })
             password_field(mut v, t, r.password, r.visible)
             if s.invalid.is_empty() {

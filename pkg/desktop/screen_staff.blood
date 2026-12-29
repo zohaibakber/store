@@ -90,7 +90,7 @@ priv fn roster(mut v: ui.View<Msg>, t: kit.Theme, members: [staff.Member]) {
                 kit.clipped(mut v, "name", member.name, 320.0, kit.TEXT_SM, .Medium, t.fg)
                 v.space()
                 kit.badge(mut v, "role", role_label(member.role), .Neutral, t)
-                let called = kit.isolate(member.name)
+                let called = member.name.clone()
                 kit.icon_button(mut v, "edit", "Edit $called", .PencilEdit02, .Sm, .Ghost, t, to_staff(.Edit { id: id.clone(), name: member.name.clone(), role: member.role }))
                 if member.role is .Owner {
                     v.row("keep", ui.Box { w: .Fixed { pt: kit.CONTROL_SM }, h: .Fixed { pt: kit.CONTROL_SM } }) { mut _v => {} }
@@ -157,8 +157,8 @@ priv fn activity(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
 }
 
 priv fn sentence(e: staff.Event) -> str {
-    let who = kit.isolate(e.actor ?? "Someone")
-    let whom = kit.isolate(e.subject ?? "a staff member")
+    let who = e.actor ?? "Someone"
+    let whom = e.subject ?? "a staff member"
     match e.kind {
         .OwnerSetUp => "$who turned on staff PINs and became the owner"
         .StaffAdded => "$who added $whom"
@@ -237,7 +237,7 @@ pub fn staff_overlay(s: StaffSettings, m: Model, mut v: ui.View<Msg>) {
         .Owner(form) => person(mut v, t, s, form, PersonWords { title: "Turn on staff PINs", about: "You become the owner. The app will ask for a PIN when it starts and after it has been left idle.", pin_label: "PIN", pin_hint: PIN_HINT.clone(), save_label: "Turn on" }, false)
         .Add(form) => person(mut v, t, s, form, PersonWords { title: "Add staff", about: "", pin_label: "PIN", pin_hint: PIN_HINT.clone(), save_label: "Add" }, true)
         .Edit(edit) => person(mut v, t, s, edit.form, PersonWords { title: "Edit ${edit.was}", about: "", pin_label: "New PIN", pin_hint: "Leave empty to keep the current PIN. $PIN_HINT", save_label: "Save" }, !edit.owner)
-        .Remove(who) => confirm(mut v, t, s, "Remove ${kit.isolate(who.name)}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove", .Destructive)
+        .Remove(who) => confirm(mut v, t, s, "Remove ${who.name}?", "They will no longer be able to unlock the app. Sales they made keep their name.", "Remove", .Destructive)
         .Renew => confirm(mut v, t, s, "Make a new recovery code?", "The code you wrote down before stops working. The new code is shown once.", "Make a new code", .Default)
         .TurnOff => confirm(mut v, t, s, "Turn off staff PINs?", "Every staff member is removed, including you as owner, and the app will no longer lock. Sales your staff have parked stay open on New Sale.", "Turn off", .Destructive)
     }

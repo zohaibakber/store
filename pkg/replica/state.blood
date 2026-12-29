@@ -1,0 +1,150 @@
+namespace replica
+
+/// The version of records this replica can hold.
+pub const SCHEMA_VERSION: u64 = 2
+
+/// Replicas older than this cannot hold suppliers and purchase orders.
+priv const PURCHASING_VERSION: u64 = 2
+
+/// Whether the records are the server's up to [[replica.Position]]'s cursor.
+@derive(Copy, Eq, Show, std.Name, std.FromName)
+pub enum Coverage {
+    /// Nothing has arrived from the server yet.
+    Empty
+    Downloaded
+    /// The records differ from the server's, or it no longer keeps the commits after them.
+    NeedsSnapshot
+}
+
+/// What changed since the version before, for readers to reread.
+@derive(Eq, Show)
+pub struct Notice { pub version: u64, pub changed: Changed }
+
+@derive(Eq, Show)
+pub enum Changed {
+    /// Records that may differ, and nothing when only the outbox or the cursor moved.
+    Records { keys: Vec<Key> }
+    Everything
+}
+
+@derive(Eq, Show)
+pub struct Key { pub entity: shop.Entity, pub id: str }
+
+@derive(Eq, Show)
+pub struct Position {
+    pub replica_id: shop.Id<authority.Replica>
+    pub epoch: str
+    pub cursor: authority.Sequence
+    /// Commands whose effects show but have not come back from the server.
+    pub pending: u64
+    pub coverage: Coverage
+    /// Whether the server should be told about this replica again.
+    pub announce: bool
+    pub verified_at: Option<u64>
+    pub version: u64
+}
+
+@derive(Eq, Show, sql.Row)
+priv struct State {
+    priv organization_id: shop.Id<shop.Organization>
+    priv user_id: shop.Id<shop.User>
+    priv replica_id: shop.Id<authority.Replica>
+    priv epoch: str
+    priv incarnation: str
+    priv applied: authority.Sequence
+    priv next_client_sequence: authority.Sequence
+    priv version: u64
+    priv registered: bool
+    priv announced_schema: u64
+    priv lowest_active_schema: u64
+    priv coverage: Coverage
+    priv verified_at: Option<u64>
+}
+
+impl sql.FromVal for Coverage {
+    fn from_val(v: sql.Val) -> Coverage fails { sql.Error } {
+        let .Some(coverage) = Coverage.from_name(sql.FromVal.from_val<str>(v)?) else { fail .Decode }
+        coverage
+    }
+}
+
+impl sql.ToVal for Coverage {
+    fn to_val(x: Coverage) -> sql.Val fails { sql.Error } { sql.text(x.name()) }
+}
+
+impl sql.Param for Coverage {
+    fn write_sql(x: Coverage, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}
+
+priv fn stored_state() -> Option<State> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM replica".query_opt<State>()?
+}
+
+priv fn load_state() -> State needs { sql.Db } fails { Error, sql.Error } {
+    stored_state()? ?? fail .NotOpen
+}
+
+priv fn member_of(s: State) -> shop.Member {
+    shop.Member { organization_id: s.organization_id.clone(), user_id: s.user_id.clone() }
+}
+
+priv fn require_member(s: State, by: shop.Member) fails { shop.Refusal } {
+    if s.organization_id != by.organization_id {
+        fail shop.Refusal { code: .OrganizationMismatch, message: "The command does not belong to the active organization." }
+    }
+    if s.user_id != by.user_id {
+        fail shop.Refusal { code: .ReplicaOwnedByOther, message: "This replica belongs to another user." }
+    }
+}
+
+/// Makes this database `by`'s replica, or checks that it already is.
+pub fn open(by: shop.Member) -> Position needs { sql.Db, std.sys.Random } fails { Error, shop.Refusal, sql.Error, std.os.Errno } {
+    let id = std.Uuid.v4()?.text().replace("-", "")
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            if stored_state()? is .Some(s) {
+                require_member(s, by)?
+            } else {
+                let _ = sql"""
+                    INSERT INTO replica VALUES(1, ${by.organization_id}, ${by.user_id}, $id, '1', '', 0, 1, 0,
+                        0, 0, $SCHEMA_VERSION, ${Coverage.Empty}, NULL)
+                    """.exec()?
+            }
+        }
+    }?
+    position()?
+}
+
+pub fn position() -> Position needs { sql.Db } fails { Error, sql.Error } {
+    let s = load_state()?
+    let pending = sql"SELECT count(*) FROM outbox WHERE status IN ('pending', 'accepted')".scalar<u64>()?
+    Position {
+        replica_id: s.replica_id.clone()
+        epoch: s.epoch.clone()
+        cursor: s.applied
+        pending
+        coverage: s.coverage
+        announce: !s.registered || s.announced_schema != SCHEMA_VERSION || s.lowest_active_schema < PURCHASING_VERSION
+        verified_at: s.verified_at
+        version: s.version
+    }
+}
+
+priv fn set_coverage(coverage: Coverage) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE replica SET coverage = $coverage".exec()?
+}
+
+/// The next version, naming each record once.
+priv fn notice(touched: Vec<Key>) -> Notice needs { sql.Db } fails { sql.Error } {
+    let seen = Set.new<str>()
+    let keys: Vec<Key> = []
+    for key in touched {
+        if seen.insert("${key.entity.name()}:${key.id}") { keys.push(key.clone()) }
+    }
+    Notice { version: next_version()?, changed: .Records { keys } }
+}
+
+priv fn next_version() -> u64 needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE replica SET version = version + 1".exec()?
+    sql"SELECT version FROM replica".scalar<u64>()?
+}

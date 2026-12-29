@@ -1,0 +1,14 @@
+/// One device's copy of a shop. It applies a person's commands at once, keeps them until the server
+/// has decided them, and follows the server's commits.
+Package {
+    name: "replica"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

@@ -3,9 +3,7 @@ namespace kit
 priv const FACE_REGULAR: u8 = 16
 priv const FACE_MEDIUM: u8 = 17
 priv const FACE_MONO: u8 = 18
-priv const FACE_ARABIC: u8 = 19
-priv const FACE_ARABIC_MEDIUM: u8 = 20
-priv const FACE_BULLETS: u8 = 21
+priv const FACE_BULLETS: u8 = 19
 
 @derive(Copy, Eq)
 pub enum Weight { Regular, Medium, Mono }
@@ -19,69 +17,24 @@ pub fn font(size: f32, weight: Weight) -> ui.Font {
     ui.Font.sized(size, face)
 }
 
-priv fn arabic(size: f32, weight: Weight) -> ui.Font {
-    ui.Font.sized(size, if weight == .Medium { FACE_ARABIC_MEDIUM } else { FACE_ARABIC })
-}
-
 /// A face whose every character is a bullet.
 priv fn bullets(size: f32) -> ui.Font { ui.Font.sized(size, FACE_BULLETS) }
 
-/// For the node that only carries a name: too small to widen or wrap anything.
-priv fn silent() -> ui.Font { ui.Font.sized(1.0, FACE_REGULAR) }
-
-priv fn shaper() -> bidi.Shaper {
-    if std.os.macos() { .Bidirectional }
-    else if std.os.windows() { .LeftToRight }
-    else { .ScriptGuessing }
-}
-
 /// The width `value` takes on screen.
 pub fn measure<Msg>(mut v: ui.View<Msg>, value: str, size: f32, weight: Weight) -> f32 {
-    if !bidi.needs_reorder(value) { return v.measure_text(value, font(size, weight)) }
-    let p = bidi.paragraph(value)
-    let w: f32 = 0.0
-    for i in 0..p.runs.len() {
-        let shown = p.runs[i].input(shaper())
-        w += v.measure_text(shown, if p.runs[i].arabic { arabic(size, weight) } else { font(size, weight) })
-    }
-    w
+    v.measure_text(value, font(size, weight))
 }
 
-/// One line of runs, left to right. Each is one direction, which is all `ui` can draw.
-priv fn runs<Msg>(mut v: ui.View<Msg>, key: str, line: bidi.Paragraph, size: f32, weight: Weight, color: ui.Color, tabular: bool) {
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
-        v.decorative()
-        for i in 0..line.runs.len() {
-            let f = if line.runs[i].arabic { arabic(size, weight) } else { font(size, weight) }
-            let st = v.style(ui.Style { font: ui.Font { tabular_digits: tabular, ..f }, color: .Some(color) })
-            v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => v.text("run", line.runs[i].input(shaper()), st) }
-        }
-    }
+priv fn ink<Msg>(mut v: ui.View<Msg>, key: str, value: str, size: f32, weight: Weight, color: ui.Color, tabular: bool) {
+    let st = v.style(ui.Style { font: ui.Font { tabular_digits: tabular, ..font(size, weight) }, color: .Some(color) })
+    v.text(key, value, st)
 }
 
-/// Draws `shown`, which is `name` or a cut of it. A screen reader hears `name`, once.
-priv fn ink<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, size: f32, weight: Weight, color: ui.Color, tabular: bool) {
-    if !bidi.needs_reorder(name) {
-        let st = v.style(ui.Style { font: ui.Font { tabular_digits: tabular, ..font(size, weight) }, color: .Some(color) })
-        v.text(key, shown, st)
-        return
-    }
-    let w = measure(mut v, shown, size, weight)
-    let clip = v.style(ui.Style { clip_children: true })
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, style: clip }) { mut v =>
-        runs(mut v, "runs", bidi.paragraph(shown), size, weight, color, tabular)
-        let unseen = v.style(ui.Style { font: silent(), color: .Some(ui.Color.clear()) })
-        v.text_box("name", name, .Fill, .Fill, unseen)
-    }
-}
-
-/// Every piece of text in the kit goes through here or through [[control]].
 pub fn text<Msg>(mut v: ui.View<Msg>, key: str, value: str, size: f32, weight: Weight, color: ui.Color) {
-    ink(mut v, key, value, value, size, weight, color, false)
+    ink(mut v, key, value, size, weight, color, false)
 }
 
-/// `value`, cut at its end with an ellipsis so it is at most `max_w` points wide. The ellipsis is
-/// added to the typed text, so it lands at the end of the reading direction.
+/// `value`, cut at its end with an ellipsis so it is at most `max_w` points wide.
 pub fn fit<Msg>(mut v: ui.View<Msg>, value: str, size: f32, weight: Weight, max_w: f32) -> str {
     if measure(mut v, value, size, weight) <= max_w { return value.clone() }
     let lo: u64 = 0
@@ -100,83 +53,19 @@ pub fn fit<Msg>(mut v: ui.View<Msg>, value: str, size: f32, weight: Weight, max_
 /// Text that keeps to `w` points, cut with an ellipsis.
 pub fn clipped<Msg>(mut v: ui.View<Msg>, key: str, value: str, w: f32, size: f32, weight: Weight, color: ui.Color) {
     let shown = fit(mut v, value, size, weight, w)
-    ink(mut v, key, value, shown, size, weight, color, false)
+    ink(mut v, key, shown, size, weight, color, false)
 }
 
 @derive(Copy, Eq)
 pub enum Align { Start, Center }
 
-/// Text that wraps. It takes the width of its container; `w` is the width that container gives it,
-/// which only text that `ui` cannot lay out by itself needs.
-pub fn paragraph<Msg>(mut v: ui.View<Msg>, key: str, value: str, w: f32, size: f32, weight: Weight, color: ui.Color, align: Align) {
-    if !bidi.needs_reorder(value) {
-        let face = font(size, weight).face
-        let st = v.style(ui.Style {
-            font: if align == .Center { ui.Font.aligned(size, face, .Center) } else { font(size, weight) }
-            color: .Some(color)
-            text_align: if align == .Center { .Some(.Center) } else { .None }
-        })
-        v.text_box(key, value, .Fill, .Hug, st)
-        return
-    }
-    let lines: Vec<str> = []
-    let line = ""
-    let word = ""
-    for c in "$value ".chars() {
-        if c != 32 {
-            let one = std.text.from_scalar(c)
-            word = "$word$one"
-            continue
-        }
-        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
-        if !line.is_empty() && measure(mut v, longer, size, weight) > w {
-            lines.push(line.clone())
-            line = word.clone()
-        } else {
-            line = move longer
-        }
-        word = ""
-    }
-    lines.push(move line)
-    let rtl = bidi.is_rtl(value)
-    let side: ui.Align = if align == .Center { .Center } else if rtl { .End } else { .Start }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, align: side }) { mut v =>
-        v.describe(0, value)
-        for i in 0..lines.len() {
-            v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => runs(mut v, "runs", bidi.paragraph_in(lines[i], rtl), size, weight, color, false) }
-        }
-    }
-}
-
-/// `name` fenced off, to put inside a sentence without its direction leaking into it.
-pub fn isolate(name: str) -> str { bidi.isolate(name) }
-
-/// A button whose label reads correctly in either direction, in two halves so the caller can
-/// describe it and bind keys to it in between: `control`, then [[control_ink]] with the same
-/// arguments. The caller's container must be a stack.
-priv fn control<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, w: ui.Sizing, h: ui.Sizing, st: ui.Style, size: f32, weight: Weight, move msg: Msg) {
-    if !bidi.needs_reorder(name) {
-        let plain = v.style(st)
-        v.button_box(key, shown, w, h, plain, move msg)
-        return
-    }
-    let pad = st.pad
-    let wide = if w is .Hug { std.num.max(measure(mut v, shown, size, weight) - v.measure_text(name, silent()), 0.0) } else { 0.0 }
-    let unseen = v.style(ui.Style {
-        font: silent()
-        color: .Some(ui.Color.clear())
-        pad: ui.Insets { left: pad.left, top: pad.top, right: pad.right + wide, bottom: pad.bottom }
-        ..st
+/// Text that wraps to the width of its container.
+pub fn paragraph<Msg>(mut v: ui.View<Msg>, key: str, value: str, size: f32, weight: Weight, color: ui.Color, align: Align) {
+    let face = font(size, weight).face
+    let st = v.style(ui.Style {
+        font: if align == .Center { ui.Font.aligned(size, face, .Center) } else { font(size, weight) }
+        color: .Some(color)
+        text_align: if align == .Center { .Some(.Center) } else { .None }
     })
-    v.button_box(key, name, w, h, unseen, move msg)
-}
-
-priv fn control_ink<Msg>(mut v: ui.View<Msg>, name: str, shown: str, st: ui.Style, size: f32, weight: Weight, centred: bool) {
-    if !bidi.needs_reorder(name) { return }
-    let pad = st.pad
-    let inset = v.style(ui.Style { pad: ui.Insets { left: pad.left, top: 0.0, right: pad.right, bottom: 0.0 }, opacity: st.opacity })
-    v.row("ink", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if centred { .Center } else { .Start }, style: inset }) { mut v =>
-        v.decorative()
-        runs(mut v, "runs", bidi.paragraph(shown), size, weight, st.color ?? ui.Color.clear(), false)
-    }
+    v.text_box(key, value, .Fill, .Hug, st)
 }

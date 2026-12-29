@@ -33,10 +33,10 @@ pub fn digest() -> Digest needs { sql.Db } fails { sql.Error } {
     Digest { version: DIGEST_VERSION, digest: sha256_hex("$DOMAIN\n$count$hashes"), count, entities }
 }
 
-/// The ids and versions in the order that their hashed lines sort, where `:` ends the id.
+/// The ids and versions in the order that their hashed lines sort, including the version when one id starts with another followed by `:`.
 priv fn versions(e: shop.Entity) -> Vec<Versioned> needs { sql.Db } fails { sql.Error } {
     let version = sql.frag(if e is .StockMovement { "1" } else { "row_version" })
-    sql"SELECT id, $version AS version FROM ${sql.ident(e.table())} ORDER BY id || ':'".query_as<Versioned>()?
+    sql"SELECT id, $version AS version FROM ${sql.ident(e.table())} ORDER BY id || ':' || $version".query_as<Versioned>()?
 }
 
 priv fn entity_hash(e: shop.Entity, records: Vec<Versioned>) -> str {

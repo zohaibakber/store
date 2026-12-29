@@ -1,0 +1,115 @@
+namespace platform
+
+priv fn sample_receipt() -> receipt.Receipt {
+    receipt.Receipt {
+        number: "INV-0128"
+        issued_at_ms: 1_700_000_000_000
+        issued_at_text: "14 Nov 2023, 10:13 PM"
+        customer: .Some("Amina Khan")
+        lines: [
+            receipt.Line {
+                name: "Panadol 500mg Tablets"
+                batch: .Some("B-2026-09")
+                quantity: "2 × strip"
+                unit_price: "Rs 120.00"
+                amount: "Rs 240.00"
+            },
+            receipt.Line {
+                name: "Augmentin 625mg"
+                batch: .None
+                quantity: "1 × box"
+                unit_price: "Rs 480.00"
+                amount: "Rs 480.00"
+            },
+        ]
+        subtotal: "Rs 720.00"
+        discount: .Some("Rs 20.00")
+        total: "Rs 700.00"
+    }
+}
+
+priv fn pdf_starts_with_header(bytes: Vec<u8>) -> bool {
+    bytes.len() > 200
+        && bytes[0] == '%'
+        && bytes[1] == 'P'
+        && bytes[2] == 'D'
+        && bytes[3] == 'F'
+        && bytes[4] == '-'
+}
+
+@target(os: "windows")
+test "Windows lists printers and includes Microsoft Print to PDF" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.Clock.Fixed, WinPlatformSys, Printers.Live } {
+        let printers = Printers.list()?
+        let has_pdf = false
+        for name in printers {
+            assert !name.is_empty()
+            if name == "Microsoft Print to PDF" { has_pdf = true }
+        }
+        assert has_pdf
+        let def = Printers.default_printer()?
+        if def is .Some(name) {
+            assert !name.is_empty()
+        }
+    }
+}
+
+@target(os: "windows")
+test "Windows prints A4 and 58mm receipts to PDF via GDI" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, WinPlatformSys } {
+        let keep_dir = std.sys.Env.var_non_empty("STORE_TEST_OUT")
+        let r = sample_receipt()
+        let a4_settings = receipt.Settings {
+            store_name: "Tabaaq Pharmacy"
+            phone: "+92 300 0000000"
+            address: "12 Main Boulevard, Lahore"
+            paper: .A4
+        }
+        let roll_settings = receipt.Settings {
+            store_name: "Tabaaq Pharmacy"
+            phone: "+92 300 0000000"
+            paper: .Thermal
+            roll_width: .Mm58
+        }
+        let a4_doc = receipt.layout(r, a4_settings, .Some("Tabaaq Pharmacy"), .A4)
+        let roll_doc = receipt.layout(r, roll_settings, .Some("Tabaaq Pharmacy"), .Thermal)
+        let roll_h_mm = (roll_doc.pages[0].height_pt / receipt.PT_PER_MM + 0.5).to_u64()
+
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-win-print")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = keep_dir ?? tmp.path()
+        std.sys.Fs.make_dir_all(dir)?
+        for (name, document, paper) in [
+            ("receipt-a4.pdf", a4_doc, PaperSize.A4),
+            ("receipt-58mm.pdf", roll_doc, PaperSize.Roll { width_mm: 58, height_mm: roll_h_mm }),
+        ] {
+            let path = std.path.join(dir, name)
+            win_print_to_file(PrintJob {
+                printer: .Some("Microsoft Print to PDF")
+                document: document.clone()
+                paper
+                show_dialog: false
+            }, path)?
+            assert pdf_starts_with_header(std.sys.Fs.read(path)?)
+        }
+    }
+}
+
+@target(os: "windows")
+test "Windows resolves AppData folders and creates a private directory" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
+        let dirs = Places.dirs("tabaaq")?
+        assert dirs.data.contains("tabaaq")
+        assert dirs.cache.contains("cache")
+        assert dirs.logs.contains("logs")
+
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-win-priv-")?
+        let dir = std.path.join(tmp.path(), "private")
+        let is_dir: Option<bool> = try {
+            Places.ensure_private(dir)?
+            std.sys.Fs.stat(dir)?.kind == .Dir
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert is_dir == .Some(true)
+    }
+}

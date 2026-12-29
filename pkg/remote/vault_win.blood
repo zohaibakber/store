@@ -1,0 +1,88 @@
+namespace remote
+
+@target(os: "windows")
+pub extern service DpapiSys {
+    fn protect(plain: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_protect"
+    fn unprotect(cipher: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_unprotect"
+}
+
+priv fn dpapi_protect(plain: [u8]) -> Vec<u8> needs { DpapiSys } fails { VaultError } {
+    if !(std.os.target() is .Windows) {
+        fail .WriteFailed { detail: "DPAPI is only available on Windows." }
+    }
+    let cap: u64 = plain.len() + 512
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = DpapiSys.protect(plain, mut buf.slice_mut(0, cap), mut written)
+    if rc == -2 && written > 0 {
+        buf = Vec.filled(written, 0u8)
+        let rc2 = DpapiSys.protect(plain, mut buf.slice_mut(0, written), mut written)
+        if rc2 != 0 { fail .WriteFailed { detail: "Windows DPAPI refused to protect the refresh token." } }
+    } else if rc != 0 {
+        fail .WriteFailed { detail: "Windows DPAPI refused to protect the refresh token." }
+    }
+    buf.truncate(written)
+    buf
+}
+
+priv fn dpapi_unprotect(cipher: [u8]) -> Vec<u8> needs { DpapiSys } fails { VaultError } {
+    if !(std.os.target() is .Windows) {
+        fail .ReadFailed { detail: "DPAPI is only available on Windows." }
+    }
+    let cap: u64 = cipher.len() + 256
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let written: u64 = 0
+    let rc = DpapiSys.unprotect(cipher, mut buf.slice_mut(0, cap), mut written)
+    if rc == -2 && written > 0 {
+        buf = Vec.filled(written, 0u8)
+        let rc2 = DpapiSys.unprotect(cipher, mut buf.slice_mut(0, written), mut written)
+        if rc2 != 0 { fail .ReadFailed { detail: "Windows DPAPI could not unprotect the refresh token." } }
+    } else if rc != 0 {
+        fail .ReadFailed { detail: "Windows DPAPI could not unprotect the refresh token." }
+    }
+    buf.truncate(written)
+    buf
+}
+
+priv fn zeroize_bytes(mut bs: Vec<u8>) {
+    for b in mut bs { b = 0u8 }
+    std.Vec.zeroize(mut bs)
+}
+
+/// Windows DPAPI vault storing the current-user-encrypted refresh token in a file whose folder exists.
+pub layer Vault.Dpapi(path: str): Vault needs { std.sys.Fs, DpapiSys } {
+    fn load() -> Option<str> fails { VaultError } {
+        let present = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { .. } => fail .ReadFailed { detail: "Could not check the refresh token file." },
+        }
+        if !present { return .None }
+        let cipher = std.sys.Fs.read(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .None,
+            std.sys.IoError { .. } => fail .ReadFailed { detail: "Could not read the refresh token file." },
+        }
+        if cipher.is_empty() { return .None }
+        let plain = dpapi_unprotect(cipher.view_of())?
+        let decoded = try { std.text.from_utf8_slice(plain.view_of())? }
+        zeroize_bytes(mut plain)
+        let .Ok(text) = decoded else {
+            fail .ReadFailed { detail: "The refresh token file is not valid UTF-8." }
+        }
+        let trimmed = text.trim()
+        if trimmed.is_empty() { .None } else { .Some(trimmed) }
+    }
+
+    fn save(token: str) fails { VaultError } {
+        let plain_slice: [u8] = token
+        let cipher = dpapi_protect(plain_slice)?
+        std.sys.Fs.write_atomic(path, cipher) catch {
+            std.sys.IoError { .. } => fail .WriteFailed { detail: "Could not save the refresh token file." },
+        }
+    }
+
+    fn clear() fails { VaultError } {
+        std.sys.Fs.remove(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return,
+            std.sys.IoError { .. } => fail .WriteFailed { detail: "Could not remove the refresh token file." },
+        }
+    }
+}

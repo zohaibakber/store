@@ -1,0 +1,212 @@
+namespace backup
+
+priv const INVALID_JOURNAL: str = "The unfinished workspace restore could not be read."
+priv const JOURNAL_WRITE_ERROR: str = "The workspace restore record could not be updated."
+
+/// Journal file path beside `database_path`.
+pub fn journal_path(database_path: str) -> str {
+    "$database_path.restore.json"
+}
+
+/// Builds the paths for one restore operation beside `database_path`.
+pub fn new_intent(database_path: str, operation_id: str) -> RestoreIntent {
+    let dir = parent_dir_of(database_path)
+    RestoreIntent {
+        operation_id: operation_id.clone()
+        database_path: database_path.clone()
+        staged_path: std.path.join(dir, "restore-$operation_id.sqlite")
+        backup_path: "$database_path.before-restore-$operation_id"
+        phase: .Swapping
+    }
+}
+
+priv fn write_intent(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
+    let text = std.json.encode(intent)
+    let jpath = journal_path(intent.database_path)
+    let bytes: [u8] = text
+    try {
+        std.sys.Fs.write_durable(jpath, bytes, .Stable)?
+    } catch {
+        std.sys.IoError { .. } => fail .Storage { detail: JOURNAL_WRITE_ERROR },
+    }
+}
+
+priv fn detach_database_file(database_path: str) needs { std.sys.Fs } fails { Error } {
+    let wal_sz = file_size("$database_path-wal")?
+    if wal_sz is .Some(n) {
+        if n > 0 {
+            fail .Storage { detail: "The workspace did not close cleanly." }
+        }
+    }
+    for side in all_sidecars(database_path) {
+        remove_file(side, "The workspace file is still in use.")?
+    }
+}
+
+/// Removes a staged backup file and any SQLite sidecars next to it.
+pub fn discard_staged(intent: RestoreIntent) needs { std.sys.Fs } {
+    remove_with_sidecars(intent.staged_path)
+}
+
+/// Copies `source_path` beside `database_path`, checks that it is a valid Tabaaq backup for the
+/// same organization and user, and returns counts for confirmation.
+///
+/// The source file is never modified.
+pub fn stage(
+    database_path: str,
+    source_path: str,
+    expected_org: str,
+    expected_user: str,
+    known: [sql.Migration],
+) -> Staged needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    if !(has_sqlite_header(source_path)?) {
+        fail .NotBackup
+    }
+    let op_id = new_op_id()?
+    let intent = new_intent(database_path, op_id)
+    let work_res = try {
+        let _ = copy_file(source_path, intent.staged_path)?
+        let backup = inspect(intent.staged_path, known)?
+        if backup.organization_id != expected_org || backup.user_id != expected_user {
+            fail .OrganizationBackup
+        }
+        let current = read_summary(database_path)?
+        Staged {
+            source_name: file_name_of(source_path)
+            intent: intent.clone()
+            current: current.counts
+            backup: backup.counts
+        }
+    }
+    match work_res {
+        .Ok(staged) => staged,
+        .Err(err) => {
+            remove_with_sidecars(intent.staged_path)
+            fail err
+        },
+    }
+}
+
+/// Runs full writer admission on the staged file, bumps `replica.version` above `version_floor`,
+/// converts it to rollback (`DELETE`) mode, and flushes it to disk.
+pub fn prepare_swap(intent: RestoreIntent, version_floor: u64) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    seal_staged(intent.staged_path, version_floor)?
+    sync_file(intent.staged_path)?
+    sync_parent_dir(intent.staged_path)?
+}
+
+/// Records `Swapping`, sets the current database aside at `backup_path`, moves `staged_path` into
+/// place, and records `Verifying`. Caller must have closed the live database first.
+pub fn swap_files(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
+    let staged_exists = file_exists(intent.staged_path)?
+    if !staged_exists {
+        fail .Storage { detail: "The chosen backup is no longer available." }
+    }
+    detach_database_file(intent.database_path)?
+    write_intent(intent)?
+    rename_file(intent.database_path, intent.backup_path, "The current workspace could not be set aside.")?
+    let move_res = try {
+        rename_file(intent.staged_path, intent.database_path, "The backup could not be moved into place.")?
+    }
+    if move_res is .Err(err) {
+        let _ = try {
+            rename_file(intent.backup_path, intent.database_path, "The previous workspace could not be put back.")?
+        }
+        let _ = try {
+            sync_parent_dir(intent.database_path)?
+        }
+        fail err
+    }
+    let verifying = RestoreIntent {
+        operation_id: intent.operation_id.clone()
+        database_path: intent.database_path.clone()
+        staged_path: intent.staged_path.clone()
+        backup_path: intent.backup_path.clone()
+        phase: .Verifying
+    }
+    write_intent(verifying)?
+    sync_parent_dir(intent.database_path)?
+}
+
+/// Marks the restore as committed in the journal.
+pub fn mark_committed(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
+    let committed = RestoreIntent {
+        operation_id: intent.operation_id.clone()
+        database_path: intent.database_path.clone()
+        staged_path: intent.staged_path.clone()
+        backup_path: intent.backup_path.clone()
+        phase: .Committed
+    }
+    write_intent(committed)?
+}
+
+/// Deletes temporary staged file, the set-aside backup copy, and the journal.
+pub fn finish_restore(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
+    remove_with_sidecars(intent.staged_path)
+    remove_file(intent.backup_path, JOURNAL_WRITE_ERROR)?
+    remove_file(journal_path(intent.database_path), JOURNAL_WRITE_ERROR)?
+    sync_parent_dir(intent.database_path)?
+}
+
+/// Restores the previous database kept aside at `intent.backup_path` and clears the journal.
+pub fn put_back(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
+    if file_exists(intent.backup_path)? {
+        for side in all_sidecars(intent.database_path) {
+            remove_file(side, "The workspace file is still in use.")?
+        }
+        rename_file(intent.backup_path, intent.database_path, "The previous workspace could not be put back.")?
+        sync_parent_dir(intent.database_path)?
+    } else if !(file_exists(intent.database_path)?) {
+        fail .Storage { detail: "The previous workspace is missing." }
+    }
+    finish_restore(intent)?
+}
+
+/// Reconciles any unfinished restore journal left by a crash at startup.
+pub fn reconcile(database_path: str) -> ReconcileOutcome needs { std.sys.Fs } fails { Error } {
+    let jpath = journal_path(database_path)
+    if !(file_exists(jpath)?) {
+        return .Clean
+    }
+    let text = try {
+        std.sys.Fs.read_text(jpath)?
+    } catch {
+        _ => fail .Storage { detail: INVALID_JOURNAL },
+    }
+    let intent = try {
+        std.json.decode<RestoreIntent>(text)?
+    } catch {
+        _ => fail .Storage { detail: INVALID_JOURNAL },
+    }
+    let expected = new_intent(database_path, intent.operation_id)
+    if intent.operation_id.is_empty()
+        || intent.database_path != database_path
+        || intent.staged_path != expected.staged_path
+        || intent.backup_path != expected.backup_path
+    {
+        fail .Storage { detail: INVALID_JOURNAL }
+    }
+    match intent.phase {
+        .Committed => {
+            let _ = try { finish_restore(intent)? }
+            .Clean
+        },
+        .Verifying => {
+            let live_sz = file_size(database_path)?
+            let backup_ok = file_exists(intent.backup_path)?
+            if backup_ok {
+                if live_sz is .Some(n) {
+                    if n > 0 {
+                        return .NeedsVerify { intent }
+                    }
+                }
+            }
+            put_back(intent)?
+            .RolledBack
+        },
+        .Swapping => {
+            put_back(intent)?
+            .RolledBack
+        },
+    }
+}

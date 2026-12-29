@@ -91,7 +91,7 @@ pub fn lock_draw(s: Lock, m: Model, mut v: ui.View<Msg>) {
             heading(mut v, t, "Who is using the app?", "Pick your name, then type your PIN.")
             v.col("members", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
                 for i in 0..all.len() {
-                    let label = "${kit.isolate(all[i].name)}  \u{00b7}  ${role_label(all[i].role)}"
+                    let label = "${all[i].name}  \u{00b7}  ${role_label(all[i].role)}"
                     let id = "${all[i].id}"
                     kit.button(mut v, id, label, kit.ButtonSpec { size: .Lg, fill: true }, t, to_lock(.Pick(id.clone())))
                 }

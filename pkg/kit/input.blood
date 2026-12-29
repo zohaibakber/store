@@ -15,7 +15,7 @@ pub struct FieldLook {
 priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldLook, left: f32, right: f32) -> ui.StyleId {
     let h = look.size.height()
     v.style(ui.Style {
-        font: if look.secret && !value.is_empty() { bullets(TEXT_SM) } else if bidi.needs_reorder(value) { arabic(TEXT_SM, .Regular) } else { font(TEXT_SM, .Regular) }
+        font: if look.secret && !value.is_empty() { bullets(TEXT_SM) } else { font(TEXT_SM, .Regular) }
         color: .Some(if value.is_empty() { t.muted_fg } else { t.fg })
         bg: .Some(t.bg)
         border: .Some(if look.invalid { t.destructive } else { t.input })
@@ -27,34 +27,9 @@ priv fn field_style<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, look: FieldL
     })
 }
 
-/// A text field at `key/box/input`. `label` names it to a screen reader and is the hint while it is empty.
+/// A text field at `key/input`. `label` names it to a screen reader and is the hint while it is empty.
 pub fn input<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: str, look: FieldLook, t: Theme, send: |move str| -> Msg) {
-    v.col(key, ui.Box { w: look.w, h: .Hug, gap: 2.0 }) { mut v =>
-        boxed(mut v, "box", label, value, FieldLook { w: .Fill, ..look }, t, send) { mut _v => {} }
-        reading(mut v, if value.is_empty() || look.secret { label } else { value }, t)
-    }
-}
-
-/// `ui` draws a field's text in one direction, so while what is in it mixes the two, the line
-/// below shows it in reading order.
-priv fn reading<Msg>(mut v: ui.View<Msg>, value: str, t: Theme) {
-    if !drawn_wrong(value) { return }
-    v.row("reading", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        text(mut v, "label", "Reads as", TEXT_XS, .Regular, t.muted_fg)
-        text(mut v, "value", value, TEXT_SM, .Medium, t.fg)
-    }
-}
-
-priv fn drawn_wrong(value: str) -> bool {
-    if !bidi.needs_reorder(value) { return false }
-    match shaper() {
-        .Bidirectional => false
-        .LeftToRight => true
-        .ScriptGuessing => {
-            let p = bidi.paragraph(value)
-            p.runs.len() != 1 || p.runs[0].input(.ScriptGuessing) != p.runs[0].text
-        }
-    }
+    boxed(mut v, key, label, value, look, t, send) { mut _v => {} }
 }
 
 /// `keys` runs right after the field is declared, so what it binds fires while the field has focus.
@@ -82,7 +57,7 @@ priv fn boxed<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: 
 }
 
 /// Where the input of the field drawn by [[input]] at `at` is, to move the keyboard there.
-pub fn field_id(at: ui.Id) -> ui.Id { at.child("box").child("input") }
+pub fn field_id(at: ui.Id) -> ui.Id { at.child("input") }
 
 /// A field's name above it.
 pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme, body: |mut ui.View<Msg>| -> ()) {

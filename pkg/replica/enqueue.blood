@@ -1,0 +1,31 @@
+namespace replica
+
+/// Applies the person's command at once and queues it for the server, in one transaction. Repeating
+/// a command changes nothing.
+pub fn enqueue(by: shop.Member, c: shop.Command) -> Notice needs { sql.Db } fails { Error, shop.Refusal, sql.Error } {
+    let hash = authority.payload_hash(c)
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let s = load_state()?
+            require_member(s, by)?
+            let operation = c.id()
+            if sql"SELECT payload_hash FROM outbox WHERE operation_id = $operation".scalar_opt<str>()? is .Some(known) {
+                if known != hash {
+                    fail shop.Refusal { code: .OperationIdReused, message: "The local command id was reused." }
+                }
+                Notice { version: s.version, changed: .Records { keys: [] } }
+            } else {
+                let decision = apply(c, by)?
+                if decision.outcome is .Rejected { code, message } {
+                    fail shop.Refusal { code, message: message.clone() }
+                }
+                let _ = sql"""
+                    INSERT INTO outbox VALUES($operation, ${s.next_client_sequence}, 'pending', $hash,
+                        ${std.json.encode(c)}, 0, NULL, NULL)
+                    """.exec()?
+                let _ = sql"UPDATE replica SET next_client_sequence = next_client_sequence + 1".exec()?
+                notice([Key { entity: change.entity, id: change.entity_id.clone() } for change in decision.changes])?
+            }
+        }
+    }?
+}
