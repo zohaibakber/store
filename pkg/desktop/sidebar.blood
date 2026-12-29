@@ -57,6 +57,11 @@ priv fn row_button(mut v: ui.View<Msg>, key: str, label: str, icon: kit.Icon, t:
     kit.button(mut v, key, label, kit.ButtonSpec { kind: .Ghost, size: .Sm, icon: .Some(icon), fill: true, align: .Left }, t, side(move msg))
 }
 
+/// A shop to switch to, with the open one ticked.
+priv fn shop_row(m: Model, mut v: ui.View<Msg>, t: kit.Theme, key: str, kind: ShopKind, icon: kit.Icon) {
+    row_button(mut v, key, shop_name(m, kind), if m.shop.kind == kind { .CheckmarkCircle02 } else { icon }, t, .Choose(kind))
+}
+
 pub fn sidebar_head(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     let name = if m.shop.kind == .Local && !m.shop.switchable { "Tabaaq" } else { shop_name(m, m.shop.kind) }
     if !m.shop.switchable {
@@ -69,10 +74,8 @@ pub fn sidebar_head(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
     kit.button(mut v, "shops", name, kit.ButtonSpec { kind: .Ghost, icon: .Some(.UnfoldMore), fill: true, align: .Left, disabled }, t, side(.Toggle(.Shops)))
     if m.shop.menu == .Some(.Shops) {
         kit.text(mut v, "label", "Workspace", kit.TEXT_XS, .Regular, t.muted_fg)
-        row_button(mut v, "local", if m.shop.kind == .Local { "This device (open)" } else { "This device" }, .Computer, t, .Choose(.Local))
-        let organization = m.organization_name()
-        let shown = if m.shop.kind == .Organization { "$organization (open)" } else { organization }
-        row_button(mut v, "organization", shown, .Building03, t, .Choose(.Organization))
+        shop_row(m, mut v, t, "local", .Local, .Computer)
+        shop_row(m, mut v, t, "organization", .Organization, .Building03)
     }
 }
 
@@ -176,7 +179,7 @@ pub fn shop_banners(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
             } else if sent >= total {
                 "Finishing up"
             } else {
-                "$sent of $total records sent"
+                "${count_of(sent)} of ${count_of(total)} records sent"
             }
             banner(mut v, t, "moving", "Moving this device's data to $name", step) { mut _v => {} }
         }

@@ -38,8 +38,8 @@ pub fn data_overlay(s: DataSettings, m: Model, mut v: ui.View<Msg>) {
     if !s.confirming { return }
     let .Some(staged) = s.staged else { return }
     let t = m.theme()
-    let current = backup.catalog_contents(staged.current)
-    let incoming = backup.catalog_contents(staged.backup)
+    let current = records_text(staged.current)
+    let incoming = records_text(staged.backup)
     let detail = "This device has $current. They will be replaced by the $incoming in ${staged.file_name}. Anything added since that backup is lost."
     kit.dialog(mut v, Dialog.Confirm.key(), "Replace everything on this device?", t, .Screen(.Data(.CloseDialog))) { mut v =>
         kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)

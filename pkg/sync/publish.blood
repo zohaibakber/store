@@ -1,9 +1,12 @@
 namespace sync
 
-/// Carries [[replica.publish]] to the server. A refusal means the server will not take these records;
+priv const STOPPED: str = "The move was stopped. Start it again; nothing is lost."
+
+/// Carries [[replica.publish]] to the server, until its task is cancelled. A refusal means the server will not take these records;
 /// anything it did not clearly answer is unconfirmed, and publishing again finds out.
 pub layer Publishing(): replica.PublishTarget needs { remote.Session, remote.Sync } {
     fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { replica.PublishError } {
+        if std.tasks.scope_cancelled() { fail .Unconfirmed { message: STOPPED } }
         try { remote.with_session({ token => try remote.Sync.stage_import_part(token, id, number, payload) })? } catch { e => fail publish_error(e) }
     }
 

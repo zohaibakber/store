@@ -328,6 +328,4 @@ test "authorization guards and copy wording match the desktop app" {
     assert (try require_restore(true, true)).is_ok()
     assert error_message(.OldFormat).contains("older version")
     assert message(refusal_with(.Damaged, .Unchanged)) == "This backup file is damaged and cannot be restored. Your workspace is unchanged."
-    assert catalog_contents(Counts { products: 1, sales: 2, purchase_orders: 0 }) == "1 product and 2 sales"
-    assert catalog_contents(Counts { products: 3, sales: 1, purchase_orders: 1 }) == "3 products, 1 sale and 1 purchase order"
 }

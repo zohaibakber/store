@@ -84,21 +84,6 @@ priv fn backup_file_name(year: i64, month: u64, day: u64) -> str {
     "tabaaq-backup-$year-$m-$d.sqlite"
 }
 
-priv fn format_count(n: u64, singular: str) -> str {
-    if n == 1 { "$n $singular" } else { "$n ${singular}s" }
-}
-
-/// Summary phrasing used in the restore confirmation dialog.
-pub fn catalog_contents(counts: Counts) -> str {
-    let products = format_count(counts.products, "product")
-    let sales = format_count(counts.sales, "sale")
-    if counts.purchase_orders == 0 {
-        "$products and $sales"
-    } else {
-        "$products, $sales and ${format_count(counts.purchase_orders, "purchase order")}"
-    }
-}
-
 /// The last part of `path`, by the system's own separators.
 pub fn file_name_of(path: str) -> str {
     let p = std.path.OsPath.from_str(path)

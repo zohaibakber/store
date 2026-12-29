@@ -15,7 +15,7 @@ pub fn publish_settings_draw(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
             } else if sent >= total {
                 "Finishing up"
             } else {
-                "$sent of $total records sent"
+                "${count_of(sent)} of ${count_of(total)} records sent"
             }
             kit.setting_row(mut v, "publish", title, desc, t) { mut v =>
                 kit.button(mut v, "btn", "Moving\u{2026}", kit.ButtonSpec { kind: .Outline, icon: .Some(.CloudUpload), disabled: true }, t, .Screen(.Data(.MoveData)))

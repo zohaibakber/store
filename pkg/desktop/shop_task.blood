@@ -401,14 +401,17 @@ priv fn local_records(files: Files) -> LocalRecords needs { std.sys.Fs, std.sys.
 
 priv fn is_stocked(files: Files) -> bool needs { std.sys.Fs, std.sys.Clock } { local_records(files).rows > 0 }
 
-/// `catalogContents` of today's app.
 priv fn contents(records: LocalRecords) -> str {
-    let products = counted(records.products, "product")
-    let sales = counted(records.sales, "sale")
-    if records.orders == 0 {
+    records_text(backup.Counts { products: records.products, sales: records.sales, purchase_orders: records.orders })
+}
+
+pub fn records_text(counts: backup.Counts) -> str {
+    let products = counted(counts.products, "product")
+    let sales = counted(counts.sales, "sale")
+    if counts.purchase_orders == 0 {
         "$products and $sales"
     } else {
-        "$products, $sales and ${counted(records.orders, "purchase order")}"
+        "$products, $sales and ${counted(counts.purchase_orders, "purchase order")}"
     }
 }
 
