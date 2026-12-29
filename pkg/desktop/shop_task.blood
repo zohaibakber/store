@@ -459,7 +459,7 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
     let serving = Serving {
         number
         kind
-        membership
+        membership: membership.clone()
         stocked
         local
         acknowledged: seen ?? ""
@@ -473,7 +473,7 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
     let label: Option<str> = .None
     scope {
         let forecaster = fork { run_forecast_lane(path, io.out, forecasts, files.logs) }
-        let syncer = fork { if kind == .Organization { run_sync(io.remote, io.requests, control, label) } }
+        let syncer = fork { if kind == .Organization && membership is .Some(m) { run_sync(io.remote, io.requests, control, m.member(), label) } }
         let mover = fork { move_lane(io.remote, io.requests, files, moves) }
         announce(io, path, serving, sign_in, toast, moved)
         next = take_requests(io, path, mut serving, control, forecasts, moves)
@@ -833,28 +833,28 @@ priv layer Watching(requests: std.sync.Channel<ShopRequest>): sync.Observer {
     }
 }
 
-priv fn run_sync(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, label: Option<str>)
+priv fn run_sync(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, member: shop.Member, label: Option<str>)
     needs { sql.Db, remote.DpapiSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     if servers.stub is .Some(server) {
         provide { StubAccounts, StubSync(server), remote.Vault.Memory(servers.vault), remote.Session.Live(servers.session), Watching(requests), http.DnsLookup } {
-            sync.run(control, servers.api, label)
+            sync.run(control, member, servers.api, label)
         }
     } else if servers.api.is_loopback_http() {
-        provide { http.DnsLookup, http.ClientFetch(local_server()) } { sync_over(servers, requests, control, label) }
+        provide { http.DnsLookup, http.ClientFetch(local_server()) } { sync_over(servers, requests, control, member, label) }
     } else {
-        provide { http.DnsLookup, http.Client.Live } { sync_over(servers, requests, control, label) }
+        provide { http.DnsLookup, http.Client.Live } { sync_over(servers, requests, control, member, label) }
     }
 }
 
-priv fn sync_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, label: Option<str>)
+priv fn sync_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, control: sync.Control, member: shop.Member, label: Option<str>)
     needs { sql.Db, remote.DpapiSys, http.Client, http.HostLookup, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.TlsRoots, std.tasks.Tasks }
 {
     provide { remote.Accounts.Live(servers.auth), remote.Sync.Live(servers.api), Watching(requests) } {
         if std.os.target() is .Windows {
-            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
+            provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, member, servers.api, label) }
         } else {
-            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { sync.run(control, servers.api, label) }
+            provide { remote.Vault.SecretService("Tabaaq", servers.vault_path), remote.Session.Live(servers.session) } { sync.run(control, member, servers.api, label) }
         }
     }
 }
@@ -885,7 +885,7 @@ priv fn publish_over(servers: Remote, requests: std.sync.Channel<ShopRequest>, f
         if std.os.target() is .Windows {
             provide { remote.Vault.Dpapi(servers.vault_path), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
         } else {
-            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
+            provide { remote.Vault.SecretService("Tabaaq", servers.vault_path), remote.Session.Live(servers.session) } { publish_local(requests, files, target) }
         }
     }
 }
@@ -897,7 +897,7 @@ priv fn publish_local(requests: std.sync.Channel<ShopRequest>, files: Files, tar
     let path = files.local_shop()
     let outcome: Option<replica.PublishOutcome> = .None
     let ran: Option<()> = try {
-        provide { sql.sqlite.Open(path, .{ busy_ms: BUSY_MS }), sync.Publishing(), Counted(requests) } {
+        provide { sql.sqlite.Open(path, .{ busy_ms: BUSY_MS }), remote.Session.Of(target), sync.Publishing(), Counted(requests) } {
             outcome = .Some(replica.publish(target)?)
         }
     }

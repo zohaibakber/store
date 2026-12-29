@@ -99,14 +99,13 @@ priv fn served(server: str, token: str, move ask: Ask) -> Reply
     fails { remote.Failure }
 {
     if (try std.sys.Fs.exists(std.path.join(server, "down"))).ok() ?? false { fail down("The pretend server is down.") }
-    let parts = token.split(".")
-    if parts.len() != 3 { fail .SignedOut { message: "Sign in to continue." } }
-    let by = shop.Member { organization_id: shop.Id.new(parts[1]), user_id: shop.Id.new(parts[2]) }
+    let .Some(bearer) = remote.bearer_of(token) else { fail .SignedOut { message: "Sign in to continue." } }
+    let by = shop.Member { organization_id: shop.Id.new(bearer.org), user_id: shop.Id.new(bearer.sub) }
     let asked: Option<Ask> = .Some(move ask)
     try {
         std.sys.Fs.make_dir_all(server)?
         let found: Option<Reply> = .None
-        provide { sql.sqlite.Open(std.path.join(server, "${parts[1]}.db"), .{ busy_ms: 20_000 }) } {
+        provide { sql.sqlite.Open(std.path.join(server, "${bearer.org}.db"), .{ busy_ms: 20_000 }) } {
             let _ = sql.migrate([shop.schema(), authority.schema()])?
             found = .Some(sql.tx_write() { tx => provide { sql.InTx(tx.id()) } {
                 let .Some(one) = asked.take() else { fail down("The pretend server's write was repeated.") }

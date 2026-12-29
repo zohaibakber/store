@@ -700,3 +700,32 @@ test "signing out right after a restart tells the server and empties the vault" 
         assert(rec.bodies()[0] == "{\"refreshToken\":\"saved-refresh\"}")
     }
 }
+
+priv fn token_for(org: str, user: str) -> str {
+    let bearer = Bearer { sub: user.clone(), org: org.clone(), org_name: "Shop", role: .Owner, email: "a@b.test", name: "Ali" }
+    "h.${std.enc.base64_str(std.json.encode(bearer), .UrlNoPad)}.s"
+}
+
+test "a shop never gets another member's token" {
+    provide { std.sys.Host } {
+        let vault_store = MemoryVaultStore.new()
+        defer { vault_store.release() }
+        let state = SessionState.new()
+        defer { state.release() }
+        let mine = shop.Member { organization_id: shop.Id.new("org-1"), user_id: shop.Id.new("u-1") }
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), Accounts.Live(base()?), Vault.Memory(vault_store), Session.Live(state), Session.Of(mine) } {
+            for (org, user, given) in [("org-1", "u-1", true), ("org-2", "u-1", false), ("org-1", "u-2", false)] {
+                let token = token_for(org, user)
+                Session.adopt(IssuedSession {
+                    access_token: token.clone()
+                    access_expires_at: now_ms() + 600_000
+                    refresh_token: "refresh"
+                    refresh_expires_at: now_ms() + 86_400_000
+                    workspace: .None
+                })?
+                let got: Result<str, Failure> = try Session.access_token()
+                if given { assert(got? == token) } else { assert(got is .Err(.SignedOut { .. })) }
+            }
+        }
+    }
+}

@@ -275,7 +275,7 @@ priv fn net_over(jobs: std.sync.Channel<Job>, out: Outbox, files: Files, base: r
         if std.os.target() is .Windows {
             provide { remote.Vault.Dpapi(files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
         } else {
-            provide { remote.Vault.SecretService("Tabaaq", "refresh-token"), remote.Session.Live(session) } { net_lane(jobs, out, files) }
+            provide { remote.Vault.SecretService("Tabaaq", files.path("session")), remote.Session.Live(session) } { net_lane(jobs, out, files) }
         }
     }
 }

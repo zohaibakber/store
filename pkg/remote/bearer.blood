@@ -1,0 +1,46 @@
+namespace remote
+
+/// What an access token says of its bearer. Nothing here is checked; only the server can do that.
+@derive(std.Json)
+pub struct Bearer {
+    pub sub: str
+    pub org: str
+    pub org_name: str
+    pub role: access.Role
+    pub email: str
+    pub name: str
+}
+
+pub fn bearer_of(token: str) -> Option<Bearer> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return .None }
+    let decoded: Result<Vec<u8>, std.Malformed> = try std.enc.base64_decode_vec(std.bytes.of_str(parts[1]), .UrlNoPad)
+    let .Ok(bytes) = decoded else { return .None }
+    let text = std.bytes.to_str(bytes) ?? return .None
+    (try std.json.decode<Bearer>(text)).ok()
+}
+
+/// The session underneath, for the shop of one member only. The server takes a request for whichever
+/// shop the token names, so another member's token must never carry this shop's records.
+pub layer Session.Of(member: shop.Member): Session needs { Session } {
+    fn access_token() -> str fails { Failure } { belonging(Session.access_token()?, member)? }
+
+    fn force_refresh(refused_access_token: str) -> str fails { Failure } {
+        belonging(Session.force_refresh(refused_access_token)?, member)?
+    }
+
+    fn adopt(issued: IssuedSession) fails { Failure } { Session.adopt(issued)? }
+
+    fn sign_out() fails { Failure } { Session.sign_out()? }
+
+    fn is_signed_in() -> bool { Session.is_signed_in() }
+
+    fn tokens_unsaved() -> bool { Session.tokens_unsaved() }
+}
+
+priv fn belonging(token: str, member: shop.Member) -> str fails { Failure } {
+    if bearer_of(token) is .Some(bearer) && bearer.org == "${member.organization_id}" && bearer.sub == "${member.user_id}" {
+        return token.clone()
+    }
+    fail .SignedOut { message: "Sign in again to open this shop." }
+}

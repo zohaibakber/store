@@ -106,7 +106,7 @@ priv fn signed_in(issued: remote.IssuedSession, email: str, name: str, files: Fi
         .Some(w) => .Some(w.clone())
         .None => .None
     }
-    let claimed = claims_of(issued.access_token)
+    let claimed = remote.bearer_of(issued.access_token)
     let profile = match workspace {
         .Some(w) => match w.user {
             .Some(user) => Profile { name: user.name.clone(), email: user.email.clone(), organization: membership_in(w, user) }
@@ -136,27 +136,6 @@ priv fn membership_in(workspace: access.Workspace, user: access.Workspace.User) 
         .Some(here) => .Some(Membership { organization_id: "${here.id}", organization_name: here.name.clone(), user_id: "${user.id}", role: here.role })
         .None => .None
     }
-}
-
-/// The parts of an access token that say where its bearer is, for a server that sends no workspace
-/// with a new session. They are only shown and used to name the shop's file.
-@derive(std.Json)
-priv struct TokenClaims {
-    sub: str
-    org: str
-    org_name: str
-    role: access.Role
-    email: str
-    name: str
-}
-
-priv fn claims_of(token: str) -> Option<TokenClaims> {
-    let parts = token.split(".")
-    if parts.len() != 3 { return .None }
-    let decoded: Result<Vec<u8>, std.Malformed> = try std.enc.base64_decode_vec(std.bytes.of_str(parts[1]), .UrlNoPad)
-    let .Ok(bytes) = decoded else { return .None }
-    let text = std.bytes.to_str(bytes) ?? return .None
-    (try std.json.decode<TokenClaims>(text)).ok()
 }
 
 /// The two flags take turns, so ending one wait can never end the next.

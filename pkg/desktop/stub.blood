@@ -13,8 +13,9 @@ priv fn issued(email: str) -> remote.IssuedSession needs { std.sys.Clock } {
     let person = if user.is_empty() { "person" } else { user }
     let role: access.Role = if email.starts_with("member") { .Member } else { .Owner }
     let here = access.Workspace.Organization { id: shop.Id.new(org), name: "Pharmacy $org", role }
+    let bearer = remote.Bearer { sub: person.clone(), org: org.clone(), org_name: here.name.clone(), role, email: email.clone(), name: person.clone() }
     remote.IssuedSession {
-        access_token: "stub.$org.$person"
+        access_token: "stub.${std.enc.base64_str(std.json.encode(bearer), .UrlNoPad)}.stub"
         access_expires_at: now + 2_592_000_000
         refresh_token: "stub-refresh"
         refresh_expires_at: now + 2_592_000_000
