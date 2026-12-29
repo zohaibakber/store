@@ -1,0 +1,203 @@
+namespace desktop
+
+priv const FOOTER_H: f32 = 40.0
+
+priv fn to_list(move msg: ProductListMsg) -> Msg { .Screen(.Catalog(.List(move msg))) }
+
+priv fn product_columns() -> [ProductColumn; 10] {
+    [.Name, .Category, .Stock, .UnitPrice, .RetailPrice, .PurchasePrice, .Aisle, .Composition, .UnitsPerPack, .Updated]
+}
+
+priv fn column_title(column: ProductColumn) -> str {
+    match column {
+        .Name => "Name"
+        .Category => "Category"
+        .Stock => "Stock"
+        .UnitPrice => "Unit price"
+        .RetailPrice => "Retail price"
+        .PurchasePrice => "Purchase price"
+        .Aisle => "Aisle"
+        .Composition => "Composition"
+        .UnitsPerPack => "Units / pack"
+        .Updated => "Updated"
+    }
+}
+
+priv fn column_of(s: ProductList, column: ProductColumn) -> kit.Column {
+    let title = column_title(column)
+    let asked = s.chosen.find_index({ entry => entry.0 == column }) is .Some(_)
+    match column {
+        .Name => kit.Column { title }
+        .Category => kit.Column { title, width: 136.0, hide_below: if asked { 0.0 } else { 768.0 } }
+        .Stock => kit.Column { title, width: 152.0, numeric: true }
+        .UnitPrice => kit.Column { title, width: 112.0, numeric: true }
+        .RetailPrice => kit.Column { title, width: 128.0, numeric: true }
+        .PurchasePrice => kit.Column { title, width: 144.0, numeric: true }
+        .Aisle => kit.Column { title, width: 96.0 }
+        .Composition => kit.Column { title, width: 192.0, hide_below: if asked { 0.0 } else { 960.0 } }
+        .UnitsPerPack => kit.Column { title, width: 128.0, numeric: true }
+        .Updated => kit.Column { title, width: 120.0, numeric: true }
+    }
+}
+
+priv fn cell_text(row: ProductRow, column: ProductColumn) -> view str {
+    match column {
+        .Name => row.name
+        .Category => row.category
+        .Stock => row.stock
+        .UnitPrice => row.unit_price
+        .RetailPrice => row.retail_price
+        .PurchasePrice => row.purchase_price
+        .Aisle => row.aisle
+        .Composition => row.composition
+        .UnitsPerPack => row.units_per_pack
+        .Updated => row.updated
+    }
+}
+
+priv fn visible_columns(s: ProductList, m: Model) -> Vec<ProductColumn> {
+    let has_aisles = m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) && !values.aisles.is_empty()
+    let manage = m.permits(.ManageStock)
+    let out: Vec<ProductColumn> = []
+    for column in product_columns() {
+        if column == .PurchasePrice && !manage { continue }
+        if column == .Name || column_shown(s, column, has_aisles) { out.push(column) }
+    }
+    out
+}
+
+pub fn products_actions(s: ProductList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let typed = match s.draft {
+        .Some(text) => text.clone()
+        .None => s.query.search.clone()
+    }
+    let at = v.scope_id().child("find").child("input")
+    kit.input(mut v, "find", "Search products", typed, kit.FieldLook { w: .Fixed { pt: 256.0 }, icon: .Some(.Search01) }, t, { move text => to_list(.Search(text)) })
+    if !typed.is_empty() {
+        kit.icon_button(mut v, "clear", "Clear search", .Cancel01, .Md, .Ghost, t, to_list(.ClearSearch))
+        v.key(.Escape, ui.Mods {}, to_list(.ClearSearch))
+    }
+    kit.icon_button(mut v, "columns", "Toggle columns", .ColumnsThreeCog, .Md, .Outline, t, to_list(.Columns(true)))
+    if m.permits(.ManageStock) {
+        kit.button(mut v, "add", "Add product", kit.ButtonSpec { kind: .Default, icon: .Some(.PlusSign) }, t, to_list(.Add))
+    }
+    v.key(.Char { ch: '/' }, ui.Mods {}, to_list(.FocusSearch(at)))
+}
+
+priv fn filter_row(s: ProductList, m: Model, mut v: ui.View<Msg>, t: kit.Theme, inner: f32) {
+    let filtered = !s.query.category.is_empty() || !s.query.composition.is_empty() || !s.query.aisle.is_empty() || !s.query.strength.is_empty()
+    let columns: [FilterColumn; 4] = [.Category, .Composition, .Aisle, .Strength]
+    let labels: [str; 4] = ["Category", "Composition", "Aisle", "Strength"]
+    let w = std.num.min((inner - 144.0 - 32.0) / 4.0, 200.0)
+    v.row("filters", ui.Box { h: .Fixed { pt: kit.CONTROL }, gap: 8.0, align: .Center }) { mut v =>
+        for i in 0..4 {
+            let column = columns[i]
+            let value = filter_value(s.query, column)
+            let shown = match s.filters[i].typed {
+                .Some(text) => text.clone()
+                .None => if column == .Category { category_name(m, value) } else { "$value" }
+            }
+            let choices = filter_choices(s, m, column)
+            v.col_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: kit.CONTROL } }) { mut v =>
+                kit.combobox(mut v, "pick", labels[i], shown, choices.len(), s.filters[i].list, w, t,
+                    { at => choices[at].0.clone() },
+                    { move text => to_list(.FilterTyped { column, text }) },
+                    { msg => to_list(.FilterList { column, msg }) })
+            }
+        }
+        if filtered {
+            kit.button(mut v, "clear", "Clear filters", kit.ButtonSpec { kind: .Ghost, icon: .Some(.Cancel01) }, t, to_list(.ClearFilters))
+        }
+    }
+}
+
+priv fn category_name(m: Model, id: str) -> str {
+    if id.is_empty() { return "" }
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        for row in rows {
+            if row.id.text == id { return row.entity.name.text.clone() }
+        }
+    }
+    ""
+}
+
+pub fn products_draw(s: ProductList, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let outer = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD
+    let height = std.num.max(v.height() - kit.HEADER_H - 2.0 * kit.PAGE_PAD - kit.CONTROL - 16.0, 240.0)
+    v.col("products", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        filter_row(s, m, mut v, t, outer)
+        catalog_surface(mut v, "list", .Fixed { pt: height }, t) { mut v =>
+            let read = products_shown_read(s, m)
+            if m.answer(read) is .Some(.Catalog(.Products(found))) {
+                rows_of(s, m, found, mut v, t, outer - 2.0)
+            } else if m.answer(read) is .Some(.Failed(message)) {
+                kit.empty(mut v, "failed", .InformationCircle, message, "", t) { mut _v => {} }
+            } else {
+                v.col("loading", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(kit.PAGE_PAD) }) { mut v =>
+                    for i in 0u64..8 {
+                        v.col_ix(i, ui.Box { h: .Hug }) { mut v => kit.skeleton(mut v, "line", .Fill, 16.0, t) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn rows_of(s: ProductList, m: Model, found: ProductsFound, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
+    let columns = visible_columns(s, m)
+    let cols: Vec<kit.Column> = [column_of(s, column) for column in columns]
+    let sorted: Option<kit.Sorted> = .None
+    for i in 0..columns.len() {
+        if sort_of_column(columns[i]) is .Some(sort) && sort == s.query.sort {
+            sorted = .Some(kit.Sorted { column: i, descending: s.query.descending })
+        }
+    }
+    kit.sort_table(mut v, "table", "Products", kit.Blank { icon: .Package, title: "No results.", detail: "" }, cols.view_of(), found.lines.len(), s.table, w, t, sorted,
+        { row, c => kit.Cell { text: "${cell_text(found.lines[row], columns[c])}" } },
+        { msg => to_list(.Table(msg)) },
+        { c => if sort_of_column(columns[c]) is .Some(_) { .Some(to_list(.Sort(columns[c]))) } else { .None } })
+    if found.total == 0 { return }
+    kit.rule(mut v, "foot-line", t)
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) })
+    v.row("foot", ui.Box { h: .Fixed { pt: FOOTER_H }, align: .Center, gap: 8.0, style: pad }) { mut v =>
+        let first = found.page * 50 + 1
+        let last = std.num.min((found.page + 1) * 50, found.total)
+        kit.text(mut v, "range", "${shop.format_count(first.to_i64())}–${shop.format_count(last.to_i64())} of ${shop.format_count(found.total.to_i64())}", kit.TEXT_XS, .Regular, t.muted_fg)
+        v.space()
+        if found.total > 50 {
+            kit.button(mut v, "previous", "Previous", kit.ButtonSpec { size: .Sm, disabled: found.page == 0 }, t, to_list(.Previous))
+            kit.button(mut v, "next", "Next", kit.ButtonSpec { size: .Sm, disabled: last >= found.total }, t, to_list(.Next))
+        }
+    }
+}
+
+pub fn products_focus(s: ProductList) -> Option<ui.Id> {
+    if s.columns_open { .Some(panel_id(.Form).child("choices").index(1).child("c1").child("action")) } else { .None }
+}
+
+pub fn products_dialog(s: ProductList) -> Option<Dialog> {
+    if s.columns_open { .Some(.Form) } else { .None }
+}
+
+pub fn products_overlay(s: ProductList, m: Model, mut v: ui.View<Msg>) {
+    if !s.columns_open { return }
+    let t = m.theme()
+    let manage = m.permits(.ManageStock)
+    let has_aisles = m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) && !values.aisles.is_empty()
+    let keys: [str; 10] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]
+    let columns = product_columns()
+    kit.dialog(mut v, Dialog.Form.key(), "Toggle columns", t, to_list(.Columns(false))) { mut v =>
+        v.col("choices", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 1..10 {
+                let column = columns[i]
+                if column == .PurchasePrice && !manage { continue }
+                let on = column_shown(s, column, has_aisles)
+                v.row_ix(i, ui.Box { h: .Fixed { pt: kit.CONTROL_SM } }) { mut v =>
+                    kit.checkbox(mut v, keys[i], column_title(column), on, t, to_list(.Column { column, shown: !on }))
+                }
+            }
+        }
+    }
+}

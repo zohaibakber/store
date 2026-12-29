@@ -1,52 +1,185 @@
 namespace desktop
 
 /// Products, one product, its form and stock, and categories.
-@derive(Copy)
-pub enum CatalogScreen { Unbuilt }
+pub enum CatalogScreen {
+    Gone
+    List(ProductList)
+    Product(ProductPage)
+    Form(ProductEditor)
+    Categories(CategoriesPage)
+}
 
-@derive(Copy)
-pub enum CatalogMsg { Nothing }
+pub enum CatalogMsg {
+    List(ProductListMsg)
+    Product(ProductPageMsg)
+    Form(ProductEditorMsg)
+    Categories(CategoriesMsg)
+}
 
 @derive(Eq)
-pub enum CatalogRead { Counts }
+pub enum CatalogRead {
+    Counts
+    Facets
+    Products(ProductsQuery)
+    Product { id: str }
+    Movements { id: str, limit: u64 }
+    FormFacets
+}
 
-pub enum CatalogAnswer { Counts(Vec<inventory.CategoryCount>) }
-
-pub enum CatalogCommand { DeleteCategory { id: shop.Id<shop.Category> } }
+pub enum CatalogAnswer {
+    Counts(Vec<inventory.CategoryCount>)
+    Facets(FilterValues)
+    Products(ProductsFound)
+    Product(Option<ProductShown>)
+    Movements(MovementsShown)
+    FormFacets(Suggestions)
+}
 
 pub fn catalog_tags(read: CatalogRead) -> Vec<Tag> {
-    match read { .Counts => [.Catalog] }
+    match read {
+        .Counts | .FormFacets | .Facets => [.Catalog]
+        .Products(_) | .Product { .. } => [.Catalog, .Stock]
+        .Movements { .. } => [.Stock, .Sales, .Purchases]
+    }
 }
 
-pub fn catalog_answer(read: CatalogRead) -> CatalogAnswer needs { sql.Db } fails { sql.Error } {
-    match read { .Counts => .Counts(inventory.category_product_counts()?) }
+pub fn catalog_answer(read: CatalogRead) -> CatalogAnswer needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match read {
+        .Counts => .Counts(inventory.category_product_counts()?)
+        .Facets => .Facets(filter_values()?)
+        .Products(query) => .Products(products_found(query)?)
+        .Product { id } => .Product(product_shown(shop.Id.new(id))?)
+        .Movements { id, limit } => .Movements(movements_shown(shop.Id.new(id), limit)?)
+        .FormFacets => .FormFacets(suggestions()?)
+    }
 }
 
-pub fn catalog_run(by: shop.Member, command: CatalogCommand) -> Ran
-    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
-    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
-{
-    match command { .DeleteCategory { id } => saved(inventory.delete_category(by, id)?) }
+pub fn catalog_start(route: Route) -> CatalogScreen {
+    match route {
+        .Products { .. } => .List(ProductList.start(route))
+        .Product { product_id, add_stock } => .Product(ProductPage.start(product_id, add_stock))
+        .NewProduct => .Form(ProductEditor.start(""))
+        .EditProduct { product_id } => .Form(ProductEditor.start(product_id))
+        .Categories => .Categories(CategoriesPage.start())
+        _ => .Gone
+    }
 }
 
-pub fn catalog_start(_route: Route) -> CatalogScreen { .Unbuilt }
-
-pub fn catalog_draw(_s: CatalogScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
-
-pub fn catalog_update(mut _s: CatalogScreen, _msg: CatalogMsg, _m: Model, mut _t: Turn) {}
-
-pub fn catalog_done(mut _s: CatalogScreen, outcome: Outcome, _m: Model, mut t: Turn) {
-    if outcome is .Failed { message, .. } { t.toast(message) }
+pub fn catalog_draw(s: CatalogScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .Gone => {}
+        .List(x) => products_draw(x, m, mut v)
+        .Product(x) => product_page_draw(x, m, mut v)
+        .Form(x) => editor_draw(x, m, mut v)
+        .Categories(x) => categories_draw(x, m, mut v)
+    }
 }
 
-pub fn catalog_reads(_s: CatalogScreen) -> Vec<Read> { [] }
+pub fn catalog_update(mut s: CatalogScreen, msg: CatalogMsg, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Gone => .Gone
+        .List(x) => {
+            let x = move x
+            if msg is .List(own) { products_update(mut x, own, m, mut t) }
+            .List(x)
+        }
+        .Product(x) => {
+            let x = move x
+            if msg is .Product(own) { product_page_update(mut x, own, m, mut t) }
+            .Product(x)
+        }
+        .Form(x) => {
+            let x = move x
+            if msg is .Form(own) { editor_update(mut x, own, m, mut t) }
+            .Form(x)
+        }
+        .Categories(x) => {
+            let x = move x
+            if msg is .Categories(own) { categories_update(mut x, own, m, mut t) }
+            .Categories(x)
+        }
+    }
+}
 
-pub fn catalog_title(_s: CatalogScreen, _m: Model) -> Option<str> { .None }
+pub fn catalog_done(mut s: CatalogScreen, outcome: Outcome, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Gone => .Gone
+        .List(x) => .List(x)
+        .Product(x) => {
+            let x = move x
+            product_page_done(mut x, outcome, m, mut t)
+            .Product(x)
+        }
+        .Form(x) => {
+            let x = move x
+            editor_done(mut x, outcome, m, mut t)
+            .Form(x)
+        }
+        .Categories(x) => {
+            let x = move x
+            categories_done(mut x, outcome, m, mut t)
+            .Categories(x)
+        }
+    }
+}
 
-pub fn catalog_actions(_s: CatalogScreen, _m: Model, mut _v: ui.View<Msg>) {}
+pub fn catalog_reads(s: CatalogScreen) -> Vec<Read> {
+    match s {
+        .Gone => []
+        .List(x) => products_reads(x)
+        .Product(x) => product_page_reads(x)
+        .Form(x) => editor_reads(x)
+        .Categories(_) => [.Categories, .Catalog(.Counts)]
+    }
+}
 
-pub fn catalog_focus(_s: CatalogScreen, _m: Model) -> Option<ui.Id> { .None }
+pub fn catalog_title(s: CatalogScreen, m: Model) -> Option<str> {
+    match s {
+        .Product(x) => product_page_title(x, m)
+        .Form(x) => .Some(editor_title(x))
+        _ => .None
+    }
+}
 
-pub fn catalog_dialog(_s: CatalogScreen) -> Option<Dialog> { .None }
+pub fn catalog_actions(s: CatalogScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .List(x) => products_actions(x, m, mut v)
+        .Product(x) => product_page_actions(x, m, mut v)
+        .Form(x) => editor_actions(x, m, mut v)
+        .Categories(_) => categories_actions(m, mut v)
+        .Gone => {}
+    }
+}
 
-pub fn catalog_overlay(_s: CatalogScreen, _m: Model, mut _v: ui.View<Msg>) {}
+pub fn catalog_focus(s: CatalogScreen, m: Model) -> Option<ui.Id> {
+    match s {
+        .List(x) => products_focus(x)
+        .Product(x) => product_page_focus(x, m)
+        .Form(x) => editor_focus(x, m)
+        .Categories(x) => categories_focus(x)
+        .Gone => .None
+    }
+}
+
+pub fn catalog_dialog(s: CatalogScreen) -> Option<Dialog> {
+    match s {
+        .List(x) => products_dialog(x)
+        .Product(x) => product_page_dialog(x)
+        .Categories(x) => categories_dialog(x)
+        _ => .None
+    }
+}
+
+pub fn catalog_overlay(s: CatalogScreen, m: Model, mut v: ui.View<Msg>) {
+    match s {
+        .List(x) => products_overlay(x, m, mut v)
+        .Product(x) => product_page_overlay(x, m, mut v)
+        .Categories(x) => categories_overlay(x, m, mut v)
+        _ => {}
+    }
+}
+
+/// Where the page's own content starts, for putting the keyboard on something in it.
+pub fn catalog_page_id() -> ui.Id { ui.key("app").child("shell").child("page").child("body") }

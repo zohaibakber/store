@@ -1,0 +1,75 @@
+namespace desktop
+
+/// Midnight here on the day a moment falls on, as `formatDate` in `apps/desktop/src/lib/format-date.ts` words it.
+pub fn catalog_date(unix_ms: u64) -> str needs { std.sys.Clock } {
+    let at = local(unix_ms.to_i64() * 1_000_000)
+    "${unpadded(std.time.format_civil(at, "%d"))} ${std.time.format_civil(at, "%b")} ${std.time.format_civil(at, "%Y")}"
+}
+
+pub fn catalog_day_of(unix_ms: u64) -> kit.Day needs { std.sys.Clock } {
+    let at = local(unix_ms.to_i64() * 1_000_000)
+    kit.Day { year: at.date.year.to_u64(), month: at.date.month.to_u64(), day: at.date.day.to_u64() }
+}
+
+/// The picked day's midnight here, which is how an expiry is kept.
+pub fn catalog_midnight_ms(day: kit.Day) -> u64 needs { std.sys.Clock } {
+    let civil = std.time.date(day.year.to_i32(), day.month.to_u8(), day.day.to_u8()) catch { std.Malformed { .. } => return 0 }
+    let utc_ns = std.time.days_from_civil(civil) * 86_400_000_000_000
+    let seen = local(utc_ns)
+    let seen_ns = std.time.days_from_civil(seen.date) * 86_400_000_000_000 + seen.time.hour.to_i64() * 3_600_000_000_000 + seen.time.minute.to_i64() * 60_000_000_000
+    let at = utc_ns - (seen_ns - utc_ns)
+    if at <= 0 { 0 } else { (at / 1_000_000).to_u64() }
+}
+
+pub fn catalog_count(n: u64, one: str, many: str) -> str {
+    let word = if n == 1 { one } else { many }
+    "${shop.format_count(n.to_i64())} $word"
+}
+
+pub fn catalog_units(n: u64) -> str { catalog_count(n, "unit", "units") }
+
+pub fn catalog_packs(n: u64) -> str { catalog_count(n, "pack", "packs") }
+
+/// `formatStock` in `apps/desktop/src/products/stock.ts`.
+pub fn catalog_stock(units: u64, per_pack: u64, tracks_packs: bool) -> str {
+    if !tracks_packs || per_pack <= 1 { return catalog_units(units) }
+    let packs = units / per_pack
+    let loose = units - packs * per_pack
+    if loose == 0 { return catalog_packs(packs) }
+    if packs == 0 { return catalog_units(loose) }
+    "${catalog_packs(packs)} + ${catalog_units(loose)}"
+}
+
+/// `formatBatchQuantity`.
+pub fn catalog_batch_quantity(packs: u64, units: u64, tracks_packs: bool) -> str {
+    if !tracks_packs { return catalog_units(units) }
+    if units == 0 { return catalog_packs(packs) }
+    if packs == 0 { return catalog_units(units) }
+    "${catalog_packs(packs)} + ${catalog_units(units)}"
+}
+
+priv fn signed(value: i64, one: str, many: str) -> str {
+    let size = value.unsigned_abs()
+    let sign = if value > 0 { "+" } else { "−" }
+    "$sign${catalog_count(size, one, many)}"
+}
+
+/// `formatDelta`.
+pub fn catalog_delta(packs: i64, units: i64) -> str {
+    let parts: Vec<str> = []
+    if packs != 0 { parts.push(signed(packs, "pack", "packs")) }
+    if units != 0 { parts.push(signed(units, "unit", "units")) }
+    if parts.is_empty() { return "0" }
+    std.text.join(parts, ", ")
+}
+
+pub fn catalog_or_dash(text: Option<str>) -> str {
+    let .Some(value) = text else { return "—" }
+    if value.is_empty() { "—" } else { value.clone() }
+}
+
+/// A bordered surface whose content runs edge to edge.
+pub fn catalog_surface(mut v: ui.View<Msg>, key: str, h: ui.Sizing, t: kit.Theme, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.card), border: .Some(t.border), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(1.0), clip_children: true })
+    v.col(key, ui.Box { h, style: st }) { mut v => body(mut v) }
+}
