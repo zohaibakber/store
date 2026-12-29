@@ -15,7 +15,7 @@ pub struct Membership {
 
 /// What the person chose last, kept beside the shops.
 @derive(Copy, std.Json)
-priv struct Choice { active: ShopKind }
+priv struct ShopChoice { active: ShopKind }
 
 priv const LOCAL_FILE: str = "tabaaq-replica-v2-local-local.sqlite"
 
@@ -39,14 +39,14 @@ pub fn Membership.member(m: Membership) -> shop.Member {
 
 pub fn Files.chosen(f: Files) -> Option<ShopKind> needs { std.sys.Fs } {
     try {
-        .Some(std.json.decode<Choice>(f.read("shop.json") ?? "")?.active)
+        .Some(std.json.decode<ShopChoice>(f.read("shop.json") ?? "")?.active)
     } catch {
         std.json.Bad { .. } => .None
     }
 }
 
 pub fn Files.choose(f: Files, kind: ShopKind) -> bool needs { std.sys.Fs } {
-    f.write("shop.json", std.json.encode(Choice { active: kind }))
+    f.write("shop.json", std.json.encode(ShopChoice { active: kind }))
 }
 
 /// Which shop to open, and whether to ask the person to sign in over it.
