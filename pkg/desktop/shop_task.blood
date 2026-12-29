@@ -212,7 +212,8 @@ priv fn remove_old_archives(files: Files) needs { std.sys.Fs, std.sys.Clock } {
         let at = entry.name.find(ARCHIVE_MARK) catch { std.NotFound { .. } => continue }
         let stamp: view str = entry.name[at + ARCHIVE_MARK.len()..]
         let digits = stamp.to_owned().split("-")
-        let moved_at = if digits.len() == 0 { .None } else { (try std.num.parse_i64(digits[0].clone())).ok() }
+        if digits.len() == 0 { continue }
+        let moved_at = (try std.num.parse_i64(digits[0].clone())).ok()
         if moved_at is .Some(ms) && now - ms > ARCHIVE_KEPT_MS {
             let _ = try std.sys.Fs.remove(std.path.join(files.shops(), entry.name))
         }
