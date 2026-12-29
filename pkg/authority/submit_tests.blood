@@ -99,3 +99,8 @@ test "purchases wait for devices that cannot hold them" {
         assert free.answer.receipt.decision == .Accepted
     }
 }
+
+test "a registration without a label omits the key" {
+    let request = Register { replica_id: shop.Id.new("till"), device_label: .None, schema_version: shop.Positive.new(2) }
+    assert std.json.encode(request) == r#"{"replicaId":"till","schemaVersion":2}"#
+}
