@@ -1,6 +1,7 @@
 namespace desktop
 
 priv const PAGE_SIZE: u64 = 50
+priv const COLUMN_CHOICES: str = "product-columns"
 
 /// The question the list is showing, as its route holds it.
 @derive(Eq)
@@ -15,8 +16,15 @@ pub struct ProductsQuery {
     pub page: u64
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum ProductColumn { Name, Category, Stock, Status, UnitPrice, RetailPrice, PurchasePrice, Aisle, Composition, UnitsPerPack, Updated }
+
+/// A column the person turned on or off, over the defaults.
+@derive(Copy, std.Json)
+pub struct ColumnChoice {
+    pub column: ProductColumn
+    pub shown: bool
+}
 
 @derive(Copy, Eq)
 pub enum FilterColumn { Category, Composition, Aisle, Strength }
@@ -35,8 +43,8 @@ pub struct ProductList {
     pub table: kit.TableState = kit.TableState {}
     pub filters: Vec<FilterBox>
     pub columns_open: bool = false
-    /// Columns the person turned on or off, over the defaults.
-    pub chosen: Vec<(ProductColumn, bool)>
+    /// The choices made on this visit; until there are any, the ones this device remembers hold.
+    pub chosen: Option<Vec<ColumnChoice>> = .None
     pub value_shown: bool = false
 }
 
@@ -83,7 +91,7 @@ pub fn ProductList.start(route: Route) -> ProductList {
             page
         }
     }
-    ProductList { query, prior: .None, draft: .None, filters: [FilterBox {}, FilterBox {}, FilterBox {}, FilterBox {}], chosen: [] }
+    ProductList { query, prior: .None, draft: .None, filters: [FilterBox {}, FilterBox {}, FilterBox {}, FilterBox {}] }
 }
 
 priv fn copy_query(q: ProductsQuery) -> ProductsQuery {
@@ -97,6 +105,16 @@ priv fn copy_query(q: ProductsQuery) -> ProductsQuery {
         descending: q.descending
         page: q.page
     }
+}
+
+priv fn column_choices_read() -> Read { .Kept { key: COLUMN_CHOICES.clone() } }
+
+priv fn column_choices(s: ProductList, m: Model) -> Vec<ColumnChoice> {
+    if s.chosen is .Some(choices) { return choices.clone() }
+    if m.answer(column_choices_read()) is .Some(.Kept(kept)) && kept is .Some(text) {
+        return std.json.decode<Vec<ColumnChoice>>(text) catch { std.json.Bad { .. } => [] }
+    }
+    []
 }
 
 priv fn catalog_products_read(q: ProductsQuery) -> Read { .Catalog(.Products(copy_query(q))) }
@@ -205,7 +223,7 @@ pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t:
             let picked = s.filters[i].list.apply(own, choices.len())
             if !s.filters[i].list.open { s.filters[i].typed = .None }
             if picked is .Some(at) {
-                let value = choices[at].1.clone()
+                let .Some(value) = choices[at].1 else { return }
                 s.filters[i].typed = .None
                 catalog_again(mut s, m, mut t) { mut q =>
                     match column {
@@ -233,8 +251,11 @@ pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t:
         }
         .Columns(open) => s.columns_open = open
         .Column { column, shown } => {
-            s.chosen.retain({ entry => entry.0 != column })
-            s.chosen.push((column, shown))
+            let choices = column_choices(s, m)
+            choices.retain({ choice => choice.column != column })
+            choices.push(ColumnChoice { column, shown })
+            t.run(.Keep { key: COLUMN_CHOICES.clone(), value: std.json.encode(choices) })
+            s.chosen = .Some(move choices)
         }
         .Open(id) => t.go(.Product { product_id: id.clone(), add_stock: false })
         .Add => t.go(.NewProduct)
@@ -248,7 +269,7 @@ pub fn plans_read(found: ProductsFound) -> Read {
 }
 
 pub fn products_reads(s: ProductList, m: Model) -> Vec<Read> {
-    let out: Vec<Read> = [.Categories, .Catalog(.Facets), .Catalog(.Products(copy_query(s.query)))]
+    let out: Vec<Read> = [.Categories, .Catalog(.Facets), .Catalog(.Products(copy_query(s.query))), column_choices_read()]
     if s.prior is .Some(q) { out.push(.Catalog(.Products(copy_query(q)))) }
     if m.permits(.ViewReports) { out.push(.Insights(.Summary)) }
     if m.answer(products_shown_read(s, m)) is .Some(.Catalog(.Products(found))) && !found.lines.is_empty() {

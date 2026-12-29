@@ -24,9 +24,12 @@ priv fn column_title(column: ProductColumn) -> str {
     }
 }
 
-priv fn column_of(s: ProductList, column: ProductColumn) -> kit.Column {
+priv fn column_of(chosen: [ColumnChoice], column: ProductColumn) -> kit.Column {
     let title = column_title(column)
-    let asked = s.chosen.find_index({ entry => entry.0 == column }) is .Some(_)
+    let asked = false
+    for i in 0..chosen.len {
+        if chosen[i].column == column { asked = true }
+    }
     match column {
         .Name => kit.Column { title }
         .Category => kit.Column { title, width: 136.0, hide_below: if asked { 0.0 } else { 768.0 } }
@@ -74,10 +77,11 @@ priv fn status_cell(m: Model, plans: Read, id: str) -> kit.Cell {
 priv fn visible_columns(s: ProductList, m: Model) -> Vec<ProductColumn> {
     let has_aisles = m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) && !values.aisles.is_empty()
     let manage = m.permits(.ManageStock)
+    let chosen = column_choices(s, m)
     let out: Vec<ProductColumn> = []
     for column in product_columns() {
         if column == .PurchasePrice && !manage { continue }
-        if column == .Name || column_shown(s, column, has_aisles) { out.push(column) }
+        if column == .Name || column_shown(chosen.view_of(), column, has_aisles) { out.push(column) }
     }
     out
 }
@@ -166,7 +170,8 @@ pub fn products_draw(s: ProductList, m: Model, mut v: ui.View<Msg>) {
 
 priv fn rows_of(s: ProductList, m: Model, found: ProductsFound, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
     let columns = visible_columns(s, m)
-    let cols: Vec<kit.Column> = [column_of(s, column) for column in columns]
+    let chosen = column_choices(s, m)
+    let cols: Vec<kit.Column> = [column_of(chosen.view_of(), column) for column in columns]
     let order = kit.Order { column: columns.len(), ascending: !s.query.descending }
     for i in 0..columns.len() {
         if sort_of_column(columns[i]) is .Some(sort) && sort == s.query.sort { order.column = i }
@@ -211,6 +216,7 @@ pub fn products_overlay(s: ProductList, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
     let manage = m.permits(.ManageStock)
     let has_aisles = m.answer(.Catalog(.Facets)) is .Some(.Catalog(.Facets(values))) && !values.aisles.is_empty()
+    let chosen = column_choices(s, m)
     let keys: [str; 11] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"]
     let columns = product_columns()
     kit.dialog(mut v, Dialog.Form.key(), "Toggle columns", t, to_list(.Columns(false))) { mut v =>
@@ -218,7 +224,7 @@ pub fn products_overlay(s: ProductList, m: Model, mut v: ui.View<Msg>) {
             for i in 1..11 {
                 let column = columns[i]
                 if column == .PurchasePrice && !manage { continue }
-                let on = column_shown(s, column, has_aisles)
+                let on = column_shown(chosen.view_of(), column, has_aisles)
                 v.row_ix(i, ui.Box { h: .Fixed { pt: kit.CONTROL_SM } }) { mut v =>
                     kit.checkbox(mut v, keys[i], column_title(column), on, t, to_list(.Column { column, shown: !on }))
                 }
