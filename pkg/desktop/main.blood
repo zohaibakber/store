@@ -315,7 +315,7 @@ priv fn window(config: Config, files: Files, out: Outbox, lanes: Lanes, waits: W
 priv fn step(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let modal_was = modal_of(m)
     let was = focus_of(m)
-    if msg is .Due { .. } || msg is .Dismiss(_) || msg is .Search(.Escape) { m.stale = true }
+    if msg is .Due { .. } || msg is .Dismiss(_) { m.stale = true }
     update(mut m, move msg, mut cmds)
     let modal = modal_of(m)
     if modal_was is .Some(_) || modal is .Some(_) { kit.follow_modal(mut cmds, modal_was, modal) }

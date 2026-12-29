@@ -251,7 +251,10 @@ priv fn Model.note_activity(mut m: Model, mut cmds: ui.Cmds<Msg>) {
 /// The one place the model changes. Pure: whatever must happen outside goes into `jobs` or `cmds`.
 pub fn update(mut m: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     m.restart_idle = false
-    if msg.is_input() { m.note_activity(mut cmds) }
+    if msg.is_input() {
+        m.stale = true
+        m.note_activity(mut cmds)
+    }
     if m.covered() {
         match msg {
             .Go(_) | .Back | .Forward | .Search(_) | .Lock => return
