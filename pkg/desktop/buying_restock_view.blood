@@ -138,7 +138,7 @@ priv fn restock_row(s: RestockList, row: insights.ProductInsight, mut v: ui.View
                 let shown = kit.fit(mut v, row.name.text, kit.TEXT_SM, .Medium, name_w - 32.0)
                 kit.button(mut v, "open", shown, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, .Go(.Product { product_id: id.clone(), add_stock: false }))
                 let category = match row.category_name { .Some(name) => name_of(name), .None => "Uncategorized" }
-                v.row("sub", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.row("sub", ui.Box { h: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                     kit.clipped(mut v, "text", "$category · Class ${abc_text(row.abc)}", name_w - 16.0, kit.TEXT_XS, .Regular, t.muted_fg)
                 }
             }
