@@ -319,7 +319,7 @@ priv fn layout_a4(receipt: Receipt, settings: Settings, org_name: Option<str>) -
         push_text(mut ops, x_right, y + 9.5, 9.5, .Regular, .Black, .Right, receipt.subtotal)
         y += 15.0
         push_text(mut ops, totals_x, y + 9.5, 9.5, .Regular, .Black, .Left, "Discount")
-        push_text(mut ops, x_right, y + 9.5, 9.5, .Regular, .Black, .Right, "\u{2212}$disc")
+        push_text(mut ops, x_right, y + 9.5, 9.5, .Regular, .Black, .Right, "\u{2013}$disc")
         y += 16.0
     }
     push_text(mut ops, totals_x, y + 11.5, 11.5, .Bold, .Black, .Left, "Total")
@@ -428,7 +428,7 @@ priv fn layout_thermal(receipt: Receipt, settings: Settings, org_name: Option<st
         push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, receipt.subtotal)
         y += 10.5
         push_text(mut ops, x_left, y + 7.5, 7.5, .Regular, .Black, .Left, "Discount")
-        push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, "\u{2212}$disc")
+        push_text(mut ops, x_right, y + 7.5, 7.5, .Regular, .Black, .Right, "\u{2013}$disc")
         y += 11.0
     }
 
