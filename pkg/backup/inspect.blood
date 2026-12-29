@@ -5,25 +5,17 @@ priv const OLD_REPLICA_LEDGER: str = "__store_replica_migrations"
 priv const OLD_LEGACY_LEDGER: str = "__store_sync_migrations"
 
 priv fn open_readonly_random(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails { Error } {
-    let key_res = try { std.crypto.SipKey.random()? }
-    let .Ok(key) = key_res else {
-        fail .Storage { detail: "The backup file could not be opened." }
+    let key = std.crypto.SipKey.random() catch {
+        _ => fail .Storage { detail: "The backup file could not be opened." },
     }
-    try {
-        bsqlite.Database.open_with_key(path, key)?
-    } catch {
-        _ => fail .Damaged,
-    }
+    bsqlite.Database.open_with_key(path, key) catch { _ => fail .Damaged }
 }
 
 priv fn row_text(rows: bsqlite.RowSet, row_idx: u64, col_idx: u64) -> Option<str> {
     let .Some(row) = rows.get(row_idx) else { return .None }
     let .Some(val) = row.vals.get_view(col_idx) else { return .None }
     match val {
-        .Text(s) => {
-            let res: Option<str> = try { std.text.from_utf8_slice(s.view_of())? }
-            res
-        },
+        .Text(s) => .Some(std.text.from_utf8_slice(s.view_of()) catch { _ => return .None }),
         _ => .None,
     }
 }
@@ -38,23 +30,12 @@ priv fn row_int(rows: bsqlite.RowSet, row_idx: u64, col_idx: u64) -> Option<i64>
 }
 
 priv fn integrity_check_ok(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
-    let res = try { db.query("PRAGMA integrity_check")? }
-    let .Ok(rows) = res else { return false }
-    if rows.len() != 1 {
-        return false
-    }
-    match row_text(rows, 0, 0) {
-        .Some(s) => s == "ok",
-        .None => false,
-    }
+    let rows = db.query("PRAGMA integrity_check") catch { _ => return false }
+    rows.len() == 1 && row_text(rows, 0, 0) == .Some("ok")
 }
 
 priv fn list_tables(mut db: bsqlite.Database) -> Set<str> needs { std.sys.Fs } fails { Error } {
-    let rows = try {
-        db.query("SELECT name FROM sqlite_master WHERE type = 'table'")?
-    } catch {
-        _ => fail .Damaged,
-    }
+    let rows = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") catch { _ => fail .Damaged }
     let out = Set.new<str>()
     for i in 0..rows.len() {
         if row_text(rows, i, 0) is .Some(name) {
@@ -71,11 +52,7 @@ priv fn check_migrations(mut db: bsqlite.Database, tables: Set<str>, known: [sql
         }
         fail .NotBackup
     }
-    let rows = try {
-        db.query("SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC")?
-    } catch {
-        _ => fail .Damaged,
-    }
+    let rows = db.query("SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC") catch { _ => fail .Damaged }
     if rows.len() == 0 {
         fail .NotBackup
     }
@@ -118,11 +95,7 @@ priv fn count_table(mut db: bsqlite.Database, tables: Set<str>, table_name: str)
     if !tables.contains(table_name) {
         return 0
     }
-    let rows = try {
-        db.query("SELECT count(*) FROM $table_name")?
-    } catch {
-        _ => fail .Damaged,
-    }
+    let rows = db.query("SELECT count(*) FROM $table_name") catch { _ => fail .Damaged }
     if rows.len() != 1 {
         fail .Damaged
     }
@@ -134,11 +107,7 @@ priv fn read_summary_from(mut db: bsqlite.Database, tables: Set<str>) -> Summary
     if !tables.contains("replica") {
         fail .NotBackup
     }
-    let rows = try {
-        db.query("SELECT organization_id, user_id, version FROM replica WHERE id = 1")?
-    } catch {
-        _ => fail .Damaged,
-    }
+    let rows = db.query("SELECT organization_id, user_id, version FROM replica WHERE id = 1") catch { _ => fail .Damaged }
     if rows.len() != 1 {
         fail .NotBackup
     }
@@ -183,11 +152,7 @@ pub fn read_summary(path: str) -> Summary needs { std.sys.Fs, std.sys.Random } f
 
 /// Converts a database file to rollback (`DELETE`) journal mode so it is self-contained.
 priv fn set_rollback_journal(mut db: bsqlite.Database) needs { std.sys.Fs } fails { Error } {
-    let rows = try {
-        db.query("PRAGMA journal_mode = DELETE")?
-    } catch {
-        _ => fail .Busy,
-    }
+    let rows = db.query("PRAGMA journal_mode = DELETE") catch { _ => fail .Busy }
     if rows.len() != 1 {
         fail .Busy
     }
@@ -200,23 +165,17 @@ priv fn set_rollback_journal(mut db: bsqlite.Database) needs { std.sys.Fs } fail
 /// Runs full writer admission on `staged_path`, bumps `replica.version` above `version_floor`,
 /// and converts the file to `DELETE` journal mode so no WAL sidecars are needed.
 priv fn seal_staged(staged_path: str, version_floor: u64) needs { std.sys.Fs, std.sys.Random } fails { Error } {
-    let key_res = try { std.crypto.SipKey.random()? }
-    let .Ok(key) = key_res else {
-        fail .Storage { detail: "The backup file could not be prepared." }
+    let key = std.crypto.SipKey.random() catch {
+        _ => fail .Storage { detail: "The backup file could not be prepared." },
     }
-    let db = try {
-        bsqlite.Database.open_writer_with_key(staged_path, "", key)?
-    } catch {
-        _ => fail .Damaged,
-    }
-    let seal_res: Option<()> = try {
+    {
+        let db = bsqlite.Database.open_writer_with_key(staged_path, "", key) catch { _ => fail .Damaged }
+        defer bsqlite.Database.close(move db)
         let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.Int(version_floor.to_i64())]
-        let _ = db.exec_params("UPDATE replica SET version = max(version, ?) + 1 WHERE id = 1", params.view_of())?
-        set_rollback_journal(mut db)?
-    }
-    bsqlite.Database.close(move db)
-    if seal_res is .None {
-        fail .UnopenableBackup
+        let _ = db.exec_params("UPDATE replica SET version = max(version, ?) + 1 WHERE id = 1", params.view_of()) catch {
+            _ => fail .UnopenableBackup,
+        }
+        set_rollback_journal(mut db) catch { _ => fail .UnopenableBackup }
     }
     remove_wal_sidecars_quiet(staged_path)
 }

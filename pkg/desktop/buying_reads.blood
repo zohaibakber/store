@@ -108,9 +108,9 @@ pub enum BuyingCommand {
 
 pub fn buying_tags(read: BuyingRead) -> Vec<Tag> {
     match read {
-        .Blocked => [.Purchases]
-        .Orders(_) => [.Purchases]
-        .Order { .. } | .Lines { .. } => [.Purchases, .Catalog, .Stock]
+        .Blocked => [.Inventory(.Purchases)]
+        .Orders(_) => [.Inventory(.Purchases)]
+        .Order { .. } | .Lines { .. } => [.Inventory(.Purchases), .Inventory(.Catalog), .Inventory(.Stock)]
     }
 }
 

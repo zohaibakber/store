@@ -18,7 +18,7 @@ priv struct FileEntry {
     size: Option<u64>
 }
 
-pub fn is_newer(current: semver.Version, candidate: semver.Version) -> bool {
+priv fn is_newer(current: semver.Version, candidate: semver.Version) -> bool {
     candidate.cmp_precedence(current) == .Greater
 }
 
@@ -59,7 +59,7 @@ priv fn safe_asset_name(name: str) -> bool {
     true
 }
 
-pub fn decode_sha512_base64(raw: str) -> [u8; 64] fails { Error } {
+priv fn decode_sha512_base64(raw: str) -> [u8; 64] fails { Error } {
     let cleaned = raw.trim()
     let bytes = std.enc.base64_decode_vec(cleaned, .Standard) catch {
         std.Malformed { .. } => fail .InvalidManifest { message: "The manifest sha512 value is not valid base64." },
@@ -112,7 +112,7 @@ priv fn parse_optional_size(raw: str) -> Option<u64> {
 
 /// Parses `latest.yml` or `latest-linux.yml` for the asset ending with `ext` (e.g. `.AppImage`
 /// or `.exe`). Prefers a matching item in `files:`, falling back to top-level `path`/`sha512`.
-pub fn parse_manifest(text: str, ext: str) -> Manifest fails { Error } {
+priv fn parse_manifest(text: str, ext: str) -> Manifest fails { Error } {
     let raw_version = ""
     let top_path = ""
     let top_sha = ""
@@ -203,7 +203,7 @@ pub fn parse_manifest(text: str, ext: str) -> Manifest fails { Error } {
 
 /// Checks whether a filename has a `x.y.z` version suffix (used to decide whether to preserve a
 /// custom AppImage filename or update to the versioned release filename).
-pub fn version_from_filename(name: str) -> Option<semver.Version> {
+priv fn version_from_filename(name: str) -> Option<semver.Version> {
     let base = if name.ends_with(".AppImage") {
         name[0..(name.len() - 9)].clone()
     } else if name.ends_with(".exe") {

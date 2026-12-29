@@ -82,7 +82,7 @@ priv fn headers_complete(buf: [u8]) -> bool {
 }
 
 /// Splits a request target into `(path, code, error)`.
-pub fn parse_callback_target(target: str) -> (str, Option<str>, Option<str>) {
+priv fn parse_callback_target(target: str) -> (str, Option<str>, Option<str>) {
     let code: Option<str> = .None
     let err: Option<str> = .None
     let q_idx = try {
@@ -123,7 +123,7 @@ priv fn has_expected_host(lines: Vec<str>, expected_port: u16) -> bool {
 
 /// Outcome of classifying one HTTP request on the callback listener.
 @derive(Eq, Show)
-pub enum CallbackDecision {
+priv enum CallbackDecision {
     /// Complete callback carrying an authorization code. Close listener and return it.
     FinishOk { code: str }
     /// Complete callback carrying an OAuth `error` query param. Close listener and fail.
@@ -133,7 +133,7 @@ pub enum CallbackDecision {
 }
 
 /// Parses one complete HTTP request header block and decides whether it finishes sign-in.
-pub fn classify_callback_request(request: str, expected_port: u16) -> (str, CallbackDecision) {
+priv fn classify_callback_request(request: str, expected_port: u16) -> (str, CallbackDecision) {
     let lines = request.lines()
     if lines.len() == 0 {
         return (http_response("400 Bad Request", ERROR_HTML), .Ignore)
@@ -343,41 +343,4 @@ pub fn LiveCallback.wait(move cb: LiveCallback, timeout_ms: u64, cancel: Atomic<
 
 pub fn LiveCallback.close(move cb: LiveCallback) needs { std.sys.Net } {
     close_quiet(move cb.fd)
-}
-
-/// Service interface for receiving a single OAuth callback in tests or production.
-pub service SignInCallback {
-    fn wait(expected_port: u16, timeout_ms: u64) -> CallbackResult fails { Error }
-}
-
-pub struct MemoryCallback {
-    pub requests: Vec<str>
-    pub used: bool = false
-}
-
-pub layer SignInCallback.Memory(state: view Mutex<MemoryCallback>): SignInCallback {
-    fn wait(expected_port: u16, timeout_ms: u64) -> CallbackResult fails { Error } {
-        let _ = timeout_ms
-        let (already, reqs) = state.with { s =>
-            if s.used {
-                let empty: Vec<str> = []
-                (true, empty)
-            } else {
-                s.used = true
-                let copy: Vec<str> = []
-                for r in s.requests { copy.push(r.clone()) }
-                (false, copy)
-            }
-        }
-        if already { fail .AlreadyUsed }
-        for req in reqs {
-            let (_, decision) = classify_callback_request(req, expected_port)
-            match decision {
-                .FinishOk { code } => return CallbackResult { code },
-                .FinishErr { message } => fail .Failed { message },
-                .Ignore => (),
-            }
-        }
-        fail .TimedOut
-    }
 }

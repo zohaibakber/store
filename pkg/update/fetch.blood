@@ -11,21 +11,7 @@ pub struct Feed {
     pub asset_ext: str
 }
 
-/// Public GitHub Releases feed for this repository.
-pub fn Feed.github(owner: str, repo: str, target: std.os.Os) -> Feed fails { Error } {
-    let (manifest_name, asset_ext) = match target {
-        .Linux => ("latest-linux.yml", ".AppImage"),
-        .Windows => ("latest.yml", ".exe"),
-        _ => fail .UnsupportedPlatform,
-    }
-    Feed {
-        base_url: "https://github.com/$owner/$repo/releases/latest/download"
-        manifest_name
-        asset_ext
-    }
-}
-
-pub fn Feed.manifest_url(feed: Feed) -> str {
+priv fn Feed.manifest_url(feed: Feed) -> str {
     let base = trim_trailing_slash(feed.base_url)
     "$base/${feed.manifest_name}"
 }
@@ -125,7 +111,7 @@ priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
 /// Streams `url` to a temporary sibling file, hashes SHA-512 on the fly, verifies size and hash,
 /// and atomically commits to `dest_path`. On any error, truncation, or hash mismatch the temp file
 /// is aborted so `dest_path` is never written with partial or tampered bytes.
-pub fn download_verified(
+priv fn download_verified(
     url: str,
     dest_path: str,
     expected_sha512: [u8; 64],

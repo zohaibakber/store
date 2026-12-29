@@ -4,7 +4,7 @@ priv struct Seen { priv digest: authority.Digest }
 
 /// Whether the server's records, without the pending commands, still match its digest at the same
 /// sequence. If they do not, the replica needs a snapshot.
-pub fn check(digest: authority.Digest) -> bool needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+priv fn check(digest: authority.Digest) -> bool needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
     sql.tx_write() { tx =>
         provide { sql.InTx(tx.id()) } {
             let _ = load_state()?

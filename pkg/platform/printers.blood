@@ -22,7 +22,7 @@ pub service Printers {
     fn print(job: PrintJob) fails { Error }
 }
 
-pub fn validate_print_job(job: PrintJob) fails { Error } {
+priv fn validate_print_job(job: PrintJob) fails { Error } {
     if job.document.pages.is_empty() {
         fail .InvalidInput { message: "print document has no pages" }
     }
@@ -50,7 +50,7 @@ priv fn media_option(paper: PaperSize) -> str {
 }
 
 /// Parses `lpstat -a` output lines (`<name> accepting requests since ...`).
-pub fn parse_lpstat_list(stdout: str) -> Vec<str> {
+priv fn parse_lpstat_list(stdout: str) -> Vec<str> {
     let out: Vec<str> = []
     for raw in stdout.lines() {
         let line = raw.trim()
@@ -64,7 +64,7 @@ pub fn parse_lpstat_list(stdout: str) -> Vec<str> {
 }
 
 /// Parses `lpstat -d` output (`system default destination: <name>`).
-pub fn parse_lpstat_default(stdout: str) -> Option<str> {
+priv fn parse_lpstat_default(stdout: str) -> Option<str> {
     for raw in stdout.lines() {
         let line = raw.trim()
         if line.starts_with("system default destination:") {
@@ -77,7 +77,7 @@ pub fn parse_lpstat_default(stdout: str) -> Option<str> {
 }
 
 /// Builds the argument list passed to `lp` for a validated [[PrintJob]] and temporary PDF path.
-pub fn lp_args(job: PrintJob, pdf_path: str) -> Vec<str> {
+priv fn lp_args(job: PrintJob, pdf_path: str) -> Vec<str> {
     let args: Vec<str> = []
     if job.printer is .Some(name) {
         args.push("-d")

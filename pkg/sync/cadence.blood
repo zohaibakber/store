@@ -7,7 +7,7 @@ priv const VERIFY_INTERVAL: u64 = 360 * MINUTE
 
 /// Wall time in milliseconds, and a fresh uniform draw for jitter.
 @derive(Copy, Eq, Show)
-pub struct Sample { pub now: u64, pub draw: u64 }
+priv struct Sample { pub now: u64, pub draw: u64 }
 
 /// `base` scaled by a factor in [0.8, 1.2).
 priv fn jitter(base: u64, draw: u64) -> u64 {

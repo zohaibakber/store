@@ -11,7 +11,7 @@ priv fn all_sidecars(path: str) -> Vec<str> {
 }
 
 priv fn remove_quiet(path: str) needs { std.sys.Fs } {
-    let _ = try { std.sys.Fs.remove(path)? }
+    let _ = try std.sys.Fs.remove(path)
 }
 
 priv fn remove_sidecars_quiet(path: str) needs { std.sys.Fs } {
@@ -32,9 +32,7 @@ priv fn remove_with_sidecars(path: str) needs { std.sys.Fs } {
 }
 
 priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
-    try {
-        std.sys.Fs.exists(path)?
-    } catch {
+    std.sys.Fs.exists(path) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The workspace file could not be checked." },
     }
 }
@@ -54,9 +52,7 @@ priv fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } fails { Error }
     if !exists {
         return .None
     }
-    let st = try {
-        std.sys.Fs.stat(path)?
-    } catch {
+    let st = std.sys.Fs.stat(path) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The workspace file could not be checked." },
     }
     if st.kind != .File {
@@ -71,16 +67,13 @@ priv fn has_sqlite_header(path: str) -> bool needs { std.sys.Fs } fails { Error 
     if n < 16 {
         return false
     }
-    let fd = try {
-        std.sys.Fs.open(path, .Read)?
-    } catch {
+    let fd = std.sys.Fs.open(path, .Read) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The file could not be read or written." },
     }
+    defer { let _ = try std.sys.Fs.close(move fd) }
     let buf = std.bytes.Bytes.with_capacity(16)
-    let read_res = try { std.sys.Fs.read_at(fd, 0, 16, mut buf)? }
-    let _ = try { std.sys.Fs.close(move fd)? }
-    let .Ok(got) = read_res else {
-        fail .Storage { detail: "The file could not be read or written." }
+    let got = std.sys.Fs.read_at(fd, 0, 16, mut buf) catch {
+        std.sys.IoError { .. } => fail .Storage { detail: "The file could not be read or written." },
     }
     if got < 16 {
         return false
@@ -95,42 +88,30 @@ priv fn has_sqlite_header(path: str) -> bool needs { std.sys.Fs } fails { Error 
 }
 
 priv fn copy_file(from: str, to: str) -> u64 needs { std.sys.Fs } fails { Error } {
-    try {
-        std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})?
-    } catch {
+    std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {}) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The file could not be read or written." },
     }
 }
 
 priv fn sync_file(path: str) needs { std.sys.Fs } fails { Error } {
-    let fd = try {
-        std.sys.Fs.open(path, .ReadWrite)?
-    } catch {
+    let fd = std.sys.Fs.open(path, .ReadWrite) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The file could not be flushed to disk." },
     }
-    let sync_res = try { std.sys.Fs.sync(fd, .Stable)? }
-    let close_res = try { std.sys.Fs.close(move fd)? }
-    if sync_res is .Err(_) {
-        fail .Storage { detail: "The file could not be flushed to disk." }
-    }
-    if close_res is .Err(_) {
+    let sync_res = try std.sys.Fs.sync(fd, .Stable)
+    let close_res = try std.sys.Fs.close(move fd)
+    if sync_res is .Err(_) || close_res is .Err(_) {
         fail .Storage { detail: "The file could not be flushed to disk." }
     }
 }
 
 priv fn sync_parent_dir(path: str) needs { std.sys.Fs } fails { Error } {
-    let parent = parent_dir_of(path)
-    try {
-        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))?
-    } catch {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_dir_of(path))) catch {
         std.sys.IoError { .. } => fail .Storage { detail: "The folder could not be flushed to disk." },
     }
 }
 
 priv fn rename_file(from: str, to: str, err_detail: str) needs { std.sys.Fs } fails { Error } {
-    try {
-        std.sys.Fs.rename(from, to)?
-    } catch {
+    std.sys.Fs.rename(from, to) catch {
         std.sys.IoError { .. } => fail .Storage { detail: err_detail.clone() },
     }
 }
@@ -139,9 +120,7 @@ priv fn remove_file(path: str, err_detail: str) needs { std.sys.Fs } fails { Err
     if !(file_exists(path)?) {
         return
     }
-    try {
-        std.sys.Fs.remove(path)?
-    } catch {
+    std.sys.Fs.remove(path) catch {
         std.sys.IoError { .. } => fail .Storage { detail: err_detail.clone() },
     }
 }

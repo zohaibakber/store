@@ -34,21 +34,6 @@ pub struct Staged {
     pub backup: Counts
 }
 
-/// Which workspace is open; only a local workspace may be restored from a file.
-@derive(Copy, Eq, Show)
-pub enum WorkspaceKind {
-    None
-    Local
-    Organization
-}
-
-/// Who is asking to back up or restore.
-@derive(Copy, Eq, Show)
-pub enum Role {
-    Owner
-    Staff
-}
-
 /// Journal phase written before and after moving the live database file.
 @derive(Copy, Eq, Show, std.Name, std.FromName, std.Json)
 pub enum Phase {
@@ -76,32 +61,24 @@ pub enum ReconcileOutcome {
 }
 
 /// Guard before starting a backup.
-pub fn require_backup(workspace: WorkspaceKind, role: Role) fails { Error } {
-    match workspace {
-        .None => fail .NoWorkspace,
-        _ => {},
-    }
-    match role {
-        .Owner => {},
-        .Staff => fail .OwnerOnly,
+pub fn require_backup(is_owner: bool) fails { Error } {
+    if !is_owner {
+        fail .OwnerOnly
     }
 }
 
 /// Guard before choosing or applying a restore.
-pub fn require_restore(workspace: WorkspaceKind, role: Role) fails { Error } {
-    match workspace {
-        .None => fail .NoWorkspace,
-        .Organization => fail .RestoreLocalOnly,
-        .Local => {},
+pub fn require_restore(is_local: bool, is_owner: bool) fails { Error } {
+    if !is_local {
+        fail .RestoreLocalOnly
     }
-    match role {
-        .Owner => {},
-        .Staff => fail .OwnerOnly,
+    if !is_owner {
+        fail .OwnerOnly
     }
 }
 
 /// Default backup filename matching the desktop app: `tabaaq-backup-YYYY-MM-DD.sqlite`.
-pub fn backup_file_name(year: i64, month: u64, day: u64) -> str {
+priv fn backup_file_name(year: i64, month: u64, day: u64) -> str {
     let m = if month < 10 { "0$month" } else { "$month" }
     let d = if day < 10 { "0$day" } else { "$day" }
     "tabaaq-backup-$year-$m-$d.sqlite"
@@ -130,7 +107,7 @@ pub fn file_name_of(path: str) -> str {
 }
 
 /// The folder `path` is in, or `.` when it names none.
-pub fn parent_dir_of(path: str) -> str {
+priv fn parent_dir_of(path: str) -> str {
     let p = std.path.OsPath.from_str(path)
     let .Some(folder) = p.parent() else { return "." }
     if folder.is_empty() { return "." }

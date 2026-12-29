@@ -6,10 +6,7 @@ pub enum Tag {
     Staff
     Account
     Settings
-    Catalog
-    Stock
-    Sales
-    Purchases
+    Inventory(inventory.Kind)
     Kept
     /// A new set of forecasts is ready.
     Insights
@@ -22,21 +19,17 @@ pub fn Tag.index(tag: Tag) -> u64 {
         .Staff => 0,
         .Account => 1,
         .Settings => 2,
-        .Catalog => 3,
-        .Stock => 4,
-        .Sales => 5,
-        .Purchases => 6,
+        .Inventory(.Catalog) => 3,
+        .Inventory(.Stock) => 4,
+        .Inventory(.Sales) => 5,
+        .Inventory(.Purchases) => 6,
         .Kept => 7,
         .Insights => 8,
     }
 }
 
 priv fn tags_of(notice: replica.Notice) -> Vec<Tag> {
-    let tags: Vec<Tag> = []
-    for kind in inventory.changed(notice) {
-        tags.push(match kind { .Catalog => .Catalog, .Stock => .Stock, .Sales => .Sales, .Purchases => .Purchases })
-    }
-    tags
+    [.Inventory(k) for k in inventory.changed(notice)]
 }
 
 /// A named, bounded question a screen asks the database. The first ones are for any screen, and each
@@ -64,9 +57,9 @@ pub fn Read.tags(read: Read) -> Vec<Tag> {
         .Gate | .StaffEvents => [.Staff],
         .Account => [.Account],
         .Kept { .. } => [.Kept],
-        .Categories => [.Catalog],
-        .Suppliers => [.Purchases],
-        .Products { .. } | .Matches { .. } => [.Catalog, .Stock],
+        .Categories => [.Inventory(.Catalog)],
+        .Suppliers => [.Inventory(.Purchases)],
+        .Products { .. } | .Matches { .. } => [.Inventory(.Catalog), .Inventory(.Stock)],
         .Catalog(own) => catalog_tags(own),
         .Sales(own) => sales_tags(own),
         .Buying(own) => buying_tags(own),

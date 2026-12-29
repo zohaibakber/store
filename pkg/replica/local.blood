@@ -4,7 +4,7 @@ pub const LOCAL_ORGANIZATION: str = "local"
 pub const LOCAL_USER: str = "local"
 
 /// The placeholder member used while a shop operates on-device without an account.
-pub fn local_member() -> shop.Member {
+priv fn local_member() -> shop.Member {
     shop.Member {
         organization_id: shop.Id.new<shop.Organization>(LOCAL_ORGANIZATION)
         user_id: shop.Id.new<shop.User>(LOCAL_USER)

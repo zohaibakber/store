@@ -2,7 +2,7 @@ namespace sync
 
 /// The one thing to do next.
 @derive(Copy, Eq, Show)
-pub enum Step {
+priv enum Step {
     /// Read the replica and tell [[sync.Machine.begin]] where it stands.
     Look
     Register
@@ -17,7 +17,7 @@ pub enum Step {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Wake {
+priv enum Wake {
     /// A command was queued here.
     Local
     /// The network or the session changed, or the window came back.
@@ -28,7 +28,7 @@ pub enum Wake {
 }
 
 @derive(Eq, Show)
-pub enum Failure {
+priv enum Failure {
     Offline
     RetryAfter { millis: u64 }
     Malformed

@@ -33,10 +33,10 @@ pub enum InsightsAnswer {
 
 pub fn insights_tags(read: InsightsRead) -> Vec<Tag> {
     match read {
-        .RecentInvoices { .. } | .InvoiceWindow => [.Sales],
+        .RecentInvoices { .. } | .InvoiceWindow => [.Inventory(.Sales)],
         .Summary | .Products { .. } | .Restock { .. } | .Activity => [.Insights],
         .Policy => [.Kept],
-        .Plan { .. } => [.Insights, .Purchases, .Kept],
+        .Plan { .. } => [.Insights, .Inventory(.Purchases), .Kept],
     }
 }
 

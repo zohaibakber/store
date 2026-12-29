@@ -1,7 +1,7 @@
 namespace sync
 
 /// Drives one open replica. It is owned by one task, and dropped on sign-out or quit.
-pub struct Device {
+priv struct Device {
     priv machine: Machine
     priv label: Option<str>
     priv incarnation: Option<str> = .None
