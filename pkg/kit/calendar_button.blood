@@ -1,0 +1,33 @@
+namespace kit
+
+/// An icon button at `key/trigger` that opens a month grid, for a day that is otherwise typed. Keys
+/// while it is open are those of [[date_picker]].
+pub fn calendar_button<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str, chosen: Option<Day>, state: DateState, t: Theme, send: |DateMsg| -> Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: CONTROL }, h: .Fixed { pt: CONTROL } }) { mut v =>
+        let id = v.scope_id().child("trigger")
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(t.bg), hover_bg: .Some(t.accent), border: .Some(t.input), border_w: 1.0, radius: RADIUS_MD, pad: ui.Insets.zero(), focus_for: id })
+        v.button_box("trigger", label, .Fill, .Fill, st, send(if state.open { .Pick(state.cursor) } else { .Open }))
+        v.describe(if state.open { ui.EXPANDED } else { 0 }, "")
+        if state.open {
+            v.on_key(.Left, ui.Mods {}, send(.Back(1)))
+            v.on_key(.Right, ui.Mods {}, send(.Ahead(1)))
+            v.on_key(.Up, ui.Mods {}, send(.Back(7)))
+            v.on_key(.Down, ui.Mods {}, send(.Ahead(7)))
+            v.on_key(.PageUp, ui.Mods {}, send(.PreviousMonth))
+            v.on_key(.PageDown, ui.Mods {}, send(.NextMonth))
+            v.on_key(.Escape, ui.Mods {}, send(.Close))
+        }
+        let inset = v.style(ui.Style { pad: ui.Insets.all((CONTROL - 16.0) / 2.0) })
+        v.col("mark", ui.Box { h: .Fill, style: inset }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", .Calendar03, 16.0, t.fg)
+        }
+        if state.open {
+            away(mut v, send(.Close))
+            let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+            v.row("menu", ui.Box { w: .Fill, justify: .End, style: below }) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => month_grid(mut v, state.cursor, chosen, t, send) }
+            }
+        }
+    }
+}

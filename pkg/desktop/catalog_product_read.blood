@@ -1,0 +1,185 @@
+namespace desktop
+
+priv const CATALOG_DAY_MS: i64 = 86_400_000
+
+pub struct BatchShown {
+    pub id: str
+    pub number: str
+    pub expiry: str
+    pub tone: Option<kit.Tone>
+    pub quantity: str
+    pub added: str
+    pub expires: Option<kit.Day>
+    pub typed_number: str
+    pub packs: u64
+    pub units: u64
+}
+
+pub struct ProductShown {
+    pub id: str
+    pub name: str
+    pub summary: str
+    pub recent: RecentProduct
+    pub category: str
+    pub tracks_packs: bool
+    pub visible: bool
+    pub stock: str
+    pub has_stock: bool
+    pub units_per_pack: str
+    pub aisle: str
+    pub composition: str
+    pub strength: str
+    pub retail_price: str
+    pub unit_price: str
+    pub purchase_price: str
+    pub batches: Vec<BatchShown>
+    pub today: kit.Day
+}
+
+pub struct MovementShown {
+    pub id: str
+    pub date: str
+    pub kind: str
+    pub quantity: str
+    pub net: i64
+    pub reference: str
+    pub invoice: Option<str>
+}
+
+pub struct MovementsShown {
+    pub lines: Vec<MovementShown>
+    pub more: bool
+}
+
+priv fn batch_expiry(expires_at: Option<shop.Positive>, now_ms: i64) -> (str, Option<kit.Tone>) needs { std.sys.Clock } {
+    let .Some(at) = expires_at else { return ("—", .None) }
+    let ms: u64 = at.n
+    let date = catalog_date(ms)
+    let left = ms.to_i64() - now_ms
+    let days = if left > 0 { (left + CATALOG_DAY_MS - 1) / CATALOG_DAY_MS } else { left / CATALOG_DAY_MS }
+    let tone: Option<kit.Tone> = .None
+    if left <= 30 * CATALOG_DAY_MS { tone = .Some(.Danger) } else if left <= 90 * CATALOG_DAY_MS { tone = .Some(.Warning) }
+    if days > 90 { return (date, tone) }
+    if days <= 0 { return ("Expired $date", tone) }
+    ("$date · ${catalog_count(days.to_u64(), "day", "days")}", tone)
+}
+
+pub fn product_shown(id: shop.Id<shop.Product>) -> Option<ProductShown> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(found) = inventory.product_by_id(id)? else { return .None }
+    let e = found.product.entity
+    let tracks_packs = found.category.entity.tracks_packs
+    let now_ms = std.sys.Clock.wall().ns / 1_000_000
+    let units: u64 = 0
+    let has_stock = false
+    let batches: Vec<BatchShown> = []
+    for batch in found.batches {
+        let b = batch.entity
+        units += b.stock().base_units(e.units_per_pack)
+        if b.pack_quantity > 0 || b.unit_quantity > 0 { has_stock = true }
+        let (expiry, tone) = batch_expiry(b.expires_at, now_ms)
+        let day: Option<kit.Day> = .None
+        if b.expires_at is .Some(at) { day = .Some(catalog_day_of(at.n)) }
+        batches.push(BatchShown {
+            id: batch.id.text.clone()
+            number: catalog_or_dash(b.batch_number)
+            expiry
+            tone
+            quantity: catalog_batch_quantity(b.pack_quantity, b.unit_quantity, tracks_packs)
+            added: catalog_date(batch.stamp.created_at)
+            expires: day
+            typed_number: b.batch_number.clone() ?? ""
+            packs: b.pack_quantity
+            units: b.unit_quantity
+        })
+    }
+    let category: str = found.category.entity.name.text.clone()
+    let parts: Vec<str> = [category.clone()]
+    if e.strength is .Some(text) && !text.is_empty() { parts.push(text.clone()) }
+    if e.composition is .Some(text) && !text.is_empty() { parts.push(text.clone()) }
+    parts.push("Updated ${catalog_date(found.product.stamp.updated_at)}")
+    let name: str = e.name.text.clone()
+    let product_id: str = found.product.id.text.clone()
+    .Some(ProductShown {
+        id: product_id
+        name
+        recent: RecentProduct { id: found.product.id.text.clone(), name: e.name.text.clone(), strength: e.strength.clone(), category: found.category.entity.name.text.clone() }
+        summary: std.text.join(parts, " · ")
+        category
+        tracks_packs
+        visible: e.visible
+        stock: catalog_stock(units, e.units_per_pack.n, tracks_packs)
+        has_stock
+        units_per_pack: shop.format_count(e.units_per_pack.n.to_i64())
+        aisle: catalog_or_dash(e.aisle)
+        composition: catalog_or_dash(e.composition)
+        strength: catalog_or_dash(e.strength)
+        retail_price: shop.format_price(e.retail_price)
+        unit_price: shop.format_price(e.unit_price)
+        purchase_price: shop.format_price(e.purchase_price)
+        batches
+        today: catalog_day_of(now_ms.to_u64())
+    })
+}
+
+priv fn movement_label(kind: shop.Movement.Kind) -> str {
+    match kind {
+        .StockIn => "Received"
+        .Sale => "Sold"
+        .OpenPack => "Opened pack"
+        .Adjustment => "Adjusted"
+    }
+}
+
+pub fn movements_shown(id: shop.Id<shop.Product>, limit: u64) -> MovementsShown needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let history = inventory.stock_movement_history(id, limit, .None)?
+    let found = inventory.product_by_id(id)?
+    let per_pack: i64 = 1
+    let numbers = Map.new<str, str>()
+    if found is .Some(p) {
+        per_pack = p.product.entity.units_per_pack.n.to_i64()
+        for batch in p.batches {
+            if batch.entity.batch_number is .Some(number) && !number.is_empty() {
+                let key: str = batch.id.text.clone()
+                numbers.insert(key, number.clone())
+            }
+        }
+    }
+    let invoices: Vec<shop.Id<shop.Invoice>> = []
+    for movement in history.rows {
+        if movement.invoice_id is .Some(invoice) { invoices.push(invoice.clone()) }
+    }
+    let issued = Map.new<str, str>()
+    for invoice in inventory.issued_invoices(invoices.view_of())? {
+        let key: str = invoice.id.text.clone()
+        issued.insert(key, shop.format_order_number(invoice.invoice_number))
+    }
+    let lines: Vec<MovementShown> = []
+    for movement in history.rows {
+        let reference = "—"
+        let invoice: Option<str> = .None
+        if movement.invoice_id is .Some(of) {
+            let key: str = of.text.clone()
+            reference = match issued.lookup(key) {
+                .Some(number) => "Invoice #$number"
+                .None => "Invoice"
+            }
+            invoice = .Some(key)
+        } else if movement.note is .Some(note) && !note.is_empty() {
+            reference = note.clone()
+        } else {
+            let key: str = movement.batch_id.text.clone()
+            if numbers.lookup(key) is .Some(number) { reference = "Batch $number" }
+        }
+        let movement_id: str = movement.id.text.clone()
+        lines.push(MovementShown {
+            id: movement_id
+            date: catalog_date(movement.created_at)
+            kind: movement_label(movement.kind)
+            quantity: catalog_delta(movement.pack_delta, movement.unit_delta)
+            net: movement.pack_delta * per_pack + movement.unit_delta
+            reference
+            invoice
+        })
+    }
+    MovementsShown { lines, more: history.next is .Some(_) }
+}

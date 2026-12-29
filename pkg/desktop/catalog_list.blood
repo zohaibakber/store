@@ -1,0 +1,258 @@
+namespace desktop
+
+priv const PAGE_SIZE: u64 = 50
+
+/// The question the list is showing, as its route holds it.
+@derive(Eq)
+pub struct ProductsQuery {
+    pub search: str
+    pub category: str
+    pub aisle: str
+    pub composition: str
+    pub strength: str
+    pub sort: inventory.ProductSort
+    pub descending: bool
+    pub page: u64
+}
+
+@derive(Copy, Eq)
+pub enum ProductColumn { Name, Category, Stock, Status, UnitPrice, RetailPrice, PurchasePrice, Aisle, Composition, UnitsPerPack, Updated }
+
+@derive(Copy, Eq)
+pub enum FilterColumn { Category, Composition, Aisle, Strength }
+
+pub struct FilterBox {
+    pub typed: Option<str> = .None
+    pub list: kit.ListState = kit.ListState {}
+}
+
+pub struct ProductList {
+    pub query: ProductsQuery
+    /// The last query that had an answer, shown while the next one is read.
+    pub prior: Option<ProductsQuery>
+    pub draft: Option<str>
+    pub keystrokes: u64 = 0
+    pub table: kit.TableState = kit.TableState {}
+    pub filters: Vec<FilterBox>
+    pub columns_open: bool = false
+    /// Columns the person turned on or off, over the defaults.
+    pub chosen: Vec<(ProductColumn, bool)>
+    pub value_shown: bool = false
+}
+
+pub enum ProductListMsg {
+    Restock(str)
+    ToggleValue
+    Search(str)
+    Commit(u64)
+    ClearSearch
+    FocusSearch(ui.Id)
+    Sort(ProductColumn)
+    Previous
+    Next
+    FilterTyped { column: FilterColumn, text: str }
+    FilterList { column: FilterColumn, msg: kit.ListMsg }
+    ClearFilters
+    Table(kit.TableMsg)
+    Columns(bool)
+    Column { column: ProductColumn, shown: bool }
+    Open(str)
+    Add
+}
+
+pub fn filter_index(column: FilterColumn) -> u64 {
+    match column {
+        .Category => 0
+        .Composition => 1
+        .Aisle => 2
+        .Strength => 3
+    }
+}
+
+pub fn ProductList.start(route: Route) -> ProductList {
+    let query = ProductsQuery { search: "", category: "", aisle: "", composition: "", strength: "", sort: .Name, descending: false, page: 0 }
+    if route is .Products { q, category, aisle, composition, strength, sort, desc, page } {
+        query = ProductsQuery {
+            search: q.clone()
+            category: category.clone()
+            aisle: aisle.clone()
+            composition: composition.clone()
+            strength: strength.clone()
+            sort: sort_named(sort)
+            descending: desc
+            page
+        }
+    }
+    ProductList { query, prior: .None, draft: .None, filters: [FilterBox {}, FilterBox {}, FilterBox {}, FilterBox {}], chosen: [] }
+}
+
+priv fn copy_query(q: ProductsQuery) -> ProductsQuery {
+    ProductsQuery {
+        search: q.search.clone()
+        category: q.category.clone()
+        aisle: q.aisle.clone()
+        composition: q.composition.clone()
+        strength: q.strength.clone()
+        sort: q.sort
+        descending: q.descending
+        page: q.page
+    }
+}
+
+priv fn catalog_products_read(q: ProductsQuery) -> Read { .Catalog(.Products(copy_query(q))) }
+
+priv fn answered(m: Model, q: ProductsQuery) -> bool { m.answer(catalog_products_read(q)) is .Some(_) }
+
+/// What the list shows now: the query, or the one before while the query is being read.
+pub fn products_shown_read(s: ProductList, m: Model) -> Read {
+    if !answered(m, s.query) && s.prior is .Some(q) && answered(m, q) { return catalog_products_read(q) }
+    catalog_products_read(s.query)
+}
+
+priv fn catalog_ask(mut s: ProductList, move next: ProductsQuery, m: Model, mut t: Turn) {
+    if next == s.query { return }
+    if answered(m, s.query) { s.prior = .Some(copy_query(s.query)) }
+    s.query = next
+    s.table = kit.TableState {}
+    t.replace(route_of(s.query))
+}
+
+/// Asks the same question with one thing changed, from the first page.
+priv fn catalog_again(mut s: ProductList, m: Model, mut t: Turn, change: |mut ProductsQuery| -> ()) {
+    let next = copy_query(s.query)
+    next.page = 0
+    change(mut next)
+    catalog_ask(mut s, move next, m, mut t)
+}
+
+pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t: Turn) {
+    match msg {
+        .Restock(view) => t.go(.Restock { view: view.clone() })
+        .ToggleValue => s.value_shown = !s.value_shown
+        .Search(text) => {
+            s.draft = .Some(text.clone())
+            s.keystrokes += 1
+            t.after(150, .Screen(.Catalog(.List(.Commit(s.keystrokes)))))
+        }
+        .Commit(n) => {
+            if n != s.keystrokes { return }
+            let .Some(text) = std.mem.take(mut s.draft) else { return }
+            catalog_again(mut s, m, mut t) { mut q => q.search = text.clone() }
+        }
+        .ClearSearch => {
+            s.draft = .None
+            s.keystrokes += 1
+            catalog_again(mut s, m, mut t) { mut q => q.search = "" }
+        }
+        .FocusSearch(at) => t.focus(at)
+        .Sort(column) => {
+            let .Some(sort) = sort_of_column(column) else { return }
+            let next: (inventory.ProductSort, bool) = if s.query.sort != sort {
+                (sort, false)
+            } else if !s.query.descending {
+                (sort, true)
+            } else {
+                (.Name, false)
+            }
+            catalog_again(mut s, m, mut t) { mut q =>
+                q.sort = next.0
+                q.descending = next.1
+            }
+        }
+        .Previous => {
+            let page = if m.answer(products_shown_read(s, m)) is .Some(.Catalog(.Products(found))) { found.page } else { s.query.page }
+            if page > 0 {
+                let next = copy_query(s.query)
+                next.page = page - 1
+                catalog_ask(mut s, move next, m, mut t)
+            }
+        }
+        .Next => {
+            let page: u64 = 0
+            let more = false
+            if m.answer(products_shown_read(s, m)) is .Some(.Catalog(.Products(found))) {
+                page = found.page
+                more = (found.page + 1) * PAGE_SIZE < found.total
+            }
+            if more {
+                let next = copy_query(s.query)
+                next.page = page + 1
+                catalog_ask(mut s, move next, m, mut t)
+            }
+        }
+        .FilterTyped { column, text } => {
+            let i = filter_index(column)
+            let chosen: str = if column == .Category { "" } else { "${filter_value(s.query, column)}" }
+            if column == .Category && m.answer(.Categories) is .Some(.Categories(rows)) {
+                for row in rows {
+                    let id: str = row.id.text.clone()
+                    let name: str = row.entity.name.text.clone()
+                    if id == s.query.category { chosen = name }
+                }
+            }
+            let typed: str = text.clone()
+            if s.filters[i].typed is .None && !chosen.is_empty() && text.starts_with(chosen) {
+                let rest: view str = text[chosen.len()..text.len()]
+                typed = "$rest"
+            }
+            s.filters[i].typed = .Some(typed)
+            s.filters[i].list.restart()
+            s.filters[i].list.open = true
+        }
+        .FilterList { column, msg: own } => {
+            let choices = filter_choices(s, m, column)
+            let i = filter_index(column)
+            let picked = s.filters[i].list.apply(own, choices.len())
+            if !s.filters[i].list.open { s.filters[i].typed = .None }
+            if picked is .Some(at) {
+                let value = choices[at].1.clone()
+                s.filters[i].typed = .None
+                catalog_again(mut s, m, mut t) { mut q =>
+                    match column {
+                        .Category => q.category = value.clone()
+                        .Composition => q.composition = value.clone()
+                        .Aisle => q.aisle = value.clone()
+                        .Strength => q.strength = value.clone()
+                    }
+                }
+            }
+        }
+        .ClearFilters => catalog_again(mut s, m, mut t) { mut q =>
+            q.category = ""
+            q.aisle = ""
+            q.composition = ""
+            q.strength = ""
+        }
+        .Table(move_) => {
+            let read = products_shown_read(s, m)
+            if m.answer(read) is .Some(.Catalog(.Products(found))) {
+                if s.table.apply(move_, found.lines.len()) is .Some(.Open(row)) && row < found.lines.len() {
+                    t.go(.Product { product_id: found.lines[row].id.clone(), add_stock: false })
+                }
+            }
+        }
+        .Columns(open) => s.columns_open = open
+        .Column { column, shown } => {
+            s.chosen.retain({ entry => entry.0 != column })
+            s.chosen.push((column, shown))
+        }
+        .Open(id) => t.go(.Product { product_id: id.clone(), add_stock: false })
+        .Add => t.go(.NewProduct)
+    }
+}
+
+/// The stock plans of the products on the page.
+pub fn plans_read(found: ProductsFound) -> Read {
+    let ids: Vec<shop.Id<shop.Product>> = [shop.Id.new(line.id) for line in found.lines]
+    .Insights(.Products { ids })
+}
+
+pub fn products_reads(s: ProductList, m: Model) -> Vec<Read> {
+    let out: Vec<Read> = [.Categories, .Catalog(.Facets), .Catalog(.Products(copy_query(s.query)))]
+    if s.prior is .Some(q) { out.push(.Catalog(.Products(copy_query(q)))) }
+    if m.permits(.ViewReports) { out.push(.Insights(.Summary)) }
+    if m.answer(products_shown_read(s, m)) is .Some(.Catalog(.Products(found))) && !found.lines.is_empty() {
+        out.push(plans_read(found))
+    }
+    out
+}

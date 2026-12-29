@@ -19,8 +19,20 @@ pub fn font_set(dir: str) -> ui.app.FontSet {
     fonts
 }
 
+/// The control that has the keyboard, for [[follow_modal]] to go back to.
+pub fn focused<Msg: std.Storable>(mut r: ui.app.Runner<ui.app.Main, Msg>) -> ui.Id {
+    let .Some(slot) = r.find_slot(ui.app.MAIN) else { return ui.Id.none() }
+    let leased = r.take_slot(slot)
+    if move leased is .Some(window) {
+        defer r.restore_slot(slot, move window)
+        window.session.scene.focused()
+    } else {
+        ui.Id.none()
+    }
+}
+
 /// `ui.app.run` with the app's fonts registered. `dark` picks the theme `ui` draws its focus ring
-/// and window chrome from, and `modal` says which dialog or sheet is up. Returns 2 when no window
+/// and window chrome from, and `modal` says where the keyboard belongs in the dialog or sheet that is up. Returns 2 when no window
 /// could open.
 pub fn run<S: std.Storable, Msg: std.Clone + std.Storable>(
     title: str,
@@ -29,7 +41,7 @@ pub fn run<S: std.Storable, Msg: std.Clone + std.Storable>(
     fonts: str,
     move state: S,
     dark: |S| -> bool,
-    modal: |S| -> Option<Modal>,
+    modal: |S| -> Option<ui.Id>,
     draw: |S, mut ui.View<Msg>| -> (),
     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
 ) -> u8 needs { ui.WindowHost } {
@@ -38,15 +50,17 @@ pub fn run<S: std.Storable, Msg: std.Clone + std.Storable>(
     r.set_fonts(font_set(fonts))
     let s = move state
     let opened = false
+    let opener = ui.Id.none()
     while r.next(mut s, { s, sh =>
         let theme: ui.tokens.Theme = if dark(s) { .Dark } else { .Light }
         sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { theme, ..ui.app.WindowSpec.standard(w, h) })
     }, { _id, s, v => draw(s, mut v) }, { mut s, move m, mut c =>
         let was = modal(s)
         on(mut s, move m, mut c)
-        follow_modal(mut c, was, modal(s))
+        follow_modal(mut c, was, modal(s), opener)
     }) {
         opened = true
+        if modal(s) is .None { opener = focused(mut r) }
     }
     if opened { 0 } else { 2 }
 }
