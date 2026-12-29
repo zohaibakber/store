@@ -30,7 +30,9 @@
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUT_FILE}"
+; NSIS picks the folder in this order: /D= on the command line, the last install, the default.
 InstallDir "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+InstallDirRegKey HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -90,23 +92,6 @@ FunctionEnd
   ${IfNot} ${Errors}
     StrCpy $isForceRun "1"
   ${EndIf}
-!macroend
-
-!macro ParseDParameter
-  ${GetParameters} $R0
-  StrLen $R1 $R0
-  IntOp $R1 $R1 - 2
-  StrCpy $R2 0
-  ${DoWhile} $R2 <= $R1
-    StrCpy $R3 $R0 3 $R2
-    ${If} $R3 == "/D="
-    ${OrIf} $R3 == "/d="
-      IntOp $R2 $R2 + 3
-      StrCpy $INSTDIR $R0 "" $R2
-      ${Break}
-    ${EndIf}
-    IntOp $R2 $R2 + 1
-  ${Loop}
 !macroend
 
 !macro IsAppRunning outVar
@@ -177,13 +162,6 @@ Function .onInit
   !insertmacro ParseCommandLine
 
   ReadRegStr $prevInstallDir HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-  ${If} $prevInstallDir != ""
-    StrCpy $INSTDIR $prevInstallDir
-  ${Else}
-    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_FILENAME}"
-  ${EndIf}
-
-  !insertmacro ParseDParameter
 
   StrCpy $keepShortcuts "0"
   ${If} $isUpdated == "1"
@@ -256,10 +234,7 @@ Section "Uninstall"
   Delete "$INSTDIR\tabaaq.ico"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\${UNINSTALL_FILENAME}"
-  Delete "$INSTDIR\fonts\Inter-Regular.ttf"
-  Delete "$INSTDIR\fonts\Inter-Medium.ttf"
-  Delete "$INSTDIR\fonts\GeistMono-Regular.ttf"
-  Delete "$INSTDIR\fonts\Bullets.ttf"
+  Delete "$INSTDIR\fonts\*.ttf"
   RMDir "$INSTDIR\fonts"
   RMDir "$INSTDIR"
 

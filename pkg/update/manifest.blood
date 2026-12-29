@@ -224,13 +224,10 @@ pub fn version_from_filename(name: str) -> Option<semver.Version> {
     .Some(v)
 }
 
-/// Builds NSIS installer arguments matching `electron-updater`'s `NsisUpdater.doInstall`.
-pub fn nsis_install_args(opts: NsisOptions, install_dir: Option<str>) -> Vec<str> {
+/// Arguments for the installer, which finds the folder of the last install by itself.
+pub fn nsis_install_args(options: NsisOptions) -> Vec<str> {
     let args: Vec<str> = ["--updated"]
-    if opts.silent { args.push("/S") }
-    if opts.force_run { args.push("--force-run") }
-    if install_dir is .Some(dir) {
-        if !dir.is_empty() { args.push("/D=$dir") }
-    }
+    if options.silent { args.push("/S") }
+    if options.force_run { args.push("--force-run") }
     args
 }

@@ -1,6 +1,6 @@
 param(
   [string]$Version = "0.4.0",
-  [string]$Entry = "kit.gallery.main",
+  [string]$Entry = "desktop.main",
   [string]$OutDir = "dist-package\windows",
   [string]$ExePath = ""
 )
@@ -30,37 +30,7 @@ if (Test-Path $vcRuntime) {
 }
 
 $IcoPath = Join-Path $Stage "tabaaq.ico"
-$Sizes = @(16, 24, 32, 48, 64, 128, 256)
-$PngEntries = @()
-foreach ($s in $Sizes) {
-  $p = Join-Path $Root "apps\desktop\assets\prod\icons\${s}x${s}.png"
-  $bytes = [System.IO.File]::ReadAllBytes($p)
-  $PngEntries += [PSCustomObject]@{ Size = $s; Bytes = $bytes }
-}
-
-$fs = [System.IO.File]::Create($IcoPath)
-$bw = New-Object System.IO.BinaryWriter($fs)
-$bw.Write([uint16]0)
-$bw.Write([uint16]1)
-$bw.Write([uint16]$PngEntries.Count)
-$offset = 6 + 16 * $PngEntries.Count
-foreach ($e in $PngEntries) {
-  $dim = if ($e.Size -ge 256) { [byte]0 } else { [byte]$e.Size }
-  $bw.Write($dim)
-  $bw.Write($dim)
-  $bw.Write([byte]0)
-  $bw.Write([byte]0)
-  $bw.Write([uint16]1)
-  $bw.Write([uint16]32)
-  $bw.Write([uint32]$e.Bytes.Length)
-  $bw.Write([uint32]$offset)
-  $offset += $e.Bytes.Length
-}
-foreach ($e in $PngEntries) {
-  $bw.Write($e.Bytes)
-}
-$bw.Close()
-$fs.Close()
+Copy-Item (Join-Path $Root "pkg\desktop\icon.ico") $IcoPath -Force
 
 $SetupExe = Join-Path $OutDir "Tabaaq-Windows-$Version-Setup.exe"
 if (Test-Path $SetupExe) { Remove-Item $SetupExe -Force }

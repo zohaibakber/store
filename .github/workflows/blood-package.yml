@@ -16,7 +16,7 @@ on:
       entry:
         description: Blood entry to package
         required: true
-        default: "kit.gallery.main"
+        default: "desktop.main"
 
 permissions:
   contents: read
@@ -27,9 +27,11 @@ env:
   BLOOD_WIN_SHA256: "5A1B0C39C73243F5371D05E60F9F9880255F1D8E3B5069A86C4C77F4BF81B914"
   APPIMAGETOOL_VERSION: "1.9.1"
   APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+  WGPU_VERSION: "v29.0.1.1"
+  WGPU_SHA256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
   BLOOD_CPU: "x86-64"
   PKG_VERSION: ${{ github.event.inputs.version || '0.4.0' }}
-  PKG_ENTRY: ${{ github.event.inputs.entry || 'kit.gallery.main' }}
+  PKG_ENTRY: ${{ github.event.inputs.entry || 'desktop.main' }}
 
 jobs:
   linux:
@@ -38,14 +40,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Blood's ui needs Clang 19, which Ubuntu 22.04 only has from LLVM's own packages.
       - name: Install Linux build dependencies
         run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libharfbuzz-dev libfontconfig1-dev libfreetype6-dev libdbus-1-dev \
-            libvulkan1 fuse libfuse2 python3 squashfs-tools binutils curl ca-certificates
-          echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+            libvulkan1 mesa-vulkan-drivers xvfb imagemagick
+
+      - name: Install the graphics library
+        run: |
+          zip="$RUNNER_TEMP/wgpu.zip"
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/${WGPU_VERSION}/wgpu-linux-x86_64-release.zip" -o "$zip"
+          echo "${WGPU_SHA256}  ${zip}" | sha256sum -c -
+          unzip -q "$zip" -d "$RUNNER_TEMP/wgpu"
+          cc="$RUNNER_TEMP/wgpu-cc"
+          printf '#!/bin/sh\nexec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"%s/include" -L"%s/lib" "$@"\n' "$RUNNER_TEMP/wgpu" "$RUNNER_TEMP/wgpu" > "$cc"
+          chmod +x "$cc"
+          echo "BLOOD_CC=$cc" >> "$GITHUB_ENV"
+          echo "WGPU_NATIVE_SO=$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" >> "$GITHUB_ENV"
 
       - name: Install pinned Blood
         run: |
@@ -79,12 +95,30 @@ jobs:
           echo "Highest imported GLIBC symbol: ${glibc_max}"
           echo "Highest imported GLIBC symbol: \`${glibc_max}\` (built on \`ubuntu-22.04\`)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Open it
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          STORE_STUB: "1"
+          STORE_TIMING: "1"
+        run: |
+          export STORE_DATA_DIR="$RUNNER_TEMP/data"
+          mkdir -m 700 "$STORE_DATA_DIR"
+          Xvfb :7 -screen 0 1280x860x24 & sleep 2
+          DISPLAY=:7 dist-package/linux/Tabaaq-Linux-*.AppImage 2> app.log & app=$!
+          sleep 15
+          DISPLAY=:7 import -window root dist-package/linux/app.png
+          cat app.log
+          kill -0 $app
+          grep -q 'first frame' app.log
+          kill $app
+
       - uses: actions/upload-artifact@v7
         with:
           name: tabaaq-linux
           path: |
             dist-package/linux/*.AppImage
             dist-package/linux/latest-linux.yml
+            dist-package/linux/app.png
           retention-days: 7
 
   windows:

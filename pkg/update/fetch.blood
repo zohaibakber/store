@@ -76,7 +76,7 @@ priv fn map_http_error(err: http.ClientError, context: str) -> Error {
 }
 
 priv fn fetch_timeout() -> http.ClientTimeout {
-    http.ClientTimeout { connect_ms: 15_000, headers_ms: 30_000, total_ms: 300_000, idle_ms: 30_000 }
+    http.ClientTimeout { connect_ms: 15_000, headers_ms: 30_000, total_ms: 3_600_000, idle_ms: 30_000 }
 }
 
 priv fn manifest_timeout() -> http.ClientTimeout {
@@ -257,11 +257,8 @@ pub fn install_appimage(
         std.sys.IoError { .. } => fail .Io { message: "Could not replace AppImage atomically." },
     }
     if dest != current_appimage {
-        let removed = try { std.sys.Fs.remove(current_appimage)?; true } catch {
-            std.sys.IoError { kind: .NotFound, .. } => true,
-            std.sys.IoError { .. } => false,
-        }
-        let _ = removed
+        // A leftover old file only takes up space, and the new version is already in place.
+        std.sys.Fs.remove(current_appimage) catch { std.sys.IoError { .. } => () }
     }
     dest.clone()
 }

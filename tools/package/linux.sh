@@ -2,7 +2,7 @@
 set -euo pipefail
 
 VERSION="0.4.0"
-ENTRY="kit.gallery.main"
+ENTRY="desktop.main"
 OUT_DIR="dist-package/linux"
 WGPU_SO="${WGPU_NATIVE_SO:-/usr/local/lib/libwgpu_native.so}"
 BLOOD_BIN=""
