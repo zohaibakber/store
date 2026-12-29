@@ -1,0 +1,138 @@
+namespace adopt
+
+/// What writing a legacy replica into a new Blood database did.
+@derive(Copy, Eq, Show)
+pub enum WriteOutcome {
+    Adopted
+    AlreadyAdopted
+}
+
+/// Summary of what was written into a new Blood database.
+@derive(Copy, Eq, Show)
+pub struct Written {
+    pub outcome: WriteOutcome
+    pub is_local: bool
+    pub records_written: u64
+    pub outbox_written: u64
+    pub staff_written: u64
+    pub needs_snapshot: bool
+}
+
+priv fn has_outstanding(outbox: [LegacyOutbox]) -> bool {
+    for row in outbox {
+        if row.status is .Pending | .Accepted { return true }
+    }
+    false
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+}
+
+/// Writes `legacy` into the target Blood database in one transaction, or leaves nothing.
+/// Running again on a database that already holds adopted or replica state is a harmless no-op.
+pub fn write_legacy(source_label: str, legacy: LegacyReplica) -> Written needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let outstanding = has_outstanding(legacy.outbox.view_of())
+    let copy_records = legacy.state.is_local || (!outstanding && legacy.state.downloaded)
+    let coverage: replica.Coverage = if legacy.state.is_local {
+        .Downloaded
+    } else if copy_records {
+        .Downloaded
+    } else {
+        .NeedsSnapshot
+    }
+
+    sql.tx_write() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            if sql"SELECT 1 FROM adopted WHERE id = 1".scalar_opt<i64>()? is .Some(_) {
+                return Written {
+                    outcome: .AlreadyAdopted
+                    is_local: legacy.state.is_local
+                    records_written: 0
+                    outbox_written: 0
+                    staff_written: 0
+                    needs_snapshot: false
+                }
+            }
+            if sql"SELECT 1 FROM replica WHERE id = 1".scalar_opt<i64>()? is .Some(_) {
+                return Written {
+                    outcome: .AlreadyAdopted
+                    is_local: legacy.state.is_local
+                    records_written: 0
+                    outbox_written: 0
+                    staff_written: 0
+                    needs_snapshot: false
+                }
+            }
+
+            let s = legacy.state
+            let reg: i64 = if s.registered { 1 } else { 0 }
+            let verified: Option<u64> = if copy_records { s.verified_at } else { .None }
+            let _ = sql"""
+                INSERT INTO replica VALUES(1, ${s.organization_id}, ${s.user_id}, ${s.replica_id},
+                    ${s.epoch}, ${s.incarnation}, ${s.applied}, ${s.next_client_sequence},
+                    ${s.version}, $reg, ${s.announced_schema}, ${s.lowest_active_schema},
+                    $coverage, $verified)
+                """.exec()?
+
+            let records_written: u64 = 0
+            if copy_records {
+                for img in legacy.records {
+                    img.insert() catch {
+                        std.json.Bad { .. } => fail sql.Error.Decode,
+                        _ => ?,
+                    }
+                    records_written += 1
+                }
+            }
+
+            let outbox_written: u64 = 0
+            if !s.is_local {
+                for o in legacy.outbox {
+                    let sent_int: i64 = if o.sent { 1 } else { 0 }
+                    let _ = sql"""
+                        INSERT INTO outbox VALUES(${o.operation_id}, ${o.client_sequence}, ${o.status},
+                            ${o.payload_hash}, ${o.command_json}, $sent_int, ${o.commit_sequence}, ${o.result})
+                        """.exec()?
+                    outbox_written += 1
+                }
+            }
+
+            let staff_written: u64 = 0
+            for m in legacy.staff.members {
+                let active_int: i64 = if m.active { 1 } else { 0 }
+                let _ = sql"""
+                    INSERT INTO staff VALUES(${m.id}, ${m.name}, ${m.role}, ${m.pin_verifier},
+                        ${m.failed_attempts}, ${m.locked_until}, $active_int, ${m.created_at}, ${m.updated_at})
+                    """.exec()?
+                staff_written += 1
+            }
+            for st in legacy.staff.settings {
+                let _ = sql"""
+                    INSERT INTO staff_settings VALUES(${st.id}, ${st.auto_lock_minutes}, ${st.recovery_verifier},
+                        ${st.recovery_failed_attempts}, ${st.recovery_locked_until})
+                    """.exec()?
+            }
+            for ev in legacy.staff.events {
+                let _ = sql"""
+                    INSERT INTO staff_events VALUES(${ev.seq}, ${ev.at}, ${ev.kind},
+                        ${ev.actor_id}, ${ev.subject_id}, ${ev.from_staff_id})
+                    """.exec()?
+            }
+            for cs in legacy.staff.command_staff {
+                let _ = sql"INSERT INTO command_staff VALUES(${cs.operation_id}, ${cs.staff_id}, ${cs.at})".exec()?
+            }
+
+            let _ = sql"INSERT INTO adopted VALUES(1, $source_label, ${now_ms()})".exec()?
+
+            Written {
+                outcome: .Adopted
+                is_local: s.is_local
+                records_written
+                outbox_written
+                staff_written
+                needs_snapshot: coverage is .NeedsSnapshot
+            }
+        }
+    }?
+}
