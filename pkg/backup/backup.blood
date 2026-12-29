@@ -1,30 +1,22 @@
 namespace backup
 
 priv fn new_op_id() -> str needs { std.sys.Random } fails { Error } {
-    let u = try {
-        std.Uuid.v4()?
-    } catch {
+    let u = std.Uuid.v4() catch {
         _ => fail .Storage { detail: "A backup identifier could not be created." },
     }
     u.text().replace("-", "")
 }
 
 priv fn finalize_partial(partial: str, destination_path: str) -> Saved needs { std.sys.Fs, std.sys.Random } fails { Error } {
-    let key_res = try { std.crypto.SipKey.random()? }
-    let .Ok(key) = key_res else {
-        fail .BackupWriteFailed { detail: "The backup file could not be opened." }
-    }
-    let db = try {
-        bsqlite.Database.open_rw_with_key(partial, key)?
-    } catch {
+    let key = std.crypto.SipKey.random() catch {
         _ => fail .BackupWriteFailed { detail: "The backup file could not be opened." },
     }
-    let mode_res = try {
+    {
+        let db = bsqlite.Database.open_rw_with_key(partial, key) catch {
+            _ => fail .BackupWriteFailed { detail: "The backup file could not be opened." },
+        }
+        defer bsqlite.Database.close(move db)
         set_rollback_journal(mut db)?
-    }
-    bsqlite.Database.close(move db)
-    if mode_res is .Err(_) {
-        fail .Busy
     }
     remove_sidecars_quiet(partial)
     sync_file(partial)?
@@ -60,23 +52,11 @@ pub fn back_up(database_path: str, destination_path: str) -> Saved needs { sql.D
     }
     let op_id = new_op_id()?
     let partial = "$destination_path.$op_id.partial"
-    let copy_res: Option<()> = try {
-        sql.tx_write() { _tx =>
-            copy_db_snapshot(database_path, partial)?
-        }?
+    errdefer remove_with_sidecars(partial)
+    sql.tx_write() { _tx =>
+        copy_db_snapshot(database_path, partial)?
+    } catch {
+        _ => fail .BackupWriteFailed { detail: "The workspace could not be read for backup." },
     }
-    if copy_res is .None {
-        remove_with_sidecars(partial)
-        fail .BackupWriteFailed { detail: "The workspace could not be read for backup." }
-    }
-    let fin_res = try {
-        finalize_partial(partial, destination_path)?
-    }
-    match fin_res {
-        .Ok(saved) => saved,
-        .Err(err) => {
-            remove_with_sidecars(partial)
-            fail err
-        },
-    }
+    finalize_partial(partial, destination_path)?
 }

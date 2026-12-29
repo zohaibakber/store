@@ -24,9 +24,7 @@ priv fn write_intent(intent: RestoreIntent) needs { std.sys.Fs } fails { Error }
     let text = std.json.encode(intent)
     let jpath = journal_path(intent.database_path)
     let bytes: [u8] = text
-    try {
-        std.sys.Fs.write_durable(jpath, bytes, .Stable)?
-    } catch {
+    std.sys.Fs.write_durable(jpath, bytes, .Stable) catch {
         std.sys.IoError { .. } => fail .Storage { detail: JOURNAL_WRITE_ERROR },
     }
 }
@@ -64,26 +62,18 @@ pub fn stage(
     }
     let op_id = new_op_id()?
     let intent = new_intent(database_path, op_id)
-    let work_res = try {
-        let _ = copy_file(source_path, intent.staged_path)?
-        let backup = inspect(intent.staged_path, known)?
-        if backup.organization_id != expected_org || backup.user_id != expected_user {
-            fail .OrganizationBackup
-        }
-        let current = read_summary(database_path)?
-        Staged {
-            source_name: file_name_of(source_path)
-            intent: intent.clone()
-            current: current.counts
-            backup: backup.counts
-        }
+    errdefer remove_with_sidecars(intent.staged_path)
+    let _ = copy_file(source_path, intent.staged_path)?
+    let backup = inspect(intent.staged_path, known)?
+    if backup.organization_id != expected_org || backup.user_id != expected_user {
+        fail .OrganizationBackup
     }
-    match work_res {
-        .Ok(staged) => staged,
-        .Err(err) => {
-            remove_with_sidecars(intent.staged_path)
-            fail err
-        },
+    let current = read_summary(database_path)?
+    Staged {
+        source_name: file_name_of(source_path)
+        intent: intent.clone()
+        current: current.counts
+        backup: backup.counts
     }
 }
 
@@ -105,17 +95,12 @@ pub fn swap_files(intent: RestoreIntent) needs { std.sys.Fs } fails { Error } {
     detach_database_file(intent.database_path)?
     write_intent(intent)?
     rename_file(intent.database_path, intent.backup_path, "The current workspace could not be set aside.")?
-    let move_res = try {
-        rename_file(intent.staged_path, intent.database_path, "The backup could not be moved into place.")?
-    }
-    if move_res is .Err(err) {
-        let _ = try {
-            rename_file(intent.backup_path, intent.database_path, "The previous workspace could not be put back.")?
-        }
-        let _ = try {
-            sync_parent_dir(intent.database_path)?
-        }
-        fail err
+    rename_file(intent.staged_path, intent.database_path, "The backup could not be moved into place.") catch {
+        err => {
+            let _ = try rename_file(intent.backup_path, intent.database_path, "The previous workspace could not be put back.")
+            let _ = try sync_parent_dir(intent.database_path)
+            fail err
+        },
     }
     let verifying = RestoreIntent {
         operation_id: intent.operation_id.clone()
@@ -168,16 +153,8 @@ pub fn reconcile(database_path: str) -> ReconcileOutcome needs { std.sys.Fs } fa
     if !(file_exists(jpath)?) {
         return .Clean
     }
-    let text = try {
-        std.sys.Fs.read_text(jpath)?
-    } catch {
-        _ => fail .Storage { detail: INVALID_JOURNAL },
-    }
-    let intent = try {
-        std.json.decode<RestoreIntent>(text)?
-    } catch {
-        _ => fail .Storage { detail: INVALID_JOURNAL },
-    }
+    let text = std.sys.Fs.read_text(jpath) catch { _ => fail .Storage { detail: INVALID_JOURNAL } }
+    let intent = std.json.decode<RestoreIntent>(text) catch { _ => fail .Storage { detail: INVALID_JOURNAL } }
     let expected = new_intent(database_path, intent.operation_id)
     if intent.operation_id.is_empty()
         || intent.database_path != database_path
@@ -188,7 +165,7 @@ pub fn reconcile(database_path: str) -> ReconcileOutcome needs { std.sys.Fs } fa
     }
     match intent.phase {
         .Committed => {
-            let _ = try { finish_restore(intent)? }
+            let _ = try finish_restore(intent)
             .Clean
         },
         .Verifying => {
