@@ -383,6 +383,9 @@ priv fn builder_done(mut s: Builder, outcome: Outcome, m: Model, mut t: Turn) ->
     let waiting = std.mem.replace(mut s.waiting, .Nothing)
     if outcome is .Failed { message, .. } {
         t.toast(message)
+        if !s.created.is_empty() {
+            t.toast("${counted(s.created.len(), "draft order")} already created")
+        }
         return .Stay
     }
     let .Saved { id } = outcome else { return .Stay }

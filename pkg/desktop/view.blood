@@ -104,6 +104,8 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             if m.search is .Some(search) { search_draw(search, m, mut v) }
             recovery(m, mut v, t)
             kit.toasts(mut v, "toasts", m.toasts.view_of(), t, { id => .Dismiss(id) })
+        } else if !m.shop.switching && m.owner_was_reset {
+            recovery(m, mut v, t)
         }
     }
     watch_pointer(m, mut v)
@@ -116,7 +118,10 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
 }
 
 priv fn dialog_on_show(m: Model) -> Option<Dialog> {
-    if m.shop.switching || m.covered() { return .None }
+    if m.shop.switching { return .None }
+    if m.covered() {
+        return if m.owner_was_reset && !m.recovery_code.is_empty() { .Some(.Recovery) } else { .None }
+    }
     if !m.recovery_code.is_empty() {
         .Some(.Recovery)
     } else if m.search is .Some(_) {

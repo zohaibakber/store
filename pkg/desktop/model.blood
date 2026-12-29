@@ -203,14 +203,17 @@ priv fn Model.apply_gate(mut m: Model, state: staff.State) {
     m.gate = .Some(state.clone())
     if locked && (first || !was_covered) {
         m.arrive()
-        m.recovery_code = ""
         m.toasts.clear()
         m.slots.retain({ slot => slot.read is .Gate || slot.read is .Account })
     }
     if state is .Unlocked { actor, .. } {
         let id: str = "${actor.id}"
-        // Whoever takes over at the counter starts on their own page.
-        if was_covered && !first && m.settled != id { m.history.go(landing(actor.role)) }
+        // Whoever takes over at the counter starts on their own page and never sees another person's recovery code.
+        if was_covered && !first && m.settled != id {
+            m.recovery_code = ""
+            m.owner_was_reset = false
+            m.history.go(landing(actor.role))
+        }
         m.settled = move id
     }
     if !locked && was_covered { m.arrive() }
