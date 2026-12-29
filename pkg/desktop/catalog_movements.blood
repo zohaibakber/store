@@ -37,7 +37,7 @@ pub fn movements_card(s: ProductPage, m: Model, mut v: ui.View<Msg>, t: kit.Them
                     kit.Column { title: "Date", width: 120.0 }
                     kit.Column { title: "Type", width: 112.0 }
                     kit.Column { title: "Quantity", width: 136.0, numeric: true }
-                    kit.Column { title: "Reference", numeric: true }
+                    kit.Column { title: "Reference" }
                 ]
                 v.col("rows", ui.Box { h: .Fill }) { mut v =>
                     kit.table(mut v, "table", "Recent movements", kit.Blank { icon: .Package, title: "", detail: "" }, cols, count, s.movements, w - 2.0, t,

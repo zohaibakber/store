@@ -160,7 +160,7 @@ priv fn catalog_ask(mut s: ProductList, move next: ProductsQuery, m: Model, mut 
     if answered(m, s.query) { s.prior = .Some(copy_query(s.query)) }
     s.query = next
     s.table = kit.TableState {}
-    t.stay(route_of(s.query))
+    t.replace(route_of(s.query))
 }
 
 /// Asks the same question with one thing changed, from the first page.
@@ -240,7 +240,7 @@ pub fn products_update(mut s: ProductList, msg: ProductListMsg, m: Model, mut t:
             s.keystrokes += 1
             catalog_again(mut s, m, mut t) { mut q => q.search = "" }
         }
-        .FocusSearch(at) => t.look(at)
+        .FocusSearch(at) => t.focus(at)
         .Sort(column) => {
             let .Some(sort) = sort_of_column(column) else { return }
             let next: (inventory.ProductSort, bool) = if s.query.sort != sort {

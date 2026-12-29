@@ -74,20 +74,19 @@ priv fn new_sheet(found: ProductShown, batch: str) -> StockSheet {
     StockSheet { batch: .None, tracks_packs: found.tracks_packs, today: found.today, number: "", expiry: ExpiryField.start(.None), packs: "", units: "" }
 }
 
-/// The sheet the route asked for, once the product is known.
-pub fn product_dialog_on_show(s: ProductPage, m: Model) -> Option<StockSheet> {
-    if !(s.dialog is .WantStock) || !m.permits(.ManageStock) { return .None }
-    if m.answer(product_read(s)) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
-        return .Some(new_sheet(product, ""))
+/// Opens the sheet the route asked for, once the product is known.
+pub fn product_page_answered(mut s: ProductPage, m: Model, mut t: Turn) {
+    if s.dialog is .WantStock && m.answer(product_read(s)) is .Some(.Catalog(.Product(_))) {
+        s.dialog = .Closed
+        open_sheet(mut s, m, "", mut t)
     }
-    .None
 }
 
 priv fn open_sheet(mut s: ProductPage, m: Model, batch: str, mut t: Turn) {
     if !m.permits(.ManageStock) { return }
     if m.answer(product_read(s)) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
         let sheet = new_sheet(product, batch)
-        t.look(stock_focus(sheet))
+        t.focus(stock_focus(sheet))
         s.dialog = .Stock(move sheet)
         s.busy = false
     }
@@ -96,44 +95,33 @@ priv fn open_sheet(mut s: ProductPage, m: Model, batch: str, mut t: Turn) {
 priv fn close_dialog(mut s: ProductPage, mut t: Turn) {
     s.dialog = .Closed
     s.busy = false
-    t.stay(.Product { product_id: s.id.clone(), add_stock: false })
+    t.replace(.Product { product_id: s.id.clone(), add_stock: false })
 }
 
-/// The sheet in `s`, made from the route's request if it had not been touched yet.
-priv fn take_sheet(mut s: ProductPage, m: Model) -> Option<StockSheet> {
-    match std.mem.replace(mut s.dialog, .Closed) {
-        .Stock(sheet) => .Some(sheet)
-        .WantStock => {
-            s.dialog = .WantStock
-            product_dialog_on_show(s, m)
-        }
-        other => {
-            s.dialog = move other
-            .None
-        }
-    }
-}
-
-priv fn save_stock(mut s: ProductPage, m: Model, mut t: Turn) {
+priv fn save_stock(mut s: ProductPage, mut t: Turn) {
     if s.busy { return }
-    let .Some(sheet) = take_sheet(mut s, m) else { return }
-    let sheet = move sheet
-    if stock_submit(mut sheet) is .Some(entry) {
-        let adding = sheet.batch is .None
-        s.saying = if adding {
-            if sheet.tracks_packs { "Batch added" } else { "Stock added" }
-        } else if sheet.tracks_packs {
-            "Batch updated"
-        } else {
-            "Stock updated"
+    match std.mem.replace(mut s.dialog, .Closed) {
+        .Stock(sheet) => {
+            let sheet = move sheet
+            if stock_submit(mut sheet) is .Some(entry) {
+                let adding = sheet.batch is .None
+                s.saying = if adding {
+                    if sheet.tracks_packs { "Batch added" } else { "Stock added" }
+                } else if sheet.tracks_packs {
+                    "Batch updated"
+                } else {
+                    "Stock updated"
+                }
+                match sheet.batch {
+                    .Some(batch) => t.run(.Catalog(.UpdateBatch { id: shop.Id.new(batch), entry: move entry }))
+                    .None => t.run(.Catalog(.CreateBatch { product: shop.Id.new(s.id), entry: move entry }))
+                }
+                s.busy = true
+            }
+            s.dialog = .Stock(move sheet)
         }
-        match sheet.batch {
-            .Some(batch) => t.run(.Catalog(.UpdateBatch { id: shop.Id.new(batch), entry: move entry }))
-            .None => t.run(.Catalog(.CreateBatch { product: shop.Id.new(s.id), entry: move entry }))
-        }
-        s.busy = true
+        other => s.dialog = move other
     }
-    s.dialog = .Stock(move sheet)
 }
 
 pub fn product_page_update(mut s: ProductPage, msg: ProductPageMsg, m: Model, mut t: Turn) {
@@ -143,13 +131,15 @@ pub fn product_page_update(mut s: ProductPage, msg: ProductPageMsg, m: Model, mu
         .EditBatch(batch) => open_sheet(mut s, m, batch, mut t)
         .Back => t.go(products())
         .Close => close_dialog(mut s, mut t)
-        .Save => save_stock(mut s, m, mut t)
+        .Save => save_stock(mut s, mut t)
         .Stock(own) => {
-            let sheet = take_sheet(mut s, m)
-            if sheet is .Some(open) {
-                let open = move open
-                stock_update(mut open, own)
-                s.dialog = .Stock(move open)
+            match std.mem.replace(mut s.dialog, .Closed) {
+                .Stock(sheet) => {
+                    let sheet = move sheet
+                    stock_update(mut sheet, own)
+                    s.dialog = .Stock(move sheet)
+                }
+                other => s.dialog = move other
             }
         }
         .Delete => {
@@ -216,26 +206,24 @@ pub fn product_page_done(mut s: ProductPage, outcome: Outcome, _m: Model, mut t:
     t.toast(s.saying)
     if !s.deleted.is_empty() {
         t.go(products())
-    } else if s.dialog is .Stock(_) || s.dialog is .WantStock {
+    } else if s.dialog is .Stock(_) {
         close_dialog(mut s, mut t)
     }
 }
 
-pub fn product_page_focus(s: ProductPage, m: Model) -> Option<ui.Id> {
+pub fn product_page_focus(s: ProductPage, _m: Model) -> Option<ui.Id> {
     match s.dialog {
         .Closed => .None
         .Delete => .Some(panel_id(.Confirm).child("cancel").child("action"))
         .Stock(sheet) => .Some(stock_focus(sheet))
-        .WantStock => {
-            if product_dialog_on_show(s, m) is .Some(sheet) { .Some(stock_focus(sheet)) } else { .None }
-        }
+        .WantStock => .None
     }
 }
 
 pub fn product_page_dialog(s: ProductPage) -> Option<Dialog> {
     match s.dialog {
         .Delete => .Some(.Confirm)
-        .Stock(_) | .WantStock => .Some(.Form)
-        .Closed => .None
+        .Stock(_) => .Some(.Form)
+        .Closed | .WantStock => .None
     }
 }

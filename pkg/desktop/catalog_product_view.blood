@@ -169,7 +169,7 @@ pub fn product_page_overlay(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
     let .Some(.Catalog(.Product(found))) = m.answer(read) else { return }
     let .Some(product) = found else { return }
     match s.dialog {
-        .Closed => {}
+        .Closed | .WantStock => {}
         .Delete => {
             kit.dialog(mut v, Dialog.Confirm.key(), "Delete product?", t, to_product(.Close)) { mut v =>
                 let detail = if product.has_stock {
@@ -183,9 +183,6 @@ pub fn product_page_overlay(s: ProductPage, m: Model, mut v: ui.View<Msg>) {
             }
         }
         .Stock(sheet) => stock_panel(sheet, s.busy, mut v, t)
-        .WantStock => {
-            if product_dialog_on_show(s, m) is .Some(sheet) { stock_panel(sheet, false, mut v, t) }
-        }
     }
 }
 

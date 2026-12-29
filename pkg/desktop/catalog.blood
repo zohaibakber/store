@@ -125,6 +125,18 @@ pub fn catalog_done(mut s: CatalogScreen, outcome: Outcome, m: Model, mut t: Tur
     }
 }
 
+pub fn catalog_answered(mut s: CatalogScreen, m: Model, mut t: Turn) {
+    let now = std.mem.replace(mut s, .Gone)
+    s = match move now {
+        .Product(x) => {
+            let x = move x
+            product_page_answered(mut x, m, mut t)
+            .Product(x)
+        }
+        other => other
+    }
+}
+
 pub fn catalog_reads(s: CatalogScreen) -> Vec<Read> {
     match s {
         .Gone => []

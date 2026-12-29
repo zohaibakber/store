@@ -62,8 +62,8 @@ pub fn stock_submit(mut s: StockSheet) -> Option<StockEntry> {
 pub fn stock_update(mut s: StockSheet, msg: StockMsg) {
     match msg {
         .Number(text) => s.number = text.clone()
-        .Packs(text) => s.packs = text.clone()
-        .Units(text) => s.units = text.clone()
+        .Packs(text) => s.packs = digits(text, 9)
+        .Units(text) => s.units = digits(text, 9)
         .Expiry(own) => expiry_update(mut s.expiry, own, s.today)
     }
 }

@@ -212,6 +212,11 @@ pub fn screen_answered(move state: ScreenState, m: Model, mut drafts: SaleDrafts
             sales_answered(mut s, m, mut drafts, mut t)
             .Sales(s)
         }
+        .Catalog(s) => {
+            let s = move s
+            catalog_answered(mut s, m, mut t)
+            .Catalog(s)
+        }
         other => other
     }
 }
