@@ -15,6 +15,7 @@ export interface Previous {
 const manifest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
+      organization: Schema.String,
       counts: Schema.Array(Schema.Natural),
       digest: Schema.String,
       changes: Schema.Natural,
@@ -70,6 +71,7 @@ export class Copy {
       if (phase !== "copy") return true;
       if (expected === null) {
         const frozen = await previous.freeze(token);
+        requireCopy(frozen.organization === this.organization, "Wrong source");
         this.db.exec("UPDATE edge_copy SET expected=?", JSON.stringify(frozen));
         return false;
       }
@@ -94,6 +96,7 @@ export class Copy {
         return false;
       }
       const frozen = manifest(expected);
+      requireCopy(frozen.organization === this.organization, "Wrong source");
       for (const [index, name] of destinations.entries()) {
         requireCopy(
           this.db.exec(`SELECT count(*) n FROM ${name}`).one().n === frozen.counts[index],

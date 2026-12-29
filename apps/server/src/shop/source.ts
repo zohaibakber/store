@@ -95,6 +95,7 @@ export interface Chunk {
   total: number | null;
 }
 export interface Manifest {
+  organization: string;
   counts: number[];
   digest: string;
   changes: number;
@@ -145,6 +146,7 @@ export class Source {
         "Unsupported replica flags",
       );
       return {
+        organization: this.organization,
         counts: tables.map((t) =>
           Number(this.db.exec(`SELECT count(*) n FROM ${t.source}`).one().n),
         ),
