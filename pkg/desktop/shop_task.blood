@@ -448,7 +448,7 @@ priv fn serve(io: ShopIo, path: str, kind: ShopKind, number: u64, sign_in: bool,
     let stocked = if kind == .Local { ((try all_rows()).ok() ?? 0) > 0 } else { local.rows > 0 }
     let first_sync = false
     if kind == .Organization {
-        let _: Option<()> = try { first_sync = replica.position()?.coverage is .Empty }
+        let _: Option<()> = try { first_sync = replica.position()?.awaits_records() }
     }
     let seen: Option<str> = (try kept("rejections-seen")).ok() ?? Option<str>.None
     let serving = Serving {

@@ -227,6 +227,11 @@ priv fn contiguous(frame: authority.Frame, cursor: u64) -> bool {
     next == to_commit_sequence.n + 1
 }
 
+/// The server answered, so this device is signed in.
+pub fn Machine.admitted(mut m: Machine) {
+    if m.problem == .Some(.RecoveryRequired { message: SIGN_IN }) { m.problem = .None }
+}
+
 pub fn Machine.fail(mut m: Machine, failure: Failure, t: Sample) {
     match failure {
         .SignedOut => {

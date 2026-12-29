@@ -20,7 +20,7 @@ pub struct Status {
     pub live: bool
     pub last_caught_up_at: Option<u64>
     pub pending: u64
-    /// Nothing has arrived from the server yet.
+    /// The server's records have yet to arrive for the first time.
     pub first_sync_pending: bool
 }
 

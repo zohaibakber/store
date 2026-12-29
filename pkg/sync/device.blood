@@ -125,6 +125,7 @@ priv fn prepare(mut d: Device, t: Sample) -> Work needs { sql.Db } fails { repli
 }
 
 priv fn receive(mut d: Device, request: Request, reply: Reply, t: Sample) -> Option<replica.Notice> needs { sql.Db, std.sys.Clock } fails { replica.Error, sql.Error } {
+    if !(reply is .Failed(_)) { d.machine.admitted() }
     match reply {
         .Failed(failure) => return refused(mut d, request, failure_of(failure), t)?,
         .Registered(r) => {

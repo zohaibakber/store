@@ -57,7 +57,7 @@ priv fn report(mut d: Device, refreshing: bool) needs { sql.Db, Observer } {
     let position: Option<replica.Position> = try replica.position()
     if position is .Some(p) {
         status.pending = p.pending
-        status.first_sync_pending = p.coverage is .Empty
+        status.first_sync_pending = p.awaits_records()
     }
     if d.reported != .Some(status.clone()) {
         d.reported = .Some(status.clone())

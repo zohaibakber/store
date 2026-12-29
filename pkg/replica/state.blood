@@ -44,6 +44,11 @@ pub struct Position {
     pub version: u64
 }
 
+/// The server's records have yet to arrive for the first time.
+pub fn Position.awaits_records(p: Position) -> bool {
+    p.coverage is .Empty || (p.coverage is .NeedsSnapshot && p.cursor.n == 0)
+}
+
 @derive(Eq, Show, sql.Row)
 priv struct State {
     priv organization_id: shop.Id<shop.Organization>
