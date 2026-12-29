@@ -1,0 +1,117 @@
+namespace desktop
+
+/// Who the sales on show belong to: empty while this device has no PINs.
+pub fn sale_owner(m: Model) -> str {
+    match m.gate {
+        .Some(.Unlocked { actor, .. }) => "${actor.id}"
+        _ => ""
+    }
+}
+
+priv struct SaleRow {
+    priv line: SaleLine
+    /// `.None` while it is read, or once the product is gone.
+    priv product: Option<inventory.Product>
+    priv loading: bool
+    priv error: Option<str>
+    priv price: str
+    priv total: Option<shop.Money>
+}
+
+/// A draft with what its lines cost and what is wrong with them, from the products as read now.
+priv struct Sheet {
+    priv rows: Vec<SaleRow>
+    priv subtotal: u64
+    priv total: u64
+    priv units: u64
+    priv valid_discount: bool
+    priv ready: bool
+}
+
+priv fn sale_product(m: Model, id: str) -> (Option<inventory.Product>, bool) {
+    match m.answer(.Products { ids: [shop.Id.new(id)] }) {
+        .Some(.Products(found)) => {
+            if found.is_empty() { (.None, false) } else { (.Some(found[0].clone()), false) }
+        }
+        _ => (.None, true)
+    }
+}
+
+priv fn sale_measure(line: SaleLine) -> shop.Measure { if line.pack { .Pack } else { .Unit } }
+
+priv fn sale_suggested(product: inventory.Product, pack: bool) -> str {
+    let measure: shop.Measure = if pack { .Pack } else { .Unit }
+    match inventory.suggested_price(product.product.entity, measure) {
+        .Some(price) => inventory.rupees_text(price)
+        .None => ""
+    }
+}
+
+priv fn sale_entry(line: SaleLine, price: str) -> inventory.SaleEntry {
+    let batch: Option<shop.Id<shop.Batch>> = if line.batch.is_empty() { .None } else { .Some(shop.Id.new(line.batch)) }
+    inventory.SaleEntry { product_id: shop.Id.new(line.product), batch_id: batch, quantity: line.quantity.clone(), measure: sale_measure(line), price: price.clone() }
+}
+
+priv fn sale_line_row(m: Model, line: SaleLine, discount: str) -> SaleRow {
+    let (product, loading) = sale_product(m, line.product)
+    let price = match line.price {
+        .Some(typed) => typed.clone()
+        .None => if product is .Some(p) { sale_suggested(p, line.pack) } else { "" }
+    }
+    let entry = sale_entry(line, price)
+    let error: Option<str> = match product {
+        .Some(p) => entry.error(p)
+        .None => .Some(if loading { "Loading" } else { "Product no longer available" })
+    }
+    let total: Option<shop.Money> = if product is .Some(_) { entry.total(discount) } else { .None }
+    SaleRow { line: line.clone(), product, loading, error, price, total }
+}
+
+priv fn sale_sheet(m: Model, draft: SaleDraft) -> Sheet {
+    let sheet = Sheet { rows: [], subtotal: 0, total: 0, units: 0, valid_discount: inventory.valid_discount(draft.discount), ready: false }
+    let ready = !draft.lines.is_empty()
+    for line in draft.lines {
+        let row = sale_line_row(m, line, draft.discount)
+        if row.error is .Some(_) { ready = false }
+        if row.total is .Some(total) { sheet.total += total.paisa }
+        if row.product is .Some(p) {
+            if sale_entry(line, row.price).total("0") is .Some(full) { sheet.subtotal += full.paisa }
+            let per: u64 = if line.pack { p.product.entity.units_per_pack.n } else { 1 }
+            sheet.units += (inventory.parse_count(line.quantity) ?? 0) * per
+        }
+        sheet.rows.push(move row)
+    }
+    sheet.ready = ready && sheet.valid_discount
+    sheet
+}
+
+priv fn sale_money(paisa: u64) -> str { shop.format_price(.Some(shop.Money { paisa })) }
+
+priv fn sale_counted(n: u64, word: str) -> str {
+    "${shop.format_count(n.to_i64())} $word${if n == 1 { "" } else { "s" }}"
+}
+
+/// `3*name` or `3x name` asks for three.
+priv fn sale_query(input: str) -> (u64, str) {
+    let text = input.trim()
+    let digits: u64 = 0
+    while digits < text.len() && digits < 4 && text.byte(digits) >= '0' && text.byte(digits) <= '9' { digits += 1 }
+    if digits == 0 { return (1, text.clone()) }
+    let head: view str = text[0..digits]
+    let quantity = inventory.parse_count("$head") ?? 0
+    let tail: view str = text[digits..]
+    let rest = tail.trim()
+    let after: Option<u64> = if rest.starts_with("*") {
+        .Some(1)
+    } else if rest.starts_with("x") || rest.starts_with("X") || rest.starts_with("×") {
+        let width: u64 = if rest.starts_with("×") { "×".len() } else { 1 }
+        let next: view str = rest[width..]
+        if next.is_empty() || next.byte(0) == ' ' || next.byte(0) == '\t' { .Some(width) } else { .None }
+    } else {
+        .None
+    }
+    let .Some(skip) = after else { return (1, text.clone()) }
+    if quantity < 1 { return (1, text.clone()) }
+    let term: view str = rest[skip..]
+    (quantity, term.trim().clone())
+}
