@@ -3,8 +3,10 @@
 #define _UNICODE
 #include <windows.h>
 #include <commdlg.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <winspool.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,6 +25,10 @@ static wchar_t *utf8_to_wide(const uint8_t *src, size_t len) {
         return NULL;
     }
     buf[need] = L'\0';
+    if (wcslen(buf) != (size_t)need) {
+        free(buf);
+        return NULL;
+    }
     return buf;
 }
 
@@ -30,14 +36,26 @@ static int32_t wide_to_utf8_out(const wchar_t *wstr, uint8_t *out, size_t out_ca
     if (!out_len) return -1;
     *out_len = 0;
     if (!wstr || wstr[0] == L'\0') return 0;
-    int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wstr, -1, NULL, 0, NULL, NULL);
-    if (need <= 1) return -1;
-    size_t bytes = (size_t)(need - 1);
+    size_t wlen = wcslen(wstr);
+    if (wlen > 0x7FFFFFFFu) return -1;
+    int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wstr, (int)wlen, NULL, 0, NULL, NULL);
+    if (need <= 0) return -1;
+    size_t bytes = (size_t)need;
     *out_len = bytes;
     if (!out || out_cap < bytes) return -2;
-    int got = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wstr, -1, (char *)out, (int)out_cap, NULL, NULL);
-    if (got <= 0) return -1;
+    int got = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wstr, (int)wlen, (char *)out, (int)bytes, NULL, NULL);
+    if (got != need) return -1;
     return 1;
+}
+
+HWND platform_win_own_foreground_hwnd(void) {
+    HWND fg = GetForegroundWindow();
+    if (fg) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId()) return fg;
+    }
+    return GetActiveWindow();
 }
 
 static wchar_t *build_filter_wide(const uint8_t *ext, size_t ext_len) {
@@ -45,9 +63,8 @@ static wchar_t *build_filter_wide(const uint8_t *ext, size_t ext_len) {
     wchar_t *wext = utf8_to_wide(ext, ext_len);
     if (!wext) return NULL;
     size_t elen = wcslen(wext);
-    // Pattern: "*.<ext>\0*.<ext>\0All files (*.*)\0*.*\0\0"
     const wchar_t *all = L"All files (*.*)\0*.*\0";
-    size_t all_len = 20; // trailing double-NUL terminator comes from +1 in calloc
+    size_t all_len = 20;
     size_t total = (2 + elen + 1) + (2 + elen + 1) + all_len + 1;
     wchar_t *flt = (wchar_t *)calloc(total, sizeof(wchar_t));
     if (!flt) {
@@ -67,7 +84,10 @@ static wchar_t *build_filter_wide(const uint8_t *ext, size_t ext_len) {
 int32_t platform_win_open_url(const uint8_t *url, size_t len) {
     wchar_t *wurl = utf8_to_wide(url, len);
     if (!wurl) return -1;
-    HINSTANCE res = ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool need_uninit = SUCCEEDED(hr);
+    HINSTANCE res = ShellExecuteW(platform_win_own_foreground_hwnd(), L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+    if (need_uninit) CoUninitialize();
     free(wurl);
     return ((INT_PTR)res > 32) ? 0 : -1;
 }
@@ -83,27 +103,38 @@ int32_t platform_win_open_file(
     wchar_t *wtitle = utf8_to_wide(title, title_len);
     wchar_t *wdir = utf8_to_wide(dir, dir_len);
     wchar_t *wflt = build_filter_wide(ext, ext_len);
-    wchar_t file_buf[4096];
-    file_buf[0] = L'\0';
+    wchar_t *file_buf = (wchar_t *)calloc(32768u, sizeof(wchar_t));
+    if (!file_buf) {
+        free(wtitle);
+        free(wdir);
+        free(wflt);
+        return -1;
+    }
 
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = platform_win_own_foreground_hwnd();
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = (DWORD)(sizeof(file_buf) / sizeof(file_buf[0]));
+    ofn.nMaxFile = 32768u;
     ofn.lpstrTitle = wtitle;
     ofn.lpstrInitialDir = wdir;
     ofn.lpstrFilter = wflt;
     ofn.nFilterIndex = wflt ? 1u : 0u;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool need_uninit = SUCCEEDED(hr);
     BOOL ok = GetOpenFileNameW(&ofn);
     DWORD err = ok ? 0u : CommDlgExtendedError();
+    if (need_uninit) CoUninitialize();
+
     free(wtitle);
     free(wdir);
     free(wflt);
-    if (!ok) return (err == 0u) ? 0 : -1;
-    return wide_to_utf8_out(file_buf, out, out_cap, out_len);
+    int32_t rc = ok ? wide_to_utf8_out(file_buf, out, out_cap, out_len) : ((err == 0u) ? 0 : -1);
+    free(file_buf);
+    return rc;
 }
 
 int32_t platform_win_save_file(
@@ -120,13 +151,18 @@ int32_t platform_win_save_file(
     wchar_t *wname = utf8_to_wide(name, name_len);
     wchar_t *wext = utf8_to_wide(ext, ext_len);
     wchar_t *wflt = build_filter_wide(ext, ext_len);
-    wchar_t file_buf[4096];
-    file_buf[0] = L'\0';
+    wchar_t *file_buf = (wchar_t *)calloc(32768u, sizeof(wchar_t));
+    if (!file_buf) {
+        free(wtitle);
+        free(wdir);
+        free(wname);
+        free(wext);
+        free(wflt);
+        return -1;
+    }
     if (wname) {
         size_t nlen = wcslen(wname);
-        if (nlen >= sizeof(file_buf) / sizeof(file_buf[0])) {
-            nlen = (sizeof(file_buf) / sizeof(file_buf[0])) - 1u;
-        }
+        if (nlen >= 32768u) nlen = 32767u;
         memcpy(file_buf, wname, nlen * sizeof(wchar_t));
         file_buf[nlen] = L'\0';
     }
@@ -134,24 +170,30 @@ int32_t platform_win_save_file(
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = platform_win_own_foreground_hwnd();
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = (DWORD)(sizeof(file_buf) / sizeof(file_buf[0]));
+    ofn.nMaxFile = 32768u;
     ofn.lpstrTitle = wtitle;
     ofn.lpstrInitialDir = wdir;
     ofn.lpstrFilter = wflt;
     ofn.lpstrDefExt = wext;
     ofn.nFilterIndex = wflt ? 1u : 0u;
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool need_uninit = SUCCEEDED(hr);
     BOOL ok = GetSaveFileNameW(&ofn);
     DWORD err = ok ? 0u : CommDlgExtendedError();
+    if (need_uninit) CoUninitialize();
+
     free(wtitle);
     free(wdir);
     free(wname);
     free(wext);
     free(wflt);
-    if (!ok) return (err == 0u) ? 0 : -1;
-    return wide_to_utf8_out(file_buf, out, out_cap, out_len);
+    int32_t rc = ok ? wide_to_utf8_out(file_buf, out, out_cap, out_len) : ((err == 0u) ? 0 : -1);
+    free(file_buf);
+    return rc;
 }
 
 int32_t platform_win_list_printers(uint8_t *out, size_t out_cap, size_t *out_len) {
@@ -175,13 +217,22 @@ int32_t platform_win_list_printers(uint8_t *out, size_t out_cap, size_t *out_len
     for (DWORD i = 0; i < returned; i++) {
         const wchar_t *pname = infos[i].pPrinterName;
         if (!pname || pname[0] == L'\0') continue;
-        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pname, -1, NULL, 0, NULL, NULL);
-        if (n <= 1) continue;
-        size_t bytes = (size_t)(n - 1);
+        size_t wlen = wcslen(pname);
+        if (wlen > 0x7FFFFFFFu) continue;
+        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pname, (int)wlen, NULL, 0, NULL, NULL);
+        if (n <= 0) continue;
+        size_t bytes = (size_t)n;
         size_t sep = (pos > 0) ? 1u : 0u;
         if (out && !overflow && pos + sep + bytes <= out_cap) {
             if (sep) out[pos] = (uint8_t)'\n';
-            WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pname, -1, (char *)(out + pos + sep), (int)(out_cap - pos - sep), NULL, NULL);
+            int got = WideCharToMultiByte(
+                CP_UTF8, WC_ERR_INVALID_CHARS, pname, (int)wlen,
+                (char *)(out + pos + sep), (int)bytes, NULL, NULL
+            );
+            if (got != n) {
+                free(buf);
+                return -1;
+            }
         } else {
             overflow = 1;
         }

@@ -1,0 +1,143 @@
+namespace desktop
+
+/// Where a lane's answers go: the queue the window drains, and the window to wake, 0 until it opens.
+pub struct Outbox {
+    pub queue: std.sync.Channel<Msg>,
+    pub window: std.sync.Atomic<u64>,
+}
+
+priv fn post(out: Outbox, move msg: Msg) needs { kit.WindowInbox } {
+    let _ = out.queue.try_send(move msg)
+    let _ = kit.wake(out.window.load(.SeqCst))
+}
+
+/// Answers reads, one at a time, until the queue is closed.
+pub fn read_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs { sql.Db, staff.Gate, std.sys.Clock, kit.WindowInbox, std.sys.Fs } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        if job is .Read { ticket, read } {
+            post(out, .Answered { ticket, answer: answer(read, files) })
+        }
+    }
+}
+
+priv fn answer(read: Read, files: Files) -> Answer needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Fs } {
+    match read {
+        .Gate => try {
+            .Gate(staff.staff_state()?)
+        } catch {
+            e => .Failed("Could not read this device's data. $e")
+        },
+        .StaffEvents => try {
+            let now = std.sys.Clock.wall()
+            let lines: Vec<ActivityLine> = []
+            for event in staff.staff_events()? {
+                let when = worded(event.at, now)
+                lines.push(ActivityLine { event: event.clone(), when })
+            }
+            .StaffEvents(lines)
+        } catch {
+            e => .Failed("Could not read recent activity. $e")
+        },
+        .Account => .Account(files.profile()),
+    }
+}
+
+/// Runs commands in the order they were given. Closing the queue lets the ones already in it finish,
+/// so no accepted write is lost when the window closes.
+pub fn write_lane(jobs: std.sync.Channel<Job>, out: Outbox, files: Files) needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, kit.WindowInbox, std.sys.Fs } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => break }
+        if job is .Run { epoch, command } {
+            let changed = command.invalidates()
+            let outcome = run_command(command, files)
+            post(out, .Done { epoch, outcome, changed })
+        }
+    }
+}
+
+priv fn run_command(command: Command, files: Files) -> Outcome needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    try {
+        apply(command, files)?
+    } catch {
+        staff.Error.Refused(r) => .Failed { message: refusal_copy(r), retry_after_ms: r.retry_after_ms ?? 0 }
+        staff.Error.Storage(_) | staff.Error.Random(_) | staff.Error.UnreadableVerifier => .Failed { message: "Something went wrong. Try again.", retry_after_ms: 0 }
+    }
+}
+
+priv fn refused(reason: staff.RefusalReason) -> staff.Error { .Refused(staff.Refusal.of(reason)) }
+
+priv fn apply(command: Command, files: Files) -> Outcome needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { staff.Error } {
+    match command {
+        .Unlock { id, pin } => {
+            let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
+            let _ = staff.unlock(staff.Id.new(id), digits)?
+            .Done
+        }
+        .Lock => {
+            staff.lock()
+            .Done
+        }
+        .SetUpOwner { name, pin } => {
+            let parsed = staff.Name.parse(name) ?? fail refused(.UnknownStaff)
+            let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
+            .RecoveryCode(staff.set_up_owner(parsed, digits)?)
+        }
+        .AddStaff { name, role, pin } => {
+            let parsed = staff.Name.parse(name) ?? fail refused(.UnknownStaff)
+            let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
+            let _ = staff.add_staff(parsed, role, digits)?
+            .Done
+        }
+        .UpdateStaff { id, name, role, pin } => {
+            let parsed = staff.Name.parse(name) ?? fail refused(.UnknownStaff)
+            let _ = staff.update_staff(staff.Id.new(id), parsed, role, staff.Pin.parse(pin))?
+            .Done
+        }
+        .RemoveStaff { id } => {
+            staff.remove_staff(staff.Id.new(id))?
+            .Done
+        }
+        .TurnOffStaff => {
+            staff.turn_off_staff()?
+            .Done
+        }
+        .RecoverOwner { code, pin } => {
+            let parsed = staff.RecoveryCode.parse(code) ?? fail refused(.WrongRecoveryCode)
+            let digits = staff.Pin.parse(pin) ?? fail refused(.WrongPin)
+            .OwnerReset(staff.recover_owner(parsed, digits)?)
+        }
+        .RenewRecoveryCode => .RecoveryCode(staff.renew_recovery_code()?)
+        .SetAutoLock { minutes } => {
+            let parsed = staff.AutoLockMinutes.parse(minutes) ?? fail refused(.UnknownStaff)
+            staff.set_auto_lock(parsed)?
+            .Done
+        }
+        .SetAppearance { appearance } => {
+            if files.save_appearance(appearance) { .Done } else { .Failed { message: "Could not save the theme.", retry_after_ms: 0 } }
+        }
+    }
+}
+
+/// `staffRefusalCopy` in `apps/desktop/src/inventory/errors.ts`.
+pub fn refusal_copy(r: staff.Refusal) -> str {
+    match r.reason {
+        .Disabled => "Staff access is not available on this device."
+        .Locked => "The app is locked. Enter your PIN to continue."
+        .Forbidden => "Your role does not allow this. Ask the owner or a manager."
+        .WrongPin => "That PIN is not correct."
+        .WrongRecoveryCode => "That recovery code is not correct."
+        .Throttled => "Too many wrong attempts. ${wait_copy(r.retry_after_ms)}"
+        .AlreadySetUp => "An owner is already set up on this device."
+        .UnknownStaff => "That staff member no longer exists."
+        .NameTaken => "Another staff member already has that name."
+        .OwnerIsFixed => "The owner cannot be removed or given another role."
+        .TooManyStaff => "This shop has reached the staff limit. Remove someone first."
+    }
+}
+
+pub fn wait_copy(retry_after_ms: Option<u64>) -> str {
+    let .Some(ms) = retry_after_ms else { return "Wait a moment, then try again." }
+    let seconds = (ms + 999) / 1000
+    if seconds < 90 { "Try again in $seconds seconds." } else { "Try again in ${(seconds + 59) / 60} minutes." }
+}

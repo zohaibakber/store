@@ -1,12 +1,13 @@
 namespace kit
 
 /// Where the bundled fonts are: `STORE_FONTS`, else a `fonts` folder beside the program.
-pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Process } {
     if std.sys.Env.var("STORE_FONTS") is .Some(dir) { return dir.clone() }
-    if std.os.target() is .Windows { return win_fonts_dir() }
-    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => return "fonts" }
-    let parent = std.path.parent(exe) catch { std.NotFound => return "fonts" }
-    std.path.join(parent, "fonts")
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "fonts" }
+    let program_path = std.path.OsPath.from_str(program)
+    let .Some(folder) = program_path.parent() else { return "fonts" }
+    let beside = std.text.from_utf8_slice(folder) catch { std.Malformed { .. } => return "fonts" }
+    std.path.join(beside, "fonts")
 }
 
 pub fn font_set(dir: str) -> ui.app.FontSet {
@@ -14,6 +15,7 @@ pub fn font_set(dir: str) -> ui.app.FontSet {
     fonts.add(16, std.path.join(dir, "Inter-Regular.ttf"))
     fonts.add(17, std.path.join(dir, "Inter-Medium.ttf"))
     fonts.add(18, std.path.join(dir, "GeistMono-Regular.ttf"))
+    fonts.add(19, std.path.join(dir, "Bullets.ttf"))
     fonts
 }
 

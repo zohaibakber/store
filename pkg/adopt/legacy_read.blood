@@ -1,0 +1,549 @@
+namespace adopt
+
+priv const MIGRATIONS_TABLE: str = "__store_replica_migrations"
+priv const LEGACY_MIGRATIONS_TABLE: str = "__store_sync_migrations"
+priv const BASELINE_MIGRATION: str = "20260929032731_replica_baseline"
+priv const LATEST_MIGRATION_ID: u64 = 20261218123218
+
+/// All known TypeScript replica migrations from `packages/db/src/replica/migrations.gen.ts`.
+priv fn is_known_migration(key: str) -> bool {
+    key == "20260929032731_replica_baseline" ||
+    key == "20260929233655_replica_overlay_batch_index" ||
+    key == "20260930005614_replica_generation_sets" ||
+    key == "20260930044755_replica_product_search" ||
+    key == "20260930055806_replica_outbox_sequence_index" ||
+    key == "20261001032643_replica_purchasing" ||
+    key == "20261005073944_replica_staff" ||
+    key == "20261005083630_replica_shop_identity" ||
+    key == "20261109204454_replica_drop_shop_identity" ||
+    key == "20261218123218_replica_drop_overlay_duplicate_index"
+}
+
+priv fn migration_prefix_id(key: str) -> Option<u64> {
+    let under = key.find("_") catch { std.NotFound { .. } => return .None }
+    if under == 0 { return .None }
+    let prefix: view str = key[0..under]
+    (try std.num.parse_u64(prefix.to_owned())).ok()
+}
+
+/// Metadata from the old `replica_state` and `replica_coverage` tables.
+@derive(Eq, Show)
+pub struct LegacyState {
+    pub organization_id: shop.Id<shop.Organization>
+    pub user_id: shop.Id<shop.User>
+    pub replica_id: shop.Id<authority.Replica>
+    pub epoch: str
+    pub incarnation: str
+    pub applied: authority.Sequence
+    pub next_client_sequence: authority.Sequence
+    pub version: u64
+    pub registered: bool
+    pub announced_schema: u64
+    pub lowest_active_schema: u64
+    pub downloaded: bool
+    pub verified_at: Option<u64>
+    pub is_local: bool
+}
+
+/// One row decoded from the old `command_outbox` table, in client-sequence order.
+@derive(Eq, Show)
+pub struct LegacyOutbox {
+    pub operation_id: shop.Id<shop.Operation>
+    pub client_sequence: authority.Sequence
+    pub status: replica.Status
+    pub payload_hash: str
+    pub command_json: str
+    pub sent: bool
+    pub commit_sequence: Option<authority.Sequence>
+    pub result: Option<str>
+}
+
+@derive(Eq, Show, sql.Row)
+pub struct LegacyStaffMember {
+    pub id: str
+    pub name: str
+    pub role: str
+    @sql.Row(column: "pinVerifier")
+    pub pin_verifier: str
+    @sql.Row(column: "failedAttempts")
+    pub failed_attempts: u64
+    @sql.Row(column: "lockedUntil")
+    pub locked_until: u64
+    pub active: bool
+    @sql.Row(column: "createdAt")
+    pub created_at: u64
+    @sql.Row(column: "updatedAt")
+    pub updated_at: u64
+}
+
+@derive(Eq, Show, sql.Row)
+pub struct LegacyStaffSettings {
+    pub id: str
+    @sql.Row(column: "autoLockMinutes")
+    pub auto_lock_minutes: u64
+    @sql.Row(column: "recoveryVerifier")
+    pub recovery_verifier: str
+    @sql.Row(column: "recoveryFailedAttempts")
+    pub recovery_failed_attempts: u64
+    @sql.Row(column: "recoveryLockedUntil")
+    pub recovery_locked_until: u64
+}
+
+@derive(Eq, Show, sql.Row)
+pub struct LegacyStaffEvent {
+    pub seq: i64
+    pub at: u64
+    pub kind: str
+    @sql.Row(column: "actorId")
+    pub actor_id: Option<str>
+    @sql.Row(column: "subjectId")
+    pub subject_id: Option<str>
+    @sql.Row(column: "fromStaffId")
+    pub from_staff_id: Option<str>
+}
+
+@derive(Eq, Show, sql.Row)
+pub struct LegacyCommandStaff {
+    @sql.Row(column: "operationId")
+    pub operation_id: str
+    @sql.Row(column: "staffId")
+    pub staff_id: str
+    pub at: u64
+}
+
+@derive(Eq, Show)
+pub struct LegacyStaff {
+    pub members: Vec<LegacyStaffMember>
+    pub settings: Vec<LegacyStaffSettings>
+    pub events: Vec<LegacyStaffEvent>
+    pub command_staff: Vec<LegacyCommandStaff>
+}
+
+/// Complete contents of an old TypeScript replica or backup file.
+@derive(Eq, Show)
+pub struct LegacyReplica {
+    pub state: LegacyState
+    pub records: Vec<shop.Image>
+    pub outbox: Vec<LegacyOutbox>
+    pub staff: LegacyStaff
+}
+
+@derive(sql.Row)
+priv struct NameRow { priv name: str }
+
+@derive(sql.Row)
+priv struct MigrationRow {
+    @sql.Row(column: "migration_id")
+    priv migration_id: u64
+    priv name: str
+}
+
+@derive(sql.Row)
+priv struct LegacyMigrationRow { priv key: str }
+
+@derive(sql.Row)
+priv struct RawStateBase {
+    @sql.Row(column: "organizationId")
+    priv organization_id: shop.Id<shop.Organization>
+    @sql.Row(column: "userId")
+    priv user_id: shop.Id<shop.User>
+    @sql.Row(column: "replicaId")
+    priv replica_id: shop.Id<authority.Replica>
+    priv epoch: str
+    priv incarnation: str
+    @sql.Row(column: "appliedCommitSequence")
+    priv applied_commit_sequence: str
+    @sql.Row(column: "nextClientSequence")
+    priv next_client_sequence: str
+    @sql.Row(column: "localCommitVersion")
+    priv local_commit_version: u64
+    @sql.Row(column: "registeredAt")
+    priv registered_at: Option<u64>
+}
+
+@derive(Copy, sql.Row)
+priv struct RawStateSchema {
+    @sql.Row(column: "announcedSchemaVersion")
+    priv announced_schema_version: Option<u64>
+    @sql.Row(column: "lowestActiveSchemaVersion")
+    priv lowest_active_schema_version: Option<u64>
+}
+
+@derive(sql.Row)
+priv struct RawCoverage {
+    priv state: str
+    @sql.Row(column: "verifiedAt")
+    priv verified_at: Option<u64>
+}
+
+@derive(sql.Row)
+priv struct RawOutbox {
+    @sql.Row(column: "operationId")
+    priv operation_id: shop.Id<shop.Operation>
+    priv status: str
+    @sql.Row(column: "envelopeJson")
+    priv envelope_json: str
+    @sql.Row(column: "receiptJson")
+    priv receipt_json: Option<str>
+    @sql.Row(column: "clientSequence")
+    priv client_sequence: str
+    priv attempts: u64
+    @sql.Row(column: "outcomeUncertain")
+    priv outcome_uncertain: i64
+    @sql.Row(column: "commitSequence")
+    priv commit_sequence: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct RawEnvelope {
+    priv organization_id: shop.Id<shop.Organization>
+    priv epoch: str
+    priv replica_id: shop.Id<authority.Replica>
+    priv client_sequence: authority.Sequence
+    priv operation_id: shop.Id<shop.Operation>
+    priv payload_hash: str
+    priv command: shop.Command
+}
+
+priv fn parse_seq(text: str, label: str) -> authority.Sequence fails { Error } {
+    let n = std.num.parse_u64(text) catch {
+        _ => fail .InvalidData { detail: "Invalid sequence number in $label." },
+    }
+    authority.Sequence { n }
+}
+
+priv fn parse_opt_seq(text: Option<str>, label: str) -> Option<authority.Sequence> fails { Error } {
+    match text {
+        .None => .None,
+        .Some(s) => .Some(parse_seq(s, label)?),
+    }
+}
+
+priv fn map_sql_err(e: sql.Error) -> Error {
+    match e {
+        .Decode => .InvalidData { detail: "One or more rows in the old database do not match the expected format." },
+        _ => .Damaged { detail: "This database file is damaged and could not be read." },
+    }
+}
+
+priv fn validate_migrations(tables: Set<str>) needs { sql.Db } fails { Error } {
+    let has_current = tables.contains(MIGRATIONS_TABLE)
+    let has_legacy = tables.contains(LEGACY_MIGRATIONS_TABLE)
+    if !has_current && !has_legacy {
+        fail .NotReplica { detail: "This file is not a Tabaaq database." }
+    }
+    let applied: Vec<str> = []
+    if has_current {
+        let rows = sql"SELECT migration_id, name FROM __store_replica_migrations".query_as<MigrationRow>() catch { e => fail map_sql_err(e) }
+        for r in rows { applied.push("${r.migration_id}_${r.name}") }
+    }
+    if has_legacy {
+        let rows = sql"SELECT key FROM __store_sync_migrations".query_as<LegacyMigrationRow>() catch { e => fail map_sql_err(e) }
+        for r in rows { applied.push(r.key.clone()) }
+    }
+
+    let has_baseline = false
+    let has_newer = false
+    let has_unknown = false
+    for key in applied {
+        if key == BASELINE_MIGRATION { has_baseline = true }
+        if !is_known_migration(key) {
+            match migration_prefix_id(key) {
+                .Some(id) if id > LATEST_MIGRATION_ID => has_newer = true,
+                _ => has_unknown = true,
+            }
+        }
+    }
+    if has_newer {
+        fail .NewerVersion { detail: "This file was made by a newer version of Tabaaq. Update the app and try again." }
+    }
+    if has_unknown {
+        fail .UnknownVersion { detail: "This file was made by a version of Tabaaq that this app cannot read." }
+    }
+    if !has_baseline {
+        fail .HalfMigrated { detail: "This file was only partly set up and cannot be read." }
+    }
+    for required in ["replica_state", "replica_coverage", "command_outbox", "categories", "products", "batches", "invoices", "invoice_items", "stock_movements"] {
+        if !tables.contains(required) {
+            fail .HalfMigrated { detail: "This file is missing required table '$required' and cannot be read." }
+        }
+    }
+}
+
+priv fn read_state(has_purchasing: bool) -> LegacyState needs { sql.Db } fails { Error } {
+    let base = sql"""
+        SELECT organizationId, userId, replicaId, epoch, incarnation,
+            appliedCommitSequence, nextClientSequence, localCommitVersion, registeredAt
+        FROM replica_state WHERE id = 'singleton'
+        """.query_opt<RawStateBase>() catch { e => fail map_sql_err(e) }
+    let .Some(b) = base else {
+        fail .HalfMigrated { detail: "This database has no shop state." }
+    }
+
+    let announced_schema: u64 = 0
+    let lowest_active_schema: u64 = replica.SCHEMA_VERSION
+    if has_purchasing {
+        let sc_opt = sql"SELECT announcedSchemaVersion, lowestActiveSchemaVersion FROM replica_state WHERE id = 'singleton'".query_opt<RawStateSchema>() catch { e => fail map_sql_err(e) }
+        if sc_opt is .Some(sc) {
+            announced_schema = sc.announced_schema_version ?? 0
+            lowest_active_schema = sc.lowest_active_schema_version ?? replica.SCHEMA_VERSION
+        }
+    }
+
+    let cov = sql"SELECT state, verifiedAt FROM replica_coverage WHERE subscription = 'operational'".query_opt<RawCoverage>() catch { e => fail map_sql_err(e) }
+    let downloaded = match cov {
+        .Some(c) => c.state == "downloaded",
+        .None => false,
+    }
+    let verified_at: Option<u64> = match cov {
+        .Some(c) => c.verified_at,
+        .None => .None,
+    }
+    let is_local = "${b.organization_id}" == "local" && "${b.user_id}" == "local"
+
+    LegacyState {
+        organization_id: b.organization_id
+        user_id: b.user_id
+        replica_id: b.replica_id
+        epoch: b.epoch
+        incarnation: b.incarnation
+        applied: parse_seq(b.applied_commit_sequence, "appliedCommitSequence")?
+        next_client_sequence: parse_seq(b.next_client_sequence, "nextClientSequence")?
+        version: b.local_commit_version
+        registered: b.registered_at is .Some(_)
+        announced_schema
+        lowest_active_schema
+        downloaded
+        verified_at
+        is_local
+    }
+}
+
+priv fn decode_outbox_row(r: RawOutbox) -> LegacyOutbox fails { Error } {
+    let env = std.json.decode<RawEnvelope>(r.envelope_json) catch {
+        std.json.Bad { .. } => fail .InvalidData { detail: "An unsent command (${r.operation_id}) could not be decoded." },
+    }
+    let seq = parse_seq(r.client_sequence, "command_outbox.clientSequence")?
+    if env.operation_id != r.operation_id || env.client_sequence != seq {
+        fail .InvalidData { detail: "An unsent command (${r.operation_id}) has mismatched metadata." }
+    }
+    let computed = authority.payload_hash(env.command)
+    if computed != env.payload_hash {
+        fail .InvalidData { detail: "An unsent command (${r.operation_id}) failed its integrity hash." }
+    }
+
+    let status: replica.Status = match r.status {
+        "pending" => .Pending,
+        "sending" => .Pending,
+        "accepted_awaiting_integration" => .Accepted,
+        "integrated" => .Integrated,
+        "rejected" => .Rejected,
+        _ => fail .InvalidData { detail: "Unknown outbox command status '${r.status}'." },
+    }
+    let sent = match r.status {
+        "pending" => r.attempts > 0 || r.outcome_uncertain != 0,
+        _ => true,
+    }
+    let commit_sequence = parse_opt_seq(r.commit_sequence, "command_outbox.commitSequence")?
+    let result: Option<str> = match r.receipt_json {
+        .None => .None,
+        .Some(text) => {
+            let receipt = std.json.decode<authority.Receipt>(text) catch {
+                std.json.Bad { .. } => fail .InvalidData { detail: "A command receipt (${r.operation_id}) could not be decoded." },
+            }
+            if commit_sequence is .None { commit_sequence = .Some(receipt.commit_sequence) }
+            .Some(receipt.result)
+        },
+    }
+
+    LegacyOutbox {
+        operation_id: r.operation_id.clone()
+        client_sequence: seq
+        status
+        payload_hash: env.payload_hash
+        command_json: std.json.encode(env.command)
+        sent
+        commit_sequence
+        result
+    }
+}
+
+priv fn read_outbox() -> Vec<LegacyOutbox> needs { sql.Db } fails { Error } {
+    let rows = sql"""
+        SELECT operationId, status, envelopeJson, receiptJson, clientSequence,
+            attempts, outcomeUncertain, commitSequence
+        FROM command_outbox
+        ORDER BY length(clientSequence), clientSequence
+        """.query_as<RawOutbox>() catch { e => fail map_sql_err(e) }
+    let out: Vec<LegacyOutbox> = []
+    for r in rows { out.push(decode_outbox_row(r)?) }
+    out
+}
+
+priv fn push_saved<T: shop.Record + std.Json>(mut dst: Vec<shop.Image>, rows: Vec<shop.Saved<T>>) {
+    let e = shop.Record.entity<T>()
+    for s in rows {
+        dst.push(shop.Image {
+            entity: e
+            entity_id: "${s.id}"
+            row_version: s.stamp.row_version
+            row: std.json.encode(s)
+        })
+    }
+}
+
+priv const LEGACY_STAMP: str = "createdAt AS created_at, updatedAt AS updated_at, organizationId AS organization_id, createdByUserId AS created_by_user_id, updatedByUserId AS updated_by_user_id, deviceId AS device_id, operationId AS operation_id, rowVersion AS row_version"
+
+priv fn read_records(has_purchasing: bool) -> Vec<shop.Image> needs { sql.Db } fails { sql.Error } {
+    let stamp = sql.frag(LEGACY_STAMP)
+    let records: Vec<shop.Image> = []
+
+    let cats = sql"SELECT id, name, tracksPacks AS tracks_packs, $stamp FROM categories ORDER BY id".query_as<shop.Saved<shop.Category>>()?
+    push_saved<shop.Category>(mut records, cats)
+
+    let prods = sql"""
+        SELECT id, name, categoryId AS category_id, aisle, composition, strength,
+            unitsPerPack AS units_per_pack, purchasePrice AS purchase_price,
+            retailPrice AS retail_price, unitPrice AS unit_price, visible, $stamp
+        FROM products ORDER BY id
+        """.query_as<shop.Saved<shop.Product>>()?
+    push_saved<shop.Product>(mut records, prods)
+
+    let batches = sql"""
+        SELECT id, productId AS product_id, batchNumber AS batch_number, expiresAt AS expires_at,
+            packQuantity AS pack_quantity, unitQuantity AS unit_quantity, $stamp
+        FROM batches ORDER BY id
+        """.query_as<shop.Saved<shop.Batch>>()?
+    push_saved<shop.Batch>(mut records, batches)
+
+    let invs = sql"""
+        SELECT id, invoiceNumber AS invoice_number, customerName AS customer_name, total, $stamp
+        FROM invoices ORDER BY id
+        """.query_as<shop.Saved<shop.Invoice>>()?
+    push_saved<shop.Invoice>(mut records, invs)
+
+    let items = sql"""
+        SELECT id, invoiceId AS invoice_id, productId AS product_id, batchId AS batch_id,
+            productName AS product_name, batchNumber AS batch_number, quantity,
+            quantityType AS quantity_type, baseUnitQuantity AS base_unit_quantity,
+            salePrice AS sale_price, $stamp
+        FROM invoice_items ORDER BY id
+        """.query_as<shop.Saved<shop.Invoice.Item>>()?
+    push_saved<shop.Invoice.Item>(mut records, items)
+
+    let po_col = sql.frag(if has_purchasing { "purchaseOrderId AS purchase_order_id" } else { "NULL AS purchase_order_id" })
+    let movs = sql"""
+        SELECT id, productId AS product_id, batchId AS batch_id, invoiceId AS invoice_id,
+            $po_col, type, packDelta AS pack_delta, unitDelta AS unit_delta, note,
+            organizationId AS organization_id, actorUserId AS actor_user_id,
+            deviceId AS device_id, operationId AS operation_id, createdAt AS created_at
+        FROM stock_movements ORDER BY id
+        """.query_as<shop.Movement>()?
+    for m in movs {
+        records.push(shop.Image {
+            entity: .StockMovement
+            entity_id: "${m.id}"
+            row_version: 1
+            row: std.json.encode(m)
+        })
+    }
+
+    if has_purchasing {
+        let sups = sql"SELECT id, name, phone, note, $stamp FROM suppliers ORDER BY id".query_as<shop.Saved<shop.Supplier>>()?
+        push_saved<shop.Supplier>(mut records, sups)
+
+        let pos = sql"""
+            SELECT id, orderNumber AS order_number, supplierId AS supplier_id, status, note,
+                sentAt AS sent_at, expectedAt AS expected_at, total, $stamp
+            FROM purchase_orders ORDER BY id
+            """.query_as<shop.Saved<shop.PurchaseOrder>>()?
+        push_saved<shop.PurchaseOrder>(mut records, pos)
+
+        let po_items = sql"""
+            SELECT id, purchaseOrderId AS purchase_order_id, productId AS product_id,
+                productName AS product_name, quantity, quantityType AS quantity_type,
+                baseUnitQuantity AS base_unit_quantity, packCost AS pack_cost,
+                receivedBaseUnits AS received_base_units, $stamp
+            FROM purchase_order_items ORDER BY id
+            """.query_as<shop.Saved<shop.PurchaseOrder.Item>>()?
+        push_saved<shop.PurchaseOrder.Item>(mut records, po_items)
+    }
+
+    records
+}
+
+priv fn read_staff(tables: Set<str>) -> LegacyStaff needs { sql.Db } fails { sql.Error } {
+    if !tables.contains("staff") {
+        return LegacyStaff { members: [], settings: [], events: [], command_staff: [] }
+    }
+    let members = sql"""
+        SELECT id, name, role, pinVerifier, failedAttempts, lockedUntil, active, createdAt, updatedAt
+        FROM staff ORDER BY id
+        """.query_as<LegacyStaffMember>()?
+    let settings = if tables.contains("staff_settings") {
+        sql"""
+            SELECT id, autoLockMinutes, recoveryVerifier, recoveryFailedAttempts, recoveryLockedUntil
+            FROM staff_settings ORDER BY id
+            """.query_as<LegacyStaffSettings>()?
+    } else {
+        []
+    }
+    let events = if tables.contains("staff_events") {
+        sql"""
+            SELECT seq, at, kind, actorId, subjectId, fromStaffId
+            FROM staff_events ORDER BY seq
+            """.query_as<LegacyStaffEvent>()?
+    } else {
+        []
+    }
+    let command_staff = if tables.contains("command_staff") {
+        sql"""
+            SELECT operationId, staffId, at
+            FROM command_staff ORDER BY at, operationId
+            """.query_as<LegacyCommandStaff>()?
+    } else {
+        []
+    }
+    LegacyStaff { members, settings, events, command_staff }
+}
+
+priv fn read_from_open_db() -> LegacyReplica needs { sql.Db } fails { Error } {
+    let table_rows = sql"SELECT name FROM sqlite_master WHERE type = 'table'".query_as<NameRow>() catch { e => fail map_sql_err(e) }
+    let tables = Set.new<str>()
+    for row in table_rows { let _ = tables.insert(row.name.clone()) }
+
+    validate_migrations(tables)?
+
+    let has_purchasing = tables.contains("suppliers") && tables.contains("purchase_orders") && tables.contains("purchase_order_items")
+    let state = read_state(has_purchasing)?
+    let outbox = read_outbox()?
+    let records = read_records(has_purchasing) catch { e => fail map_sql_err(e) }
+    let staff = read_staff(tables) catch { e => fail map_sql_err(e) }
+
+    LegacyReplica { state, records, outbox, staff }
+}
+
+/// Safely reads an old TypeScript Tabaaq replica or backup file without writing to, moving,
+/// checkpointing, or locking the original files.
+pub fn read_legacy(source_path: str) -> LegacyReplica needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let snap = copy_readonly(source_path)?
+    defer snap.cleanup()
+
+    let out: Option<LegacyReplica> = .None
+    let err: Option<Error> = .None
+    let opened = try {
+        provide { ReadOnlySqlite(snap.db_path) } {
+            let res = try read_from_open_db()
+            match res {
+                .Ok(legacy) => out = .Some(legacy.clone()),
+                .Err(e) => err = .Some(e.clone()),
+            }
+        }
+    }
+    if opened is .Err(_) {
+        fail .Damaged { detail: "This database file is damaged and could not be read." }
+    }
+    if err is .Some(e) { fail e }
+    out ?? fail .Damaged { detail: "This database file is damaged and could not be read." }
+}

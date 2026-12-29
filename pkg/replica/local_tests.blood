@@ -1,0 +1,343 @@
+namespace replica
+
+priv fn sample_member() -> shop.Member {
+    shop.Member {
+        organization_id: shop.Id.new<shop.Organization>("org-pub")
+        user_id: shop.Id.new<shop.User>("user-owner")
+    }
+}
+
+priv fn add_cat_cmd(op: str, id: str, name: str, at: u64) -> shop.Command {
+    .CatalogWrite {
+        payload: shop.CatalogWrite {
+            command_id: shop.Id.new<shop.Operation>(op)
+            device_id: shop.Id.new<shop.Device>("dev-local")
+            occurred_at: shop.Positive.new(at)
+            writes: [
+                .Category(.Upsert {
+                    id: shop.Id.new<shop.Category>(id)
+                    expected_row_version: .None
+                    row: shop.Category { name: shop.Name.new(name), tracks_packs: true }
+                })
+            ]
+        }
+    }
+}
+
+priv fn add_product_and_batch_cmd(op: str, at: u64) -> shop.Command {
+    .CatalogWrite {
+        payload: shop.CatalogWrite {
+            command_id: shop.Id.new<shop.Operation>(op)
+            device_id: shop.Id.new<shop.Device>("dev-local")
+            occurred_at: shop.Positive.new(at)
+            writes: [
+                .Product(.Upsert {
+                    id: shop.Id.new<shop.Product>("prod-1")
+                    expected_row_version: .None
+                    row: shop.Product {
+                        name: shop.Name.new("پیناڈول 500")
+                        category_id: shop.Id.new<shop.Category>("cat-1")
+                        aisle: .None
+                        composition: .None
+                        strength: .None
+                        units_per_pack: shop.Positive.new(10)
+                        purchase_price: .None
+                        retail_price: .Some(shop.Money { paisa: 3000 })
+                        unit_price: .Some(shop.Money { paisa: 300 })
+                        visible: true
+                    }
+                }),
+                .Batch(.Upsert {
+                    id: shop.Id.new<shop.Batch>("batch-1")
+                    expected_row_version: .None
+                    movement_id: shop.Id.new<shop.Movement>("mov-init")
+                    note: .None
+                    row: shop.Batch {
+                        product_id: shop.Id.new<shop.Product>("prod-1")
+                        batch_number: .Some("B1")
+                        expires_at: .None
+                        pack_quantity: 50
+                        unit_quantity: 0
+                    }
+                    receipt: .None
+                }),
+            ]
+        }
+    }
+}
+
+priv fn sale_cmd(op: str, inv: str, num: u64, at: u64) -> shop.Command {
+    .IssueInvoice {
+        payload: shop.Sale {
+            command_id: shop.Id.new<shop.Operation>(op)
+            device_id: shop.Id.new<shop.Device>("dev-local")
+            occurred_at: shop.Positive.new(at)
+            invoice_id: shop.Id.new<shop.Invoice>(inv)
+            invoice_number: shop.Positive.new(num)
+            input: shop.Sale.Cart {
+                customer_name: .None
+                items: [
+                    shop.Sale.Line {
+                        product_id: shop.Id.new<shop.Product>("prod-1")
+                        batch_id: .Some(shop.Id.new<shop.Batch>("batch-1"))
+                        quantity: shop.Positive.new(1)
+                        quantity_type: .Pack
+                        sale_price: shop.Money { paisa: 3000 }
+                    }
+                ]
+            }
+            allocations: [
+                shop.Sale.Take {
+                    invoice_item_id: shop.Id.new<shop.Invoice.Item>("ii-$inv")
+                    sale_movement_id: shop.Id.new<shop.Movement>("mov-$inv")
+                    open_pack_movement_id: .None
+                    product_id: shop.Id.new<shop.Product>("prod-1")
+                    batch_id: shop.Id.new<shop.Batch>("batch-1")
+                    quantity: shop.Positive.new(1)
+                    quantity_type: .Pack
+                    sale_price: shop.Money { paisa: 3000 }
+                    packs_opened: 0
+                }
+            ]
+        }
+    }
+}
+
+priv struct RecordedPart {
+    priv id: shop.Id<authority.Import>
+    priv number: shop.Positive
+    priv payload: str
+}
+
+priv struct MockServer {
+    priv non_empty: bool
+    priv drop_after_commit: bool
+    priv sale_during_stage: bool
+    priv staged: Vec<RecordedPart>
+    priv committed_id: Option<shop.Id<authority.Import>>
+    priv committed_req: Option<authority.Import>
+    priv committed_result: Option<authority.Import.Result>
+}
+
+priv layer MockPublish(server: std.sync.Shared<std.sync.Mutex<MockServer>>): PublishTarget needs { sql.Db } {
+    fn stage_part(id: shop.Id<authority.Import>, number: shop.Positive, payload: str) -> authority.Import.PartReceipt fails { PublishError } {
+        let do_race = false
+        let refused = false
+        std.sync.Shared.with_mutex<MockServer, ()>(server, { mut s =>
+            if s.non_empty {
+                refused = true
+            } else {
+                s.staged.push(RecordedPart { id: id.clone(), number, payload: payload.clone() })
+                if s.sale_during_stage {
+                    do_race = true
+                    s.sale_during_stage = false
+                }
+            }
+        })
+        if refused {
+            fail .Refused { message: "This organization already has inventory. A device's data can only be moved into an empty organization." }
+        }
+        if do_race {
+            let _: Option<LocalDecision> = try decide_local(sale_cmd("op-race", "inv-race", 99, 1_700_000_999_000))
+        }
+        authority.Import.PartReceipt {
+            part_number: number
+            byte_length: payload.len()
+            sha256: authority.sha256_hex(payload)
+        }
+    }
+
+    fn commit_import(id: shop.Id<authority.Import>, input: authority.Import) -> authority.Import.Result fails { PublishError } {
+        let drop = false
+        let refused = false
+        let res = authority.Import.Result {
+            import_id: id.clone()
+            horizon: authority.Sequence { n: 1 }
+            entity_counts: []
+            digest: input.digest.clone()
+            digest_version: input.digest_version
+        }
+        std.sync.Shared.with_mutex<MockServer, ()>(server, { mut s =>
+            if s.non_empty {
+                refused = true
+            } else {
+                s.committed_id = .Some(id.clone())
+                s.committed_req = .Some(input.clone())
+                s.committed_result = .Some(res.clone())
+                if s.drop_after_commit {
+                    drop = true
+                    s.drop_after_commit = false
+                }
+            }
+        })
+        if refused {
+            fail .Refused { message: "This organization already has inventory." }
+        }
+        if drop {
+            fail .Unconfirmed { message: "Connection dropped after server committed." }
+        }
+        res
+    }
+
+    fn import_status(id: shop.Id<authority.Import>) -> authority.Import.Status fails { PublishError } {
+        let out: authority.Import.Status = .None
+        std.sync.Shared.with_mutex<MockServer, ()>(server, { mut s =>
+            if s.committed_id == .Some(id.clone()) {
+                if s.committed_result is .Some(r) {
+                    out = .Committed { result: r.clone() }
+                }
+            } else if s.non_empty {
+                out = .Other { message: "This organization already has inventory." }
+            }
+        })
+        out
+    }
+}
+
+test "Local mode decides immediately with zero outbox and zero base rows" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let _ = sql.migrate([shop.schema(), schema()])?
+        let _ = open_local()?
+        assert is_local()?
+
+        let _ = decide_local(add_cat_cmd("op-1", "cat-1", "Tablets", 1_700_000_000_000))?
+        let _ = decide_local(add_product_and_batch_cmd("op-2", 1_700_000_001_000))?
+        for i in 1u64..=20 {
+            let _ = decide_local(sale_cmd("op-s-$i", "inv-$i", i, 1_700_000_001_000 + i * 100))?
+        }
+
+        // Duplicate category name is refused cleanly and writes nothing
+        let dup: Option<LocalDecision> = try decide_local(add_cat_cmd("op-dup", "cat-2", "Tablets", 1_700_000_100_000))
+        assert dup is .None
+
+        assert sql"SELECT count(*) FROM invoices".scalar<u64>()? == 20
+        assert sql"SELECT pack_quantity FROM batches WHERE id = 'batch-1'".scalar<u64>()? == 30
+        assert sql"SELECT count(*) FROM outbox".scalar<u64>()? == 0
+        assert sql"SELECT count(*) FROM base".scalar<u64>()? == 0
+    }
+}
+
+test "Publish moves local shop, resumes after drop, matches authority digest, and becomes ordinary replica" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let by = sample_member()
+        let srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
+            non_empty: false
+            drop_after_commit: true
+            sale_during_stage: false
+            staged: []
+            committed_id: .None
+            committed_req: .None
+            committed_result: .None
+        })
+        defer std.sync.Shared.release_mutex<MockServer>(move srv)
+
+        let local_digest = authority.Digest { version: 0, digest: "", count: 0, entities: Map.new() }
+        provide { sql.sqlite.Memory } {
+            let _ = sql.migrate([shop.schema(), schema()])?
+            let _ = open_local()?
+            let _ = decide_local(add_cat_cmd("op-1", "cat-1", "Tablets", 1_700_000_000_000))?
+            let _ = decide_local(add_product_and_batch_cmd("op-2", 1_700_000_001_000))?
+            let _ = decide_local(sale_cmd("op-3", "inv-1", 1, 1_700_000_002_000))?
+
+            // 1. Network drops right after server commits -> Unconfirmed, marker kept
+            let first = provide { MockPublish(srv) } { publish(by)? }
+            assert first is .Unconfirmed { .. }
+            assert is_local()?
+
+            // 2. Retrying resumes via import_status -> Published without re-uploading!
+            let second = provide { MockPublish(srv) } { publish(by)? }
+            assert second is .Published { .. }
+
+            // 3. Repeating publish after completion returns NotLocal harmlessly
+            let third = provide { MockPublish(srv) } { publish(by)? }
+            assert third is .NotLocal
+
+            assert !(is_local()?)
+            assert sql"SELECT created_by_user_id FROM categories WHERE id = 'cat-1'".scalar<str>()? == "user-owner"
+            assert sql"SELECT organization_id FROM categories WHERE id = 'cat-1'".scalar<str>()? == "org-pub"
+            assert sql"SELECT actor_user_id FROM stock_movements WHERE id = 'mov-init'".scalar<str>()? == "user-owner"
+            let pos = position()?
+            assert pos.announce
+            assert pos.cursor.n == 1
+            local_digest = authority.digest()?
+
+            // Signing out / reopening in local mode is refused on a published replica
+            let reopen_local: Option<Position> = try open_local()
+            assert reopen_local is .None
+            let _ = open(by)?
+        }
+
+        // Verify the exact staged parts & commit request against real pkg/authority!
+        let parts: Vec<RecordedPart> = []
+        let cid: Option<shop.Id<authority.Import>> = .None
+        let creq: Option<authority.Import> = .None
+        std.sync.Shared.with_mutex<MockServer, ()>(srv, { mut s =>
+            for p in s.staged { parts.push(RecordedPart { id: p.id.clone(), number: p.number, payload: p.payload.clone() }) }
+            cid = s.committed_id.clone()
+            creq = s.committed_req.clone()
+        })
+        assert parts.len() == 1
+        let .Some(imp_id) = cid else { assert false; return }
+        let .Some(imp_req) = creq else { assert false; return }
+
+        provide { sql.sqlite.Memory } {
+            let _ = sql.migrate([shop.schema(), authority.schema()])?
+            let res = sql.tx_write() { tx =>
+                provide { sql.InTx(tx.id()) } {
+                    for p in parts {
+                        let _ = authority.stage_import_part(by, p.id, p.number, p.payload)?
+                    }
+                    authority.commit_import(by, imp_id, imp_req)?
+                }
+            }?
+            assert res.horizon.n == 1
+            assert authority.digest()? == local_digest
+        }
+    }
+}
+
+test "Publish refuses non-empty org and detects sales made during publish" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let by = sample_member()
+        let full_srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
+            non_empty: true
+            drop_after_commit: false
+            sale_during_stage: false
+            staged: []
+            committed_id: .None
+            committed_req: .None
+            committed_result: .None
+        })
+        defer std.sync.Shared.release_mutex<MockServer>(move full_srv)
+
+        let race_srv = std.sync.Shared.new_mutex<MockServer>(MockServer {
+            non_empty: false
+            drop_after_commit: false
+            sale_during_stage: true
+            staged: []
+            committed_id: .None
+            committed_req: .None
+            committed_result: .None
+        })
+        defer std.sync.Shared.release_mutex<MockServer>(move race_srv)
+
+        provide { sql.sqlite.Memory } {
+            let _ = sql.migrate([shop.schema(), schema()])?
+            let _ = open_local()?
+            let _ = decide_local(add_cat_cmd("op-1", "cat-1", "Tablets", 1_700_000_000_000))?
+            let _ = decide_local(add_product_and_batch_cmd("op-2", 1_700_000_001_000))?
+
+            // 1. Non-empty org -> Refused, local shop stays intact and local
+            let refused = provide { MockPublish(full_srv) } { publish(by)? }
+            assert refused is .Refused { .. }
+            assert is_local()?
+            assert sql"SELECT count(*) FROM categories".scalar<u64>()? == 1
+
+            // 2. Sale made during staging -> ChangedWhilePublishing, local shop keeps the new sale
+            let raced = provide { MockPublish(race_srv) } { publish(by)? }
+            assert raced is .ChangedWhilePublishing
+            assert is_local()?
+            assert sql"SELECT count(*) FROM invoices".scalar<u64>()? == 1
+        }
+    }
+}

@@ -1,7 +1,7 @@
 namespace remote
 
 @target(os: "windows")
-pub extern service DpapiSys {
+pub shareable extern service DpapiSys {
     fn protect(plain: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_protect"
     fn unprotect(cipher: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_unprotect"
 }
@@ -49,7 +49,7 @@ priv fn zeroize_bytes(mut bs: Vec<u8>) {
     std.Vec.zeroize(mut bs)
 }
 
-/// Windows DPAPI vault storing the current-user-encrypted refresh token in a private file.
+/// Windows DPAPI vault storing the current-user-encrypted refresh token in a file whose folder exists.
 pub layer Vault.Dpapi(path: str): Vault needs { std.sys.Fs, DpapiSys } {
     fn load() -> Option<str> fails { VaultError } {
         let present = std.sys.Fs.exists(path) catch {
@@ -72,11 +72,6 @@ pub layer Vault.Dpapi(path: str): Vault needs { std.sys.Fs, DpapiSys } {
     }
 
     fn save(token: str) fails { VaultError } {
-        if (try { std.path.parent(path)? }) is .Ok(parent) {
-            std.sys.Fs.make_dir_all(parent) catch {
-                std.sys.IoError { .. } => fail .WriteFailed { detail: "Could not create the refresh token folder." },
-            }
-        }
         let plain_slice: [u8] = token
         let cipher = dpapi_protect(plain_slice)?
         std.sys.Fs.write_atomic(path, cipher) catch {

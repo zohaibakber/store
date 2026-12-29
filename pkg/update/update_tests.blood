@@ -1,0 +1,85 @@
+namespace update
+
+test "manifest enforces semver upgrade and rejects unsafe names" {
+    let payload = "hello tabaaq"
+    let digest = std.crypto.sha512(payload)
+    let sha = std.enc.base64_str(digest, .Standard)
+
+    let linux_yml = """
+version: 0.4.0
+files:
+  - url: Tabaaq-Linux-0.4.0.AppImage
+    sha512: $sha
+    size: 12
+path: Tabaaq-Linux-0.4.0.AppImage
+sha512: $sha
+"""
+    let m = parse_manifest(linux_yml, ".AppImage")?
+    assert is_newer(parse_version("0.3.9")?, m.version)
+    assert !is_newer(parse_version("0.4.0")?, m.version)
+    assert !is_newer(parse_version("0.4.1")?, m.version)
+    assert std.crypto.ct_eq(m.sha512, digest)
+
+    let traversal = """
+version: 1.0.0
+path: ../evil.AppImage
+sha512: $sha
+"""
+    let r1 = try { parse_manifest(traversal, ".AppImage")? }
+    assert r1.is_err()
+
+    let bad_hash = """
+version: 1.0.0
+path: Tabaaq-Linux-1.0.0.AppImage
+sha512: not-a-sha512
+"""
+    let r2 = try { parse_manifest(bad_hash, ".AppImage")? }
+    assert r2.is_err()
+}
+
+test "download rejects wrong hash and cut download" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-update-")?
+        defer { tmp.close() ?? () }
+        let ok_body = "good-binary-content"
+        let ok_hash = std.crypto.sha512(ok_body)
+        let bad_hash: [u8; 64] = [0u8; 64]
+        let dest = std.path.join(tmp.path(), "app.AppImage")
+
+        let cfg_bad = http.ClientStubConfig.empty().with_route(
+            http.StubRoute.text(.Get, .Exact { path: "/app.AppImage" }, 200, ok_body),
+        )
+        let bad_res = provide { http.Client.Stub(cfg_bad) } {
+            try {
+                download_verified(
+                    "https://example.invalid/app.AppImage",
+                    dest,
+                    bad_hash,
+                    .Some(ok_body.len()),
+                    1_000_000,
+                    { _p => () },
+                )?
+            }
+        }
+        assert bad_res.is_err()
+        assert !std.sys.Fs.exists(dest)?
+
+        let cfg_cut = http.ClientStubConfig.empty().with_route(
+            http.StubRoute.text(.Get, .Exact { path: "/app.AppImage" }, 200, "short"),
+        )
+        let cut_res = provide { http.Client.Stub(cfg_cut) } {
+            try {
+                download_verified(
+                    "https://example.invalid/app.AppImage",
+                    dest,
+                    ok_hash,
+                    .Some(ok_body.len()),
+                    1_000_000,
+                    { _p => () },
+                )?
+            }
+        }
+        assert cut_res.is_err()
+        assert !std.sys.Fs.exists(dest)?
+    }
+}

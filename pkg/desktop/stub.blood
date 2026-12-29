@@ -1,0 +1,59 @@
+namespace desktop
+
+priv fn issued() -> remote.IssuedSession needs { std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    remote.IssuedSession {
+        access_token: "stub-access"
+        access_expires_at: now + 900_000
+        refresh_token: "stub-refresh"
+        refresh_expires_at: now + 2_592_000_000
+        workspace: .None
+    }
+}
+
+priv fn wrong(message: str) -> remote.Failure { .SignedOut { message: message.clone() } }
+
+/// An accounts server in memory, for tests and screenshots (`STORE_STUB=1`). An address starting
+/// `new@` registers, `code@` gets the one-time code 123456, and the password `wrong-password` is refused.
+pub layer StubAccounts: remote.Accounts needs { std.sys.Clock } {
+    fn identify(input: account.Identify) -> account.Route fails { remote.Failure } {
+        let email: str = input.email
+        if email.starts_with("new@") {
+            .Registration { email: email.clone() }
+        } else if email.starts_with("code@") {
+            .Otp { email: email.clone(), challenge_id: "challenge", development_code: .Some("123456") }
+        } else {
+            .Password { email: email.clone() }
+        }
+    }
+
+    fn password(input: account.PasswordLogin) -> remote.IssuedSession fails { remote.Failure } {
+        let password: str = input.password
+        if password == "wrong-password" { fail wrong("Email or password is incorrect.") }
+        issued()
+    }
+
+    fn code(input: account.CodeLogin) -> remote.IssuedSession fails { remote.Failure } {
+        let code: str = input.code
+        if code != "123456" { fail wrong("That code is not correct.") }
+        issued()
+    }
+
+    fn register(_input: account.Registration) -> remote.IssuedSession fails { remote.Failure } { issued() }
+
+    fn begin_google(_input: account.BeginGoogle) -> account.GoogleAuthorization fails { remote.Failure } {
+        account.GoogleAuthorization { url: "https://accounts.example.invalid/o/oauth2" }
+    }
+
+    fn exchange_google(_input: account.ExchangeGoogle) -> remote.IssuedSession fails { remote.Failure } { issued() }
+
+    fn refresh(_token: account.RefreshToken) -> account.SignedIn fails { remote.Failure } {
+        fail wrong("The stub does not refresh.")
+    }
+
+    fn rename(_access_token: str, _input: account.Rename) -> access.Workspace.Organization fails { remote.Failure } {
+        fail wrong("The stub does not rename.")
+    }
+
+    fn sign_out(_token: account.RefreshToken) fails { remote.Failure } {}
+}

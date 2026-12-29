@@ -1,0 +1,25 @@
+/// The desktop app: the window, its routes, and the screens drawn in it.
+Package {
+    name: "desktop"
+    version: "0.1.0"
+    entry: "desktop.main"
+    windows: Windows { icon: "icon.ico", product: "Tabaaq", description: "Tabaaq inventory" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: [], windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    deps: [
+        Dep { name: "access", caps: [.Clock, .Fs, .Random] }
+        Dep { name: "account", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "kit", caps: [.Env, .Fs, .Process], allow_ffi: true }
+        Dep { name: "platform", caps: [.Clock, .Env, .Fs, .Net, .Process], allow_ffi: true }
+        Dep { name: "remote", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "staff", caps: [.Clock, .Random] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

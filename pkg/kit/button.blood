@@ -67,7 +67,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
         if spec.disabled {
             let _ = move msg
             let off = v.style(st)
-            v.row("action", ui.Box { w, h: .Fill, style: off }) { mut v =>
+            v.row("action", ui.Box { w, h: .Fill, justify: .Center, style: off }) { mut v =>
                 v.describe(ui.DISABLED, "")
                 text(mut v, "label", label, TEXT_SM, .Medium, p.fg)
             }

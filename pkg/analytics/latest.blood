@@ -1,0 +1,30 @@
+namespace analytics
+
+priv struct Held {
+    priv number: u64
+    priv run: Option<Run>
+}
+
+/// The newest run, shared between the thread that computes runs and the threads that read them.
+pub struct Latest {
+    priv slot: std.sync.Shared<std.sync.Mutex<Held>>
+}
+
+pub fn Latest.new() -> Latest {
+    Latest { slot: std.sync.Shared.new_mutex(Held { number: 0, run: .None }) }
+}
+
+pub fn Latest.share(l: Latest) -> Latest { Latest { slot: l.slot.share() } }
+
+pub fn Latest.release(move l: Latest) {
+    let Latest { slot } = move l
+    slot.release_mutex()
+}
+
+/// Replaces the run the readers see. Restock cursors into the one before expire.
+pub fn Latest.publish(l: Latest, move run: Run) {
+    std.sync.Shared.with_mutex(l.slot, { mut held =>
+        held.number += 1
+        held.run = .Some(move run)
+    })
+}

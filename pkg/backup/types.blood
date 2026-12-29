@@ -1,0 +1,138 @@
+namespace backup
+
+/// Record counts shown before a person confirms replacing their workspace.
+@derive(Copy, Eq, Show)
+pub struct Counts {
+    pub products: u64
+    pub sales: u64
+    pub purchase_orders: u64
+}
+
+/// Identity and record counts read from a checked backup file.
+@derive(Eq, Show)
+pub struct Summary {
+    pub organization_id: str
+    pub user_id: str
+    pub version: u64
+    pub counts: Counts
+}
+
+/// A saved backup's final path and size in bytes.
+@derive(Eq, Show)
+pub struct Saved {
+    pub path: str
+    pub file_name: str
+    pub bytes: u64
+}
+
+/// A validated backup staged beside the live database, waiting for confirmation.
+@derive(Eq, Show)
+pub struct Staged {
+    pub source_name: str
+    pub intent: RestoreIntent
+    pub current: Counts
+    pub backup: Counts
+}
+
+/// Which workspace is open; only a local workspace may be restored from a file.
+@derive(Copy, Eq, Show)
+pub enum WorkspaceKind {
+    None
+    Local
+    Organization
+}
+
+/// Who is asking to back up or restore.
+@derive(Copy, Eq, Show)
+pub enum Role {
+    Owner
+    Staff
+}
+
+/// Journal phase written before and after moving the live database file.
+@derive(Copy, Eq, Show, std.Name, std.FromName, std.Json)
+pub enum Phase {
+    Swapping
+    Verifying
+    Committed
+}
+
+/// Recorded on disk as `<db>.restore.json` so a crash at any step recovers cleanly.
+@derive(Eq, Show, std.Json)
+pub struct RestoreIntent {
+    pub operation_id: str
+    pub database_path: str
+    pub staged_path: str
+    pub backup_path: str
+    pub phase: Phase
+}
+
+/// What startup reconciliation found for a database path.
+@derive(Eq, Show)
+pub enum ReconcileOutcome {
+    Clean
+    RolledBack
+    NeedsVerify { intent: RestoreIntent }
+}
+
+/// Guard before starting a backup.
+pub fn require_backup(workspace: WorkspaceKind, role: Role) fails { Error } {
+    match workspace {
+        .None => fail .NoWorkspace,
+        _ => {},
+    }
+    match role {
+        .Owner => {},
+        .Staff => fail .OwnerOnly,
+    }
+}
+
+/// Guard before choosing or applying a restore.
+pub fn require_restore(workspace: WorkspaceKind, role: Role) fails { Error } {
+    match workspace {
+        .None => fail .NoWorkspace,
+        .Organization => fail .RestoreLocalOnly,
+        .Local => {},
+    }
+    match role {
+        .Owner => {},
+        .Staff => fail .OwnerOnly,
+    }
+}
+
+/// Default backup filename matching the desktop app: `tabaaq-backup-YYYY-MM-DD.sqlite`.
+pub fn backup_file_name(year: i64, month: u64, day: u64) -> str {
+    let m = if month < 10 { "0$month" } else { "$month" }
+    let d = if day < 10 { "0$day" } else { "$day" }
+    "tabaaq-backup-$year-$m-$d.sqlite"
+}
+
+priv fn format_count(n: u64, singular: str) -> str {
+    if n == 1 { "$n $singular" } else { "$n ${singular}s" }
+}
+
+/// Summary phrasing used in the restore confirmation dialog.
+pub fn catalog_contents(counts: Counts) -> str {
+    let products = format_count(counts.products, "product")
+    let sales = format_count(counts.sales, "sale")
+    if counts.purchase_orders == 0 {
+        "$products and $sales"
+    } else {
+        "$products, $sales and ${format_count(counts.purchase_orders, "purchase order")}"
+    }
+}
+
+/// The last part of `path`, by the system's own separators.
+pub fn file_name_of(path: str) -> str {
+    let p = std.path.OsPath.from_str(path)
+    let .Some(name) = p.file_name() else { return "" }
+    std.text.from_utf8_slice(name) catch { std.Malformed { .. } => "" }
+}
+
+/// The folder `path` is in, or `.` when it names none.
+pub fn parent_dir_of(path: str) -> str {
+    let p = std.path.OsPath.from_str(path)
+    let .Some(folder) = p.parent() else { return "." }
+    if folder.is_empty() { return "." }
+    std.text.from_utf8_slice(folder) catch { std.Malformed { .. } => "." }
+}

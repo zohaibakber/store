@@ -1,0 +1,116 @@
+namespace desktop
+
+/// Where the window is, and what that place was opened with. Mirrors `apps/desktop/src/routes.ts`.
+@derive(Eq, Show)
+pub enum Route {
+    Home { range: u64 }
+    SignIn
+    Categories
+    Suppliers
+    Restock { view: str }
+    Products { q: str, category: str, aisle: str, composition: str, strength: str }
+    NewProduct
+    Product { product_id: str, add_stock: bool }
+    EditProduct { product_id: str }
+    Invoices { q: str }
+    NewInvoice { add: str }
+    Invoice { invoice_id: str }
+    Purchases { tab: str, new: bool, q: str }
+    Purchase { order_id: str, receive: bool }
+    SettingsSection { section: Section }
+    NotFound
+}
+
+@derive(Copy, Eq, Show)
+pub enum Section { Account, Organization, Receipts, Data, General, Staff }
+
+pub fn home() -> Route { .Home { range: 30 } }
+pub fn products() -> Route { .Products { q: "", category: "", aisle: "", composition: "", strength: "" } }
+pub fn restock() -> Route { .Restock { view: "" } }
+pub fn invoices() -> Route { .Invoices { q: "" } }
+pub fn new_sale() -> Route { .NewInvoice { add: "" } }
+pub fn purchases() -> Route { .Purchases { tab: "open", new: false, q: "" } }
+pub fn settings(section: Section) -> Route { .SettingsSection { section } }
+
+pub fn Route.title(route: Route) -> str {
+    match route {
+        .Home { .. } => "Home",
+        .SignIn => "Sign in",
+        .Categories => "Categories",
+        .Suppliers => "Suppliers",
+        .Restock { .. } => "Restock",
+        .Products { .. } => "Products",
+        .NewProduct => "New product",
+        .Product { .. } => "Product",
+        .EditProduct { .. } => "Edit product",
+        .Invoices { .. } => "Invoices",
+        .NewInvoice { .. } => "New Sale",
+        .Invoice { .. } => "Invoice",
+        .Purchases { .. } => "Purchases",
+        .Purchase { .. } => "Purchase order",
+        .SettingsSection { section } => section.title(),
+        .NotFound => "Not found",
+    }
+}
+
+pub fn Section.title(section: Section) -> str {
+    match section {
+        .Account => "Account",
+        .Organization => "Organization",
+        .Receipts => "Receipts",
+        .Data => "Data",
+        .General => "General",
+        .Staff => "Staff",
+    }
+}
+
+pub fn Route.permission(route: Route) -> staff.Permission {
+    match route {
+        .Home { .. } => .ViewReports,
+        .SignIn | .Products { .. } | .Product { .. } | .Invoices { .. } | .NewInvoice { .. } | .Invoice { .. } | .NotFound => .Sell,
+        .Categories | .Suppliers | .Restock { .. } | .NewProduct | .EditProduct { .. } | .Purchases { .. } | .Purchase { .. } => .ManageStock,
+        .SettingsSection { .. } => .ManageShop,
+    }
+}
+
+/// The sidebar entry a route belongs under.
+pub fn Route.area(route: Route) -> str {
+    match route {
+        .Home { .. } => "Home",
+        .SignIn | .NotFound => "",
+        .Categories => "Categories",
+        .Suppliers => "Suppliers",
+        .Restock { .. } => "Restock",
+        .Products { .. } | .NewProduct | .Product { .. } | .EditProduct { .. } => "Products",
+        .Invoices { .. } | .Invoice { .. } => "Invoices",
+        .NewInvoice { .. } => "New Sale",
+        .Purchases { .. } | .Purchase { .. } => "Purchases",
+        .SettingsSection { .. } => "Settings",
+    }
+}
+
+pub struct History {
+    pub past: Vec<Route>,
+    pub current: Route,
+    pub future: Vec<Route>,
+}
+
+pub fn History.start(route: Route) -> History { History { past: [], current: route.clone(), future: [] } }
+
+pub fn History.go(mut h: History, route: Route) {
+    if h.current == route { return }
+    h.past.push(std.mem.replace(mut h.current, route.clone()))
+    h.future.clear()
+}
+
+pub fn History.back(mut h: History) -> bool {
+    let .Some(previous) = (try h.past.pop()).ok() else { return false }
+    h.future.push(std.mem.replace(mut h.current, previous))
+    true
+}
+
+pub fn History.forward(mut h: History) -> bool {
+    let .Some(next) = (try h.future.pop()).ok() else { return false }
+    h.past.push(std.mem.replace(mut h.current, next))
+    true
+}
