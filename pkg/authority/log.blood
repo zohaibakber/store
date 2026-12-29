@@ -14,15 +14,12 @@ priv const MAX_PAGE_COMMITS: u64 = 1_000
 pub enum Verdict { Accepted, Rejected }
 
 /// One decided command and the changes it made.
-@derive(Eq, Show, std.Json, sql.Row)
-@std.Json(rename_all: "camelCase")
+@derive(Eq, Show, sql.Row)
 pub struct Commit {
-    @std.Json(rename: "commitSequence")
     pub sequence: Sequence
     pub operation_id: shop.Id<shop.Operation>
     pub decision: Verdict
     /// A JSON list of [[shop.Change]].
-    @std.Json(raw)
     pub changes: str
 }
 
