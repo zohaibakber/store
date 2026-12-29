@@ -36,6 +36,8 @@ pub struct Model {
     pub pointer: std.sync.Atomic<bool>,
     pub touched: bool = false,
     pub restart_idle: bool = false,
+    /// What had the keyboard when no dialog was up.
+    pub opener: ui.Id = ui.Id.none(),
 }
 
 pub enum Msg {

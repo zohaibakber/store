@@ -129,15 +129,10 @@ pub fn focus_of(m: Model) -> Option<ui.Id> {
     }
 }
 
-/// The dialog on show, so the keyboard can be moved into it and back out.
-pub fn modal_of(m: Model) -> Option<kit.Modal> {
+/// Where the keyboard belongs in the dialog on show.
+pub fn modal_of(m: Model) -> Option<ui.Id> {
     let .Some(dialog) = dialog_on_show(m) else { return .None }
-    let root = ui.key("app")
-    let close = kit.Modal.dialog(root.child(dialog.key()), root)
-    .Some(match focus_of(m) {
-        .Some(field) => kit.Modal.on(field, root)
-        .None => close
-    })
+    .Some(focus_of(m) ?? kit.dialog_close(ui.key("app").child(dialog.key())))
 }
 
 priv fn main_frame(m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
