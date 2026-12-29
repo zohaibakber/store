@@ -18,8 +18,9 @@ priv fn restock_actions(s: RestockList, m: Model, mut v: ui.View<Msg>) {
     kit.tooltip(mut v, "how-tip", how, restock_how(saved_policy(m)), t)
     if !modal { v.key(.Char { ch: '/' }, ui.Mods {}, restock_msg(.FocusSearch(v.scope_id().child("search").child("field").child("input")))) }
     v.col("search", ui.Box { w: .Fixed { pt: if width > 760.0 { 220.0 } else { 150.0 } }, h: .Hug }) { mut v =>
-        if !s.search.is_empty() { v.on_key(.Escape, ui.Mods {}, restock_msg(.ClearSearch)) }
-        kit.input(mut v, "field", "Search products", s.search, kit.FieldLook { icon: .Some(.Search01) }, t, { move text => restock_msg(.Search(move text)) })
+        kit.input_with_keys(mut v, "field", "Search products", s.search, kit.FieldLook { icon: .Some(.Search01) }, t, { move text => restock_msg(.Search(move text)) }) { mut v =>
+            if !s.search.is_empty() { v.on_key(.Escape, ui.Mods {}, restock_msg(.ClearSearch)) }
+        }
     }
     let summary = restock_summary(m)
     let orders = match summary { .Some(found) => found.inventory.reorder_count, .None => 0 }
