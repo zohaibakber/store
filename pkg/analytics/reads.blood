@@ -27,7 +27,7 @@ pub fn Latest.products(l: Latest, ids: [shop.Id<shop.Product>]) -> Option<Vec<in
 @derive(Copy, Eq, Show)
 pub enum View { Action, Out, Critical, Low, Overstock, Dead, All }
 
-pub fn View.shows(v: View, status: insights.Status) -> bool {
+priv fn View.shows(v: View, status: insights.Status) -> bool {
     match v {
         .Action => status is .Out | .Critical | .Low,
         .Out => status is .Out,

@@ -28,7 +28,7 @@ priv fn migration_prefix_id(key: str) -> Option<u64> {
 
 /// Metadata from the old `replica_state` and `replica_coverage` tables.
 @derive(Eq, Show)
-pub struct LegacyState {
+priv struct LegacyState {
     pub organization_id: shop.Id<shop.Organization>
     pub user_id: shop.Id<shop.User>
     pub replica_id: shop.Id<authority.Replica>
@@ -47,7 +47,7 @@ pub struct LegacyState {
 
 /// One row decoded from the old `command_outbox` table, in client-sequence order.
 @derive(Eq, Show)
-pub struct LegacyOutbox {
+priv struct LegacyOutbox {
     pub operation_id: shop.Id<shop.Operation>
     pub client_sequence: authority.Sequence
     pub status: replica.Status
@@ -59,7 +59,7 @@ pub struct LegacyOutbox {
 }
 
 @derive(Eq, Show, sql.Row)
-pub struct LegacyStaffMember {
+priv struct LegacyStaffMember {
     pub id: str
     pub name: str
     pub role: str
@@ -77,7 +77,7 @@ pub struct LegacyStaffMember {
 }
 
 @derive(Eq, Show, sql.Row)
-pub struct LegacyStaffSettings {
+priv struct LegacyStaffSettings {
     pub id: str
     @sql.Row(column: "autoLockMinutes")
     pub auto_lock_minutes: u64
@@ -90,7 +90,7 @@ pub struct LegacyStaffSettings {
 }
 
 @derive(Eq, Show, sql.Row)
-pub struct LegacyStaffEvent {
+priv struct LegacyStaffEvent {
     pub seq: i64
     pub at: u64
     pub kind: str
@@ -103,7 +103,7 @@ pub struct LegacyStaffEvent {
 }
 
 @derive(Eq, Show, sql.Row)
-pub struct LegacyCommandStaff {
+priv struct LegacyCommandStaff {
     @sql.Row(column: "operationId")
     pub operation_id: str
     @sql.Row(column: "staffId")
@@ -112,7 +112,7 @@ pub struct LegacyCommandStaff {
 }
 
 @derive(Eq, Show)
-pub struct LegacyStaff {
+priv struct LegacyStaff {
     pub members: Vec<LegacyStaffMember>
     pub settings: Vec<LegacyStaffSettings>
     pub events: Vec<LegacyStaffEvent>
@@ -121,7 +121,7 @@ pub struct LegacyStaff {
 
 /// Complete contents of an old TypeScript replica or backup file.
 @derive(Eq, Show)
-pub struct LegacyReplica {
+priv struct LegacyReplica {
     pub state: LegacyState
     pub records: Vec<shop.Image>
     pub outbox: Vec<LegacyOutbox>
@@ -526,9 +526,9 @@ priv fn read_from_open_db() -> LegacyReplica needs { sql.Db } fails { Error } {
 
 /// Safely reads an old TypeScript Tabaaq replica or backup file without writing to, moving,
 /// checkpointing, or locking the original files.
-pub fn read_legacy(source_path: str) -> LegacyReplica needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+priv fn read_legacy(source_path: str) -> LegacyReplica needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
     let snap = copy_readonly(source_path)?
-    defer snap.cleanup()
+    defer cleanup_snapshot(snap)
 
     let out: Option<LegacyReplica> = .None
     let err: Option<Error> = .None

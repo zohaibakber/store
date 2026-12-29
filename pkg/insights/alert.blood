@@ -83,7 +83,7 @@ priv fn money_of(value: Option<shop.Money>) -> f64 {
 }
 
 /// What the owner should hear about one product.
-pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert> {
+priv fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert> {
     let alerts: Vec<Alert> = []
     let name = ""
     name.push(insight.name.text)
@@ -183,7 +183,7 @@ pub fn product_alerts(insight: ProductInsight, policy: StockPolicy) -> Vec<Alert
     alerts
 }
 
-pub fn missing_costs_alert(count: u64) -> Alert {
+priv fn missing_costs_alert(count: u64) -> Alert {
     Alert {
         id: "missingCosts"
         kind: .MissingCosts
@@ -218,7 +218,7 @@ pub struct InventoryTotals {
     pub missing_cost_count: u64
 }
 
-pub fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
+priv fn inventory_contribution(insight: ProductInsight) -> InventoryTotals {
     let none = shop.Money { paisa: 0 }
     let at_cost = insight.stock_value_at_cost ?? none
     let reorder_cost = none

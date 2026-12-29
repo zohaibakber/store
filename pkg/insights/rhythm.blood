@@ -22,7 +22,7 @@ pub struct Hour {
 /// When the shop sells: today so far, the average of each weekday over eight weeks, and the hours.
 @derive(Show, std.Json)
 @std.Json(rename_all: "camelCase")
-pub struct Rhythm {
+priv struct Rhythm {
     pub today: Takings
     pub weekdays: Vec<Weekday>
     pub hours: Vec<Hour>
@@ -31,7 +31,7 @@ pub struct Rhythm {
 
 priv fn weekday_of(day: i64) -> u64 { (((day + 4) % 7 + 7) % 7).to_u64() }
 
-pub fn sales_rhythm(days: [DayFact], hour_facts: [HourFact], today: i64) -> Rhythm {
+priv fn sales_rhythm(days: [DayFact], hour_facts: [HourFact], today: i64) -> Rhythm {
     let totals: [f64; 7] = [0.0; 7]
     let counts: [f64; 7] = [0.0; 7]
     for age in 1i64..=56 { counts[weekday_of(today - age)] += 1.0 }

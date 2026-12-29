@@ -49,7 +49,7 @@ pub struct Sale.Take {
 }
 
 /// Whether the takes, in order, add up to exactly the lines.
-pub fn Sale.is_covered(s: Sale) -> bool {
+priv fn Sale.is_covered(s: Sale) -> bool {
     let next: u64 = 0
     for line in s.input.items {
         let left: u64 = line.quantity.n
@@ -68,7 +68,7 @@ pub fn Sale.Take.open_pack_movement(take: Sale.Take) -> Id<Movement> {
     take.open_pack_movement_id.clone() ?? Id.new<Movement>("${take.sale_movement_id}:open-pack")
 }
 
-pub fn Sale.Line.allows(line: Sale.Line, take: Sale.Take) -> bool {
+priv fn Sale.Line.allows(line: Sale.Line, take: Sale.Take) -> bool {
     let picked = match line.batch_id {
         .Some(batch) => batch == take.batch_id,
         .None => true,

@@ -31,7 +31,7 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } {
 
 /// Writes `legacy` into the target Blood database in one transaction, or leaves nothing.
 /// Running again on a database that already holds adopted or replica state is a harmless no-op.
-pub fn write_legacy(source_label: str, legacy: LegacyReplica) -> Written needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn write_legacy(source_label: str, legacy: LegacyReplica) -> Written needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let outstanding = has_outstanding(legacy.outbox.view_of())
     let copy_records = legacy.state.is_local || (!outstanding && legacy.state.downloaded)
     let coverage: replica.Coverage = if legacy.state.is_local {

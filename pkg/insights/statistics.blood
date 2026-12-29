@@ -7,7 +7,7 @@ priv const D: [f64; 4] = [0.00778469570904146, 0.32246712907004, 2.445134137143,
 priv const LOW: f64 = 0.02425
 
 /// The point below which a standard normal variable falls with this probability.
-pub fn inverse_normal(probability: f64) -> f64 {
+priv fn inverse_normal(probability: f64) -> f64 {
     let p = std.f64.clamp(probability, 1.0e-12, 1.0 - 1.0e-12)
     if p < LOW { return lower_tail(p) }
     if p > 1.0 - LOW { return -lower_tail(std.f64.max(1.0 - p, 1.0e-12)) }
@@ -29,6 +29,6 @@ pub fn sum(values: [f64]) -> f64 {
     total
 }
 
-pub fn mean(values: [f64]) -> f64 {
+priv fn mean(values: [f64]) -> f64 {
     if values.len == 0 { 0.0 } else { sum(values) / values.len.to_f64() }
 }

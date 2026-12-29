@@ -1,7 +1,7 @@
 namespace adopt
 
-pub const REPLICA_PREFIX: str = "tabaaq-replica-v2-"
-pub const REPLICA_SUFFIX: str = ".sqlite"
+priv const REPLICA_PREFIX: str = "tabaaq-replica-v2-"
+priv const REPLICA_SUFFIX: str = ".sqlite"
 
 /// Which operating system's Electron `userData` rule to apply.
 @derive(Copy, Eq, Show)
@@ -45,7 +45,7 @@ pub fn old_app_dirs(
 
 /// What was found inside an old Electron `userData` folder.
 @derive(Eq, Show)
-pub struct Discovered {
+priv struct Discovered {
     pub folder: str
     pub device_id: Option<str>
     pub theme_source: Option<str>
@@ -75,7 +75,7 @@ priv fn is_replica_filename(name: str) -> bool {
 }
 
 /// Inspects an old Electron `userData` folder without modifying anything in it.
-pub fn discover(folder: str) -> Discovered needs { std.sys.Fs } fails { Error } {
+priv fn discover(folder: str) -> Discovered needs { std.sys.Fs } fails { Error } {
     let exists = std.sys.Fs.exists(folder) catch {
         _ => fail .Storage { detail: "Could not inspect the old app folder." },
     }

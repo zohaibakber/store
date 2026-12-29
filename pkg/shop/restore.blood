@@ -41,7 +41,7 @@ priv fn Image.restore_movement(i: Image, owner: Member) needs { sql.Db } fails {
 }
 
 /// Whether the amounts can be stored, and a delivery only brings stock in.
-pub fn Movement.is_plausible(m: Movement) -> bool {
+priv fn Movement.is_plausible(m: Movement) -> bool {
     let delivers = m.kind is .StockIn && m.invoice_id is .None && m.pack_delta >= 0 && m.unit_delta >= 0
     let moves = m.pack_delta != 0 || m.unit_delta != 0
     let fits = m.pack_delta.unsigned_abs() <= MAX_AMOUNT && m.unit_delta.unsigned_abs() <= MAX_AMOUNT

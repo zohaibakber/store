@@ -261,7 +261,7 @@ test "parse constructors reject bad input without trapping and match JS trim" {
 }
 
 test "verifies fixed TypeScript scrypt verifier vector" {
-    let ts_verifier = Verifier.from_stored("{\"cost\":16,\"salt\":\"THicvcJb9+N5U5gdGsN7vQ==\",\"key\":\"jn33t0Iru5AeY34hYF9QSzsPPZm48KVHvn/84nvR1YM=\"}")
+    let ts_verifier = verifier_from_stored("{\"cost\":16,\"salt\":\"THicvcJb9+N5U5gdGsN7vQ==\",\"key\":\"jn33t0Iru5AeY34hYF9QSzsPPZm48KVHvn/84nvR1YM=\"}")
     assert verify_secret(ts_verifier, "1234")?
     assert !verify_secret(ts_verifier, "1235")?
 }

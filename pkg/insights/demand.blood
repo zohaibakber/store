@@ -190,7 +190,7 @@ priv fn confidence_of(observed_days: u64, selling_days: u64) -> Confidence {
 }
 
 /// The forecast from the units sold on each complete day, oldest first.
-pub fn forecast_demand(series: [f64]) -> DemandForecast {
+priv fn forecast_demand(series: [f64]) -> DemandForecast {
     let observed_days = series.len
     let (pattern, selling_days) = classify(series)
     let (trend, trend_ratio) = detect_trend(series)

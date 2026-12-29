@@ -1,15 +1,15 @@
 namespace staff
 
 pub const MAX_NAME_LENGTH: u64 = 40
-pub const MAX_MEMBERS: u64 = 50
-pub const MIN_PIN_LENGTH: u64 = 4
+priv const MAX_MEMBERS: u64 = 50
+priv const MIN_PIN_LENGTH: u64 = 4
 pub const MAX_PIN_LENGTH: u64 = 6
 pub const DEFAULT_AUTO_LOCK_MINUTES: u64 = 15
 pub const MAX_AUTO_LOCK_MINUTES: u64 = 240
-pub const MAX_EVENTS: u64 = 100
-pub const MAX_RECOVERY_CODE_INPUT_LENGTH: u64 = 64
+priv const MAX_EVENTS: u64 = 100
+priv const MAX_RECOVERY_CODE_INPUT_LENGTH: u64 = 64
 
-pub fn utf16_len(s: str) -> u64 {
+priv fn utf16_len(s: str) -> u64 {
     let n: u64 = 0
     for i in 0..s.len() {
         let b = s.byte(i)
@@ -39,7 +39,7 @@ pub fn Role.rank(role: Role) -> u64 {
     }
 }
 
-pub fn Role.sql_text(role: Role) -> str {
+priv fn Role.sql_text(role: Role) -> str {
     match role {
         .Owner => "owner",
         .Manager => "manager",
@@ -47,7 +47,7 @@ pub fn Role.sql_text(role: Role) -> str {
     }
 }
 
-pub fn Role.from_sql_text(text: str) -> Role fails { sql.Error } {
+priv fn Role.from_sql_text(text: str) -> Role fails { sql.Error } {
     match text {
         "owner" => .Owner,
         "manager" => .Manager,
@@ -93,7 +93,7 @@ pub enum Permission {
     ManageShop
 }
 
-pub fn lowest_role(permission: Permission) -> Role {
+priv fn lowest_role(permission: Permission) -> Role {
     match permission {
         .Sell => .Cashier,
         .ManageStock => .Manager,
@@ -122,7 +122,7 @@ pub enum EventKind {
     StaffTurnedOff
 }
 
-pub fn EventKind.sql_text(kind: EventKind) -> str {
+priv fn EventKind.sql_text(kind: EventKind) -> str {
     match kind {
         .OwnerSetUp => "ownerSetUp",
         .StaffAdded => "staffAdded",
@@ -138,7 +138,7 @@ pub fn EventKind.sql_text(kind: EventKind) -> str {
     }
 }
 
-pub fn EventKind.from_sql_text(text: str) -> EventKind fails { sql.Error } {
+priv fn EventKind.from_sql_text(text: str) -> EventKind fails { sql.Error } {
     match text {
         "ownerSetUp" => .OwnerSetUp,
         "staffAdded" => .StaffAdded,
@@ -350,7 +350,7 @@ pub fn lock_state(state: State) -> State {
     }
 }
 
-pub fn require_actor(state: State, permission: Permission) -> Member fails { Refusal } {
+priv fn require_actor(state: State, permission: Permission) -> Member fails { Refusal } {
     match state {
         .Unlocked { actor, .. } => {
             if role_allows(actor.role, permission) {
@@ -363,18 +363,18 @@ pub fn require_actor(state: State, permission: Permission) -> Member fails { Ref
     }
 }
 
-pub fn decide_set_up_owner(has_active_staff: bool) fails { Refusal } {
+priv fn decide_set_up_owner(has_active_staff: bool) fails { Refusal } {
     if has_active_staff { fail Refusal.of(.AlreadySetUp) }
 }
 
-pub fn decide_add_staff(active: [Member], name: str) fails { Refusal } {
+priv fn decide_add_staff(active: [Member], name: str) fails { Refusal } {
     if active.len() >= MAX_MEMBERS { fail Refusal.of(.TooManyStaff) }
     for i in 0..active.len() {
         if names_match(active[i].name, name) { fail Refusal.of(.NameTaken) }
     }
 }
 
-pub fn decide_update_staff(active: [Member], id: Id, name: str, role: Role) -> Member
+priv fn decide_update_staff(active: [Member], id: Id, name: str, role: Role) -> Member
     fails { Refusal }
 {
     let found: Option<Member> = .None
@@ -394,13 +394,13 @@ pub fn decide_update_staff(active: [Member], id: Id, name: str, role: Role) -> M
     member
 }
 
-pub fn decide_remove_staff(member: Option<Member>) -> Member fails { Refusal } {
+priv fn decide_remove_staff(member: Option<Member>) -> Member fails { Refusal } {
     let .Some(found) = member else { fail Refusal.of(.UnknownStaff) }
     if found.role is .Owner { fail Refusal.of(.OwnerIsFixed) }
     found.clone()
 }
 
-pub fn decide_hand_over_draft(roster_ids: [Id], from: Id, actor_id: Id)
+priv fn decide_hand_over_draft(roster_ids: [Id], from: Id, actor_id: Id)
     fails { Refusal }
 {
     if from == actor_id { fail Refusal.of(.UnknownStaff) }
