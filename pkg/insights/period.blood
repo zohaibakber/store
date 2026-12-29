@@ -1,0 +1,180 @@
+namespace insights
+
+priv const TOP_PRODUCT_LIMIT: u64 = 8
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SalesDay {
+    pub day: i64
+    pub date: i64
+    pub revenue: shop.Money
+    pub invoices: u64
+    pub previous_revenue: shop.Money
+}
+
+/// The last `range` days, ending today, beside the `range` days before them.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PeriodDays {
+    pub series: Vec<SalesDay>
+    pub revenue: shop.Money
+    pub invoices: u64
+    pub previous_revenue: shop.Money
+    pub previous_invoices: u64
+}
+
+pub fn sales_period_series(days: [DayFact], range: u64, today: i64, utc_offset_minutes: i64) -> PeriodDays {
+    let by_day: Map<i64, DayFact> = Map.new()
+    for fact in days { by_day.insert(fact.day, fact) }
+    let none = DayFact { day: 0, invoices: 0, revenue: shop.Money { paisa: 0 } }
+    let series: Vec<SalesDay> = []
+    let revenue: u64 = 0
+    let invoices: u64 = 0
+    let previous_revenue: u64 = 0
+    let previous_invoices: u64 = 0
+    let span = range.to_i64()
+    for i in 0..range {
+        let day = today - (span - 1 - i.to_i64())
+        let current = by_day.lookup(day) ?? none
+        let previous = by_day.lookup(day - span) ?? none
+        revenue += current.revenue.paisa
+        invoices += current.invoices
+        previous_revenue += previous.revenue.paisa
+        previous_invoices += previous.invoices
+        series.push(SalesDay {
+            day
+            date: day_start(day, utc_offset_minutes)
+            revenue: current.revenue
+            invoices: current.invoices
+            previous_revenue: previous.revenue
+        })
+    }
+    PeriodDays {
+        series
+        revenue: shop.Money { paisa: revenue }
+        invoices
+        previous_revenue: shop.Money { paisa: previous_revenue }
+        previous_invoices
+    }
+}
+
+/// What one product did in a period.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PeriodProduct {
+    pub product_id: shop.Id<shop.Product>
+    pub name: shop.Name
+    pub revenue: shop.Money
+    pub units: u64
+    pub unit_cost: Option<f64>
+    pub trend: Trend
+}
+
+/// A period's products summed, with the best earners.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PeriodProducts {
+    pub product_revenue: f64
+    /// The revenue of the products that have a purchase price, and what they cost.
+    pub costed_revenue: f64
+    pub cost: f64
+    pub top: Vec<PeriodProduct>
+}
+
+pub fn summarize_period_products(entries: [PeriodProduct]) -> PeriodProducts {
+    let summary = PeriodProducts { product_revenue: 0.0, costed_revenue: 0.0, cost: 0.0, top: [] }
+    for entry in entries {
+        if entry.revenue.paisa == 0 && entry.units == 0 { continue }
+        let revenue = entry.revenue.paisa.to_f64()
+        summary.product_revenue += revenue
+        if entry.unit_cost is .Some(each) {
+            summary.costed_revenue += revenue
+            summary.cost += entry.units.to_f64() * each
+        }
+        summary.top.push(entry.clone())
+        let at = summary.top.len() - 1
+        while at > 0 && summary.top[at].revenue > summary.top[at - 1].revenue {
+            summary.top.swap(at - 1, at)
+            at -= 1
+        }
+        summary.top.truncate(TOP_PRODUCT_LIMIT)
+    }
+    summary
+}
+
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TopProduct {
+    pub product_id: shop.Id<shop.Product>
+    pub name: shop.Name
+    pub revenue: shop.Money
+    pub units: u64
+    pub share: f64
+    pub trend: Trend
+}
+
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SalesPeriod {
+    pub days: u64
+    pub revenue: shop.Money
+    pub invoices: u64
+    pub average_basket: Option<shop.Money>
+    pub gross_profit: Option<f64>
+    pub margin: Option<f64>
+    pub cost_coverage: f64
+    pub previous_revenue: shop.Money
+    pub previous_invoices: u64
+    pub revenue_change: Option<f64>
+    pub invoices_change: Option<f64>
+    pub series: Vec<SalesDay>
+    pub top_products: Vec<TopProduct>
+}
+
+priv fn change(current: u64, previous: u64) -> Option<f64> {
+    if previous == 0 { .None } else { .Some(current.to_f64() / previous.to_f64() - 1.0) }
+}
+
+pub fn assemble_sales_period(range: u64, move days: PeriodDays, products: PeriodProducts) -> SalesPeriod {
+    let top_products: Vec<TopProduct> = []
+    for entry in products.top {
+        top_products.push(TopProduct {
+            product_id: entry.product_id.clone()
+            name: entry.name.clone()
+            revenue: entry.revenue
+            units: entry.units
+            share: if products.product_revenue == 0.0 { 0.0 } else { entry.revenue.paisa.to_f64() / products.product_revenue }
+            trend: entry.trend
+        })
+    }
+    let cost_coverage = if products.product_revenue == 0.0 { 0.0 } else { products.costed_revenue / products.product_revenue }
+    let gross_profit: Option<f64> = if products.costed_revenue == 0.0 {
+        .None
+    } else {
+        .Some(round_half_up(products.costed_revenue - products.cost))
+    }
+    let margin: Option<f64> = match gross_profit {
+        .Some(profit) => .Some(profit / products.costed_revenue),
+        .None => .None,
+    }
+    let average_basket: Option<shop.Money> = if days.invoices == 0 {
+        .None
+    } else {
+        .Some(paisa(days.revenue.paisa.to_f64() / days.invoices.to_f64()))
+    }
+    SalesPeriod {
+        days: range
+        revenue: days.revenue
+        invoices: days.invoices
+        average_basket
+        gross_profit
+        margin
+        cost_coverage
+        previous_revenue: days.previous_revenue
+        previous_invoices: days.previous_invoices
+        revenue_change: change(days.revenue.paisa, days.previous_revenue.paisa)
+        invoices_change: change(days.invoices, days.previous_invoices)
+        series: std.mem.take(mut days.series)
+        top_products
+    }
+}

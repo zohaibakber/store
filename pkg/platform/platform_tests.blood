@@ -1,0 +1,241 @@
+namespace platform
+
+test "hostile printer names, file paths, dialog names, and URLs are rejected" {
+    assert(try { validate_printer_name("-o")? }.is_err())
+    assert(try { validate_printer_name("")? }.is_err())
+    assert(try { validate_printer_name("   ")? }.is_err())
+    assert(try { validate_printer_name("hp\nlaser")? }.is_err())
+    assert(try { validate_printer_name("hp\0laser")? }.is_err())
+    assert(try { validate_printer_name("HP LaserJet 400")? }.is_ok())
+
+    assert(try { validate_file_path("")? }.is_err())
+    assert(try { validate_file_path("/tmp/a\0b.pdf")? }.is_err())
+    assert(try { validate_file_path("/tmp/a\nb.pdf")? }.is_err())
+
+    assert(try { validate_dialog_name("../evil.pdf")? }.is_err())
+    assert(try { validate_dialog_name("a/b.pdf")? }.is_err())
+    assert(try { validate_dialog_name("a\\b.pdf")? }.is_err())
+    assert(try { validate_dialog_name("-flag.pdf")? }.is_err())
+    assert(try { validate_dialog_name("invoice-0128.pdf")? }.is_ok())
+
+    assert(try { validate_https_url("http://accounts.google.com")? }.is_err())
+    assert(try { validate_https_url("file:///etc/passwd")? }.is_err())
+    assert(try { validate_https_url("javascript:alert(1)")? }.is_err())
+    assert(try { validate_https_url("https://")? }.is_err())
+    assert(try { validate_https_url("-https://example.com")? }.is_err())
+    assert(try { validate_https_url("https://accounts.google.com/o/oauth2/v2/auth?x=1")? }.is_ok())
+}
+
+test "lp arguments never use a shell and place -- before the path" {
+    let job = PrintJob {
+        printer: .Some("Thermal 80mm")
+        pdf_path: "-leading-dash; rm -rf /"
+        paper: .Roll { width_mm: 80, height_mm: 120 }
+        copies: 2
+    }
+    let args = lp_args(job)
+    assert(args == ["-d", "Thermal 80mm", "-n", "2", "-o", "media=Custom.80x120mm", "--", "-leading-dash; rm -rf /"])
+
+    let parsed = parse_lpstat_list("Thermal_80mm accepting requests since Mon\nHP_Office accepting requests since Tue\n")
+    assert(parsed == ["Thermal_80mm", "HP_Office"])
+    assert(parse_lpstat_default("system default destination: Thermal_80mm\n") == .Some("Thermal_80mm"))
+    assert(parse_lpstat_default("no system default destination\n") == .None)
+}
+
+test "missing lp reports Unavailable" {
+    provide { std.sys.SystemProcess, Printers.Live } {
+        let res = try {
+            Printers.print(PrintJob {
+                printer: .Some("NoSuchPrinter")
+                pdf_path: "/tmp/nonexistent-receipt.pdf"
+                paper: .A4
+                copies: 1
+            })?
+        }
+        assert(res is .Err(.Unavailable { .. }))
+    }
+}
+
+test "missing dialog tools report Unavailable" {
+    provide { std.sys.SystemProcess, Dialogs.Live } {
+        let res = try {
+            Dialogs.open_file(OpenOptions { title: .Some("Open"), directory: .None, extension: .Some("pdf") })?
+        }
+        assert(res is .Err(.Unavailable { .. }))
+    }
+}
+
+test "callback classifies exact path, host header, favicon, and single-use memory layer" {
+    let (_, fav) = classify_callback_request("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
+    assert(fav == .Ignore)
+
+    let (_, prefix) = classify_callback_request("GET /callbackX?code=abc HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
+    assert(prefix == .Ignore)
+
+    let (_, bad_host) = classify_callback_request("GET /callback?code=abc HTTP/1.1\r\nHost: evil.example:4123\r\n\r\n", 4123)
+    assert(bad_host == .Ignore)
+
+    let (_, bad_port) = classify_callback_request("GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1:9999\r\n\r\n", 4123)
+    assert(bad_port == .Ignore)
+
+    let (ok_resp, ok_dec) = classify_callback_request("GET /callback?code=auth%2B123 HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n", 4123)
+    assert(ok_resp.starts_with("HTTP/1.1 200 OK"))
+    assert(ok_resp.contains("You can go back to Tabaaq."))
+    assert(ok_dec == .FinishOk { code: "auth+123" })
+
+    let mem = Mutex.new(MemoryCallback {
+        requests: [
+            "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
+            "GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1:4123\r\n\r\n",
+        ]
+        used: false
+    })
+    let first_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
+        try { SignInCallback.wait(4123, 1000)? }
+    }
+    let second_res: Result<CallbackResult, Error> = provide { SignInCallback.Memory(mem) } {
+        try { SignInCallback.wait(4123, 1000)? }
+    }
+    let _ = Mutex.into_inner(move mem)
+    assert(first_res is .Ok(CallbackResult { code: "abc" }))
+    assert(second_res is .Err(.AlreadyUsed))
+}
+
+priv fn send_quiet(port: u16, data: str) needs { std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let fd = try { std.sys.Net.connect(addr, .None)? } catch { std.sys.IoError { .. } => return }
+    let _ = try { std.sys.Net.send(fd, data)?; true } catch { std.sys.IoError { .. } => false }
+    let buf = std.bytes.Bytes.with_capacity(512)
+    let _ = try { std.sys.Net.recv_upto(fd, mut buf, 512)? } catch { std.sys.IoError { .. } => 0 }
+    close_quiet(move fd)
+}
+
+test "live callback survives silent socket, favicon, wrong path, and split request" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let cb = LiveCallback.start()?
+        let port = cb.port
+        assert(port > 0)
+        let cancel = Atomic.new(false)
+        let got: Result<CallbackResult, Error> = scope {
+            let client_task = fork {
+                let addr = std.sys.SocketAddr.localhost(port)
+                let silent_res = try { std.sys.Net.connect(addr, .None)? }
+                send_quiet(port, "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+                send_quiet(port, "GET /callbackX?code=nope HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+                send_quiet(port, "GET /callback?code=wronghost HTTP/1.1\r\nHost: evil.example:$port\r\n\r\n")
+
+                let split_res = try { std.sys.Net.connect(addr, .None)? }
+                match move split_res {
+                    .Ok(split) => {
+                        let _ = try { std.sys.Net.send(split, "GET /callback?code=live-")?; true } catch { std.sys.IoError { .. } => false }
+                        std.sys.Clock.sleep(std.time.Duration { ns: 200_000_000 })
+                        let _ = try { std.sys.Net.send(split, "ok-42 HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?; true } catch { std.sys.IoError { .. } => false }
+                        let resp_buf = std.bytes.Bytes.with_capacity(1024)
+                        let _ = try { std.sys.Net.recv_upto(split, mut resp_buf, 1024)? } catch { std.sys.IoError { .. } => 0 }
+                        let resp_text = resp_buf.to_str() ?? ""
+                        assert(resp_text.starts_with("HTTP/1.1 200 OK"))
+                        assert(resp_text.contains("You can go back to Tabaaq."))
+                        close_quiet(move split)
+                    },
+                    .Err(_) => (),
+                }
+                match move silent_res {
+                    .Ok(silent) => close_quiet(move silent),
+                    .Err(_) => (),
+                }
+            }
+            let res = try { LiveCallback.wait(move cb, 2500, cancel)? }
+            std.tasks.Task.join_ok(move client_task)
+            res
+        }
+        assert(got == .Ok(CallbackResult { code: "live-ok-42" }))
+
+        let second_conn = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? }
+        let refused = match second_conn {
+            .Err(_) => true,
+            .Ok(fd) => {
+                close_quiet(move fd)
+                false
+            },
+        }
+        assert(refused)
+    }
+}
+
+test "live loopback callback cancels promptly and times out when idle" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let cb1 = LiveCallback.start()?
+        let cancel = Atomic.new(false)
+        let res1 = try { LiveCallback.wait(move cb1, 40, cancel)? }
+        assert(res1 is .Err(.TimedOut))
+
+        let cb2 = LiveCallback.start()?
+        let port2 = cb2.port
+        let cancel2 = Atomic.new(false)
+        let res2: Result<CallbackResult, Error> = scope {
+            let stopper = fork {
+                std.sys.Clock.sleep(std.time.Duration { ns: 30_000_000 })
+                cancel2.store(true, .Release)
+            }
+            let r = try { LiveCallback.wait(move cb2, 5000, cancel2)? }
+            std.tasks.Task.join_ok(move stopper)
+            r
+        }
+        assert(res2 is .Err(.Cancelled))
+
+        let second_conn = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port2), .None)? }
+        let refused = match second_conn {
+            .Err(_) => true,
+            .Ok(fd) => {
+                close_quiet(move fd)
+                false
+            },
+        }
+        assert(refused)
+    }
+}
+
+test "ensure_private tightens an existing world-readable directory to 0700" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-priv-")?
+        let dir = std.path.join(tmp.path(), "secret")
+        let res: Option<u16> = try {
+            std.sys.Fs.create_dir_mode(dir, 493)?
+            Places.ensure_private(dir)?
+            let st = std.sys.Fs.stat(dir)?
+            st.mode & 0o777u16
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert(res == .Some(0o700u16))
+    }
+}
+
+test "places resolves XDG dirs and rejects hostile app names" {
+    let dirs = resolve_dirs(
+        "tabaaq",
+        .Some("/home/alice"),
+        .None,
+        .None,
+        .None,
+        .None,
+        .None,
+    )?
+    assert(dirs.data == "/home/alice/.local/share/tabaaq")
+    assert(dirs.cache == "/home/alice/.cache/tabaaq")
+    assert(dirs.logs == "/home/alice/.local/state/tabaaq/logs")
+
+    let win = resolve_dirs(
+        "tabaaq",
+        .None,
+        .None,
+        .None,
+        .None,
+        .Some("C:\\Users\\alice\\AppData\\Local"),
+        .Some("C:\\Users\\alice\\AppData\\Roaming"),
+    )?
+    assert(win.data.contains("tabaaq"))
+    assert(win.cache.contains("cache"))
+    assert(win.logs.contains("logs"))
+
+    assert(try { resolve_dirs("../evil", .Some("/home/alice"), .None, .None, .None, .None, .None)? }.is_err())
+}

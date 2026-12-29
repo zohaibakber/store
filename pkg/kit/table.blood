@@ -1,0 +1,211 @@
+namespace kit
+
+priv const CELL_PAD: f32 = 16.0
+
+pub struct Column {
+    pub title: str
+    /// Zero marks the one column that takes the spare width.
+    pub width: f32 = 0.0
+    pub numeric: bool = false
+    /// The column goes when the table is narrower than this.
+    pub hide_below: f32 = 0.0
+}
+
+pub struct Cell {
+    pub text: str
+    pub tone: Option<Tone> = .None
+}
+
+/// What a table with no rows says.
+pub struct Blank {
+    pub icon: Icon
+    pub title: str
+    pub detail: str
+}
+
+/// Where the keyboard is and how far the rows have scrolled. Which rows are selected is the app's.
+@derive(Copy, Eq)
+pub struct TableState {
+    pub cursor: u64 = 0
+    pub offset: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum Step { Up, Down, PageUp, PageDown, Home, End }
+
+/// Each carries the height the rows had on screen.
+@derive(Copy)
+pub enum TableMsg {
+    Move { step: Step, view: f32 }
+    Wheel { dy: f32, view: f32 }
+    Press { y: f32, view: f32 }
+    Open
+    Toggle
+}
+
+@derive(Copy, Eq)
+pub enum TableEvent {
+    Open(u64)
+    Toggle(u64)
+}
+
+priv fn bounded(offset: f32, count: u64, view: f32) -> f32 {
+    let most = count.to_f32() * ROW_H - view
+    if offset > most { if most > 0.0 { most } else { 0.0 } } else if offset < 0.0 { 0.0 } else { offset }
+}
+
+priv fn reveal(mut s: TableState, count: u64, view: f32) {
+    let top = s.cursor.to_f32() * ROW_H
+    if top < s.offset { s.offset = top }
+    else if top + ROW_H > s.offset + view { s.offset = top + ROW_H - view }
+    s.offset = bounded(s.offset, count, view)
+}
+
+pub fn TableState.apply(mut s: TableState, msg: TableMsg, count: u64) -> Option<TableEvent> {
+    if count == 0 {
+        s = TableState {}
+        return .None
+    }
+    let last = count - 1
+    if s.cursor > last { s.cursor = last }
+    match msg {
+        .Move { step, view } => {
+            let page = std.num.max(std.f32.floor(view / ROW_H).to_u64(), 2) - 1
+            s.cursor = match step {
+                .Up => s.cursor.saturating_sub(1)
+                .Down => std.num.min(s.cursor + 1, last)
+                .PageUp => s.cursor.saturating_sub(page)
+                .PageDown => std.num.min(s.cursor + page, last)
+                .Home => 0
+                .End => last
+            }
+            reveal(mut s, count, view)
+        }
+        .Wheel { dy, view } => { s.offset = bounded(s.offset + dy, count, view) }
+        .Press { y, view } => {
+            let at = s.offset + y
+            if at >= 0.0 && at < count.to_f32() * ROW_H {
+                s.cursor = std.num.min(std.f32.floor(at / ROW_H).to_u64(), last)
+                reveal(mut s, count, view)
+            }
+        }
+        .Open => { return .Some(.Open(s.cursor)) }
+        .Toggle => { return .Some(.Toggle(s.cursor)) }
+    }
+    .None
+}
+
+priv fn step_of(key: ui.KeyIn) -> Option<Step> {
+    match key {
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        _ => .None
+    }
+}
+
+priv fn table_input<Msg>(e: ui.InputEvent, send: |TableMsg| -> Msg) -> ui.Reply<Msg> {
+    let view = e.rect.h
+    match e.kind {
+        .Down { button, .. } => if button == .Left { .Send(send(.Press { y: e.y, view })) } else { .Pass }
+        .Wheel { dy, .. } => .Send(send(.Wheel { dy, view }))
+        .Key { key, .. } => {
+            if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            if step_of(key) is .Some(step) { .Send(send(.Move { step, view })) }
+            else if key is .Enter { .Send(send(.Open)) }
+            else if key is .Space { .Send(send(.Toggle)) }
+            else { .Pass }
+        }
+        _ => .Pass
+    }
+}
+
+/// Widths of the columns shown in a table `w` points wide; zero means hidden.
+priv fn widths(cols: [Column], w: f32) -> Vec<f32> {
+    let used: f32 = 0.0
+    let flex: u64 = 0
+    for i in 0..cols.len {
+        if w < cols[i].hide_below { continue }
+        if cols[i].width > 0.0 { used += cols[i].width } else { flex += 1 }
+    }
+    let spare = std.num.max(w - used, 80.0 * flex.to_f32())
+    let share = if flex == 0 { 0.0 } else { spare / flex.to_f32() }
+    [if w < c.hide_below { 0.0 } else if c.width > 0.0 { c.width } else { share } for c in cols]
+}
+
+priv fn cells<Msg>(mut v: ui.View<Msg>, cols: [Column], w: [f32], h: f32, size: f32, weight: Weight, t: Theme, ink_color: ui.Color, value: |u64| -> Cell) {
+    for c in 0..cols.len {
+        if w[c] == 0.0 { continue }
+        let cell = value(c)
+        let box_st = v.style(ui.Style { pad: ui.Insets.xy(CELL_PAD, 0.0), clip_children: true })
+        v.row_ix(c, ui.Box { w: .Fixed { pt: w[c] }, h: .Fixed { pt: h }, align: .Center, gap: 8.0, justify: if cols[c].numeric { .End } else { .Start }, style: box_st }) { mut v =>
+            let room = w[c] - 2.0 * CELL_PAD
+            if cell.tone is .Some(tone) {
+                let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(tone.dot(t)) })
+                v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                room -= 16.0
+            }
+            // A figure that does not fit gets smaller before any digit is cut.
+            let px = if cols[c].numeric && measure(mut v, cell.text, size, weight) > room { TEXT_XS } else { size }
+            let shown = fit(mut v, cell.text, px, weight, room)
+            ink(mut v, "text", cell.text, shown, px, weight, ink_color, cols[c].numeric)
+        }
+    }
+}
+
+/// A virtual list of `count` rows, `w` points wide, filling the height it is given. It is one tab
+/// stop at `key/body`: arrows, Home, End and Page keys move, Enter opens, Space selects.
+pub fn table<Msg>(mut v: ui.View<Msg>, key: str, label: str, blank: Blank, cols: [Column], count: u64, state: TableState, w: f32, t: Theme, selected: |u64| -> bool, cell: |u64, u64| -> Cell, send: |TableMsg| -> Msg) {
+    let cw = widths(cols, w)
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: TABLE_HEAD_H } }) { mut v =>
+            cells(mut v, cols, cw.view_of(), TABLE_HEAD_H, TEXT_XS, .Medium, t, t.muted_fg, { c => Cell { text: cols[c].title.clone() } })
+        }
+        v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.col("body", ui.Box { h: .Fill, style: clip }) { mut v =>
+            v.describe(0, label)
+            if count == 0 {
+                empty(mut v, "none", blank.icon, blank.title, blank.detail, t) { mut _v => {} }
+            } else {
+                rows(mut v, cols, cw.view_of(), count, state, t, line, selected, cell)
+            }
+        }
+        v.on_click(send(.Open))
+        v.on_input({ move e => table_input(e, send) })
+    }
+}
+
+priv fn rows<Msg>(mut v: ui.View<Msg>, cols: [Column], cw: [f32], count: u64, state: TableState, t: Theme, line: ui.StyleId, selected: |u64| -> bool, cell: |u64, u64| -> Cell) {
+            let first = std.num.min(std.f32.floor(state.offset / ROW_H).to_u64(), count - 1)
+            let end = std.num.min(first + std.f32.floor(v.vp().h / ROW_H).to_u64() + 2, count)
+            let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW_H - state.offset, sticky: .None, count }
+            v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+                for i in first..end {
+                    let here = i == state.cursor
+                    let picked = selected(i)
+                    let st = v.style(ui.Style {
+                        bg: .Some(if picked { t.accent } else if here { t.muted } else { t.bg })
+                        hover_bg: .Some(t.accent)
+                    })
+                    v.stack_ix(i, ui.Box { h: .Fixed { pt: ROW_H }, style: st }) { mut v =>
+                        if picked || here { v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
+                        v.row("cells", ui.Box { h: .Fill }) { mut v =>
+                            cells(mut v, cols, cw, ROW_H, TEXT_SM, .Regular, t, t.fg, { c => cell(i, c) })
+                        }
+                        v.col("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                            v.decorative()
+                            v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+                        }
+                        if here {
+                            let bar = v.style(ui.Style { bg: .Some(t.ring) })
+                            v.rect("cursor", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: bar })
+                        }
+                    }
+                }
+            }
+}

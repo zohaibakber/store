@@ -1,0 +1,51 @@
+namespace kit
+
+/// Where the bundled fonts are: `STORE_FONTS`, else a `fonts` folder beside the program.
+pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("STORE_FONTS") is .Some(dir) { return dir.clone() }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => return "fonts" }
+    let parent = std.path.parent(exe) catch { std.NotFound => return "fonts" }
+    std.path.join(parent, "fonts")
+}
+
+pub fn font_set(dir: str) -> ui.app.FontSet {
+    let fonts = ui.app.FontSet.new()
+    fonts.add(16, std.path.join(dir, "Inter-Regular.ttf"))
+    fonts.add(17, std.path.join(dir, "Inter-Medium.ttf"))
+    fonts.add(18, std.path.join(dir, "GeistMono-Regular.ttf"))
+    fonts.add(19, std.path.join(dir, "NotoSansArabic-Regular.ttf"))
+    fonts.add(20, std.path.join(dir, "NotoSansArabic-Medium.ttf"))
+    fonts
+}
+
+/// `ui.app.run` with the app's fonts registered. `dark` picks the theme `ui` draws its focus ring
+/// and window chrome from, and `modal` says which dialog or sheet is up. Returns 2 when no window
+/// could open.
+pub fn run<S: std.Storable, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    fonts: str,
+    move state: S,
+    dark: |S| -> bool,
+    modal: |S| -> Option<Modal>,
+    draw: |S, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_fonts(font_set(fonts))
+    let s = move state
+    let opened = false
+    while r.next(mut s, { s, sh =>
+        let theme: ui.tokens.Theme = if dark(s) { .Dark } else { .Light }
+        sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { theme, ..ui.app.WindowSpec.standard(w, h) })
+    }, { _id, s, v => draw(s, mut v) }, { mut s, move m, mut c =>
+        let was = modal(s)
+        on(mut s, move m, mut c)
+        follow_modal(mut c, was, modal(s))
+    }) {
+        opened = true
+    }
+    if opened { 0 } else { 2 }
+}

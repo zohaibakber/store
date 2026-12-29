@@ -1,0 +1,337 @@
+namespace insights
+
+pub const RANKING_DAYS: i64 = 90
+pub const SUMMARY_ATTENTION_LIMIT: u64 = 8
+pub const SUMMARY_EXPIRING_LIMIT: u64 = 50
+
+/// One product's analysis, as it is stored between runs.
+pub struct ProductAnalysis {
+    pub insight: ProductInsight
+    pub alerts: Vec<Alert>
+    pub expiring: Vec<ExpiringBatch>
+    pub period_revenue: [f64; 3]
+    pub period_units: [f64; 3]
+    pub contribution: ProductContribution
+}
+
+/// One product's part of [[insights.InventoryTotals]]. Whether it counts as a reorder is read from
+/// its order.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ProductContribution {
+    pub value_at_cost: shop.Money
+    pub value_at_retail: shop.Money
+    pub dead_stock_value: shop.Money
+    pub expiry_risk_value: shop.Money
+    pub expired_value: shop.Money
+    pub reorder_cost: shop.Money
+    pub missing_cost_count: u64
+}
+
+/// The products to analyze and the facts about them. A product missing from `abc` is `C`, and one
+/// missing from `on_order` has nothing coming.
+pub struct Analysis {
+    pub products: Vec<ProductFact>
+    pub batches: Vec<BatchFact>
+    pub sales: Vec<SaleFact>
+    pub on_order: Map<shop.Id<shop.Product>, u64>
+    pub abc: Map<shop.Id<shop.Product>, Abc>
+    pub policy: StockPolicy
+    pub now: u64
+    pub today: i64
+    pub utc_offset_minutes: i64
+}
+
+/// Units on order for each product.
+pub fn on_order_units(facts: [OnOrderFact]) -> Map<shop.Id<shop.Product>, u64> {
+    let units: Map<shop.Id<shop.Product>, u64> = Map.new()
+    for fact in facts {
+        let before = units.lookup(fact.product_id.clone()) ?? 0
+        units.insert(fact.product_id.clone(), before + fact.units.n)
+    }
+    units
+}
+
+pub fn analyze_products(input: Analysis) -> Vec<ProductAnalysis> {
+    let batches: Map<shop.Id<shop.Product>, Vec<BatchFact>> = Map.new()
+    for batch in input.batches { batches.push_entry(batch.product_id.clone(), batch.clone()) }
+    let ledgers: Map<shop.Id<shop.Product>, SalesLedger> = Map.new()
+    for sale in input.sales {
+        if input.today - sale.day < 0 { continue }
+        let at = ledgers.update_or_insert(sale.product_id.clone(), { => SalesLedger.empty() }, { _ => })
+        ledgers.with_value_mut(at, { ledger => ledger.add(sale, input.today) })
+    }
+    let analyses: Vec<ProductAnalysis> = []
+    for product in input.products {
+        let ledger = ledgers.lookup(product.id.clone())
+        let period_revenue: [f64; 3] = [0.0; 3]
+        let period_units: [f64; 3] = [0.0; 3]
+        if ledger is .Some(sold) {
+            period_revenue = sold.period_revenue
+            period_units = sold.period_units
+        }
+        let Analyzed { insight, expiring } = analyze_product(ProductInput {
+            product: product.clone()
+            batches: batches.lookup(product.id.clone()) ?? []
+            on_order_units: input.on_order.lookup(product.id.clone()) ?? 0
+            ledger: move ledger
+            abc: input.abc.lookup(product.id.clone()) ?? .C
+            policy: input.policy
+            now: input.now
+            today: input.today
+            utc_offset_minutes: input.utc_offset_minutes
+        })
+        let alerts = product_alerts(insight, input.policy)
+        let share = inventory_contribution(insight)
+        let contribution = ProductContribution {
+            value_at_cost: share.value_at_cost
+            value_at_retail: share.value_at_retail
+            dead_stock_value: share.dead_stock_value
+            expiry_risk_value: share.expiry_risk_value
+            expired_value: share.expired_value
+            reorder_cost: share.reorder_cost
+            missing_cost_count: share.missing_cost_count
+        }
+        analyses.push(ProductAnalysis { insight, alerts, expiring, period_revenue, period_units, contribution })
+    }
+    analyses
+}
+
+/// The products whose units on order differ from what the published run saw.
+pub fn on_order_changes(stored: [OnOrderFact], current: [OnOrderFact]) -> Vec<shop.Id<shop.Product>> {
+    let before: Map<shop.Id<shop.Product>, u64> = Map.new()
+    for fact in stored {
+        let units: u64 = fact.units.n
+        before.insert(fact.product_id.clone(), units)
+    }
+    let changed: Vec<shop.Id<shop.Product>> = []
+    for fact in current {
+        let units: u64 = fact.units.n
+        if before.lookup(fact.product_id.clone()) != .Some(units) { changed.push(fact.product_id.clone()) }
+        let _ = before.shift_remove(fact.product_id.clone())
+    }
+    for id in before.keys_view() { changed.push(id.clone()) }
+    changed
+}
+
+/// A product's class and revenue as the published run stored them.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct StoredRanking {
+    pub product_id: shop.Id<shop.Product>
+    pub abc: Abc
+    pub revenue90d: shop.Money
+}
+
+pub struct Reclassification {
+    pub abc: Map<shop.Id<shop.Product>, Abc>
+    /// Products that did not change but now rank in another class.
+    pub flipped: Vec<shop.Id<shop.Product>>
+}
+
+priv fn by_revenue(left: Ranked, right: Ranked) -> Ordering {
+    if left.revenue > right.revenue {
+        .Less
+    } else if left.revenue < right.revenue {
+        .Greater
+    } else {
+        left.id.cmp(right.id)
+    }
+}
+
+/// Ranks again, taking the affected products' revenue from their sales and the rest as stored.
+pub fn reclassify_affected(
+    stored: [StoredRanking],
+    affected: Set<shop.Id<shop.Product>>,
+    visible_affected: Set<shop.Id<shop.Product>>,
+    sales: [SaleFact],
+    today: i64,
+) -> Reclassification {
+    let revenue_of: Map<shop.Id<shop.Product>, u64> = Map.new()
+    for sale in sales {
+        let age = today - sale.day
+        if age < 0 || age >= RANKING_DAYS { continue }
+        let before = revenue_of.lookup(sale.product_id.clone()) ?? 0
+        revenue_of.insert(sale.product_id.clone(), before + sale.revenue.paisa)
+    }
+    let ranking: Vec<Ranked> = []
+    for entry in stored {
+        if !affected.contains(entry.product_id.clone()) && entry.revenue90d.paisa > 0 {
+            ranking.push(Ranked { id: entry.product_id.clone(), revenue: entry.revenue90d.paisa.to_f64() })
+        }
+    }
+    for id in revenue_of.keys_view() {
+        let revenue = revenue_of.lookup(id.clone()) ?? 0
+        if visible_affected.contains(id.clone()) && revenue > 0 {
+            ranking.push(Ranked { id: id.clone(), revenue: revenue.to_f64() })
+        }
+    }
+    ranking.sort_by(by_revenue)
+    let abc = classify_revenue_ranking(ranking.view_of())
+    let flipped: Vec<shop.Id<shop.Product>> = []
+    for entry in stored {
+        if !affected.contains(entry.product_id.clone()) && (abc.lookup(entry.product_id.clone()) ?? .C) != entry.abc {
+            flipped.push(entry.product_id.clone())
+        }
+    }
+    Reclassification { abc, flipped }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum RunKind { Full, Incremental }
+
+/// One published analytics run.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Run {
+    pub run_id: u64
+    pub revision: u64
+    pub kind: RunKind
+    pub completed_at: u64
+    pub generated_at: u64
+    pub source_generation: str
+    pub source_version: u64
+    pub policy_version: str
+    pub algorithm_version: u64
+    pub today: i64
+    pub utc_offset_minutes: i64
+    pub product_count: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct StatusCounts {
+    pub out: u64
+    pub critical: u64
+    pub low: u64
+    pub dead: u64
+    pub overstock: u64
+    pub healthy: u64
+    pub inactive: u64
+}
+
+/// The first rows of a stored list, and how long the whole list is.
+@derive(std.Json)
+pub struct Page<T> {
+    pub rows: Vec<T>
+    pub count: u64
+}
+
+/// What a run's stored analyses add up to, read by the caller.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct RunTotals {
+    pub status_counts: StatusCounts
+    pub inventory: InventoryTotals
+    /// The first [[insights.MAX_ALERTS]] stored alerts in [[insights.compare_alerts]] order.
+    pub alert_candidates: Vec<Alert>
+    /// At most [[insights.SUMMARY_ATTENTION_LIMIT]] rows.
+    pub attention: Page<ProductInsight>
+    /// At most [[insights.SUMMARY_EXPIRING_LIMIT]] rows.
+    pub expiring: Page<ExpiringBatch>
+    /// What each product sold, per [[insights.SALES_RANGE_DAYS]].
+    pub week: Vec<PeriodProduct>
+    pub month: Vec<PeriodProduct>
+    pub quarter: Vec<PeriodProduct>
+}
+
+@derive(std.Json)
+pub struct Periods {
+    @std.Json(rename: "7")
+    pub week: SalesPeriod
+    @std.Json(rename: "30")
+    pub month: SalesPeriod
+    @std.Json(rename: "90")
+    pub quarter: SalesPeriod
+}
+
+/// What sold, today and over each of [[insights.SALES_RANGE_DAYS]].
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SalesSummary {
+    pub today: Takings
+    pub periods: Periods
+    pub weekdays: Vec<Weekday>
+    pub hours: Vec<Hour>
+    pub peak_hour: Option<u64>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Summary {
+    pub run: Run
+    pub generated_at: u64
+    pub today: i64
+    pub utc_offset_minutes: i64
+    pub policy: StockPolicy
+    pub product_count: u64
+    pub counts: StatusCounts
+    pub alerts: Vec<Alert>
+    pub attention: Vec<ProductInsight>
+    pub attention_count: u64
+    pub expiring: Vec<ExpiringBatch>
+    pub expiring_count: u64
+    pub inventory: InventoryTotals
+    pub sales: SalesSummary
+}
+
+priv fn period(range: u64, products: [PeriodProduct], days: [DayFact], run: Run) -> SalesPeriod {
+    let series = sales_period_series(days, range, run.today, run.utc_offset_minutes)
+    assemble_sales_period(range, move series, summarize_period_products(products))
+}
+
+pub fn summarize_run(
+    move totals: RunTotals,
+    move run: Run,
+    policy: StockPolicy,
+    now: u64,
+    days: [DayFact],
+    hours: [HourFact],
+) -> Summary {
+    let today = run.today
+    let offset = run.utc_offset_minutes
+    let periods = Periods {
+        week: period(7, totals.week.view_of(), days, run)
+        month: period(30, totals.month.view_of(), days, run)
+        quarter: period(90, totals.quarter.view_of(), days, run)
+    }
+    let alerts = std.mem.take(mut totals.alert_candidates)
+    let missing = totals.inventory.missing_cost_count
+    if missing > 0 { alerts.push(missing_costs_alert(missing)) }
+    alerts.sort_by(compare_alerts)
+    alerts.truncate(MAX_ALERTS)
+    let Rhythm { today: takings, weekdays, hours: busy_hours, peak_hour } = sales_rhythm(days, hours, today)
+    Summary {
+        generated_at: now
+        today
+        utc_offset_minutes: offset
+        policy
+        product_count: run.product_count
+        counts: totals.status_counts
+        alerts
+        attention: std.mem.take(mut totals.attention.rows)
+        attention_count: totals.attention.count
+        expiring: std.mem.take(mut totals.expiring.rows)
+        expiring_count: totals.expiring.count
+        inventory: totals.inventory
+        sales: SalesSummary { today: takings, periods, weekdays, hours: busy_hours, peak_hour }
+        run
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Window {
+    pub since: i64
+    pub until: i64
+    pub utc_offset_minutes: i64
+}
+
+/// The sales a run reads: enough to compare the longest period with the one before it.
+pub fn insights_window_for(now: u64, utc_offset_minutes: i64) -> Window {
+    let today = day_of(now, utc_offset_minutes)
+    Window {
+        since: day_start(today - INSIGHTS_HISTORY_DAYS.to_i64() + 1, utc_offset_minutes)
+        until: day_start(today + 1, utc_offset_minutes)
+        utc_offset_minutes
+    }
+}

@@ -1,0 +1,73 @@
+namespace insights
+
+pub const DAY_MILLIS: i64 = 86_400_000
+
+/// The local day an instant falls on, counted from 1 January 1970.
+pub fn day_of(epoch_millis: u64, utc_offset_minutes: i64) -> i64 {
+    ((epoch_millis.to_f64() + utc_offset_minutes.to_f64() * 60_000.0) / DAY_MILLIS.to_f64()).floor().to_i64()
+}
+
+/// The instant a local day begins.
+pub fn day_start(day: i64, utc_offset_minutes: i64) -> i64 {
+    day * DAY_MILLIS - utc_offset_minutes * 60_000
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ProductFact {
+    pub id: shop.Id<shop.Product>
+    pub name: shop.Name
+    pub category_id: shop.Id<shop.Category>
+    pub category_name: Option<shop.Name>
+    pub tracks_packs: bool
+    pub units_per_pack: shop.Positive
+    pub purchase_price: Option<shop.Money>
+    pub retail_price: Option<shop.Money>
+    pub unit_price: Option<shop.Money>
+    pub visible: bool
+    pub created_at: u64
+}
+
+/// A batch that holds stock.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct BatchFact {
+    pub product_id: shop.Id<shop.Product>
+    pub batch_number: Option<str>
+    pub pack_quantity: u64
+    pub unit_quantity: u64
+    pub expires_at: Option<u64>
+}
+
+/// Base units still to arrive on open purchase orders.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct OnOrderFact {
+    pub product_id: shop.Id<shop.Product>
+    pub units: shop.Positive
+}
+
+/// What one product sold on one local day, in base units.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SaleFact {
+    pub product_id: shop.Id<shop.Product>
+    pub day: i64
+    pub units: u64
+    pub revenue: shop.Money
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct DayFact {
+    pub day: i64
+    pub invoices: u64
+    pub revenue: shop.Money
+}
+
+/// The invoices raised in one hour of the local day, 0 to 23.
+@derive(Copy, Eq, Show, std.Json)
+pub struct HourFact {
+    pub hour: u64
+    pub invoices: u64
+    pub revenue: shop.Money
+}

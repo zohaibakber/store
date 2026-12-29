@@ -1,0 +1,312 @@
+namespace receipt
+
+priv fn push_f2(mut out: std.bytes.Bytes, value: f64) {
+    let neg = value < 0.0
+    let abs = if neg { -value } else { value }
+    let hundredths = (abs * 100.0 + 0.5).to_u64()
+    if neg && hundredths > 0 { out.push_str("-") }
+    out.push_u64(hundredths / 100)
+    let frac = hundredths % 100
+    if frac != 0 {
+        out.push_str(".")
+        if frac < 10 { out.push_str("0") }
+        out.push_u64(frac)
+    }
+}
+
+priv fn push_zero_padded_10(mut out: std.bytes.Bytes, value: u64) {
+    let digits = ""
+    std.text.push_u64(mut digits, value)
+    if digits.len() < 10 {
+        for _ in 0..(10 - digits.len()) { out.push_str("0") }
+    }
+    out.push_str(digits)
+}
+
+priv fn hex_char(n: u32) -> u8 {
+    if n < 10 { '0' + n.to_u8() } else { 'A' + (n - 10).to_u8() }
+}
+
+priv fn push_gid_hex(mut out: std.bytes.Bytes, gid: u32) {
+    let g = gid & 0xFFFF
+    out.push_byte('<')
+    out.push_byte(hex_char((g >> 12) & 0xF))
+    out.push_byte(hex_char((g >> 8) & 0xF))
+    out.push_byte(hex_char((g >> 4) & 0xF))
+    out.push_byte(hex_char(g & 0xF))
+    out.push_byte('>')
+}
+
+priv fn push_pdf_string(mut out: std.bytes.Bytes, text: str) {
+    out.push_byte('(')
+    for cp in text.chars() {
+        let b: u8 = match cp {
+            0x2212 => '-',
+            0x2013 => 0x96,
+            0x2014 => 0x97,
+            0x2018 => 0x91,
+            0x2019 => 0x92,
+            0x201C => 0x93,
+            0x201D => 0x94,
+            0x2022 => 0x95,
+            0x2026 => 0x85,
+            '\t' | '\n' | '\r' => ' ',
+            c if c >= 0x20 && c <= 0x7E => c.to_u8(),
+            c if c >= 0x00A0 && c <= 0x00FF => c.to_u8(),
+            _ => '?',
+        }
+        if b == '(' || b == ')' || b == '\\' {
+            out.push_byte('\\')
+            out.push_byte(b)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(')')
+}
+
+priv fn doc_has_arabic(doc: Document) -> bool {
+    for page in doc.pages {
+        for op in page.ops {
+            if op is .Text { text, .. } {
+                if has_arabic(text) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn write_color_fill(mut s: std.bytes.Bytes, color: Color) {
+    match color {
+        .Black => s.push_str("0 g "),
+        .Muted => s.push_str("0.4 g "),
+    }
+}
+
+priv fn write_page_stream(page: Page) -> std.bytes.Bytes needs { UrduShaperSys } {
+    let s = std.bytes.Bytes.with_capacity(page.ops.len() * 96 + 64)
+    for op in page.ops {
+        match op {
+            .Text { x, y, size, font, color, align, text, rtl } => {
+                let total_w = text_width_pt(text, size, font)
+                let drawn_x = match align {
+                    .Left => x,
+                    .Center => x - total_w / 2.0,
+                    .Right => x - total_w,
+                }
+                let pdf_y = page.height_pt - y
+
+                if !has_arabic(text) {
+                    s.push_str("BT ")
+                    match font {
+                        .Regular => s.push_str("/F1 "),
+                        .Bold => s.push_str("/F2 "),
+                    }
+                    push_f2(mut s, size)
+                    s.push_str(" Tf ")
+                    write_color_fill(mut s, color)
+                    push_f2(mut s, drawn_x)
+                    s.push_str(" ")
+                    push_f2(mut s, pdf_y)
+                    s.push_str(" Td ")
+                    push_pdf_string(mut s, text)
+                    s.push_str(" Tj ET\n")
+                } else {
+                    let line = bidi.paragraph_in(text, rtl)
+                    let pen_x = drawn_x
+                    for run in line.runs {
+                        if run.arabic {
+                            let (glyphs, w) = shape_arabic(run.text, run.rtl, size, font)
+                            s.push_str("BT ")
+                            match font {
+                                .Regular => s.push_str("/F3 "),
+                                .Bold => s.push_str("/F4 "),
+                            }
+                            push_f2(mut s, size)
+                            s.push_str(" Tf ")
+                            write_color_fill(mut s, color)
+                            let gx = pen_x
+                            for g in glyphs {
+                                s.push_str("1 0 0 1 ")
+                                push_f2(mut s, gx + g.dx.to_f64())
+                                s.push_str(" ")
+                                push_f2(mut s, pdf_y + g.dy.to_f64())
+                                s.push_str(" Tm ")
+                                push_gid_hex(mut s, g.gid)
+                                s.push_str(" Tj ")
+                                gx += g.adv.to_f64()
+                            }
+                            s.push_str("ET\n")
+                            pen_x += w
+                        } else {
+                            let shown = run.input(.LeftToRight)
+                            let w = latin_width_pt(shown, size, font)
+                            s.push_str("BT ")
+                            match font {
+                                .Regular => s.push_str("/F1 "),
+                                .Bold => s.push_str("/F2 "),
+                            }
+                            push_f2(mut s, size)
+                            s.push_str(" Tf ")
+                            write_color_fill(mut s, color)
+                            push_f2(mut s, pen_x)
+                            s.push_str(" ")
+                            push_f2(mut s, pdf_y)
+                            s.push_str(" Td ")
+                            push_pdf_string(mut s, shown)
+                            s.push_str(" Tj ET\n")
+                            pen_x += w
+                        }
+                    }
+                }
+            },
+            .Rule { x1, y, x2, dashed, color } => {
+                let pdf_y = page.height_pt - y
+                s.push_str("q ")
+                match color {
+                    .Black => s.push_str("0 G "),
+                    .Muted => s.push_str("0.72 G "),
+                }
+                s.push_str("0.6 w ")
+                if dashed { s.push_str("[3 2] 0 d ") }
+                push_f2(mut s, x1)
+                s.push_str(" ")
+                push_f2(mut s, pdf_y)
+                s.push_str(" m ")
+                push_f2(mut s, x2)
+                s.push_str(" ")
+                push_f2(mut s, pdf_y)
+                s.push_str(" l S Q\n")
+            },
+        }
+    }
+    s
+}
+
+priv fn write_type0_font(
+    mut out: std.bytes.Bytes,
+    mut offsets: Vec<u64>,
+    type0_id: u64,
+    base_name: str,
+    ttf_bytes: [u8],
+) {
+    let cid_id = type0_id + 1
+    let desc_id = type0_id + 2
+    let file_id = type0_id + 3
+
+    offsets[type0_id] = out.len()
+    out.push_u64(type0_id)
+    out.push_str(" 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /$base_name /Encoding /Identity-H /DescendantFonts [$cid_id 0 R] >>\nendobj\n")
+
+    offsets[cid_id] = out.len()
+    out.push_u64(cid_id)
+    out.push_str(" 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /$base_name /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $desc_id 0 R /CIDToGIDMap /Identity /DW 1000 >>\nendobj\n")
+
+    offsets[desc_id] = out.len()
+    out.push_u64(desc_id)
+    out.push_str(" 0 obj\n<< /Type /FontDescriptor /FontName /$base_name /Flags 4 /FontBBox [-500 -400 2000 1200] /ItalicAngle 0 /Ascent 1069 /Descent -293 /CapHeight 714 /StemV 80 /FontFile2 $file_id 0 R >>\nendobj\n")
+
+    offsets[file_id] = out.len()
+    out.push_u64(file_id)
+    out.push_str(" 0 obj\n<< /Length ")
+    out.push_u64(ttf_bytes.len())
+    out.push_str(" /Length1 ")
+    out.push_u64(ttf_bytes.len())
+    out.push_str(" >>\nstream\n")
+    out.push_bytes(ttf_bytes)
+    out.push_str("\nendstream\nendobj\n")
+}
+
+/// Renders a laid-out [[Document]] to PDF 1.4 bytes.
+///
+/// Latin text uses vector Core-14 Helvetica / Helvetica-Bold (`/F1`, `/F2`). When the document
+/// contains Arabic/Urdu text, embeds Noto Naskh Arabic Regular/Bold (`/F3`, `/F4`) as Type 0
+/// `CIDFontType2` `/Identity-H` fonts and draws HarfBuzz-shaped RTL glyph IDs as vector outlines.
+pub fn to_pdf(doc: Document, regular_urdu_ttf: [u8], bold_urdu_ttf: [u8]) -> Vec<u8>
+    needs { UrduShaperSys }
+{
+    let needs_urdu = doc_has_arabic(doc)
+    let first_page_id: u64 = if needs_urdu { 13 } else { 5 }
+    let n = doc.pages.len()
+    let total_objs = first_page_id + n * 2
+
+    let extra_cap: u64 = if needs_urdu { regular_urdu_ttf.len() + bold_urdu_ttf.len() + 2048 } else { 0 }
+    let out = std.bytes.Bytes.with_capacity(n * 2048 + 1024 + extra_cap)
+    out.push_str("%PDF-1.4\n")
+    out.push_bytes([37, 226, 227, 207, 211, 10])
+
+    let offsets: Vec<u64> = Vec.filled(total_objs, 0)
+
+    offsets[1] = out.len()
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+    offsets[2] = out.len()
+    out.push_str("2 0 obj\n<< /Type /Pages /Kids [")
+    for i in 0..n {
+        if i > 0 { out.push_str(" ") }
+        out.push_u64(first_page_id + i * 2)
+        out.push_str(" 0 R")
+    }
+    out.push_str("] /Count ")
+    out.push_u64(n)
+    out.push_str(" >>\nendobj\n")
+
+    offsets[3] = out.len()
+    out.push_str("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n")
+
+    offsets[4] = out.len()
+    out.push_str("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n")
+
+    if needs_urdu {
+        write_type0_font(mut out, mut offsets, 5, "NotoNaskhArabic-Regular", regular_urdu_ttf)
+        write_type0_font(mut out, mut offsets, 9, "NotoNaskhArabic-Bold", bold_urdu_ttf)
+    }
+
+    let font_res = if needs_urdu {
+        "/F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 9 0 R"
+    } else {
+        "/F1 3 0 R /F2 4 0 R"
+    }
+
+    for i in 0..n {
+        let page = doc.pages[i]
+        let page_id = first_page_id + i * 2
+        let content_id = page_id + 1
+        let stream = write_page_stream(page)
+
+        offsets[page_id] = out.len()
+        out.push_u64(page_id)
+        out.push_str(" 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ")
+        push_f2(mut out, page.width_pt)
+        out.push_str(" ")
+        push_f2(mut out, page.height_pt)
+        out.push_str("] /Resources << /Font << $font_res >> >> /Contents ")
+        out.push_u64(content_id)
+        out.push_str(" 0 R >>\nendobj\n")
+
+        offsets[content_id] = out.len()
+        out.push_u64(content_id)
+        out.push_str(" 0 obj\n<< /Length ")
+        out.push_u64(stream.len())
+        out.push_str(" >>\nstream\n")
+        out.push_bytes(stream.view_of())
+        out.push_str("\nendstream\nendobj\n")
+    }
+
+    let xref_offset = out.len()
+    out.push_str("xref\n0 ")
+    out.push_u64(total_objs)
+    out.push_str("\n0000000000 65535 f \n")
+    for id in 1..total_objs {
+        push_zero_padded_10(mut out, offsets[id])
+        out.push_str(" 00000 n \n")
+    }
+
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(total_objs)
+    out.push_str(" /Root 1 0 R >>\nstartxref\n")
+    out.push_u64(xref_offset)
+    out.push_str("\n%%EOF\n")
+
+    std.bytes.Bytes.into_vec(move out)
+}

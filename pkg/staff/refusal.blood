@@ -1,0 +1,67 @@
+namespace staff
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum RefusalReason {
+    Disabled
+    Locked
+    Forbidden
+    WrongPin
+    WrongRecoveryCode
+    Throttled
+    AlreadySetUp
+    UnknownStaff
+    NameTaken
+    OwnerIsFixed
+    TooManyStaff
+}
+
+@derive(Copy, Eq)
+pub struct Refusal {
+    pub reason: RefusalReason
+    pub retry_after_ms: Option<u64>
+}
+
+pub fn Refusal.of(reason: RefusalReason) -> Refusal {
+    Refusal { reason, retry_after_ms: .None }
+}
+
+pub fn Refusal.throttled(retry_after_ms: u64) -> Refusal {
+    Refusal { reason: .Throttled, retry_after_ms: .Some(retry_after_ms) }
+}
+
+impl Show for Refusal {
+    fn show(r: Refusal, mut s: str) {
+        s.push(std.text.show(r.reason))
+        if r.retry_after_ms is .Some(ms) {
+            s.push(" (retry after ")
+            std.text.push_u64(mut s, ms)
+            s.push("ms)")
+        }
+    }
+}
+
+@derive(Copy)
+pub enum Error {
+    Refused(Refusal)
+    Storage(sql.Error)
+    Random(std.os.Errno)
+    UnreadableVerifier
+}
+
+impl Show for Error {
+    fn show(e: Error, mut s: str) {
+        match e {
+            .Refused(r) => s.push(std.text.show(r)),
+            .Storage(err) => {
+                s.push("storage: ")
+                s.push(std.text.show(err))
+            },
+            .Random(err) => {
+                s.push("random: ")
+                s.push(std.text.show(err))
+            },
+            .UnreadableVerifier => s.push("unreadable staff verifier"),
+        }
+    }
+}

@@ -1,0 +1,62 @@
+namespace staff
+
+pub const KDF_COST: u64 = 32_768
+
+priv const BLOCK_SIZE: u32 = 8
+priv const SALT_BYTES: u64 = 16
+priv const KEY_BYTES: u64 = 32
+priv const MIN_COST: u64 = 2
+priv const MAX_COST: u64 = 1_048_576
+
+/// Stored JSON verifier compatible with TypeScript's `packages/client-db/src/staff/verifier.ts`.
+@derive(Eq)
+pub struct Verifier {
+    priv text: str
+}
+
+impl Show for Verifier {
+    fn show(_v: Verifier, mut s: str) { s.push("<redacted>") }
+}
+
+pub fn Verifier.text(v: Verifier) -> str { v.text.clone() }
+
+pub fn Verifier.from_stored(text: str) -> Verifier { Verifier { text: text.clone() } }
+
+@derive(std.Json)
+priv struct StoredVerifier {
+    cost: u64
+    salt: str
+    key: str
+}
+
+priv fn scrypt_params(cost: u64) -> std.crypto.ScryptParams fails { Error } {
+    if cost < MIN_COST || cost > MAX_COST || (cost & (cost - 1)) != 0 {
+        fail .UnreadableVerifier
+    }
+    let log_n = cost.trailing_zeros().to_u8()
+    let max_mem = 256 * cost * BLOCK_SIZE.to_u64()
+    std.crypto.ScryptParams.new(log_n, BLOCK_SIZE, 1, max_mem) catch { _ => fail .UnreadableVerifier }
+}
+
+pub fn seal_secret(secret: str, cost: u64 = KDF_COST) -> Verifier
+    needs { std.sys.Random } fails { Error }
+{
+    let params = scrypt_params(cost)?
+    let salt = std.sys.Random.bytes(SALT_BYTES) catch { e => fail .Random(e) }
+    let key = std.crypto.scrypt(secret, salt, params, KEY_BYTES) catch { _ => fail .UnreadableVerifier }
+    let payload = StoredVerifier {
+        cost
+        salt: std.enc.base64_str(salt, .Standard)
+        key: std.enc.base64_str(key, .Standard)
+    }
+    Verifier { text: std.json.encode(payload) }
+}
+
+pub fn verify_secret(verifier: Verifier, secret: str) -> bool fails { Error } {
+    let parsed = std.json.decode<StoredVerifier>(verifier.text) catch { _ => fail .UnreadableVerifier }
+    let params = scrypt_params(parsed.cost)?
+    let salt = std.enc.base64_decode_vec(parsed.salt, .Standard) catch { _ => fail .UnreadableVerifier }
+    let expected = std.enc.base64_decode_vec(parsed.key, .Standard) catch { _ => fail .UnreadableVerifier }
+    let derived = std.crypto.scrypt(secret, salt, params, KEY_BYTES) catch { _ => fail .UnreadableVerifier }
+    std.crypto.ct_eq(derived, expected)
+}

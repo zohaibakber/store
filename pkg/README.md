@@ -18,12 +18,21 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 [STATUS.md](STATUS.md) says what is ported and what is left.
 
-| Package                  | Replaces                                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| [`shop`](shop)           | `contracts/src/{store,catalog}`, `sync/src/local-authority`, the rules in `sync/src/replica/projection.ts`, `db/src/shared` |
-| [`authority`](authority) | `apps/server/src/authority` apart from its live sockets, `db/src/authority`                                                 |
-| [`access`](access)       | `packages/auth/src/{jwt,model}.ts`                                                                                          |
-| [`account`](account)     | `apps/auth`, `packages/auth` apart from its client, `db/src/auth`                                                           |
+| Package                    | Replaces                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [`shop`](shop)             | `contracts/src/{store,catalog}`, `sync/src/local-authority`, the rules in `sync/src/replica/projection.ts`, `db/src/shared` |
+| [`authority`](authority)   | `apps/server/src/authority` apart from its live sockets, `db/src/authority`                                                 |
+| [`access`](access)         | `packages/auth/src/{jwt,model}.ts`                                                                                          |
+| [`account`](account)       | `apps/auth`, `packages/auth` apart from its client, `db/src/auth`                                                           |
+| [`purchasing`](purchasing) | `services/src/purchasing`                                                                                                   |
+| [`insights`](insights)     | `services/src/insights`                                                                                                     |
+| [`staff`](staff)           | `client-db/src/staff`, `contracts/src/staff.ts`                                                                             |
+| [`replica`](replica)       | `packages/sync/src/replica`                                                                                                 |
+| [`remote`](remote)         | the desktop's session and sync HTTP, `sync/src/live-socket.ts`                                                              |
+| [`receipt`](receipt)       | `services/src/receipts`, and printing them                                                                                  |
+| [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
+| [`bidi`](bidi)             | the browser's text direction rules, which Blood's `ui` lacks                                                                |
+| [`kit`](kit)               | `apps/desktop/src/ui`, its theme and the shared components                                                                  |
 
 ## What differs from the TypeScript
 

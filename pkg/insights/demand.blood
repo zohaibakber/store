@@ -1,0 +1,223 @@
+namespace insights
+
+priv const ADI_CUTOFF: f64 = 1.32
+priv const CV2_CUTOFF: f64 = 0.49
+priv const SES_ALPHAS: [f64; 5] = [0.05, 0.1, 0.2, 0.3, 0.5]
+priv const SBA_ALPHAS: [f64; 4] = [0.05, 0.1, 0.2, 0.3]
+priv const WARM_UP_DAYS: u64 = 7
+priv const TREND_RECENT_DAYS: u64 = 14
+priv const TREND_MIN_BASELINE_DAYS: u64 = 14
+priv const TREND_MAX_BASELINE_DAYS: u64 = 42
+priv const TREND_Z_CUTOFF: f64 = 2.0
+priv const TREND_RISE_RATIO: f64 = 1.25
+priv const TREND_FALL_RATIO: f64 = 0.8
+priv const TREND_MIN_UNITS: f64 = 10.0
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Pattern { Smooth, Erratic, Intermittent, Lumpy, Sparse, None }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Method { Ses, Sba, Average, None }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Confidence { High, Medium, Low }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Trend { Rising, Falling, Steady, Unknown }
+
+/// How fast a product is expected to sell, and how much that is worth believing.
+@derive(Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DemandForecast {
+    pub daily_rate: f64
+    pub daily_deviation: f64
+    pub pattern: Pattern
+    pub method: Method
+    pub confidence: Confidence
+    pub trend: Trend
+    pub trend_ratio: Option<f64>
+    pub observed_days: u64
+    pub selling_days: u64
+    pub mean_absolute_error: Option<f64>
+}
+
+@derive(Copy)
+priv struct Fit { forecast: f64, mae: f64, rmse: f64 }
+
+@derive(Copy)
+priv struct Errors { absolute: f64, squared: f64, count: u64 }
+
+priv fn Errors.add(mut e: Errors, error: f64) {
+    e.absolute += error.abs()
+    e.squared += error * error
+    e.count += 1
+}
+
+priv fn fit_of(forecast: f64, errors: Errors) -> Fit {
+    if errors.count == 0 { return Fit { forecast, mae: 0.0, rmse: 0.0 } }
+    let count = errors.count.to_f64()
+    Fit { forecast, mae: errors.absolute / count, rmse: (errors.squared / count).sqrt() }
+}
+
+priv fn fit_ses(series: [f64], alpha: f64) -> Fit {
+    let warm_up = if series.len < WARM_UP_DAYS { series.len } else { WARM_UP_DAYS }
+    let level = mean(series[0..warm_up])
+    let errors = Errors { absolute: 0.0, squared: 0.0, count: 0 }
+    for i in 0..series.len {
+        let error = series[i] - level
+        if i >= WARM_UP_DAYS { errors.add(error) }
+        level += alpha * error
+    }
+    fit_of(level, errors)
+}
+
+priv fn fit_sba(series: [f64], alpha: f64) -> Fit {
+    let correction = 1.0 - alpha / 2.0
+    let size = 0.0
+    let interval = 0.0
+    let since_last = 1.0
+    let started = false
+    let errors = Errors { absolute: 0.0, squared: 0.0, count: 0 }
+    for i in 0..series.len {
+        let actual = series[i]
+        if started && i >= WARM_UP_DAYS { errors.add(actual - correction * size / interval) }
+        if actual > 0.0 {
+            if started {
+                size += alpha * (actual - size)
+                interval += alpha * (since_last - interval)
+            } else {
+                size = actual
+                interval = (i + 1).to_f64()
+                started = true
+            }
+            since_last = 1.0
+        } else {
+            since_last += 1.0
+        }
+    }
+    let forecast = if started { correction * size / std.f64.max(interval, 1.0) } else { 0.0 }
+    fit_of(forecast, errors)
+}
+
+priv fn fit(series: [f64], alpha: f64, intermittent: bool) -> Fit {
+    if intermittent { fit_sba(series, alpha) } else { fit_ses(series, alpha) }
+}
+
+/// The fit with the least mean absolute error, the earliest of equals.
+priv fn best_fit(series: [f64], intermittent: bool) -> Fit {
+    let alphas: [f64] = if intermittent { SBA_ALPHAS[0..] } else { SES_ALPHAS[0..] }
+    let best = fit(series, alphas[0], intermittent)
+    for i in 1..alphas.len {
+        let candidate = fit(series, alphas[i], intermittent)
+        if candidate.mae < best.mae { best = candidate }
+    }
+    best
+}
+
+priv fn classify(series: [f64]) -> (Pattern, u64) {
+    let selling_days: u64 = 0
+    let size_total = 0.0
+    let size_squares = 0.0
+    for value in series {
+        if value <= 0.0 { continue }
+        selling_days += 1
+        size_total += value
+        size_squares += value * value
+    }
+    if selling_days == 0 { return (.None, selling_days) }
+    if selling_days < 3 { return (.Sparse, selling_days) }
+    let days = selling_days.to_f64()
+    let adi = series.len.to_f64() / days
+    let size_mean = size_total / days
+    let variance = std.f64.max(0.0, size_squares / days - size_mean * size_mean)
+    let cv2 = variance / (size_mean * size_mean)
+    let pattern: Pattern = if adi < ADI_CUTOFF {
+        if cv2 < CV2_CUTOFF { .Smooth } else { .Erratic }
+    } else if cv2 < CV2_CUTOFF {
+        .Intermittent
+    } else {
+        .Lumpy
+    }
+    (pattern, selling_days)
+}
+
+priv fn detect_trend(series: [f64]) -> (Trend, Option<f64>) {
+    let n = series.len
+    let recent_days = if n < TREND_RECENT_DAYS { n } else { TREND_RECENT_DAYS }
+    let earlier = n - recent_days
+    let baseline_days = if earlier < TREND_MAX_BASELINE_DAYS { earlier } else { TREND_MAX_BASELINE_DAYS }
+    if baseline_days < TREND_MIN_BASELINE_DAYS { return (.Unknown, .None) }
+    let recent = sum(series[n - recent_days..n])
+    let baseline = sum(series[n - recent_days - baseline_days..n - recent_days])
+    if recent + baseline < TREND_MIN_UNITS { return (.Unknown, .None) }
+    let recent_count = recent_days.to_f64()
+    let baseline_count = baseline_days.to_f64()
+    let recent_rate = recent / recent_count
+    let baseline_rate = baseline / baseline_count
+    let pooled = (recent + baseline) / (recent_days + baseline_days).to_f64()
+    let z = (recent_rate - baseline_rate) / (pooled * (1.0 / recent_count + 1.0 / baseline_count)).sqrt()
+    let ratio: Option<f64> = if baseline_rate == 0.0 { .None } else { .Some(recent_rate / baseline_rate) }
+    let rose = match ratio {
+        .Some(r) => r >= TREND_RISE_RATIO,
+        .None => true,
+    }
+    let fell = match ratio {
+        .Some(r) => r <= TREND_FALL_RATIO,
+        .None => false,
+    }
+    let trend: Trend = if z >= TREND_Z_CUTOFF && rose {
+        .Rising
+    } else if z <= -TREND_Z_CUTOFF && fell {
+        .Falling
+    } else {
+        .Steady
+    }
+    (trend, ratio)
+}
+
+priv fn confidence_of(observed_days: u64, selling_days: u64) -> Confidence {
+    if observed_days >= 56 && selling_days >= 14 {
+        .High
+    } else if observed_days >= 21 && selling_days >= 5 {
+        .Medium
+    } else {
+        .Low
+    }
+}
+
+/// The forecast from the units sold on each complete day, oldest first.
+pub fn forecast_demand(series: [f64]) -> DemandForecast {
+    let observed_days = series.len
+    let (pattern, selling_days) = classify(series)
+    let (trend, trend_ratio) = detect_trend(series)
+    let base = DemandForecast {
+        daily_rate: 0.0
+        daily_deviation: 0.0
+        pattern
+        method: .None
+        confidence: confidence_of(observed_days, selling_days)
+        trend
+        trend_ratio
+        observed_days
+        selling_days
+        mean_absolute_error: .None
+    }
+    if pattern == .None { return base }
+    if pattern == .Sparse || observed_days <= WARM_UP_DAYS {
+        let rate = mean(series)
+        return DemandForecast { daily_rate: rate, daily_deviation: rate.sqrt(), method: .Average, ..base }
+    }
+    let intermittent = pattern == .Intermittent || pattern == .Lumpy
+    let fit = best_fit(series, intermittent)
+    DemandForecast {
+        daily_rate: std.f64.max(0.0, fit.forecast)
+        daily_deviation: std.f64.max(fit.rmse, std.f64.max(0.0, fit.forecast).sqrt())
+        method: if intermittent { .Sba } else { .Ses }
+        mean_absolute_error: .Some(fit.mae)
+        ..base
+    }
+}
