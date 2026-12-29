@@ -1,7 +1,7 @@
 namespace kit.gallery
 
 @derive(Copy, Eq)
-pub enum Page { Controls, Popups, Data, Empty, Dialog, Sheet, Urdu }
+pub enum Page { Controls, Popups, Data, Empty, Dialog, Sheet }
 
 pub enum Msg {
     Nothing
@@ -39,13 +39,13 @@ pub struct State {
 }
 
 priv const UNITS: [str; 4] = ["Tablet", "Strip of ten tablets", "Bottle", "Injection"]
-priv const MATCHES: [str; 4] = ["Paracetamol 500mg", "Paracetamol syrup 120mg/5ml for children, strawberry flavour", "پیراسیٹامول ۵۰۰ ملی گرام", "Panadol پیناڈول 500"]
+priv const MATCHES: [str; 4] = ["Paracetamol 500mg", "Paracetamol syrup 120mg/5ml for children, strawberry flavour", "Paracetamol 500mg effervescent", "Panadol 500mg"]
 priv const ACTIONS: [str; 3] = ["Edit product", "Adjust stock", "Archive"]
 priv const NAMES: [str; 6] = [
     "Paracetamol 500mg"
-    "پیناڈول 500mg"
+    "Panadol 500mg"
     "Amoxicillin and clavulanic acid 875mg/125mg film-coated tablets (GlaxoSmithKline Pakistan)"
-    "پیناڈول ایکسٹرا گولیاں"
+    "Panadol Extra tablets"
     "Insulin glargine 100 IU/ml"
     "Cetirizine 10mg"
 ]
@@ -66,10 +66,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         match s.page {
             .Controls | .Popups => controls(s, t, mut v)
             .Data | .Empty => data(s, t, w, mut v)
-            .Urdu => urdu(s, t, mut v)
             .Dialog => {
                 data(s, t, w, mut v)
-                kit.dialog(mut v, "dialog", "Archive ${bidi.isolate("پیناڈول 500mg")}?", t, .Nothing) { mut v =>
+                kit.dialog(mut v, "dialog", "Archive Paracetamol 500mg?", t, .Nothing) { mut v =>
                     kit.text(mut v, "body", "Archived products stay on old invoices.", kit.TEXT_SM, .Regular, t.muted_fg)
                     v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                         kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec {}, t, .Nothing)
@@ -96,65 +95,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-}
-
-priv const DOSES: [str; 8] = [
-    "پیراسیٹامول ۵۰۰ ملی گرام"
-    "پیناڈول 500mg"
-    "شربت ۱۲۰mg/۵ml"
-    "محلول ۰٫۵٪"
-    "خوراک ۱۰-۲۰"
-    "گولی (500) بچوں"
-    "Panadol پیناڈول 500"
-    "قیمت Rs 1,250"
-]
-
-priv fn urdu(s: State, t: kit.Theme, mut v: ui.View<Msg>) {
-    let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0), color: .Some(t.fg) })
-    v.row("urdu", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page, align: .Start }) { mut v =>
-        v.col("left", ui.Box { w: .Fixed { pt: 420.0 }, gap: 12.0 }) { mut v =>
-            kit.card(mut v, "doses", "پیناڈول 500mg کی خوراک", t) { mut v =>
-                for i in 0u64..8 { v.row_ix(i, ui.Box { h: .Hug }) { mut v => kit.text(mut v, "dose", DOSES[i], kit.TEXT_SM, .Regular, t.fg) } }
-                kit.clipped(mut v, "cut", "پیراسیٹامول ۵۰۰ ملی گرام بچوں کا شربت اسٹرابیری ذائقہ ۱۲۰ ملی لیٹر", 240.0, kit.TEXT_SM, .Regular, t.fg)
-                kit.clipped(mut v, "cut2", "Amoxicillin پیناڈول 500mg and a long English tail", 200.0, kit.TEXT_SM, .Regular, t.fg)
-            }
-            kit.card(mut v, "fields", "Fields", t) { mut v =>
-                kit.input(mut v, "name", "Product name", "پیناڈول 500", kit.FieldLook {}, t, { move x => .Typed(x) })
-                kit.number_field(mut v, "amount", "Quantity", "۵۰۰", kit.FieldLook {}, t, { move x => .Amount(x) }, .Nothing, .Nothing)
-            }
-        }
-        v.col("middle", ui.Box { w: .Fixed { pt: 420.0 }, gap: 12.0 }) { mut v =>
-            kit.card(mut v, "parts", "Widgets", t) { mut v =>
-                v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-                    kit.button(mut v, "one", "پیناڈول ۵۰۰", kit.ButtonSpec { kind: .Default }, t, .Nothing)
-                    kit.button(mut v, "two", "Add پیناڈول 500", kit.ButtonSpec { icon: .Some(.Add01) }, t, .Nothing)
-                    kit.button(mut v, "three", "حذف (2)", kit.ButtonSpec { kind: .Destructive }, t, .Nothing)
-                }
-                v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    kit.badge(mut v, "b", "۵۰ باقی", .Warning, t)
-                    kit.status(mut v, "s", "اسٹاک میں 12", .Success, t)
-                    kit.hint(mut v, "h", "خوراک 5ml", t)
-                    kit.kbd(mut v, "k", "Enter", t)
-                }
-                kit.tabs(mut v, "tabs", 3, 0, t, { i => if i == 0 { "انوائس 12" } else if i == 1 { "واپسی" } else { "Returns" } }, { i => .Tab(i) })
-                v.row("toggles", ui.Box { gap: 16.0 }) { mut v =>
-                    kit.checkbox(mut v, "c", "ٹیکس 17%", true, t, .Check)
-                    kit.switch(mut v, "w", "الرٹ", true, t, .Check)
-                }
-                kit.select(mut v, "unit", "Unit", 2, .Some(0), s.select, 388.0, t, { i => if i == 0 { "پتا (10 گولیاں)" } else { "Bottle" } }, { m => .Picked(m) })
-                kit.combobox(mut v, "combo", "Find a product", "پیناڈول 5", 4, s.search, 388.0, t, { i => DOSES[i].clone() }, { move x => .Searched(x) }, { m => .Found(m) })
-            }
-        }
-        v.col("right", ui.Box { w: .Fixed { pt: 280.0 }, gap: 12.0 }) { mut v =>
-            kit.card(mut v, "empty", "", t) { mut v =>
-                v.col("body", ui.Box { h: .Fixed { pt: 200.0 } }) { mut v =>
-                    kit.empty(mut v, "none", .Package, "کوئی بیچ نہیں", "پیناڈول 500mg کے لیے ابھی کوئی بیچ درج نہیں کیا گیا۔", t) { mut _v => {} }
-                }
-            }
-        }
-    }
-    let notes: [kit.Toast] = [kit.Toast { id: 1, title: "پیناڈول 500mg فروخت ہوا", detail: "انوائس 000124 کی رقم Rs 1,250", tone: .Success }]
-    kit.toasts(mut v, "toasts", notes, t, { _ => .Nothing })
 }
 
 priv fn controls(s: State, t: kit.Theme, mut v: ui.View<Msg>) {
@@ -310,7 +250,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// `KIT_PAGE` is controls, popups, data, empty, dialog, sheet or urdu; `KIT_THEME` is light, dark or system.
+/// `KIT_PAGE` is controls, popups, data, empty, dialog or sheet; `KIT_THEME` is light, dark or system.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let page: Page = match std.sys.Env.var("KIT_PAGE") ?? "controls" {
         "popups" => .Popups
@@ -318,7 +258,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         "empty" => .Empty
         "dialog" => .Dialog
         "sheet" => .Sheet
-        "urdu" => .Urdu
         _ => .Controls
     }
     let theme: kit.Appearance = match std.sys.Env.var("KIT_THEME") ?? "system" {

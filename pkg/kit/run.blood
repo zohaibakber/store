@@ -13,8 +13,6 @@ pub fn font_set(dir: str) -> ui.app.FontSet {
     fonts.add(16, std.path.join(dir, "Inter-Regular.ttf"))
     fonts.add(17, std.path.join(dir, "Inter-Medium.ttf"))
     fonts.add(18, std.path.join(dir, "GeistMono-Regular.ttf"))
-    fonts.add(19, std.path.join(dir, "NotoSansArabic-Regular.ttf"))
-    fonts.add(20, std.path.join(dir, "NotoSansArabic-Medium.ttf"))
     fonts
 }
 
