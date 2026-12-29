@@ -75,7 +75,7 @@ priv fn sale_tabs(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, book:
 priv fn sale_search(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
     let found = sale_suggestions(s, m)
     let (_, term) = sale_query(s.query)
-    let loading = !term.is_empty() && s.shown.is_empty()
+    let loading = !term.is_empty() && s.shown is .None
     let state = if loading { kit.ListState { open: false, ..s.list } } else { s.list }
     let heading = if term.is_empty() { "Recent products" } else { "" }
     kit.picker(mut v, "search", "Search products to add…", s.query, found.len(), state, w, heading, "No matching products.", t,
@@ -118,7 +118,7 @@ priv fn sale_total_row(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, 
 }
 
 priv fn sale_summary(s: NewSale, m: Model, mut v: ui.View<Msg>, t: kit.Theme, sheet: Sheet, draft: SaleDraft, wide_fields: bool) {
-    let completing = s.busy == draft.id
+    let completing = sale_issuing(s, draft.id)
     kit.card(mut v, "summary", "Summary", t) { mut v =>
         if wide_fields {
             v.row("fields", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
@@ -172,7 +172,7 @@ priv fn sale_parked_label(parked: [Parked]) -> str {
     for i in 0..parked.len {
         if parked[i].from != one { same = false }
     }
-    let sales = sale_counted(parked.len, "sale")
+    let sales = counted(parked.len, "sale")
     if same { "${parked[0].name}: $sales" } else { "Other staff: $sales" }
 }
 
@@ -193,56 +193,70 @@ priv fn sale_new_actions(s: NewSale, m: Model, mut v: ui.View<Msg>) {
     }
     let started = !draft.blank()
     let enabled = started && book.can_open()
-    v.row("hold-wrap", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+    v.stack("hold-wrap", ui.Box { w: .Fixed { pt: 112.0 }, h: .Fixed { pt: kit.CONTROL } }) { mut v =>
         let hold = v.scope_id().child("hold")
-        kit.button(mut v, "hold", "Hold sale", kit.ButtonSpec { disabled: !enabled, icon: .Some(.Pause) }, t, to_sale(.Hold))
+        kit.button(mut v, "hold", "Hold sale", kit.ButtonSpec { disabled: !enabled, icon: .Some(.Pause), fill: true }, t, to_sale(.Hold))
         let tip = if enabled { "Keep this sale open and start another  Ctrl+N" } else if started { SALE_DRAFT_LIMIT } else { "Add a product to this sale before holding it." }
         kit.tooltip(mut v, "tip", hold.child("action"), tip, t)
     }
 }
 
 priv fn sale_new_dialog(s: NewSale) -> Option<Dialog> {
-    if !s.discarding.is_empty() { .Some(.Confirm) } else if s.parked { .Some(.Form) } else { .None }
+    match s.dialog {
+        .Closed => .None
+        .Parked => .Some(.Form)
+        .Discard(_) => .Some(.Confirm)
+    }
 }
 
 priv fn sale_new_focus(s: NewSale, m: Model) -> Option<ui.Id> {
-    if !s.discarding.is_empty() { return .Some(panel_id(.Confirm).child("cancel").child("action")) }
-    if s.parked || sale_book(m) is .None { return .None }
-    .Some(sale_search_id())
+    match s.dialog {
+        .Discard(_) => .Some(panel_id(.Confirm).child("cancel").child("action"))
+        .Parked => .None
+        .Closed => if sale_book(m) is .None { .None } else { .Some(sale_search_id()) }
+    }
 }
 
 priv fn sale_new_overlay(s: NewSale, m: Model, mut v: ui.View<Msg>) {
     let t = m.theme()
-    if !s.discarding.is_empty() {
-        let .Some(book) = sale_book(m) else { return }
-        let .Some(i) = book.index_of(s.discarding) else { return }
-        let draft = book.open[i].clone()
-        let sheet = sale_sheet(m, draft)
-        let detail = if draft.lines.is_empty() {
-            "${draft.label()} has no items yet. It will not be saved."
-        } else {
-            "${draft.label()} has ${sale_counted(draft.lines.len(), "line")} worth ${sale_money(sheet.total)}. It will not be saved."
-        }
-        kit.dialog(mut v, Dialog.Confirm.key(), "Discard this sale?", t, to_sale(.Cancel)) { mut v =>
-            kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
-            kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sale(.Cancel))
-            kit.button(mut v, "discard", "Discard", kit.ButtonSpec { kind: .Destructive, fill: true }, t, to_sale(.Confirm))
-        }
-    } else if s.parked {
-        let parked = sale_parked_of(m)
-        if parked.is_empty() { return }
-        kit.dialog(mut v, Dialog.Form.key(), sale_parked_label(parked.view_of()), t, to_sale(.Cancel)) { mut v =>
-            v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min(parked.len().to_f32() * 48.0, 384.0) } }) { mut v =>
-                for i in 0..parked.len() {
-                    let held = parked[i].from.clone()
-                    let id = parked[i].id.clone()
-                    v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, gap: 12.0, align: .Center }) { mut v =>
-                        v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                            kit.clipped(mut v, "label", parked[i].label, 264.0, kit.TEXT_SM, .Regular, t.fg)
-                            kit.clipped(mut v, "who", "${parked[i].name} · ${sale_counted(parked[i].lines, "line")}", 264.0, kit.TEXT_XS, .Regular, t.muted_fg)
-                        }
-                        kit.button(mut v, "take", "Take over", kit.ButtonSpec { disabled: !s.taking.is_empty() }, t, to_sale(.TakeOver { from: held.clone(), id: id.clone() }))
+    match s.dialog {
+        .Closed => {}
+        .Discard(id) => discard_dialog(id, m, mut v, t)
+        .Parked => parked_dialog(!(s.work is .Idle), m, mut v, t)
+    }
+}
+
+priv fn discard_dialog(id: str, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let .Some(book) = sale_book(m) else { return }
+    let .Some(i) = book.index_of(id) else { return }
+    let draft = book.open[i].clone()
+    let sheet = sale_sheet(m, draft)
+    let detail = if draft.lines.is_empty() {
+        "${draft.label()} has no items yet. It will not be saved."
+    } else {
+        "${draft.label()} has ${counted(draft.lines.len(), "line")} worth ${sale_money(sheet.total)}. It will not be saved."
+    }
+    kit.dialog(mut v, Dialog.Confirm.key(), "Discard this sale?", t, to_sale(.Cancel)) { mut v =>
+        kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sale(.Cancel))
+        kit.button(mut v, "discard", "Discard", kit.ButtonSpec { kind: .Destructive, fill: true }, t, to_sale(.Confirm))
+    }
+}
+
+priv fn parked_dialog(busy: bool, m: Model, mut v: ui.View<Msg>, t: kit.Theme) {
+    let parked = sale_parked_of(m)
+    if parked.is_empty() { return }
+    kit.dialog(mut v, Dialog.Form.key(), sale_parked_label(parked.view_of()), t, to_sale(.Cancel)) { mut v =>
+        v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min(parked.len().to_f32() * 48.0, 384.0) } }) { mut v =>
+            for i in 0..parked.len() {
+                let held = parked[i].from.clone()
+                let id = parked[i].id.clone()
+                v.row_ix(i, ui.Box { h: .Fixed { pt: 48.0 }, gap: 12.0, align: .Center }) { mut v =>
+                    v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        kit.clipped(mut v, "label", parked[i].label, 264.0, kit.TEXT_SM, .Regular, t.fg)
+                        kit.clipped(mut v, "who", "${parked[i].name} · ${counted(parked[i].lines, "line")}", 264.0, kit.TEXT_XS, .Regular, t.muted_fg)
                     }
+                    kit.button(mut v, "take", "Take over", kit.ButtonSpec { disabled: busy }, t, to_sale(.TakeOver { from: held.clone(), id: id.clone() }))
                 }
             }
         }

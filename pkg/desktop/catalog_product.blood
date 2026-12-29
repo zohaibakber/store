@@ -11,21 +11,26 @@ pub enum ProductDialog {
     WantStock
 }
 
+/// The command in flight, with what to say when it is done.
+pub enum ProductPending {
+    /// Leaves for the list.
+    Delete(str)
+    /// Closes the stock sheet, if it is up.
+    Save(str)
+}
+
 pub struct ProductPage {
     pub id: str
     pub dialog: ProductDialog
-    pub busy: bool = false
+    pub pending: Option<ProductPending> = .None
     pub expanded: bool = false
     pub limit: u64
     pub batches: kit.TableState = kit.TableState {}
     pub movements: kit.TableState = kit.TableState {}
     pub actions: kit.ListState = kit.ListState {}
     pub visibility: kit.ListState = kit.ListState {}
-    pub deleted: str = ""
     /// Whether this visit has been added to the recent products.
     pub remembered: bool = false
-    /// What the command in flight will say when it is done.
-    pub saying: str = ""
 }
 
 pub enum ProductPageMsg {
@@ -103,24 +108,22 @@ priv fn open_sheet(mut s: ProductPage, m: Model, batch: str, mut t: Turn) {
         let sheet = new_sheet(product, batch)
         t.focus(stock_focus(sheet))
         s.dialog = .Stock(move sheet)
-        s.busy = false
     }
 }
 
 priv fn close_dialog(mut s: ProductPage, mut t: Turn) {
     s.dialog = .Closed
-    s.busy = false
     t.replace(.Product { product_id: s.id.clone(), add_stock: false })
 }
 
 priv fn save_stock(mut s: ProductPage, mut t: Turn) {
-    if s.busy { return }
+    if s.pending is .Some(_) { return }
     match std.mem.replace(mut s.dialog, .Closed) {
         .Stock(sheet) => {
             let sheet = move sheet
             if stock_submit(mut sheet) is .Some(entry) {
                 let adding = sheet.batch is .None
-                s.saying = if adding {
+                let saying = if adding {
                     if sheet.tracks_packs { "Batch added" } else { "Stock added" }
                 } else if sheet.tracks_packs {
                     "Batch updated"
@@ -131,7 +134,7 @@ priv fn save_stock(mut s: ProductPage, mut t: Turn) {
                     .Some(batch) => t.run(.Catalog(.UpdateBatch { id: shop.Id.new(batch), entry: move entry }))
                     .None => t.run(.Catalog(.CreateBatch { product: shop.Id.new(s.id), entry: move entry }))
                 }
-                s.busy = true
+                s.pending = .Some(.Save(saying))
             }
             s.dialog = .Stock(move sheet)
         }
@@ -158,12 +161,10 @@ pub fn product_page_update(mut s: ProductPage, msg: ProductPageMsg, m: Model, mu
             }
         }
         .Delete => {
-            if s.busy || !m.permits(.ManageStock) { return }
+            if s.pending is .Some(_) || !m.permits(.ManageStock) { return }
             if m.answer(product_read(s)) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
-                s.deleted = product.name.clone()
-                s.saying = "${product.name} deleted"
+                s.pending = .Some(.Delete("${product.name} deleted"))
                 t.run(.Catalog(.DeleteProduct { id: shop.Id.new(s.id) }))
-                s.busy = true
                 s.dialog = .Closed
             }
         }
@@ -174,10 +175,9 @@ pub fn product_page_update(mut s: ProductPage, msg: ProductPageMsg, m: Model, mu
             if s.visibility.apply(own, 2) is .Some(choice) {
                 if m.answer(product_read(s)) is .Some(.Catalog(.Product(found))) && found is .Some(product) {
                     let visible = choice == 0
-                    if visible != product.visible && !s.busy {
-                        s.saying = if visible { "Product is visible to customers" } else { "Product hidden from customers" }
+                    if visible != product.visible && s.pending is .None {
+                        s.pending = .Some(.Save(if visible { "Product is visible to customers" } else { "Product hidden from customers" }))
                         t.run(.Catalog(.SetVisible { id: shop.Id.new(s.id), visible }))
-                        s.busy = true
                     }
                 }
             }
@@ -214,17 +214,21 @@ pub fn movements_on_show(s: ProductPage, history: MovementsShown) -> u64 {
 pub fn product_page_done(mut s: ProductPage, outcome: Outcome, _m: Model, mut t: Turn) {
     // Keeping the recent products answers here too, and says nothing about a command of this page.
     if outcome is .Done { return }
-    s.busy = false
+    let pending = std.mem.replace(mut s.pending, .None)
     if outcome is .Failed { message, .. } {
         t.toast(message)
-        s.deleted = ""
         return
     }
-    t.toast(s.saying)
-    if !s.deleted.is_empty() {
-        t.go(products())
-    } else if s.dialog is .Stock(_) {
-        close_dialog(mut s, mut t)
+    match pending {
+        .Some(.Delete(toast)) => {
+            t.toast(toast)
+            t.go(products())
+        }
+        .Some(.Save(toast)) => {
+            t.toast(toast)
+            if s.dialog is .Stock(_) { close_dialog(mut s, mut t) }
+        }
+        .None => {}
     }
 }
 

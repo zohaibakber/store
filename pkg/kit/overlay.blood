@@ -133,16 +133,29 @@ pub fn toasts<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, items: [Toast], 
     }
 }
 
-/// A [[hint]] that shows while the pointer is on the node `target`.
+/// A [[hint]] under the control `target` while the pointer is on it, its right edge under the control's.
+/// Declare it just after the control, in a stack of a fixed width: a stack that hugs grows with the hint.
 pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, target: ui.Id, label: str, t: Theme) {
-    if v.is_hovered(target) { hint(mut v, key, label, t) }
+    if !v.is_hovered(target) { return }
+    let below = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: CONTROL + 4.0, right: 0.0, bottom: 0.0 } })
+    let wide = std.num.min(measure(mut v, label, TEXT_XS, .Regular), HINT_W) + 16.0
+    v.row(key, ui.Box { w: .Fill, justify: .End, style: below }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Hug }) { mut v => hint(mut v, "hint", label, t) }
+    }
 }
 
-/// The dark label a tooltip shows.
+priv const HINT_W: f32 = 320.0
+
+/// The dark label a tooltip shows, on as many lines as it needs.
 pub fn hint<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme) {
     let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.primary), radius: RADIUS_MD, pad: ui.Insets.xy(8.0, 4.0) })
-    v.row(key, ui.Box { w: .Hug, h: .Hug, style: card }) { mut v =>
+    let long = measure(mut v, label, TEXT_XS, .Regular) > HINT_W
+    v.row(key, ui.Box { w: if long { .Fixed { pt: HINT_W } } else { .Hug }, h: .Hug, style: card }) { mut v =>
         v.describe(0, label)
-        text(mut v, "label", label, TEXT_XS, .Regular, t.primary_fg)
+        if long {
+            paragraph(mut v, "label", label, TEXT_XS, .Regular, t.primary_fg, .Start)
+        } else {
+            text(mut v, "label", label, TEXT_XS, .Regular, t.primary_fg)
+        }
     }
 }

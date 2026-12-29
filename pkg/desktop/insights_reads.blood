@@ -86,7 +86,7 @@ priv fn invoice_window() -> Vec<SearchInvoice> needs { sql.Db, std.sys.Clock } f
         found.push(SearchInvoice {
             id: saved.id.text.clone()
             number: saved.entity.invoice_number.n
-            customer: customer_of(saved.entity)
+            customer: saved.entity.customer_name.clone() ?? ""
             date: date_text(saved.stamp.created_at.to_i64(), offset)
             total: money(saved.entity.total)
         })
@@ -94,9 +94,3 @@ priv fn invoice_window() -> Vec<SearchInvoice> needs { sql.Db, std.sys.Clock } f
     found
 }
 
-priv fn customer_of(invoice: shop.Invoice) -> str {
-    match invoice.customer_name {
-        .Some(name) => name.clone()
-        .None => ""
-    }
-}

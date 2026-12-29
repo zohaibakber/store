@@ -161,8 +161,10 @@ priv fn controls(s: State, t: kit.Theme, mut v: ui.View<Msg>) {
                 }
                 kit.text(mut v, "mono", "8901234567890  Rs 1,250.00", kit.TEXT_SM, .Mono, t.fg)
                 v.row("tip", ui.Box { gap: 8.0 }) { mut v =>
-                    kit.button(mut v, "hover", "Hover me", kit.ButtonSpec {}, t, .Nothing)
-                    kit.tooltip(mut v, "tip", v.scope_id().child("hover").child("action"), "Shortcut: N", t)
+                    v.stack("wrap", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fixed { pt: kit.CONTROL } }) { mut v =>
+                        kit.button(mut v, "hover", "Hover me", kit.ButtonSpec {}, t, .Nothing)
+                        kit.tooltip(mut v, "tip", v.scope_id().child("hover").child("action"), "Shortcut: N", t)
+                    }
                     kit.hint(mut v, "shown", "Shortcut: N", t)
                 }
             }

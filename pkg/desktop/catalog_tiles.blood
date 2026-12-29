@@ -4,18 +4,6 @@ pub const TILES_H: f32 = 64.0
 
 priv fn to_tiles(move msg: ProductListMsg) -> Msg { .Screen(.Catalog(.List(move msg))) }
 
-pub fn stock_status(status: insights.Status) -> (str, kit.Tone) {
-    match status {
-        .Out => ("Out of stock", .Danger)
-        .Critical => ("Running out", .Danger)
-        .Low => ("Reorder", .Warning)
-        .Dead => ("Not selling", .Neutral)
-        .Overstock => ("Overstocked", .Info)
-        .Healthy => ("Healthy", .Success)
-        .Inactive => ("Not stocked", .Neutral)
-    }
-}
-
 priv fn tile(mut v: ui.View<Msg>, t: kit.Theme, index: u64, label: str, value: str, ink: ui.Color, w: f32, move msg: Msg) {
     v.stack_ix(index, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
         let id = v.scope_id().child("action")

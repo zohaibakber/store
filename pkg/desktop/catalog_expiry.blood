@@ -22,6 +22,15 @@ priv fn expiry_day(typed: str) -> Option<kit.Day> {
     .Some(kit.Day { year, month, day: kit.days_in(year, month) })
 }
 
+/// The digits of a typed date. A slash after one digit ends the month, and only a year written as
+/// 20YY takes four.
+priv fn typed_date(text: str) -> str {
+    let slash = text.find("/") catch { std.NotFound { .. } => 0 }
+    let numbers = if slash == 1 { digits("0$text", 6) } else { digits(text, 6) }
+    if numbers.len() <= 4 || numbers[2..4] == "20" { return numbers }
+    digits(numbers, 4)
+}
+
 priv fn slashed(typed: str) -> str {
     if typed.len() <= 2 { return typed.clone() }
     let month: view str = typed[0..2]
@@ -40,7 +49,7 @@ priv fn month_year(day: Option<kit.Day>) -> str {
 pub fn expiry_update(mut s: ExpiryField, msg: ExpiryMsg, today: kit.Day) {
     match msg {
         .Typed(text) => {
-            let numbers = digits(text, 6)
+            let numbers = typed_date(text)
             s.typed = .Some(slashed(numbers))
             if numbers.is_empty() {
                 s.day = .None

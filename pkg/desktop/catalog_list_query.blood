@@ -59,21 +59,22 @@ pub fn filter_value(q: ProductsQuery, column: FilterColumn) -> view str {
     }
 }
 
-/// The choices a filter offers for what is typed in it; "Any" comes first when nothing is.
-pub fn filter_choices(s: ProductList, m: Model, column: FilterColumn) -> Vec<(str, str)> {
+/// The choices a filter offers for what is typed in it, as label and value; "Any" comes first when
+/// nothing is. A row without a value only says that the list was cut short.
+pub fn filter_choices(s: ProductList, m: Model, column: FilterColumn) -> Vec<(str, Option<str>)> {
     let typed = s.filters[filter_index(column)].typed
     let needle = match typed {
         .Some(text) => std.text.lower(text.trim())
         .None => ""
     }
-    let out: Vec<(str, str)> = []
-    if needle.is_empty() { out.push(("Any", "")) }
+    let out: Vec<(str, Option<str>)> = []
+    if needle.is_empty() { out.push(("Any", .Some(""))) }
     if column == .Category {
         if m.answer(.Categories) is .Some(.Categories(rows)) {
             for row in rows {
                 let name: str = row.entity.name.text.clone()
                 let id: str = row.id.text.clone()
-                if std.text.lower(name).contains(needle) { out.push((name, id)) }
+                if std.text.lower(name).contains(needle) { out.push((name, .Some(id))) }
             }
         }
         return out
@@ -84,16 +85,20 @@ pub fn filter_choices(s: ProductList, m: Model, column: FilterColumn) -> Vec<(st
             .Aisle => values.aisles
             _ => values.strengths
         }
+        let cut = list.len() >= inventory.MAX_FACET_VALUES
+        let note = "First ${inventory.MAX_FACET_VALUES} values only"
+        if cut && needle.is_empty() { out.push((note.clone(), .None)) }
         for value in list {
-            if std.text.lower(value).contains(needle) { out.push((value.clone(), value.clone())) }
+            if std.text.lower(value).contains(needle) { out.push((value.clone(), .Some(value.clone()))) }
         }
+        if cut && !needle.is_empty() { out.push((note, .None)) }
     }
     out
 }
 
-pub fn column_shown(s: ProductList, column: ProductColumn, has_aisles: bool) -> bool {
-    for i in 0..s.chosen.len() {
-        if s.chosen[i].0 == column { return s.chosen[i].1 }
+pub fn column_shown(chosen: [ColumnChoice], column: ProductColumn, has_aisles: bool) -> bool {
+    for i in 0..chosen.len {
+        if chosen[i].column == column { return chosen[i].shown }
     }
     match column {
         .Aisle => has_aisles
@@ -101,4 +106,3 @@ pub fn column_shown(s: ProductList, column: ProductColumn, has_aisles: bool) -> 
         _ => true
     }
 }
-

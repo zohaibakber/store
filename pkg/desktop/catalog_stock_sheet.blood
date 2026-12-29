@@ -33,10 +33,6 @@ pub enum StockMsg {
     Expiry(ExpiryMsg)
 }
 
-priv fn stock_entry(s: StockSheet) -> StockEntry {
-    StockEntry { batch_number: s.number.clone(), expires: s.expiry.day, packs: s.packs.clone(), units: s.units.clone() }
-}
-
 priv fn stock_errors(s: StockSheet) -> Vec<inventory.FieldError> {
     let adding = s.batch is .None
     // The check only asks whether there is a date, so any moment stands for the chosen day.
@@ -56,7 +52,7 @@ priv fn error_of(errors: [inventory.FieldError], field: inventory.Field) -> str 
 pub fn stock_submit(mut s: StockSheet) -> Option<StockEntry> {
     s.submitted = true
     if !stock_errors(s).is_empty() { return .None }
-    .Some(stock_entry(s))
+    .Some(StockEntry { batch_number: s.number.clone(), expires: s.expiry.day, packs: s.packs.clone(), units: s.units.clone() })
 }
 
 pub fn stock_update(mut s: StockSheet, msg: StockMsg) {
@@ -97,45 +93,63 @@ priv fn quantity(mut v: ui.View<Msg>, t: kit.Theme, words: CountText, value: str
 }
 
 pub const STOCK_HALF: f32 = 168.0
+/// A label, a field and two lines under it: the tallest the number or the date gets.
+priv const STOCK_FIRST_H: f32 = 100.0
 
 /// Where the keyboard goes when the sheet opens: the first field it has.
 pub fn stock_focus(s: StockSheet) -> ui.Id {
     let body = ui.key("app").child(Dialog.Form.key()).child("edge").child("panel")
-    let row = body.child("first")
-    if s.tracks_packs { field_at(row.child("number"), "field") } else { field_at(row.child("units"), "field") }
+    if s.tracks_packs { field_at(body.child("packs").child("first").child("number"), "field") } else { field_at(body.child("first").child("units"), "field") }
 }
 
-pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, send: |move StockMsg| -> Msg, move save: Msg, move cancel: Msg) {
-    let errors: Vec<inventory.FieldError> = []
-    if s.submitted { errors = stock_errors(s) }
-    note(mut v, t, "about", stock_about(s))
-    let number_error = error_of(errors.view_of(), .BatchNumber)
-    let packs_error = error_of(errors.view_of(), .PackQuantity)
-    let units_error = error_of(errors.view_of(), .UnitQuantity)
-    let units_label = if s.tracks_packs { "Loose units" } else { "Quantity" }
-    v.row("first", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
-        if s.tracks_packs {
+/// The number and date over the two counts. They share a stack so that an open calendar can be
+/// declared last and so lie over the counts; closed, the date keeps its place in the tab order.
+priv fn stock_packs(s: StockSheet, mut v: ui.View<Msg>, t: kit.Theme, errors: [inventory.FieldError], send: |move StockMsg| -> Msg) {
+    let number_error = error_of(errors, .BatchNumber)
+    let packs_error = error_of(errors, .PackQuantity)
+    let units_error = error_of(errors, .UnitQuantity)
+    v.stack("packs", ui.Box { h: .Hug }) { mut v =>
+        v.row("first", ui.Box { h: .Hug }) { mut v =>
             v.col("number", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug, gap: 4.0 }) { mut v =>
                 kit.labelled(mut v, "field", "Batch number", t) { mut v =>
                     kit.input(mut v, "control", "Optional", s.number, kit.FieldLook { invalid: !number_error.is_empty() }, t, { move text => send(.Number(text)) })
                 }
                 problem(mut v, t, "error", number_error)
             }
-        } else {
-            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
         }
-        v.col("date", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>
-            expiry_draw(mut v, t, s.expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
+        if !s.expiry.calendar.open { stock_date(s.expiry, mut v, t, send) }
+        v.col("counts", ui.Box { h: .Hug }) { mut v =>
+            v.col("above", ui.Box { h: .Fixed { pt: STOCK_FIRST_H + 16.0 } }) { mut _v => {} }
+            v.row("second", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+                quantity(mut v, t, CountText { key: "packs", label: "Sealed packs" }, s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })
+                quantity(mut v, t, CountText { key: "units", label: "Loose units" }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+            }
+        }
+        if s.expiry.calendar.open { stock_date(s.expiry, mut v, t, send) }
+    }
+}
+
+priv fn stock_date(expiry: ExpiryField, mut v: ui.View<Msg>, t: kit.Theme, send: |move StockMsg| -> Msg) {
+    v.row("date", ui.Box { h: .Hug, pad: ui.Insets { left: STOCK_HALF + 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("field", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>
+            expiry_draw(mut v, t, expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
         }
     }
-    // A sheet paints what follows over a popup, so the fields below step out of the calendar's way.
-    if s.expiry.calendar.open {
-        v.col("room", ui.Box { h: .Fixed { pt: 264.0 } }) { mut _v => {} }
-    }
+}
+
+pub fn stock_draw(s: StockSheet, busy: bool, mut v: ui.View<Msg>, t: kit.Theme, send: |move StockMsg| -> Msg, move save: Msg, move cancel: Msg) {
+    let errors: Vec<inventory.FieldError> = []
+    if s.submitted { errors = stock_errors(s) }
+    note(mut v, t, "about", stock_about(s))
     if s.tracks_packs {
-        v.row("second", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
-            quantity(mut v, t, CountText { key: "packs", label: "Sealed packs" }, s.packs, packs_error, STOCK_HALF, { move text => send(.Packs(text)) })
-            quantity(mut v, t, CountText { key: "units", label: units_label.clone() }, s.units, units_error, STOCK_HALF, { move text => send(.Units(text)) })
+        stock_packs(s, mut v, t, errors.view_of(), send)
+    } else {
+        let error = error_of(errors.view_of(), .UnitQuantity)
+        v.row("first", ui.Box { h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+            quantity(mut v, t, CountText { key: "units", label: "Quantity" }, s.units, error, STOCK_HALF, { move text => send(.Units(text)) })
+            v.col("date", ui.Box { w: .Fixed { pt: STOCK_HALF }, h: .Hug }) { mut v =>
+                expiry_draw(mut v, t, s.expiry, STOCK_HALF, { move msg => send(.Expiry(msg)) })
+            }
         }
     }
     v.space()

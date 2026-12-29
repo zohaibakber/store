@@ -1,10 +1,10 @@
 namespace desktop
 
-/// Who the sales on show belong to: empty while this device has no PINs.
-pub fn sale_owner(m: Model) -> str {
+/// Who the sales on show belong to: `.None` while this device has no PINs.
+pub fn sale_owner(m: Model) -> Option<str> {
     match m.gate {
-        .Some(.Unlocked { actor, .. }) => "${actor.id}"
-        _ => ""
+        .Some(.Unlocked { actor, .. }) => .Some("${actor.id}")
+        _ => .None
     }
 }
 
@@ -48,7 +48,7 @@ priv fn sale_suggested(product: inventory.Product, pack: bool) -> str {
 }
 
 priv fn sale_entry(line: SaleLine, price: str) -> inventory.SaleEntry {
-    let batch: Option<shop.Id<shop.Batch>> = if line.batch.is_empty() { .None } else { .Some(shop.Id.new(line.batch)) }
+    let batch: Option<shop.Id<shop.Batch>> = if line.batch is .Some(id) { .Some(shop.Id.new(id)) } else { .None }
     inventory.SaleEntry { product_id: shop.Id.new(line.product), batch_id: batch, quantity: line.quantity.clone(), measure: sale_measure(line), price: price.clone() }
 }
 
@@ -86,10 +86,6 @@ priv fn sale_sheet(m: Model, draft: SaleDraft) -> Sheet {
 }
 
 priv fn sale_money(paisa: u64) -> str { shop.format_price(.Some(shop.Money { paisa })) }
-
-priv fn sale_counted(n: u64, word: str) -> str {
-    "${shop.format_count(n.to_i64())} $word${if n == 1 { "" } else { "s" }}"
-}
 
 /// `3*name` or `3x name` asks for three.
 priv fn sale_query(input: str) -> (u64, str) {

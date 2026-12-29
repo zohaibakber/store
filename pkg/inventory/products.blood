@@ -25,7 +25,7 @@ pub struct Product {
     pub batches: Vec<shop.Saved<shop.Batch>>
 }
 
-priv const MAX_FACET_VALUES: u64 = 500
+pub const MAX_FACET_VALUES: u64 = 500
 
 priv fn product_filter(filter: ProductFilter) -> sql.Query {
     let conditions = contains_every(tokens(bounded_search(filter.search)))

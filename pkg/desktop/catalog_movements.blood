@@ -3,7 +3,7 @@ namespace desktop
 priv fn to_movements(move msg: ProductPageMsg) -> Msg { .Screen(.Catalog(.Product(move msg))) }
 
 pub fn movements_card(s: ProductPage, m: Model, mut v: ui.View<Msg>, t: kit.Theme, w: f32) {
-    let read: Read = .Catalog(.Movements { id: s.id.clone(), limit: s.limit })
+    let read = movements_read(s)
     if !(m.answer(read) is .Some(.Catalog(.Movements(_)))) {
         catalog_surface(mut v, "movements", .Fixed { pt: 162.0 }, t) { mut v =>
             movements_head(mut v, t, "", false)
