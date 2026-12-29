@@ -1,0 +1,15 @@
+Package {
+    name: "adopt"
+    version: "0.1.0"
+    caps: [.Clock, .Random, .Fs, .Stdio, .Env]
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "authority", caps: [.Clock, .Random] }
+        Dep { name: "replica", caps: [.Clock, .Random] }
+        Dep { name: "staff", caps: [.Clock, .Random] }
+        Dep { name: "shop", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}
