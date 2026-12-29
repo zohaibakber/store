@@ -1,6 +1,7 @@
 namespace desktop
 
 priv const HOME_GAP: f32 = 16.0
+priv const FIGURES_W: f32 = 880.0
 /// Under this width the dashboard's cards go one above the other.
 priv const HOME_WIDE: f32 = 900.0
 priv const ATTENTION_SHOWN: u64 = 6
@@ -97,7 +98,22 @@ priv fn home_figure(mut v: ui.View<Msg>, key: str, label: str, value: str, chang
 }
 
 priv fn home_figures(period: insights.SalesPeriod, summary: insights.Summary, w: f32, mut v: ui.View<Msg>, t: kit.Theme) {
-    let each = std.f32.floor((w - 3.0 * HOME_GAP) / 4.0)
+    let wide = w >= FIGURES_W
+    let each = std.f32.floor(if wide { (w - 3.0 * HOME_GAP) / 4.0 } else { (w - HOME_GAP) / 2.0 })
+    if wide {
+        v.row("figures", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+            home_money(period, each, mut v, t)
+            home_counts(period, summary, each, mut v, t)
+        }
+    } else {
+        v.col("figures", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
+            v.row("money", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v => home_money(period, each, mut v, t) }
+            v.row("count", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v => home_counts(period, summary, each, mut v, t) }
+        }
+    }
+}
+
+priv fn home_money(period: insights.SalesPeriod, each: f32, mut v: ui.View<Msg>, t: kit.Theme) {
     let inner = each - 26.0
     let span = "prior ${period.days} days"
     let profit = match period.gross_profit { .Some(p) => money_of(p), .None => "—" }
@@ -105,23 +121,25 @@ priv fn home_figures(period: insights.SalesPeriod, summary: insights.Summary, w:
         .None => "Add purchase prices to see profit"
         .Some(_) => if period.cost_coverage < 0.995 { "Covers ${share_text(period.cost_coverage)} of sales with known costs" } else { "After purchase cost" }
     }
+    home_figure(mut v, "revenue", "Revenue", money(period.revenue), period.revenue_change, "${money(period.previous_revenue)} in $span", each, t) { mut v =>
+        let days: Vec<f64> = [day.revenue.paisa.to_f64() for day in period.series]
+        kit.sparkline(mut v, "spark", days.view_of(), inner, 24.0, t)
+    }
+    home_figure(mut v, "profit", "Gross profit", profit, .None, profit_detail, each, t) { mut v =>
+        if period.margin is .Some(margin) { kit.clipped(mut v, "margin", "${share_text(margin)} margin", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
+    }
+}
+
+priv fn home_counts(period: insights.SalesPeriod, summary: insights.Summary, each: f32, mut v: ui.View<Msg>, t: kit.Theme) {
+    let inner = each - 26.0
     let basket = match period.average_basket { .Some(amount) => "${money(amount)} average sale", .None => "No sales in this period" }
     let today = "${counted(summary.sales.today.invoices, "sale")} today · ${money(summary.sales.today.revenue)}"
     let dead = summary.inventory.dead_stock_value
-    v.row("figures", ui.Box { h: .Hug, gap: HOME_GAP }) { mut v =>
-        home_figure(mut v, "revenue", "Revenue", money(period.revenue), period.revenue_change, "${money(period.previous_revenue)} in $span", each, t) { mut v =>
-            let days: Vec<f64> = [day.revenue.paisa.to_f64() for day in period.series]
-            kit.sparkline(mut v, "spark", days.view_of(), inner, 24.0, t)
-        }
-        home_figure(mut v, "profit", "Gross profit", profit, .None, profit_detail, each, t) { mut v =>
-            if period.margin is .Some(margin) { kit.clipped(mut v, "margin", "${share_text(margin)} margin", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
-        }
-        home_figure(mut v, "sales", "Sales", count_of(period.invoices), period.invoices_change, basket, each, t) { mut v =>
-            kit.clipped(mut v, "today", today, inner, kit.TEXT_XS, .Regular, t.muted_fg)
-        }
-        home_figure(mut v, "stock", "Stock value", money(summary.inventory.value_at_cost), .None, "${money(summary.inventory.value_at_retail)} at retail", each, t) { mut v =>
-            if dead.paisa > 0 { kit.clipped(mut v, "dead", "${money(dead)} not selling", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
-        }
+    home_figure(mut v, "sales", "Sales", count_of(period.invoices), period.invoices_change, basket, each, t) { mut v =>
+        kit.clipped(mut v, "today", today, inner, kit.TEXT_XS, .Regular, t.muted_fg)
+    }
+    home_figure(mut v, "stock", "Stock value", money(summary.inventory.value_at_cost), .None, "${money(summary.inventory.value_at_retail)} at retail", each, t) { mut v =>
+        if dead.paisa > 0 { kit.clipped(mut v, "dead", "${money(dead)} not selling", inner, kit.TEXT_XS, .Regular, t.muted_fg) }
     }
 }
 
