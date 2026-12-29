@@ -5,21 +5,21 @@ namespace edge
 pub enum Call {
     Register { request: authority.Register }
     Submit { body: str }
-    Receipt { operation_id: str }
+    Receipt { operation_id: shop.Id<shop.Operation> }
     Pull { request: authority.Pull }
     AcquireSnapshot { request: authority.Acquire }
-    ReadSnapshotPart { snapshot_id: str, part_number: u64 }
-    LiveHorizon { replica_id: str }
-    StageImportPart { import_id: str, part_number: shop.Positive, body: str }
-    CommitImport { import_id: str, request: authority.Import }
-    ImportStatus { import_id: str }
+    ReadSnapshotPart { snapshot_id: shop.Id<authority.Snapshot>, part_number: u64 }
+    LiveHorizon { replica_id: shop.Id<authority.Replica> }
+    StageImportPart { import_id: shop.Id<authority.Import>, part_number: shop.Positive, body: str }
+    CommitImport { import_id: shop.Id<authority.Import>, request: authority.Import }
+    ImportStatus { import_id: shop.Id<authority.Import> }
     Maintain
     Digest
 }
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
-pub struct Request { pub organization_id: str, pub user_id: str, pub call: Call }
+pub struct Request { pub organization_id: shop.Id<shop.Organization>, pub user_id: shop.Id<shop.User>, pub call: Call }
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
@@ -52,7 +52,8 @@ priv fn submit(by: shop.Member, body: str) -> Answer needs { sql.Db, std.sys.Clo
     let publish: Option<Fanout> = .None
     if result.commit is .Some(c) {
         let changes = std.json.decode<Vec<shop.Change>>(c.changes) catch { std.json.Bad { .. } => fail .Decode }
-        let size = 128 + c.operation_id.text.len()
+        let id: str = c.operation_id.text.clone()
+        let size = 128 + id.len()
         for change in changes { size += 96 + change.entity.name().len() + change.entity_id.len() + change.row.len() }
         publish = .Some(Fanout {
             epoch: s.epoch.clone()
@@ -76,30 +77,30 @@ pub struct Part { pub json: str, pub sha256: str }
 pub enum SnapshotReply { Ready { manifest: authority.Manifest } }
 
 priv fn answer(r: Request) -> Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { shop.Refusal, sql.Error, std.os.Errno } {
-    let by = shop.Member { organization_id: shop.Id.new(r.organization_id), user_id: shop.Id.new(r.user_id) }
+    let by = shop.Member { organization_id: r.organization_id.clone(), user_id: r.user_id.clone() }
     match r.call {
         .Register { request } => wrote(authority.register(by, request)?),
         .Submit { body } => submit(by, body)?,
-        .Receipt { operation_id } => read(authority.receipt(by, shop.Id.new(operation_id))?),
+        .Receipt { operation_id } => read(authority.receipt(by, operation_id)?),
         .Pull { request } => read(authority.pull(by, request)?),
         .AcquireSnapshot { request } => wrote(SnapshotReply.Ready { manifest: authority.acquire_snapshot(by, request)? }),
         .ReadSnapshotPart { snapshot_id, part_number } => {
-            let p = authority.snapshot_part(by, shop.Id.new(snapshot_id), part_number)?
+            let p = authority.snapshot_part(by, snapshot_id, part_number)?
             read(Part { json: p.payload, sha256: p.sha256 })
         },
         .LiveHorizon { replica_id } => {
-            let s = authority.live_state(by, shop.Id.new(replica_id))?
+            let s = authority.live_state(by, replica_id)?
             let _ = sql"UPDATE replicas SET last_seen_at = ${now_ms()} WHERE replica_id = $replica_id".exec()?
             read(Horizon { epoch: s.epoch, horizon: s.horizon })
         },
-        .StageImportPart { import_id, part_number, body } => wrote(authority.stage_import_part(by, shop.Id.new(import_id), part_number, body)?),
+        .StageImportPart { import_id, part_number, body } => wrote(authority.stage_import_part(by, import_id, part_number, body)?),
         .CommitImport { import_id, request } => {
-            let result = authority.commit_import(by, shop.Id.new(import_id), request)?
+            let result = authority.commit_import(by, import_id, request)?
             let s = authority.state(by)?
             let publish = Fanout { epoch: s.epoch, horizon: s.horizon, group: "", byte_length: 0, origin_replica_id: "" }
             .Ok { json: std.json.encode(result), publish: .Some(publish), delay: .Some(SOON) }
         },
-        .ImportStatus { import_id } => read(authority.import_status(by, shop.Id.new(import_id))?),
+        .ImportStatus { import_id } => read(authority.import_status(by, import_id)?),
         .Maintain => maintain()?,
         .Digest => read(authority.digest()?),
     }
@@ -125,7 +126,8 @@ pub fn call(request: [u8]) needs { Host, HostReply } {
 
 @export("edge_schema")
 pub fn schema() needs { HostReply } {
-    HostReply.reply(std.bytes.of_str(std.json.encode([shop.schema().up, authority.schema().up])).view_of())
+    let scripts: Vec<str> = [shop.schema().up, authority.schema().up]
+    HostReply.reply(std.bytes.of_str(std.json.encode(scripts)).view_of())
 }
 
 pub shareable extern service HostReply { fn reply(s: [u8]) = "edge_reply" }
