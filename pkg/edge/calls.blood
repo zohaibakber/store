@@ -123,7 +123,7 @@ priv fn stage(by: shop.Member, id: shop.Id<authority.Import>, number: shop.Posit
         let part = std.json.decode<authority.Snapshot.Part>(body) catch {
             std.json.Bad { .. } => fail shop.Refusal.invalid("The import part is not valid JSON."),
         }
-        if part.snapshot_id.text != id.text || part.part_number != number || part.rows.is_empty() || part.rows.len() > authority.MAX_PART_ROWS {
+        if part.snapshot_id.text != id.text || part.part_number != number || part.rows.items.is_empty() || part.rows.items.len() > authority.MAX_PART_ROWS {
             fail shop.Refusal.invalid("The import part does not name this import and part, or holds no rows or more than ${authority.MAX_PART_ROWS}.")
         }
     }
