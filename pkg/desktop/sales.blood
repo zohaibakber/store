@@ -1,0 +1,54 @@
+namespace desktop
+
+/// Selling, invoices, receipts and the receipt settings.
+@derive(Copy)
+pub enum SalesScreen { Unbuilt }
+
+@derive(Copy)
+pub enum SalesMsg { Nothing }
+
+@derive(Eq)
+pub enum SalesRead { InvoiceCount { customer: str } }
+
+pub enum SalesAnswer { InvoiceCount(u64) }
+
+pub enum SalesCommand { Issue { draft: str, customer: str, discount: str, lines: Vec<inventory.SaleEntry> } }
+
+pub fn sales_tags(read: SalesRead) -> Vec<Tag> {
+    match read { .InvoiceCount { .. } => [.Sales] }
+}
+
+pub fn sales_answer(read: SalesRead) -> SalesAnswer needs { sql.Db } fails { sql.Error } {
+    match read { .InvoiceCount { customer } => .InvoiceCount(inventory.invoice_count(customer)?) }
+}
+
+pub fn sales_run(by: shop.Member, command: SalesCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command {
+        .Issue { draft, customer, discount, lines } => saved(inventory.issue_invoice(by, .Some(shop.Id.new(draft)), customer, discount, lines)?)
+    }
+}
+
+pub fn sales_start(_route: Route) -> SalesScreen { .Unbuilt }
+
+pub fn sales_draw(_s: SalesScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
+
+pub fn sales_update(mut _s: SalesScreen, _msg: SalesMsg, _m: Model, mut _drafts: SaleDrafts, mut _t: Turn) {}
+
+pub fn sales_done(mut _s: SalesScreen, outcome: Outcome, _m: Model, mut _drafts: SaleDrafts, mut t: Turn) {
+    if outcome is .Failed { message, .. } { t.toast(message) }
+}
+
+pub fn sales_reads(_s: SalesScreen) -> Vec<Read> { [] }
+
+pub fn sales_title(_s: SalesScreen, _m: Model) -> Option<str> { .None }
+
+pub fn sales_actions(_s: SalesScreen, _m: Model, mut _v: ui.View<Msg>) {}
+
+pub fn sales_focus(_s: SalesScreen, _m: Model) -> Option<ui.Id> { .None }
+
+pub fn sales_dialog(_s: SalesScreen) -> Option<Dialog> { .None }
+
+pub fn sales_overlay(_s: SalesScreen, _m: Model, mut _v: ui.View<Msg>) {}

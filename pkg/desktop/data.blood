@@ -10,9 +10,12 @@ pub enum Tag {
     Stock
     Sales
     Purchases
+    Kept
+    /// A new set of forecasts is ready.
+    Insights
 }
 
-pub const TAGS: u64 = 7
+pub const TAGS: u64 = 9
 
 pub fn Tag.index(tag: Tag) -> u64 {
     match tag {
@@ -23,22 +26,51 @@ pub fn Tag.index(tag: Tag) -> u64 {
         .Stock => 4,
         .Sales => 5,
         .Purchases => 6,
+        .Kept => 7,
+        .Insights => 8,
     }
 }
 
-/// A named, bounded question a screen asks the database. The inventory reads join here.
-@derive(Copy, Eq)
+priv fn tags_of(notice: replica.Notice) -> Vec<Tag> {
+    let tags: Vec<Tag> = []
+    for kind in inventory.changed(notice) {
+        tags.push(match kind { .Catalog => .Catalog, .Stock => .Stock, .Sales => .Sales, .Purchases => .Purchases })
+    }
+    tags
+}
+
+/// A named, bounded question a screen asks the database. The first ones are for any screen, and each
+/// area names its own.
+@derive(Eq)
 pub enum Read {
     Gate
     StaffEvents
     Account
+    /// Text stored on this device with [[Command.Keep]].
+    Kept { key: str }
+    Categories
+    Suppliers
+    Products { ids: Vec<shop.Id<shop.Product>> }
+    Matches { query: str, limit: u64 }
+    Catalog(CatalogRead)
+    Sales(SalesRead)
+    Buying(BuyingRead)
+    Insights(InsightsRead)
 }
 
+/// What the answer depends on, as `inventory/notice.blood` says for each read there.
 pub fn Read.tags(read: Read) -> Vec<Tag> {
     match read {
-        .Gate => [.Staff],
-        .StaffEvents => [.Staff],
+        .Gate | .StaffEvents => [.Staff],
         .Account => [.Account],
+        .Kept { .. } => [.Kept],
+        .Categories => [.Catalog],
+        .Suppliers => [.Purchases],
+        .Products { .. } | .Matches { .. } => [.Catalog, .Stock],
+        .Catalog(own) => catalog_tags(own),
+        .Sales(own) => sales_tags(own),
+        .Buying(own) => buying_tags(own),
+        .Insights(own) => insights_tags(own),
     }
 }
 
@@ -59,29 +91,47 @@ pub enum Answer {
     Gate(staff.State)
     StaffEvents(Vec<ActivityLine>)
     Account(Option<Profile>)
+    Kept(Option<str>)
+    Categories(Vec<shop.Saved<shop.Category>>)
+    Suppliers(Vec<shop.Saved<shop.Supplier>>)
+    Products(Vec<inventory.Product>)
+    Catalog(CatalogAnswer)
+    Sales(SalesAnswer)
+    Buying(BuyingAnswer)
+    Insights(InsightsAnswer)
     Failed(str)
 }
 
-/// A write on this device. Each names what it changes.
+/// A write on this device.
 pub enum Command {
+    Staff(StaffCommand)
+    SetAppearance { appearance: kit.Appearance }
+    /// Remembers text on this device, for [[Read.Kept]].
+    Keep { key: str, value: str }
+    Catalog(CatalogCommand)
+    Sales(SalesCommand)
+    Buying(BuyingCommand)
+}
+
+pub enum StaffCommand {
     Unlock { id: str, pin: str }
     Lock
     SetUpOwner { name: str, pin: str }
-    AddStaff { name: str, role: staff.AssignableRole, pin: str }
-    UpdateStaff { id: str, name: str, role: staff.Role, pin: str }
-    RemoveStaff { id: str }
-    TurnOffStaff
+    Add { name: str, role: staff.AssignableRole, pin: str }
+    Update { id: str, name: str, role: staff.Role, pin: str }
+    Remove { id: str }
+    TurnOff
     RecoverOwner { code: str, pin: str }
     RenewRecoveryCode
     SetAutoLock { minutes: u64 }
-    SetAppearance { appearance: kit.Appearance }
 }
 
-pub fn Command.invalidates(command: Command) -> Vec<Tag> {
-    match command {
-        .SetAppearance { .. } => [.Settings],
-        _ => [.Staff],
-    }
+/// How a write went, and which reads must run again.
+pub struct Ran { pub outcome: Outcome, pub changed: Vec<Tag> }
+
+/// The answer to a finished inventory command.
+priv fn saved<T>(change: inventory.Change<T>) -> Ran {
+    Ran { outcome: .Saved { id: change.id.text.clone() }, changed: tags_of(change.notice) }
 }
 
 /// Anything that talks to the accounts server.
@@ -94,8 +144,22 @@ pub enum NetCommand {
     SignOut
 }
 
+/// Anything that needs a printer, a file dialog or the browser. These may wait for a person.
+pub enum DeviceCommand {
+    ListPrinters
+    Print { job: platform.PrintJob }
+    /// Asks where, then writes. `name` includes the extension.
+    SaveFile { title: str, name: str, extension: str, bytes: Vec<u8> }
+    OpenLink { url: str }
+}
+
 pub enum Outcome {
     Done
+    /// The record an inventory command made or changed.
+    Saved { id: str }
+    Printers { names: Vec<str>, chosen: Option<str> }
+    /// The person closed a file or print dialog.
+    Cancelled
     RecoveryCode(str)
     /// A recovery code issued at the lock screen, so it arrives while the app still looks locked.
     OwnerReset(str)
@@ -109,6 +173,7 @@ pub enum Job {
     Read { ticket: u64, read: Read }
     Run { epoch: u64, command: Command }
     Net { epoch: u64, command: NetCommand }
+    Device { epoch: u64, command: DeviceCommand }
     /// Waits for Google in the browser.
     Browser { epoch: u64 }
     /// Ends the wait for the browser.

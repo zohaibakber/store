@@ -1,0 +1,26 @@
+namespace desktop
+
+/// The search over everything, opened with Ctrl+K. It is in the model only while it is up.
+pub struct Search { pub query: str }
+
+@derive(Copy)
+pub enum SearchMsg { Open, Close }
+
+/// `m` is the model without its search. `.None` closes it.
+pub fn search_update(move s: Option<Search>, move msg: SearchMsg, _m: Model, mut _t: Turn) -> Option<Search> {
+    match move msg {
+        .Open => if s is .None { .Some(Search { query: "" }) } else { s }
+        .Close => .None
+    }
+}
+
+pub fn search_reads(_s: Search) -> Vec<Read> { [] }
+
+pub fn search_focus(_s: Search) -> Option<ui.Id> { .None }
+
+pub fn search_draw(_s: Search, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    kit.dialog(mut v, Dialog.Search.key(), "Search", t, .Search(.Close)) { mut v =>
+        kit.text(mut v, "note", "Search is not built yet.", kit.TEXT_SM, .Regular, t.muted_fg)
+    }
+}

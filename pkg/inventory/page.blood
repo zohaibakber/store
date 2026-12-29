@@ -4,7 +4,7 @@ namespace inventory
 pub enum Direction { Asc, Desc }
 
 /// One numbered page of a list. A size outside 1 to 100 is brought within it.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Page<T> {
     pub column: T
     pub direction: Direction
@@ -12,6 +12,7 @@ pub struct Page<T> {
     pub size: u64
 }
 
+@derive(Eq)
 pub struct Cursor { pub created_at: u64, pub id: str }
 
 /// The newest rows before a cursor. `next` is where the older ones start.

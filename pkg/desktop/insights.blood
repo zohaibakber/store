@@ -1,0 +1,49 @@
+namespace desktop
+
+/// The home page, forecasts and a product's stock plan.
+@derive(Copy)
+pub enum InsightsScreen { Unbuilt }
+
+@derive(Copy)
+pub enum InsightsMsg { Nothing }
+
+@derive(Eq)
+pub enum InsightsRead { RecentInvoices { limit: u64 } }
+
+pub enum InsightsAnswer { RecentInvoices(inventory.History<inventory.Invoice>) }
+
+pub fn insights_tags(read: InsightsRead) -> Vec<Tag> {
+    match read { .RecentInvoices { .. } => [.Sales] }
+}
+
+pub fn insights_answer(read: InsightsRead) -> InsightsAnswer needs { sql.Db } fails { sql.Error } {
+    match read { .RecentInvoices { limit } => .RecentInvoices(inventory.invoice_history(limit, .None)?) }
+}
+
+pub fn insights_start(_route: Route) -> InsightsScreen { .Unbuilt }
+
+pub fn insights_draw(_s: InsightsScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
+
+pub fn insights_update(mut _s: InsightsScreen, _msg: InsightsMsg, _m: Model, mut _t: Turn) {}
+
+pub fn insights_done(mut _s: InsightsScreen, outcome: Outcome, _m: Model, mut t: Turn) {
+    if outcome is .Failed { message, .. } { t.toast(message) }
+}
+
+pub fn insights_reads(_s: InsightsScreen) -> Vec<Read> { [] }
+
+pub fn insights_title(_s: InsightsScreen, _m: Model) -> Option<str> { .None }
+
+pub fn insights_actions(_s: InsightsScreen, _m: Model, mut _v: ui.View<Msg>) {}
+
+pub fn insights_focus(_s: InsightsScreen, _m: Model) -> Option<ui.Id> { .None }
+
+pub fn insights_dialog(_s: InsightsScreen) -> Option<Dialog> { .None }
+
+pub fn insights_overlay(_s: InsightsScreen, _m: Model, mut _v: ui.View<Msg>) {}
+
+/// The stock plan on a product's page.
+pub fn stock_plan_draw(_product: shop.Id<shop.Product>, _m: Model, mut _v: ui.View<Msg>) {}
+
+/// What [[stock_plan_draw]] needs. The product page adds it to its own reads.
+pub fn stock_plan_reads(_product: shop.Id<shop.Product>) -> Vec<Read> { [] }

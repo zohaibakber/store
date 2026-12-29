@@ -2,49 +2,75 @@
 
 The window and the frame every screen sits in.
 
-## Adding a screen
+## The four areas
 
-1. Write `screen_<name>.blood`: the screen's state struct, its `<Name>Msg` enum and `<name>_draw`,
-   plus `<name>_update` and `<name>_done` (how its commands went) if it has messages. Keep fixed
-   choices (step, busy, dialog) as enums. Private function names are shared by the whole package, so
-   make them specific.
-2. In `screens.blood`, add a `ScreenState` variant and, if it has messages, a `ScreenMsg` variant.
-3. In the same file give it an arm in `ScreenState.start` (which route opens it), `draw_screen`,
-   `update_screen` and `screen_done`. The last two take the state out, change it and put it back:
-   Blood cannot change an enum's payload in place.
-4. Only if it has them, add arms to `screen_reads` (what it needs while shown), `screen_focus` (the
-   field the keyboard starts in), `screen_dialog` and `draw_overlay` (the dialog that is up).
+Most screens belong to an area, and an area owns its file and every `<area>_*.blood` beside it:
 
-The state is made on arrival and gone on leaving. A screen asks for work through `Turn`: `run`,
-`request`, `go`, `toast` and `in_a_second`. Routes are in `route.blood`; a settings section also needs
-an icon in `section_icon` in `view.blood`.
+| Area       | Screens                                                                          |
+| ---------- | -------------------------------------------------------------------------------- |
+| `catalog`  | products, a product, its form and stock, categories                              |
+| `sales`    | New Sale and its drafts, invoices, receipts, the receipt settings                |
+| `buying`   | purchases, a purchase order, deliveries, suppliers, restock                      |
+| `insights` | Home, forecasts, the stock plan on a product's page, and search (`search.blood`) |
+
+`catalog.blood` holds the area's `CatalogScreen`, `CatalogMsg`, `CatalogRead`, `CatalogAnswer` and
+`CatalogCommand`, and the functions the frame calls:
+
+| Function                             | Runs on    | Does                                                        |
+| ------------------------------------ | ---------- | ----------------------------------------------------------- |
+| `catalog_start`                      | window     | makes the state a route opens with                          |
+| `catalog_draw`, `_overlay`           | window     | draw the page, and the dialog or sheet over it              |
+| `catalog_title`, `_actions`          | window     | the page's top row                                          |
+| `catalog_update`, `_done`            | window     | take a message, or how a job went, and ask for more work    |
+| `catalog_reads`, `_focus`, `_dialog` | window     | what is needed, where the keyboard goes, which dialog is up |
+| `catalog_tags`, `_answer`            | read lane  | what a read depends on, and its answer                      |
+| `catalog_run`                        | write lane | runs a command                                              |
+
+So a new screen in an area changes only that area's files. The frame's own screens (sign-in, lock,
+staff, account, general) are arms of `ScreenState` in `screens.blood`.
+
+The state is made on arrival and gone on leaving. A message for a screen that has gone is dropped.
+Blood cannot change an enum's payload in place, so take the state out, change it and put it back.
+Private function names are shared by the whole package, so start them with the area's name or make them
+specific. Drawing gets the page's width from `kit.page_width(v.width())`.
 
 A field's id is `kit.field_id(base.child(key).child("control"))`. A wrong id focuses nothing and says
 nothing, so try it.
 
-## Data
+## Data and work
 
-Drawing and `update` never touch SQLite, the network or the keyring. `update` queues jobs, and four
-forked lanes run them: reads, writes, network and the Google sign-in wait (`lanes.blood`,
-`lane_net.blood`). Each answers with a
-message and wakes the window (`kit.wake`).
+Drawing and `update` never touch SQLite, the network, printers or the keyring. `update` asks through
+`Turn`, and five forked lanes do the work, answer with a message and wake the window (`kit.wake`):
 
-- A read is a `Read` in `data.blood`, its `tags`, an `Answer`, and a branch in `read_lane`. The answer
-  is asked for again when a tag changes, and dropped if the screen was left first.
-- A write is a `Command` in `data.blood` with `invalidates`, and a branch in `run_command`.
-- A timer message does not redraw the window by itself. Set `Model.stale` when handling one.
+| Ask         | Lane                         | For                                                      |
+| ----------- | ---------------------------- | -------------------------------------------------------- |
+| `_reads`    | reads (`lanes.blood`)        | a `Read`; asked again when one of its tags changes       |
+| `t.run`     | writes (`lanes.blood`)       | a `Command`, in order; `saved(change)` says what changed |
+| `t.ask`     | device (`lane_device.blood`) | printers, saving a file, opening a link                  |
+| `t.request` | network (`lane_net.blood`)   | the accounts server                                      |
+| `t.browse`  | browser (`lane_net.blood`)   | waiting for Google                                       |
+
+`t.go`, `t.toast` and `t.after` (a message back after some milliseconds, dropped if the page has changed) need no lane.
+
+- Any screen may use the shared reads: `Categories`, `Suppliers`, `Products`, `Matches` (a product
+  search) and `Kept`.
+- `Command.Keep` and `Read.Kept` remember text on this device. Sales begun are in `Model.drafts`, which
+  the `sales` functions get to change, because they outlive the screen.
+- Look an answer up with `m.answer(read)`. `None` is still loading, and `Failed` says why.
+- A timer message does not redraw the window by itself. `step` in `main.blood` marks the model stale for
+  the ones there are.
 - Sync plugs in as one more fork that posts `Msg.Changed(tags)`.
 - A package with tables adds its schema to `migrations` in `main.blood`.
 
 ## Running
 
-| Variable         | Meaning                                      |
-| ---------------- | -------------------------------------------- |
-| `STORE_STUB`     | Answer sign-in from memory, no server.       |
-| `STORE_DATA_DIR` | Keep data and logs here.                     |
-| `STORE_AUTH_URL` | The accounts server.                         |
-| `STORE_FONTS`    | The bundled fonts, normally `pkg/kit/fonts`. |
-| `STORE_TIMING`   | Print the time to the first frame.           |
+| Variable         | Meaning                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `STORE_STUB`     | Sign in without a server, print to nowhere, and save files as `saved` in the data folder. |
+| `STORE_DATA_DIR` | Keep data and logs here.                                                                  |
+| `STORE_AUTH_URL` | The accounts server.                                                                      |
+| `STORE_FONTS`    | The bundled fonts, normally `pkg/kit/fonts`.                                              |
+| `STORE_TIMING`   | Print the time to the first frame.                                                        |
 
 With `STORE_STUB` no browser opens for Google. Finish the sign-in by calling the address the app
 listens on (find the port with `ss -ltnp`): `curl "http://127.0.0.1:<port>/callback?code=abc"`.

@@ -1,0 +1,52 @@
+namespace desktop
+
+/// Purchase orders, deliveries, suppliers and the restock list.
+@derive(Copy)
+pub enum BuyingScreen { Unbuilt }
+
+@derive(Copy)
+pub enum BuyingMsg { Nothing }
+
+@derive(Eq)
+pub enum BuyingRead { SupplierCount }
+
+pub enum BuyingAnswer { SupplierCount(u64) }
+
+pub enum BuyingCommand { DeleteSupplier { id: shop.Id<shop.Supplier> } }
+
+pub fn buying_tags(read: BuyingRead) -> Vec<Tag> {
+    match read { .SupplierCount => [.Purchases] }
+}
+
+pub fn buying_answer(read: BuyingRead) -> BuyingAnswer needs { sql.Db } fails { sql.Error } {
+    match read { .SupplierCount => .SupplierCount(inventory.supplier_count()?) }
+}
+
+pub fn buying_run(by: shop.Member, command: BuyingCommand) -> Ran
+    needs { sql.Db, staff.Gate, std.sys.Clock, std.sys.Random }
+    fails { staff.Error, shop.Refusal, replica.Error, sql.Error, std.os.Errno }
+{
+    match command { .DeleteSupplier { id } => saved(inventory.delete_supplier(by, id)?) }
+}
+
+pub fn buying_start(_route: Route) -> BuyingScreen { .Unbuilt }
+
+pub fn buying_draw(_s: BuyingScreen, m: Model, mut v: ui.View<Msg>) { placeholder_draw(m, mut v) }
+
+pub fn buying_update(mut _s: BuyingScreen, _msg: BuyingMsg, _m: Model, mut _t: Turn) {}
+
+pub fn buying_done(mut _s: BuyingScreen, outcome: Outcome, _m: Model, mut t: Turn) {
+    if outcome is .Failed { message, .. } { t.toast(message) }
+}
+
+pub fn buying_reads(_s: BuyingScreen) -> Vec<Read> { [] }
+
+pub fn buying_title(_s: BuyingScreen, _m: Model) -> Option<str> { .None }
+
+pub fn buying_actions(_s: BuyingScreen, _m: Model, mut _v: ui.View<Msg>) {}
+
+pub fn buying_focus(_s: BuyingScreen, _m: Model) -> Option<ui.Id> { .None }
+
+pub fn buying_dialog(_s: BuyingScreen) -> Option<Dialog> { .None }
+
+pub fn buying_overlay(_s: BuyingScreen, _m: Model, mut _v: ui.View<Msg>) {}
