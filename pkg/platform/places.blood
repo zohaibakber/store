@@ -94,6 +94,19 @@ pub layer Places.Live: Places needs { std.sys.Env, std.sys.Fs } {
 
     fn ensure_private(dir: str) fails { Error } {
         validate_file_path(dir)?
+        if std.os.windows() {
+            try {
+                std.sys.Fs.make_dir_all(dir)?
+                let st = std.sys.Fs.stat(dir)?
+                if st.kind != .Dir {
+                    fail .InvalidInput { message: "private path is not a directory" }
+                }
+            } catch {
+                std.sys.IoError { .. } => fail .Failed { message: "could not create private directory" },
+                _ => ?,
+            }
+            return
+        }
         try {
             if !(std.sys.Fs.exists(dir)?) {
                 if (try { std.path.parent(dir)? }) is .Ok(parent) {

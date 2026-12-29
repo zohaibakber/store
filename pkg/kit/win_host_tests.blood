@@ -1,0 +1,9 @@
+namespace kit
+
+test "Windows AppsUseLightTheme registry output parses dark and light" {
+    let dark_out = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    AppsUseLightTheme    REG_DWORD    0x0\r\n"
+    let light_out = "    AppsUseLightTheme    REG_DWORD    0x1\r\n"
+    assert parse_win_apps_use_light_theme(dark_out)
+    assert !parse_win_apps_use_light_theme(light_out)
+    assert !parse_win_apps_use_light_theme("")
+}
