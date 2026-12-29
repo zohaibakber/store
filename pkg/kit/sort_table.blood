@@ -15,7 +15,6 @@ pub fn sort_table<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, label: str, 
     sort_head(mut v, cols, cw.view_of(), t, sorted, sort)
     v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
     sort_body(mut v, label, blank, cols, cw.view_of(), count, state, t, line, cell)
-    v.on_click(send(.Open))
     v.on_input({ move e => table_input(e, send) })
 }
 
