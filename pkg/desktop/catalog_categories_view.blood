@@ -1,0 +1,135 @@
+namespace desktop
+
+priv const ROW_H: f32 = 48.0
+priv const SOLD_W: f32 = 136.0
+priv const COUNT_W: f32 = 96.0
+priv const ACTIONS_W: f32 = 80.0
+
+priv fn to_categories(move msg: CategoriesMsg) -> Msg { .Screen(.Catalog(.Categories(move msg))) }
+
+pub fn categories_actions(m: Model, mut v: ui.View<Msg>) {
+    if m.answer(.Categories) is .Some(.Categories(rows)) {
+        let t = m.theme()
+        kit.text(mut v, "count", catalog_count(rows.len(), "category", "categories"), kit.TEXT_SM, .Regular, t.muted_fg)
+    }
+}
+
+priv fn category_count(m: Model, id: shop.Id<shop.Category>) -> str {
+    if m.answer(.Catalog(.Counts)) is .Some(.Catalog(.Counts(counts))) {
+        for held in counts {
+            if held.category_id == id { return shop.format_count(held.count.to_i64()) }
+        }
+        return "0"
+    }
+    "—"
+}
+
+priv fn line_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { pad: ui.Insets.xy(kit.PAGE_PAD, 0.0) }) }
+
+priv fn sold_as(mut v: ui.View<Msg>, t: kit.Theme, packs: bool, send: |bool| -> Msg) {
+    v.col("sold", ui.Box { w: .Fixed { pt: SOLD_W }, h: .Hug }) { mut v =>
+        kit.tabs(mut v, "as", 2, if packs { 0 } else { 1 }, t, { i => if i == 0 { "Packs".clone() } else { "Units".clone() } }, { i => send(i == 0) })
+    }
+}
+
+pub fn categories_draw(s: CategoriesPage, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let w = kit.page_width(v.width()) - 2.0 * kit.PAGE_PAD - 2.0
+    let name_w = w - SOLD_W - COUNT_W - ACTIONS_W - 2.0 * kit.PAGE_PAD - 3.0 * 8.0
+    if m.answer(.Categories) is .Some(.Failed(message)) {
+        kit.empty(mut v, "failed", .InformationCircle, message, "", t) { mut _v => {} }
+        return
+    }
+    v.col("categories", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        catalog_surface(mut v, "list", .Hug, t) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center, style: line_style(mut v) }) { mut v =>
+                v.col("name", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v => kit.text(mut v, "t", "Name", kit.TEXT_XS, .Medium, t.muted_fg) }
+                v.row("sold", ui.Box { w: .Fixed { pt: SOLD_W }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    kit.text(mut v, "t", "Sold as", kit.TEXT_XS, .Medium, t.muted_fg)
+                    kit.icon_button(mut v, "about", "About selling in packs", .InformationCircle, .Sm, .Ghost, t, to_categories(.Explain))
+                }
+                v.row("count", ui.Box { w: .Fixed { pt: COUNT_W }, h: .Hug, justify: .End }) { mut v => kit.text(mut v, "t", "Products", kit.TEXT_XS, .Medium, t.muted_fg) }
+            }
+            if s.explained {
+                v.col("about", ui.Box { h: .Hug, style: line_style(mut v) }) { mut v =>
+                    note(mut v, t, "text", "Units is for items sold one at a time: products skip pack size and pack price, and stock arrives as a quantity with an expiry. Purchase price stays the pack cost.")
+                }
+            }
+            kit.rule(mut v, "head-line", t)
+            new_row(s, m, mut v, t, name_w)
+            if m.answer(.Categories) is .Some(.Categories(rows)) {
+                for row in rows {
+                    let of: str = row.id.text.clone()
+                    kit.rule(mut v, "line-$of", t)
+                    category_line(s, m, row, mut v, t, name_w)
+                }
+            } else {
+                for i in 0u64..5 {
+                    v.col_ix(i, ui.Box { h: .Fixed { pt: ROW_H }, justify: .Center, style: line_style(mut v) }) { mut v => kit.skeleton(mut v, "line", .Fill, 16.0, t) }
+                }
+            }
+        }
+    }
+    if s.renaming is .Some(_) {
+        v.key(.Enter, ui.Mods {}, to_categories(.Commit))
+        v.key(.Escape, ui.Mods {}, to_categories(.Cancel))
+    } else if !s.name.is_empty() {
+        v.key(.Enter, ui.Mods {}, to_categories(.Add))
+        v.key(.Escape, ui.Mods {}, to_categories(.Clear))
+    }
+}
+
+priv fn new_row(s: CategoriesPage, m: Model, mut v: ui.View<Msg>, t: kit.Theme, name_w: f32) {
+    let taken = !s.name.trim().is_empty() && category_taken(m, s.name, "")
+    v.row("new", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, style: line_style(mut v) }) { mut v =>
+        v.col("name", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
+            kit.input(mut v, "field", "New category name", s.name, kit.FieldLook { w: .Fixed { pt: std.num.min(name_w, 320.0) }, invalid: taken }, t,
+                { move text => to_categories(.Name(text)) })
+        }
+        sold_as(mut v, t, s.packs, { packs => to_categories(.Packs(packs)) })
+        v.row("state", ui.Box { w: .Fixed { pt: COUNT_W }, h: .Hug, justify: .End }) { mut v =>
+            if taken { kit.text(mut v, "taken", "Already exists", kit.TEXT_XS, .Regular, t.destructive_fg) }
+        }
+        v.row("actions", ui.Box { w: .Fixed { pt: ACTIONS_W }, h: .Hug, justify: .End }) { mut v =>
+            kit.button(mut v, "add", "Add", kit.ButtonSpec { kind: .Default, size: .Sm, disabled: s.busy || taken || s.name.trim().is_empty() }, t, to_categories(.Add))
+        }
+    }
+}
+
+priv fn category_line(s: CategoriesPage, m: Model, row: shop.Saved<shop.Category>, mut v: ui.View<Msg>, t: kit.Theme, name_w: f32) {
+    let id: str = row.id.text.clone()
+    let name: str = row.entity.name.text.clone()
+    let typed: Option<str> = .None
+    if s.renaming is .Some(r) && r.id == id { typed = .Some(r.typed.clone()) }
+    let packs = row.entity.tracks_packs
+    v.row("row-$id", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, style: line_style(mut v) }) { mut v =>
+        v.col("name", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
+            if typed is .Some(text) {
+                kit.input(mut v, "field", "Name", text, kit.FieldLook { w: .Fixed { pt: std.num.min(name_w, 320.0) } }, t, { move text => to_categories(.Typed(text)) })
+            } else {
+                v.row("shown", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    let shown = kit.fit(mut v, name, kit.TEXT_SM, .Regular, name_w - 24.0)
+                    kit.button(mut v, "name", shown, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_categories(.Rename(id.clone())))
+                }
+            }
+        }
+        sold_as(mut v, t, packs, { packs => to_categories(.Sold { id: id.clone(), packs }) })
+        v.row("count", ui.Box { w: .Fixed { pt: COUNT_W }, h: .Hug, justify: .End }) { mut v =>
+            kit.text(mut v, "n", category_count(m, row.id), kit.TEXT_SM, .Regular, t.fg)
+        }
+        v.row("actions", ui.Box { w: .Fixed { pt: ACTIONS_W }, h: .Hug, justify: .End, gap: 4.0 }) { mut v =>
+            kit.icon_button(mut v, "rename", "Rename", .PencilEdit02, .Sm, .Ghost, t, to_categories(.Rename(id.clone())))
+            kit.icon_button(mut v, "delete", "Delete $name", .Delete02, .Sm, .Ghost, t, to_categories(.AskDelete(id.clone())))
+        }
+    }
+}
+
+pub fn categories_overlay(s: CategoriesPage, m: Model, mut v: ui.View<Msg>) {
+    let .Some(r) = s.removing else { return }
+    let t = m.theme()
+    kit.dialog(mut v, Dialog.Confirm.key(), "Delete ${r.name}?", t, to_categories(.Close)) { mut v =>
+        note(mut v, t, "detail", "Products still in this category keep it, so move them first.")
+        kit.button(mut v, "delete", "Delete", kit.ButtonSpec { kind: .Destructive, fill: true, disabled: s.busy }, t, to_categories(.Delete))
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_categories(.Close))
+    }
+}
