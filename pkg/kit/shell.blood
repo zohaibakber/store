@@ -52,6 +52,31 @@ priv fn nav_item<Msg>(mut v: ui.View<Msg>, i: u64, item: NavItem, on: bool, t: T
     }
 }
 
+/// A quiet link in a section list: muted until it is the current one, which takes the sidebar's fill.
+pub fn nav_link<Msg>(mut v: ui.View<Msg>, key: str, item: NavItem, on: bool, t: Theme, move msg: Msg) {
+    v.stack(key, ui.Box { h: .Fixed { pt: CONTROL } }) { mut v =>
+        let id = v.scope_id().child("action")
+        let weight: Weight = if on { .Medium } else { .Regular }
+        let color = if on { t.fg } else { t.muted_fg }
+        let st = ui.Style {
+            font: font(TEXT_SM, weight)
+            color: .Some(color)
+            bg: .Some(if on { t.accent } else { ui.Color.clear() })
+            hover_bg: .Some(t.accent)
+            radius: RADIUS_MD
+            pad: ui.Insets { left: 32.0, top: 6.0, right: 8.0, bottom: 6.0 }
+            focus_for: id
+        }
+        let look = v.style(st)
+        v.button_box("action", item.label, .Fill, .Fill, look, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("mark", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", item.icon, 16.0, color)
+        }
+    }
+}
+
 /// The page's top row: title first, actions last, and a way back on a page opened from a list.
 pub fn page_header<Msg>(mut v: ui.View<Msg>, key: str, title: str, w: f32, move back: Option<Msg>, t: Theme, actions: |mut ui.View<Msg>| -> ()) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(PAGE_PAD, 0.0) })

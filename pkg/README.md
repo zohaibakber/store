@@ -34,6 +34,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 | [`platform`](platform)     | what Electron did for printing, dialogs, links and folders                                                                  |
 | [`backup`](backup)         | the desktop's backup and restore                                                                                            |
 | [`kit`](kit)               | `apps/desktop/src/ui`, its theme and the shared components                                                                  |
+| [`desktop`](desktop)       | `apps/desktop`: so far its window, sign-in, staff, lock screen and settings                                                 |
 
 ## What differs from the TypeScript
 

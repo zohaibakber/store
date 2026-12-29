@@ -1,12 +1,12 @@
 namespace kit
 
 @target(os: "windows")
-pub extern service KitWinSys {
+pub extern service WinSys {
     fn apps_dark_mode() -> i32 = "kit_win_apps_dark_mode"
 }
 
 /// Whether Windows is set to show apps in dark mode.
-priv fn win_system_dark() -> bool needs { KitWinSys } {
+priv fn win_system_dark() -> bool needs { WinSys } {
     if !(std.os.target() is .Windows) { return false }
-    KitWinSys.apps_dark_mode() == 1
+    WinSys.apps_dark_mode() == 1
 }

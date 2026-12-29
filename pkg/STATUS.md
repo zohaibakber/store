@@ -20,6 +20,7 @@ As of 29 December 2026. `main` is untouched: merging there deploys production an
 - **`replica`**: the device's copy of a shop: commands applied at once and queued, the server's commits, snapshots, and digest checks. A long queue of unsent commands is still slow to catch up.
 - **`backup`**: a copy of a shop taken while it is open, and restoring one so that a crash at any moment leaves either the old shop or the new one.
 - **`kit`**: the desktop app's buttons, fields, lists, table, dialogs, theme, icons and fonts.
+- **`desktop`**: the window and its routes, sign-in with a password or Google, staff PINs, the lock screen, and the general, staff and account settings. The other screens are placeholders. Work queued when the window closes is finished first.
 
 ## The remote server
 
@@ -33,7 +34,7 @@ The server's half of `account` and `access` has no user.
 
 1. The engine that joins the device's `replica` to the server (`sync`).
 2. Reads and commands for the screens (`inventory`).
-3. The desktop app: its frame, then the screens.
+3. The rest of the desktop app's screens.
 4. Bringing over what lives only on a device today: shops that never signed in, commands not yet sent, staff.
 
 ## Deploy before the new app ships
@@ -43,7 +44,7 @@ The server's half of `account` and `access` has no user.
 
 ## Windows
 
-GitHub checks every push to `blood` on Windows: the type check, all tests, and the widget gallery opened and photographed (`.github/workflows/blood-windows.yml`). Sign-in storage (DPAPI), links, file dialogs, folders and dark mode are written. Receipts are drawn straight to the printer, and the tests print two to "Microsoft Print to PDF" (the `printed` artifact).
+GitHub checks every push to `blood` on Windows: the type check, all tests, and the widget gallery and the app opened and photographed (`.github/workflows/blood-windows.yml`). Sign-in storage (DPAPI), links, file dialogs, folders and dark mode are written. Receipts are drawn straight to the printer, and the tests print two to "Microsoft Print to PDF" (the `printed` artifact).
 
 A person at a Windows computer still has to try printing on a real roll printer, the file dialogs, and staying signed in after a restart. An `.exe` can only be linked on Windows, because that needs Microsoft's SDK.
 
@@ -61,6 +62,7 @@ A person at a Windows computer still has to try printing on a real roll printer,
 - Opening a database to write makes `bsqlite` walk the whole file: 0.8 to 1.8 seconds for 200,000 sold lines. `OpenOptions.trusted` skips that.
 - One query may hold 128 MiB. Join large tables in Blood.
 - `bsqlite` has no correlated subqueries in `WHERE` and no `json_group_array`.
+- `Shell.fd` and `std.sys.Unix` do nothing on Windows. Wake the window from another thread with `kit.wake`.
 - `r#"..."#` strings don't interpolate, and a value the `html"..."` template can't place safely is left out without an error. In a script, wrap it in `html.json(value)`.
-- A `priv` method can only be called in its own file. A `priv` function works across the package.
+- A `priv` method can only be called in its own file, and elsewhere the call fails with a misleading "expected 0 arguments". A `priv` function works across the package.
 - `blood pkg lock` after every change to a `package.blood`.

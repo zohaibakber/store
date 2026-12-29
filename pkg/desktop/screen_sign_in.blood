@@ -1,0 +1,246 @@
+namespace desktop
+
+pub struct PasswordStep { pub email: str, pub password: str, pub visible: bool }
+
+pub struct CodeStep { pub email: str, pub challenge_id: str, pub development_code: Option<str>, pub code: str }
+
+pub struct RegistrationStep { pub email: str, pub name: str, pub password: str, pub visible: bool }
+
+/// Where signing in has got to. Each step holds only what it asks for.
+pub enum Step {
+    Email(str)
+    Password(PasswordStep)
+    Code(CodeStep)
+    Registration(RegistrationStep)
+}
+
+@derive(Copy, Eq)
+pub enum Busy { Idle, Sending, Browser }
+
+pub struct SignIn {
+    pub step: Step,
+    pub busy: Busy,
+    pub error: str,
+    pub invalid: str,
+}
+
+pub enum SignInMsg {
+    Email(str)
+    Password(str)
+    Code(str)
+    Name(str)
+    Visible
+    Submit
+    Google
+    CancelGoogle
+    AnotherEmail
+    Skip
+}
+
+pub fn SignIn.start() -> SignIn { SignIn { step: .Email(""), busy: .Idle, error: "", invalid: "" } }
+
+priv fn to_sign_in(move msg: SignInMsg) -> Msg { .Screen(.SignIn(move msg)) }
+
+priv fn password_field(mut v: ui.View<Msg>, t: kit.Theme, password: str, visible: bool) {
+    if visible {
+        field(mut v, t, "password", "Password", password, { move value => to_sign_in(.Password(value)) })
+    } else {
+        secret(mut v, t, "password", "Password", password, { move value => to_sign_in(.Password(value)) })
+    }
+    let label = if visible { "Hide password" } else { "Show password" }
+    kit.button(mut v, "visible", label, kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_sign_in(.Visible))
+}
+
+priv fn another_email(mut v: ui.View<Msg>, t: kit.Theme) {
+    kit.button(mut v, "another", "Use another email", kit.ButtonSpec { kind: .Ghost, size: .Sm }, t, to_sign_in(.AnotherEmail))
+}
+
+pub fn sign_in_draw(s: SignIn, m: Model, mut v: ui.View<Msg>) {
+    let t = m.theme()
+    let busy = s.busy == .Sending
+    problem(mut v, t, "error", s.error)
+    match s.step {
+        .Password(p) => {
+            heading(mut v, t, "Enter your password", "Signing in as ${p.email}.")
+            password_field(mut v, t, p.password, p.visible)
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Sign in", busy, to_sign_in(.Submit))
+            another_email(mut v, t)
+        }
+        .Code(c) => {
+            let code = match c.development_code {
+                .Some(sent) => " Development code: $sent"
+                .None => ""
+            }
+            heading(mut v, t, "Enter your code", "Email delivery is not enabled yet for ${c.email}.$code")
+            field(mut v, t, "code", "One-time code", c.code, { move value => to_sign_in(.Code(value)) })
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Verify", busy, to_sign_in(.Submit))
+            another_email(mut v, t)
+        }
+        .Registration(r) => {
+            heading(mut v, t, "Create your account", "Create an account for ${r.email}.")
+            field(mut v, t, "name", "Name", r.name, { move value => to_sign_in(.Name(value)) })
+            password_field(mut v, t, r.password, r.visible)
+            if s.invalid.is_empty() {
+                note(mut v, t, "hint", "Use 10 to 100 characters. No leading or trailing spaces.")
+            }
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Create account", busy, to_sign_in(.Submit))
+            another_email(mut v, t)
+        }
+        .Email(email) => {
+            heading(mut v, t, "Sign in to Tabaaq", "")
+            field(mut v, t, "email", "Email", email, { move value => to_sign_in(.Email(value)) })
+            problem(mut v, t, "invalid", s.invalid)
+            primary(mut v, t, "submit", "Continue", busy, to_sign_in(.Submit))
+            note(mut v, t, "or", "Or")
+            if s.busy == .Browser {
+                note(mut v, t, "waiting", "Waiting for your browser")
+                kit.button(mut v, "cancel", "Cancel", kit.ButtonSpec { fill: true }, t, to_sign_in(.CancelGoogle))
+            } else {
+                let google = kit.ButtonSpec { fill: true, disabled: busy }
+                kit.button(mut v, "google", "Continue with Google", google, t, to_sign_in(.Google))
+            }
+            kit.button(mut v, "skip", "Continue without an account", kit.ButtonSpec { kind: .Ghost, fill: true }, t, to_sign_in(.Skip))
+            note(mut v, t, "stays", "Products, stock and sales stay on this device. Sign in later to sync them.")
+        }
+    }
+    v.key(.Enter, ui.Mods {}, to_sign_in(.Submit))
+}
+
+pub fn sign_in_focus(s: SignIn) -> ui.Id {
+    let key = match s.step {
+        .Email(_) => "email"
+        .Password(_) => "password"
+        .Code(_) => "code"
+        .Registration(_) => "name"
+    }
+    field_at(alone_id(), key)
+}
+
+priv fn normalized(email: str) -> str { std.text.lower(email.trim()) }
+
+/// Asks the server for this step's answer, or says what is wrong with what was typed.
+priv fn ask(step: Step) -> Result<NetCommand, str> {
+    match step {
+        .Password(p) => {
+            if p.password.is_empty() { return .Err("Enter your password.") }
+            .Ok(.Password { email: p.email.clone(), password: p.password.clone() })
+        }
+        .Code(c) => {
+            let code = c.code.trim().clone()
+            if code.len() != 6 || digits(code, 6) != code { return .Err("Enter the 6-digit code.") }
+            .Ok(.Code { email: c.email.clone(), challenge_id: c.challenge_id.clone(), code })
+        }
+        .Registration(r) => {
+            let name = r.name.trim().clone()
+            if name.is_empty() { return .Err("Enter your name.") }
+            if r.password.is_empty() { return .Err("Choose a password.") }
+            if !is_new_password(r.password) { return .Err("Use 10 to 100 characters. No leading or trailing spaces.") }
+            .Ok(.Register { email: r.email.clone(), name, password: r.password.clone() })
+        }
+        .Email(typed) => {
+            let email = normalized(typed)
+            if email.is_empty() { return .Err("Enter your email.") }
+            if !is_email(email) { return .Err("Enter a valid email address.") }
+            .Ok(.Identify { email })
+        }
+    }
+}
+
+priv fn leave_browser(mut s: SignIn, mut t: Turn) {
+    if s.busy == .Browser {
+        t.abandon()
+        s.busy = .Idle
+    }
+}
+
+priv fn submit(mut s: SignIn, mut t: Turn) {
+    if s.busy == .Sending { return }
+    leave_browser(mut s, mut t)
+    s.invalid = ""
+    match ask(s.step) {
+        .Ok(command) => {
+            t.request(command)
+            s.busy = .Sending
+            s.error = ""
+        }
+        .Err(invalid) => s.invalid = invalid
+    }
+}
+
+priv fn typed(move step: Step, msg: SignInMsg) -> Step {
+    match move step {
+        .Email(email) => .Email(if msg is .Email(value) { value.clone() } else { email }),
+        .Password(p) => {
+            let p = move p
+            if msg is .Password(value) { p.password = value.clone() }
+            if msg is .Visible { p.visible = !p.visible }
+            .Password(p)
+        }
+        .Code(c) => {
+            let c = move c
+            if msg is .Code(value) { c.code = value.clone() }
+            .Code(c)
+        }
+        .Registration(r) => {
+            let r = move r
+            if msg is .Name(value) { r.name = value.clone() }
+            if msg is .Password(value) { r.password = value.clone() }
+            if msg is .Visible { r.visible = !r.visible }
+            .Registration(r)
+        }
+    }
+}
+
+pub fn sign_in_update(mut s: SignIn, msg: SignInMsg, mut t: Turn) {
+    match msg {
+        .Email(_) | .Password(_) | .Code(_) | .Name(_) | .Visible => {
+            let step = std.mem.replace(mut s.step, .Email(""))
+            s.step = typed(move step, msg)
+        }
+        .Submit => submit(mut s, mut t),
+        .Google => {
+            if s.busy == .Idle {
+                s.busy = .Browser
+                s.error = ""
+                t.browse()
+            }
+        }
+        .CancelGoogle => leave_browser(mut s, mut t),
+        .AnotherEmail => s = SignIn.start(),
+        .Skip => t.go(home()),
+    }
+}
+
+pub fn sign_in_done(mut s: SignIn, outcome: Outcome, mut t: Turn) {
+    if outcome is .GoogleCode { code, verifier } {
+        if s.busy == .Browser {
+            t.request(.Google { code: code.clone(), verifier: verifier.clone() })
+            s.busy = .Sending
+        }
+        return
+    }
+    s.busy = .Idle
+    match outcome {
+        .Route(route) => {
+            s.step = match route {
+                .Password { email } => .Password(PasswordStep { email: email.clone(), password: "", visible: false }),
+                .Otp { email, challenge_id, development_code } => .Code(CodeStep {
+                    email: email.clone()
+                    challenge_id: challenge_id.clone()
+                    development_code: match development_code {
+                        .Some(sent) => .Some(sent.clone()),
+                        .None => .None,
+                    }
+                    code: ""
+                }),
+                .Registration { email } => .Registration(RegistrationStep { email: email.clone(), name: "", password: "", visible: false }),
+            }
+        }
+        .SignedIn(_) => t.go(home()),
+        .Failed { message, .. } => s.error = message.clone(),
+        _ => {}
+    }
+}

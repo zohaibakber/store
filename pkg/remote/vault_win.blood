@@ -1,7 +1,7 @@
 namespace remote
 
 @target(os: "windows")
-pub extern service DpapiSys {
+pub shareable extern service DpapiSys {
     fn protect(plain: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_protect"
     fn unprotect(cipher: [u8], mut out: [u8], mut out_len: u64) -> i32 = "remote_dpapi_unprotect"
 }

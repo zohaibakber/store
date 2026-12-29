@@ -251,7 +251,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// `KIT_PAGE` is controls, popups, data, empty, dialog or sheet; `KIT_THEME` is light, dark or system.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
     let page: Page = match std.sys.Env.var("KIT_PAGE") ?? "controls" {
         "popups" => .Popups
         "data" => .Data
@@ -265,7 +265,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         "dark" => .Dark
         _ => .System
     }
-    let state = State { page, theme, system_dark: theme == .System && provide { kit.KitWinSys } { kit.system_dark() } }
+    let state = State { page, theme, system_dark: theme == .System && provide { kit.WinSys } { kit.system_dark() } }
     if page == .Popups {
         state.select = kit.ListState { open: true, cursor: 2 }
         state.actions = kit.ListState { open: true, cursor: 1 }

@@ -1,0 +1,45 @@
+namespace desktop
+
+
+pub fn digits(text: str, max: u64) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c >= '0' && c <= '9' && out.len() < max { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+pub fn heading(mut v: ui.View<Msg>, t: kit.Theme, title: str, detail: str) {
+    v.col("heading", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        kit.text(mut v, "title", title, kit.TEXT_LG, .Medium, t.fg)
+        if !detail.is_empty() { kit.paragraph(mut v, "detail", detail, kit.TEXT_SM, .Regular, t.muted_fg, .Center) }
+    }
+}
+
+pub fn note(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
+    kit.paragraph(mut v, key, text, kit.TEXT_SM, .Regular, t.muted_fg, .Start)
+}
+
+pub fn problem(mut v: ui.View<Msg>, t: kit.Theme, key: str, text: str) {
+    if text.is_empty() { return }
+    kit.paragraph(mut v, key, text, kit.TEXT_SM, .Regular, t.destructive_fg, .Start)
+}
+
+pub fn field(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, send: |move str| -> Msg) {
+    kit.labelled(mut v, key, label, t) { mut v =>
+        kit.input(mut v, "control", label, value, kit.FieldLook {}, t, send)
+    }
+}
+
+pub fn secret(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, value: str, send: |move str| -> Msg) {
+    kit.labelled(mut v, key, label, t) { mut v =>
+        kit.input(mut v, "control", label, value, kit.FieldLook { secret: true }, t, send)
+    }
+}
+
+/// Where the input that [[field]] or [[secret]] draws with `key` is, inside `base`.
+pub fn field_at(base: ui.Id, key: str) -> ui.Id { kit.field_id(base.child(key).child("control")) }
+
+pub fn primary(mut v: ui.View<Msg>, t: kit.Theme, key: str, label: str, busy: bool, move msg: Msg) {
+    kit.button(mut v, key, label, kit.ButtonSpec { kind: .Default, fill: true, disabled: busy }, t, move msg)
+}
