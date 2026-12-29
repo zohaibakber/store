@@ -2,7 +2,7 @@ namespace shop
 
 /// The kinds of record a shop keeps, in the order the wire format lists them. `name()` is what the
 /// wire format calls one.
-@derive(Copy, Eq, Show, std.Json, std.Name, std.Variants)
+@derive(Copy, Eq, Hash, Show, std.Json, std.Name, std.Variants)
 @std.Json(rename_all: "camelCase")
 pub enum Entity {
     Category

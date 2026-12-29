@@ -9,16 +9,6 @@ pub const MAX_AUTO_LOCK_MINUTES: u64 = 240
 priv const MAX_EVENTS: u64 = 100
 priv const MAX_RECOVERY_CODE_INPUT_LENGTH: u64 = 64
 
-priv fn utf16_len(s: str) -> u64 {
-    let n: u64 = 0
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b < 0x80 || b >= 0xC0 { n += 1 }
-        if b >= 0xF0 { n += 1 }
-    }
-    n
-}
-
 priv fn names_match(left: str, right: str) -> bool {
     std.text.eq_fold(left.trim(), right.trim())
 }
@@ -218,7 +208,7 @@ priv fn decode_scalar_at(s: str, at: u64) -> u32 {
 
 /// Matches JavaScript's `String.prototype.trim()` (Effect's `Schema.Trimmed`).
 priv fn is_trimmed_name(s: str) -> bool {
-    let n = utf16_len(s)
+    let n = shop.utf16_len(s)
     if n < 1 || n > MAX_NAME_LENGTH { return false }
     if is_js_space(decode_scalar_at(s, 0)) { return false }
     let last_start: u64 = 0
@@ -241,7 +231,7 @@ priv fn is_pin_text(s: str) -> bool {
 
 priv type ValidName = str where is_trimmed_name(self)
 priv type ValidPin = str where is_pin_text(self)
-priv type ValidRecoveryInput = str where utf16_len(self) <= MAX_RECOVERY_CODE_INPUT_LENGTH
+priv type ValidRecoveryInput = str where shop.utf16_len(self) <= MAX_RECOVERY_CODE_INPUT_LENGTH
 priv type ValidAutoLock = u64 where self >= 1 && self <= MAX_AUTO_LOCK_MINUTES
 
 @derive(Eq)
@@ -280,7 +270,7 @@ pub struct RecoveryCode {
 }
 
 pub fn RecoveryCode.parse(text: str) -> Option<RecoveryCode> {
-    if utf16_len(text) <= MAX_RECOVERY_CODE_INPUT_LENGTH {
+    if shop.utf16_len(text) <= MAX_RECOVERY_CODE_INPUT_LENGTH {
         .Some(RecoveryCode { text: ValidRecoveryInput(text.clone()) })
     } else {
         .None

@@ -140,12 +140,14 @@ priv fn restore_parts(by: shop.Member, id: shop.Id<Import>, count: u64) -> Vec<S
         fail shop.Refusal.invalid("The import is incomplete: ${arrived.parts} of $count parts arrived.")
     }
     let counts = [Snapshot.Count { entity, row_count: 0 } for entity in shop.Entity.values()]
+    let index: Map<shop.Entity, u64> = Map.new()
+    for i in 0..counts.len() { index.insert(counts[i].entity, i) }
     for number in 1..=count {
         let text = sql"SELECT rows FROM import_parts WHERE import_id = $id AND part_number = $number".scalar<str>()?
         let rows = std.json.decode<Vec<shop.Image>>(text) catch { std.json.Bad { .. } => fail .Decode }
         for image in rows {
             image.restore(by)?
-            for c in mut counts { if c.entity == image.entity { c.row_count += 1 } }
+            if index.get_view(image.entity) is .Some(i) { counts[i].row_count += 1 }
         }
     }
     counts
