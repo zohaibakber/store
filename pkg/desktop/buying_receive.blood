@@ -94,8 +94,12 @@ priv fn receive_cell_key(cell: ReceiveCell) -> str {
     }
 }
 
+priv fn receive_row_id(row: str) -> ui.Id {
+    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child("rows").child("list").child(row)
+}
+
 priv fn receive_id(row: str, cell: ReceiveCell) -> ui.Id {
-    ui.key("app").child(Dialog.Form.key()).child("edge").child("panel").child("rows").child("list").child(row).child(receive_cell_key(cell)).child("input")
+    receive_row_id(row).child(receive_cell_key(cell)).child("input")
 }
 
 priv fn receive_first(s: Receive, view: OrderView) -> Option<ui.Id> {
@@ -212,6 +216,7 @@ priv fn receive_update(mut s: Receive, msg: ReceiveMsg, view: OrderView, blocked
         .Calendar(key, own) => {
             let .Some(i) = receive_find(s, key) else { return true }
             expiry_update(mut s.rows[i].expiry, .Calendar(own), view.today)
+            if own is .Pick(_) { t.focus(receive_row_id(key).child("calendar").child("trigger")) }
         }
         .Move(key, cell, back) => {
             let .Some(i) = receive_find(s, key) else { return true }

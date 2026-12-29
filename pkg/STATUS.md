@@ -36,16 +36,14 @@ The server's half of `account` and `access` has no user.
 
 ## Proven against the real Workers
 
-On 30 December, with `alchemy dev --stage blood` and two copies of the app on one new account: signing up, signing in on a second till, a product and its stock appearing on the other till within seconds, and a till warned of low stock as soon as the other sold. One till was cut off and both sold the last two units. After reconnecting, the first sale stood, the second was refused, the person was told which and why, and both tills agreed.
+On 30 December, with `alchemy dev --stage blood` and two copies of the app on one new account: signing up, signing in on a second till, a product and its stock appearing on the other till within seconds, and a till warned of low stock as soon as the other sold. One till was cut off and both sold the last two units. After reconnecting, the first sale stood, the second was refused, the person was told which and why, and both tills agreed. The refused sale opened again as a new one and sold once stock arrived. Two copies with different accounts on one computer each keep their own sign-in, and a shop's records are only ever sent with a sign-in for that shop and person.
 
 Google sign-in has only been tried against a pretend server.
 
 ## Left, in a sensible order
 
 1. Whatever today's app can do and this one can't, found by going through both.
-2. A sale the server refuses disappears with its invoice. The person is told, but a customer may hold its receipt, so the refused invoice should stay readable.
-3. An unfinished sale and the invoice made from it are saved in two steps. The invoice takes the sale's id, so finishing twice makes one invoice, but one step would be simpler.
-4. Looks and comfort, once the app does everything.
+2. Looks and comfort, once the app does everything.
 
 ## Deploy before the new app ships
 
