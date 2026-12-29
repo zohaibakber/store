@@ -20,8 +20,17 @@ $TargetExe = Join-Path $Stage "tabaaq.exe"
 if ($ExePath -ne "") {
   Copy-Item $ExePath $TargetExe -Force
 } else {
-  blood build $Entry -o $TargetExe
-  if ($LASTEXITCODE -ne 0) { throw "blood build failed with $LASTEXITCODE" }
+  $Release = Join-Path $Root "pkg\desktop\release.blood"
+  $Kept = [IO.File]::ReadAllText($Release)
+  try {
+    [IO.File]::WriteAllText($Release, ($Kept -replace '(?m)^pub const VERSION: str = "[^"]*"', "pub const VERSION: str = `"$Version`""))
+    blood build $Entry -o $TargetExe
+    if ($LASTEXITCODE -ne 0) { throw "blood build failed with $LASTEXITCODE" }
+  } finally {
+    [IO.File]::WriteAllText($Release, $Kept)
+  }
+  $Bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($TargetExe))
+  if (-not $Bytes.Contains($Version)) { throw "the app does not carry version $Version" }
 }
 
 Copy-Item (Join-Path $Root "pkg\kit\fonts\*.ttf") (Join-Path $Stage "fonts") -Force

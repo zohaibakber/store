@@ -57,6 +57,7 @@ test "download rejects wrong hash and cut download" {
                     bad_hash,
                     .Some(ok_body.len()),
                     1_000_000,
+                    { => false },
                     { _p => () },
                 )?
             }
@@ -75,6 +76,7 @@ test "download rejects wrong hash and cut download" {
                     ok_hash,
                     .Some(ok_body.len()),
                     1_000_000,
+                    { => false },
                     { _p => () },
                 )?
             }

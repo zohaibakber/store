@@ -40,7 +40,14 @@ BIN_OUT="$APPDIR/usr/bin/tabaaq"
 if [[ -n "$PREBUILT_BIN" ]]; then
   cp "$PREBUILT_BIN" "$BIN_OUT"
 else
-  "$BLOOD_BIN" build "$ENTRY" -o "$BIN_OUT"
+  RELEASE="$ROOT/pkg/desktop/release.blood"
+  cp "$RELEASE" "$OUT_DIR/release.blood.keep"
+  sed -i "s/^pub const VERSION: str = .*/pub const VERSION: str = \"$VERSION\"/" "$RELEASE"
+  built=0
+  "$BLOOD_BIN" build "$ENTRY" -o "$BIN_OUT" || built=$?
+  mv "$OUT_DIR/release.blood.keep" "$RELEASE"
+  [[ $built -eq 0 ]] || exit "$built"
+  grep -aqF -- "$VERSION" "$BIN_OUT" || { echo "the app does not carry version $VERSION" >&2; exit 1; }
 fi
 chmod 0755 "$BIN_OUT"
 

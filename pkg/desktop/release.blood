@@ -1,0 +1,12 @@
+namespace desktop
+
+/// `tools/package` writes the released version here while it builds. `0.0.0` is a build nobody released.
+pub const VERSION: str = "0.0.0"
+
+priv const RELEASES: str = "https://github.com/zohaibakber/store/releases/latest/download"
+
+/// Where to look for updates, or nowhere for a build nobody released.
+priv fn feed_url() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("STORE_UPDATE_URL") is .Some(url) { return .Some(url) }
+    if VERSION == "0.0.0" { .None } else { .Some(RELEASES.clone()) }
+}

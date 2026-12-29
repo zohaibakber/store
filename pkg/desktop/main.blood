@@ -84,7 +84,7 @@ priv fn configure(started_ns: u64) -> Config needs { platform.Places, std.sys.En
     let stub_server = std.sys.Env.var("STORE_STUB_SERVER") ?? std.path.join(data, "stub-server")
     let stub_open = std.sys.Env.var("STORE_STUB_OPEN")
     let stub_save = std.sys.Env.var("STORE_STUB_SAVE")
-    let update_url = std.sys.Env.var("STORE_UPDATE_URL")
+    let update_url = feed_url()
     let update_initial_ms: i64 = match std.sys.Env.var("STORE_UPDATE_INITIAL_MS") {
         .Some(raw) => (try std.num.parse_i64(raw)).ok() ?? UPDATE_INITIAL_DELAY_MS
         .None => UPDATE_INITIAL_DELAY_MS

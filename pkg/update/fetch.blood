@@ -110,13 +110,15 @@ priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
 
 /// Streams `url` to a temporary sibling file, hashes SHA-512 on the fly, verifies size and hash,
 /// and atomically commits to `dest_path`. On any error, truncation, or hash mismatch the temp file
-/// is aborted so `dest_path` is never written with partial or tampered bytes.
-priv fn download_verified(
+/// is aborted so `dest_path` is never written with partial or tampered bytes. `stopped` is asked
+/// before every piece.
+pub fn download_verified(
     url: str,
     dest_path: str,
     expected_sha512: [u8; 64],
     expected_size: Option<u64>,
     max_bytes: u64,
+    stopped: || -> bool,
     on_progress: |u8| -> (),
 ) needs { http.Client, std.sys.Fs } fails { Error } {
     let req = http.ClientRequest.get(url)
@@ -150,6 +152,10 @@ priv fn download_verified(
     let last_pct: u8 = 255
     let stream_err: Option<Error> = .None
     loop {
+        if stopped() {
+            stream_err = .Some(.Truncated)
+            break
+        }
         let chunk = http.Client.read_body(mut body, DOWNLOAD_CHUNK_BYTES) catch {
             err => {
                 stream_err = .Some(map_http_error(err, url))

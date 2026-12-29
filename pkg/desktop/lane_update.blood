@@ -4,8 +4,6 @@ priv const MAX_UPDATE_BYTES: u64 = 536_870_912
 priv const UPDATE_INITIAL_DELAY_MS: i64 = 5_000
 priv const UPDATE_INTERVAL_MS: i64 = 900_000
 priv const UPDATE_RETRY_MS: i64 = 30_000
-priv const DOWNLOAD_CHUNK_BYTES: u64 = 16_384
-priv const APPIMAGE_FILE_MODE: u32 = 493
 
 /// Messages sent from the window to the dedicated background update lane.
 pub enum UpdateRequest {
@@ -21,8 +19,7 @@ pub struct StagedUpdate {
     pub dest_path: str
 }
 
-/// Configuration for the update lane. `base_url` is `None` when no Blood release feed is set,
-/// so the Blood build never checks or installs from the Electron release feed.
+/// Where the update lane looks, or nowhere while `base_url` is `None`, and where it keeps a download.
 pub struct UpdateConfig {
     pub base_url: Option<str>
     pub updates_dir: str
@@ -48,13 +45,6 @@ priv fn post_update(out: Outbox, move msg: UpdateMsg) needs { kit.WindowInbox } 
 
 priv fn now_wall_ms() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000
-}
-
-priv fn parse_content_length(opened: http.OpenedResponse) -> Option<u64> {
-    let raw = opened.header("content-length") ?? return .None
-    let trimmed = raw.trim()
-    if trimmed.is_empty() { return .None }
-    (try std.num.parse_u64(trimmed)).ok()
 }
 
 /// Runs update checks and cancellable, verified background downloads on a lane of its own.
@@ -110,8 +100,10 @@ priv fn run_update_check(out: Outbox, config: UpdateConfig, stop: std.sync.Atomi
             check_and_download(out, base_url, config, stop)
         }
     } else {
+        // A release on GitHub is served from another address.
+        let follow = http.RedirectConfig { max_redirects: 5, strip_sensitive_cross_origin: true, allow_https_downgrade: false }
         provide { http.DnsLookup, http.Client.Live } {
-            check_and_download(out, base_url, config, stop)
+            provide { http.Client.Redirects(follow) } { check_and_download(out, base_url, config, stop) }
         }
     }
 }
@@ -162,12 +154,13 @@ priv fn check_and_download(out: Outbox, base_url: str, config: UpdateConfig, sto
         }
         _ => staged_path.clone()
     }
-    let dl = download_cancellable(
+    let dl: Result<(), update.Error> = try update.download_verified(
         feed.asset_url(manifest.path),
         staged_path,
         manifest.sha512,
         manifest.size,
-        stop,
+        MAX_UPDATE_BYTES,
+        { => stop.load(.Acquire) },
         { pct => post_update(out, .Event(.Progress { percent: pct })) },
     )
     if stop.load(.Acquire) { return (.None, false) }
@@ -186,108 +179,6 @@ priv fn check_and_download(out: Outbox, base_url: str, config: UpdateConfig, sto
             (.None, false)
         }
     }
-}
-
-/// Streams and SHA-512 verifies into an `AtomicFile`, checking `stop` between every chunk so
-/// quitting aborts immediately and leaves no partial file behind.
-priv fn download_cancellable(
-    url: str,
-    dest_path: str,
-    expected_sha512: [u8; 64],
-    expected_size: Option<u64>,
-    stop: std.sync.Atomic<bool>,
-    on_progress: |u8| -> (),
-) -> Result<(), update.Error>
-    needs { http.Client, std.sys.Fs }
-{
-    let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 3_600_000, idle_ms: 15_000 }
-    let req = http.ClientRequest.get(url)
-        .with_timeout(timeout)
-        .with_max_response_bytes(MAX_UPDATE_BYTES)
-    let opened = match (try http.Client.open(req)) {
-        .Ok(o) => o
-        .Err(_) => return .Err(.Network { message: "Could not reach the update server." })
-    }
-    let content_len = parse_content_length(opened)
-    let target_len: Option<u64> = match expected_size {
-        .Some(n) => .Some(n)
-        .None => content_len
-    }
-    if target_len is .Some(n) && n > MAX_UPDATE_BYTES {
-        http.OpenedResponse.close_quiet(move opened)
-        return .Err(.TooLarge { max: MAX_UPDATE_BYTES })
-    }
-    let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
-    if status < 200 || status >= 300 {
-        http.Client.close_body_quiet(move body)
-        return .Err(.Http { status, message: "Download failed with HTTP $status." })
-    }
-    let temp = match (try std.sys.AtomicFile.create(dest_path, APPIMAGE_FILE_MODE)) {
-        .Ok(t) => t
-        .Err(_) => {
-            http.Client.close_body_quiet(move body)
-            return .Err(.Io { message: "Could not create temporary update file." })
-        }
-    }
-    let hasher = std.crypto.Sha512.new()
-    let written: u64 = 0
-    let last_pct: u8 = 255
-    let err: Option<update.Error> = .None
-    loop {
-        if stop.load(.Acquire) {
-            err = .Some(.Truncated)
-            break
-        }
-        let chunk = match (try http.Client.read_body(mut body, DOWNLOAD_CHUNK_BYTES)) {
-            .Ok(c) => c
-            .Err(_) => {
-                err = .Some(.Truncated)
-                break
-            }
-        }
-        let n = chunk.data.len()
-        if n > 0 {
-            if written > MAX_UPDATE_BYTES || n > MAX_UPDATE_BYTES - written {
-                err = .Some(.TooLarge { max: MAX_UPDATE_BYTES })
-                break
-            }
-            let data = chunk.data.view_of()
-            if (try temp.write_all(data)) is .Err(_) {
-                err = .Some(.Io { message: "Could not write update data to disk." })
-                break
-            }
-            hasher.update(data)
-            written += n
-            let pct = update.clamp_percent(written, target_len)
-            if pct != last_pct {
-                last_pct = pct
-                on_progress(pct)
-            }
-        }
-        if chunk.done { break }
-    }
-    http.Client.close_body_quiet(move body)
-    if err is .Some(e) {
-        std.sys.AtomicFile.abort(move temp)
-        return .Err(e)
-    }
-    if expected_size is .Some(exp) && written != exp {
-        std.sys.AtomicFile.abort(move temp)
-        return .Err(.SizeMismatch { expected: exp, actual: written })
-    }
-    if content_len is .Some(exp) && written != exp {
-        std.sys.AtomicFile.abort(move temp)
-        return .Err(.Truncated)
-    }
-    let actual = hasher.finish()
-    if !std.crypto.ct_eq(actual, expected_sha512) {
-        std.sys.AtomicFile.abort(move temp)
-        return .Err(.HashMismatch)
-    }
-    if (try std.sys.AtomicFile.commit(move temp)) is .Err(_) {
-        return .Err(.Io { message: "Could not commit verified update file." })
-    }
-    .Ok(())
 }
 
 /// Puts a verified update in place once the app has closed everything, and opens it if `reopen`.
