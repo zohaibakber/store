@@ -1,0 +1,70 @@
+namespace inventory
+
+pub enum InvoiceSort { CreatedAt, InvoiceNumber }
+
+@derive(std.Json)
+pub struct Invoice {
+    pub invoice: shop.Saved<shop.Invoice>
+    pub items: Vec<shop.Saved<shop.Invoice.Item>>
+}
+
+@derive(sql.Row, std.Json)
+pub struct Issued { pub id: shop.Id<shop.Invoice>, pub invoice_number: shop.Positive }
+
+priv fn customer_filter(customer: Search) -> sql.Query {
+    let raw: str = customer.clone()
+    let name = raw.trim()
+    if name.is_empty() { return sql"1" }
+    sql"instr(lower(customer_name), lower($name)) > 0"
+}
+
+priv fn with_items(invoice: shop.Saved<shop.Invoice>) -> Invoice needs { sql.Db } fails { sql.Error } {
+    let items = sql"SELECT * FROM invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id".query_as<shop.Saved<shop.Invoice.Item>>()?
+    Invoice { invoice: invoice.clone(), items }
+}
+
+pub fn invoice_page(customer: Search, page: Page<InvoiceSort>) -> Vec<Invoice> needs { sql.Db } fails { sql.Error } {
+    let column = match page.column { .CreatedAt => sql"created_at", .InvoiceNumber => sql"invoice_number" }
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let found = sql"SELECT * FROM invoices WHERE ${customer_filter(customer)} ${window(page, column)}".query_as<shop.Saved<shop.Invoice>>()?
+            [with_items(row)? for row in found]
+        }
+    }?
+}
+
+pub fn invoice_count(customer: Search) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM invoices WHERE ${customer_filter(customer)}".scalar<u64>()?
+}
+
+pub fn invoice_by_id(id: shop.Id<shop.Invoice>) -> Option<Invoice> needs { sql.Db } fails { sql.Error } {
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            shop.find(id)?.map { row => with_items(row)? }?
+        }
+    }?
+}
+
+pub fn invoice_history(limit: HistoryLimit, before: Option<Cursor>) -> History<Invoice> needs { sql.Db } fails { sql.Error } {
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let found = sql"""
+                SELECT * FROM invoices WHERE ${older(before)}
+                ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}
+                """.query_as<shop.Saved<shop.Invoice>>()?
+            let next: Option<Cursor> = .None
+            if found.len() > limit {
+                found.truncate(limit)
+                let last = found[limit - 1]
+                next = .Some(Cursor { created_at: last.stamp.created_at, id: last.id.text.clone() })
+            }
+            History { rows: [with_items(row)? for row in found], next }
+        }
+    }?
+}
+
+pub fn issued_invoices(ids: [shop.Id<shop.Invoice>]) -> Vec<Issued> needs { sql.Db } fails { sql.Error } {
+    if ids.len() > 200 { fail .Usage }
+    if ids.is_empty() { return [] }
+    sql"SELECT id, invoice_number FROM invoices WHERE id IN ${sql.list(ids)} ORDER BY id".query_as<Issued>()?
+}

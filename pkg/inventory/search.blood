@@ -1,0 +1,124 @@
+namespace inventory
+
+@derive(std.Json)
+pub struct StockMatches {
+    pub products: Vec<shop.Saved<shop.Product>>
+    pub categories: Vec<shop.Saved<shop.Category>>
+    pub batches: Vec<shop.Saved<shop.Batch>>
+}
+
+priv fn normalized(text: str) -> str {
+    let out: str = ""
+    let space = false
+    for c in text.chars() {
+        if std.text.is_whitespace(c) || c == 0xFEFF {
+            space = !out.is_empty()
+        } else {
+            if space { out.push(" ") }
+            space = false
+            out.push_char(std.text.lower_char(c))
+        }
+    }
+    out
+}
+
+priv fn tokens(text: str) -> Vec<str> {
+    let phrase = normalized(text)
+    if phrase.is_empty() { return [] }
+    phrase.split(" ")
+}
+
+priv fn contains_every(words: [str]) -> sql.Query {
+    let conditions = sql"1"
+    for word in words {
+        conditions = sql"""
+            $conditions AND (instr(lower(name), $word) > 0 OR instr(lower(composition), $word) > 0
+                OR instr(lower(strength), $word) > 0)
+            """
+    }
+    conditions
+}
+
+priv fn starts_words(text: str, words: [str]) -> bool {
+    for word in words {
+        if !text.starts_with(word) && !text.contains(" $word") { return false }
+    }
+    true
+}
+
+priv fn rank(product: shop.Product, words: [str], phrase: str) -> u64 {
+    let name = normalized(product.name.text)
+    if name.starts_with(phrase) { return 0 }
+    if starts_words(name, words) { return 1 }
+    if name.contains(phrase) { return 2 }
+    let composition = normalized(product.composition ?? "")
+    let strength = normalized(product.strength ?? "")
+    if starts_words("$name $composition $strength", words) { return 3 }
+    4
+}
+
+/// English locale order for punctuation, Latin and Urdu letters. Case breaks ties, lowercase first.
+priv fn sort_key(text: str) -> str {
+    let alphabet = r#" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyzءآأؤئابپةتثٹجچحخدذڈرزڑژسشصضطظعغفقكکگلمنںھہۃوىيیے"#
+    let key: str = ""
+    let casing: str = ""
+    for c in text.chars() {
+        let lower = std.text.lower_char(c)
+        let letter: str = ""
+        letter.push_char(lower)
+        if (try alphabet.find(letter)).ok() is .Some(index) {
+            key.push_char(index.to_u32() + 2)
+        } else {
+            key.push_char(lower)
+        }
+        casing.push(if c == lower { "0" } else { "1" })
+    }
+    key.push_char(1)
+    key.push(casing)
+    key
+}
+
+priv struct Candidate { priv row: shop.Saved<shop.Product>, priv rank: u64, priv name: str, priv id: str }
+
+priv fn matches(query: Search, limit: u64) -> Vec<shop.Saved<shop.Product>> needs { sql.Db } fails { sql.Error } {
+    let words = tokens(query)
+    let phrase = std.text.join(words, " ")
+    let prefix = if words.is_empty() { sql"1" } else { sql"instr(lower(name), $phrase) = 1" }
+    let found = sql"SELECT * FROM products WHERE $prefix ORDER BY lower(name), id LIMIT $limit".query_as<shop.Saved<shop.Product>>()?
+    if !words.is_empty() {
+        let bound = std.num.min(limit * 4, 500)
+        let more = sql"SELECT * FROM products WHERE ${contains_every(words)} ORDER BY lower(name), id LIMIT $bound".query_as<shop.Saved<shop.Product>>()?
+        found.append_move(move more)
+    }
+    let seen = Set.new<shop.Id<shop.Product>>()
+    let ranked: Vec<Candidate> = []
+    for row in move found {
+        if !seen.insert(row.id.clone()) { continue }
+        let score = rank(row.entity, words, phrase)
+        let name = sort_key(row.entity.name.text)
+        let id = sort_key(row.id.text)
+        ranked.push(Candidate { row, rank: score, name, id })
+    }
+    ranked.sort_by { a, b =>
+        if a.rank != b.rank { a.rank.cmp(b.rank) }
+        else if a.name != b.name { a.name.cmp(b.name) }
+        else { a.id.cmp(b.id) }
+    }
+    if ranked.len() > limit { ranked.truncate(limit) }
+    let rows: Vec<shop.Saved<shop.Product>> = []
+    for hit in move ranked { rows.push(move hit.row) }
+    rows
+}
+
+pub fn search_product_stock(query: Search, limit: SearchLimit) -> StockMatches needs { sql.Db } fails { sql.Error } {
+    sql.tx() { tx =>
+        provide { sql.InTx(tx.id()) } {
+            let products = matches(query, limit)?
+            let ids = [row.id.clone() for row in products]
+            let batches = if ids.is_empty() { [] } else {
+                sql"SELECT * FROM batches WHERE product_id IN ${sql.list(ids)} ORDER BY id".query_as<shop.Saved<shop.Batch>>()?
+            }
+            StockMatches { products, categories: categories()?, batches }
+        }
+    }?
+}

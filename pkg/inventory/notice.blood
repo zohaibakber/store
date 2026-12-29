@@ -1,0 +1,33 @@
+namespace inventory
+
+/// Reads sharing the same dependencies can listen together. Child rows can move between parents,
+/// so a change to any line refreshes the whole family of details.
+pub enum Read {
+    Products
+    ProductStock
+    Categories
+    CategoryCounts
+    Movements
+    Invoices
+    Orders
+    OrderDetail
+    Suppliers
+}
+
+pub fn changed(read: Read, notice: replica.Notice) -> bool {
+    let .Records { keys } = notice.changed else { return true }
+    for key in keys {
+        let relevant = match read {
+            .Products | .CategoryCounts => key.entity is .Product,
+            .ProductStock => key.entity is .Product | .Category | .Batch,
+            .Categories => key.entity is .Category,
+            .Movements => key.entity is .StockMovement,
+            .Invoices => key.entity is .Invoice | .InvoiceItem,
+            .Orders => key.entity is .PurchaseOrder | .PurchaseOrderItem,
+            .OrderDetail => key.entity is .PurchaseOrder | .PurchaseOrderItem | .StockMovement,
+            .Suppliers => key.entity is .Supplier,
+        }
+        if relevant { return true }
+    }
+    false
+}

@@ -1,0 +1,60 @@
+namespace inventory
+
+/// The record to open and the notice to publish. The record is already visible to reads.
+pub struct Change<T> { pub id: shop.Id<T>, pub notice: replica.Notice }
+
+priv fn fresh<T>() -> shop.Id<T> needs { std.sys.Random } fails { std.os.Errno } {
+    shop.Id.new(std.Uuid.v4()?.text())
+}
+
+priv fn now() -> shop.Positive needs { std.sys.Clock } {
+    shop.Positive.new((std.sys.Clock.wall().ns / 1_000_000).to_u64())
+}
+
+priv fn required<T: shop.Record + sql.Row>(id: shop.Id<T>, label: str) -> shop.Saved<T> needs { sql.Db } fails { shop.Refusal, sql.Error } {
+    shop.find(id)? ?? fail shop.Refusal { code: .EntityRelationInvalid, message: "$label no longer exists." }
+}
+
+priv fn version<T>(row: shop.Saved<T>) -> shop.Positive { shop.Positive.new(row.stamp.row_version) }
+
+priv fn unchanged() -> replica.Notice needs { sql.Db } fails { replica.Error, sql.Error } {
+    replica.Notice { version: replica.position()?.version, changed: .Records { keys: [] } }
+}
+
+priv fn submit<T>(by: shop.Member, id: shop.Id<T>, at: shop.Positive, move writes: Vec<shop.Write>) -> Change<T>
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { shop.Refusal, replica.Error, sql.Error, std.os.Errno } {
+    if writes.is_empty() { return Change { id: id.clone(), notice: unchanged()? } }
+    let position = replica.position()?
+    let payload = shop.CatalogWrite {
+        command_id: fresh<shop.Operation>()?
+        device_id: shop.Id.new(position.replica_id.text)
+        occurred_at: at
+        writes
+    }
+    Change { id: id.clone(), notice: replica.enqueue(by, .CatalogWrite { payload })? }
+}
+
+priv fn optional(text: Option<str>) -> Option<str> {
+    let .Some(value) = text else { return .None }
+    let trimmed = value.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn name_of(text: str, label: str) -> shop.Name fails { shop.Refusal } {
+    let name = text.trim()
+    if name.is_empty() { fail shop.Refusal.invalid("Enter a $label name.") }
+    if shop.utf16_len(name) > 200 {
+        if label == "supplier" { fail shop.Refusal.invalid("Keep the supplier name under 200 characters.") }
+        fail shop.Refusal.invalid("Expected a value with a length of at most 200, got ${std.json.encode(name)}")
+    }
+    shop.Name.new(name)
+}
+
+priv fn note_of(text: Option<str>) -> Option<shop.Note> fails { shop.Refusal } {
+    let .Some(value) = optional(text) else { return .None }
+    let .Some(note) = (try std.json.decode<shop.Note>(std.json.encode(value))).ok() else {
+        fail shop.Refusal.invalid("Keep the note under 500 characters.")
+    }
+    .Some(note)
+}

@@ -1,0 +1,46 @@
+namespace inventory
+
+pub type PageSize = u64 where self > 0 && self <= 100
+pub type HistoryLimit = u64 where self > 0 && self <= 500
+pub type SearchLimit = u64 where self > 0 && self <= 200
+pub type Search = str where shop.utf16_len(self) <= 120
+
+pub enum Direction { Asc, Desc }
+pub struct Page<T> {
+    pub column: T
+    pub direction: Direction
+    pub index: u64
+    pub size: PageSize
+}
+
+pub struct Cursor { pub created_at: u64, pub id: str }
+
+pub struct History<T> { pub rows: Vec<T>, pub next: Option<Cursor> }
+
+priv fn window<T>(page: Page<T>, target: sql.Query) -> sql.Query {
+    let dir = match page.direction { .Asc => sql"ASC", .Desc => sql"DESC" }
+    let size: u64 = page.size
+    let offset = std.num.min(page.index, std.i64.MAX.to_u64() / size) * size
+    sql"ORDER BY $target $dir, id $dir LIMIT $size OFFSET $offset"
+}
+
+priv fn older(before: Option<Cursor>) -> sql.Query {
+    match before {
+        .None => sql"1",
+        .Some(c) => sql"(created_at < ${c.created_at} OR (created_at = ${c.created_at} AND id < ${c.id}))",
+    }
+}
+
+pub fn stock_movement_history(product: shop.Id<shop.Product>, limit: HistoryLimit, before: Option<Cursor>) -> History<shop.Movement> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT * FROM stock_movements WHERE product_id = $product AND ${older(before)}
+        ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}
+        """.query_as<shop.Movement>()?
+    let next: Option<Cursor> = .None
+    if rows.len() > limit {
+        rows.truncate(limit)
+        let last = rows[limit - 1]
+        next = .Some(Cursor { created_at: last.created_at, id: last.id.text.clone() })
+    }
+    History { rows, next }
+}
