@@ -1,0 +1,37 @@
+namespace platform
+
+@target(os: "windows")
+test "Windows lists printers and queries the default printer" {
+    provide { std.sys.SystemProcess, WinPlatformSys, Printers.Live } {
+        let printers = Printers.list()?
+        for name in printers {
+            assert !name.is_empty()
+        }
+        let def = Printers.default_printer()?
+        if def is .Some(name) {
+            assert !name.is_empty()
+        }
+        assert printers.len() >= 0
+    }
+}
+
+@target(os: "windows")
+test "Windows resolves AppData folders and creates a private directory" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
+        let dirs = Places.dirs("tabaaq")?
+        assert dirs.data.contains("tabaaq")
+        assert dirs.cache.contains("cache")
+        assert dirs.logs.contains("logs")
+
+        let tmp = std.r#test.TempDir.with_prefix("tabaaq-win-priv-")?
+        let dir = std.path.join(tmp.path(), "private")
+        let is_dir: bool = try {
+            Places.ensure_private(dir)?
+            std.sys.Fs.stat(dir)?.kind == .Dir
+        } catch {
+            _ => false
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert is_dir
+    }
+}

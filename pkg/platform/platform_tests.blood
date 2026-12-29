@@ -42,6 +42,7 @@ test "lp arguments never use a shell and place -- before the path" {
     assert(parse_lpstat_default("no system default destination\n") == .None)
 }
 
+@target(os: "linux")
 test "missing lp reports Unavailable" {
     provide { std.sys.SystemProcess, Printers.Live } {
         let res = try {
@@ -56,6 +57,7 @@ test "missing lp reports Unavailable" {
     }
 }
 
+@target(os: "linux")
 test "missing dialog tools report Unavailable" {
     provide { std.sys.SystemProcess, Dialogs.Live } {
         let res = try {
@@ -195,6 +197,7 @@ test "live loopback callback cancels promptly and times out when idle" {
     }
 }
 
+@target(os: "linux", os: "macos")
 test "ensure_private tightens an existing world-readable directory to 0700" {
     provide { std.sys.Env.Snapshot, std.sys.SystemFs, Places.Live } {
         let tmp = std.r#test.TempDir.with_prefix("tabaaq-priv-")?

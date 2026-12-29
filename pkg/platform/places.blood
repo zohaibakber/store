@@ -9,7 +9,8 @@ pub struct Dirs {
     pub logs: str
 }
 
-/// Resolves per-OS application directories and creates private folders (`0o700` on POSIX).
+/// Resolves per-OS application directories and creates private folders (`0o700` on POSIX; on
+/// Windows, relies on inheriting the user-only permissions of `%LOCALAPPDATA%` / `%APPDATA%`).
 pub service Places {
     fn dirs(app: str) -> Dirs fails { Error }
     fn ensure_private(dir: str) fails { Error }
