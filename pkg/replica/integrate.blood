@@ -127,7 +127,7 @@ priv fn take_echoes(due: [authority.Commit]) -> u64 needs { sql.Db } fails { std
         if c.decision is .Rejected { break }
         let .Some(oldest) = next_queued()? else { break }
         if oldest.operation_id != c.operation_id { break }
-        let changes = known_items<shop.Change>(c.changes)?
+        let changes = std.json.decode<authority.Known<shop.Change>>(c.changes)?.items
         if effect_of(changes) != oldest.effect { break }
         for change in changes { rebase(change)? }
         mark_committed(c)?
@@ -145,7 +145,7 @@ priv fn mark_committed(c: authority.Commit) needs { sql.Db } fails { sql.Error }
 }
 
 priv fn take_commit(c: authority.Commit, mut touched: Vec<Key>) needs { sql.Db } fails { std.json.Bad, sql.Error } {
-    for change in known_items<shop.Change>(c.changes)? {
+    for change in std.json.decode<authority.Known<shop.Change>>(c.changes)?.items {
         let image: Option<shop.Image> = match change.action {
             .Upsert => .Some(shop.Image {
                 entity: change.entity

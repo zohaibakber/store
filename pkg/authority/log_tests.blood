@@ -35,19 +35,18 @@ priv fn try_pull(p: Pull) -> Result<Page, shop.Refusal> needs { sql.Db } fails {
 
 test "unknown record kinds are skipped while malformed known ones fail" {
     let unknown_commit = r#"{"commitSequence":"1","operationId":"op1","decision":"accepted","changes":[{"entity":"futureKind","newField":1}]}"#
-    assert std.json.decode<Commit>(unknown_commit)?.changes == "[]"
-    let bad_commit = r#"{"commitSequence":"1","operationId":"op1","decision":"accepted","changes":[{"entity":"product"}]}"#
-    assert (try std.json.decode<Commit>(bad_commit)) is .Err(_)
-    let missing_entity_commit = r#"{"commitSequence":"1","operationId":"op1","decision":"accepted","changes":[{"newField":1}]}"#
-    assert (try std.json.decode<Commit>(missing_entity_commit)) is .Err(_)
+    let passed_on = std.json.decode<Commit>(unknown_commit)?.changes
+    assert std.json.decode<Known<shop.Change>>(passed_on)?.items.is_empty()
+    assert (try std.json.decode<Known<shop.Change>>(r#"[{"entity":"product"}]"#)) is .Err(_)
+    assert (try std.json.decode<Known<shop.Change>>(r#"[{"newField":1}]"#)) is .Err(_)
 
     let unknown_manifest = r#"{"snapshotId":"s1","epoch":"1","subscription":"operational","schemaVersion":2,"horizon":"1","parts":[{"partNumber":1,"byteLength":10,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"entityCounts":[{"entity":"futureKind","newField":1}],"digestVersion":4}"#
-    assert std.json.decode<Manifest>(unknown_manifest)?.entity_counts.is_empty()
+    assert std.json.decode<Manifest>(unknown_manifest)?.entity_counts.items.is_empty()
     let bad_manifest = r#"{"snapshotId":"s1","epoch":"1","subscription":"operational","schemaVersion":2,"horizon":"1","parts":[{"partNumber":1,"byteLength":10,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"entityCounts":[{"entity":"product"}],"digestVersion":4}"#
     assert (try std.json.decode<Manifest>(bad_manifest)) is .Err(_)
 
     let unknown_part = r#"{"snapshotId":"s1","partNumber":1,"rows":[{"entity":"futureKind","newField":1}]}"#
-    assert std.json.decode<Snapshot.Part>(unknown_part)?.rows.is_empty()
+    assert std.json.decode<Snapshot.Part>(unknown_part)?.rows.items.is_empty()
     let bad_part = r#"{"snapshotId":"s1","partNumber":1,"rows":[{"entity":"product"}]}"#
     assert (try std.json.decode<Snapshot.Part>(bad_part)) is .Err(_)
 }

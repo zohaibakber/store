@@ -29,11 +29,12 @@ pub struct Snapshot {
 pub struct Snapshot.Count { pub entity: shop.Entity, pub row_count: u64 }
 
 /// One part. An import sends a shop the other way in the same shape, under the import's id.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Snapshot.Part {
     pub snapshot_id: shop.Id<Snapshot>
     pub part_number: shop.Positive
-    pub rows: Vec<shop.Image>
+    pub rows: Known<shop.Image>
 }
 
 /// A part's own JSON, with the hash that the manifest promised.
@@ -49,7 +50,8 @@ pub struct Snapshot.PartRef {
 }
 
 /// What a replica downloads and checks to start from a snapshot.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Manifest {
     pub snapshot_id: shop.Id<Snapshot>
     pub epoch: str
@@ -57,7 +59,7 @@ pub struct Manifest {
     pub schema_version: u64
     pub horizon: Sequence
     pub parts: Vec<Snapshot.PartRef>
-    pub entity_counts: Vec<Snapshot.Count>
+    pub entity_counts: Known<Snapshot.Count>
     pub digest_version: u64
 }
 
@@ -103,7 +105,7 @@ pub fn acquire_snapshot(by: shop.Member, a: Acquire) -> Manifest needs { sql.Db,
         schema_version: SNAPSHOT_VERSION
         horizon: chosen.horizon
         parts
-        entity_counts: chosen.entity_counts
+        entity_counts: Known { items: chosen.entity_counts }
         digest_version: DIGEST_VERSION
     }
 }
@@ -173,7 +175,7 @@ priv fn build_snapshot(horizon: Sequence, at: u64) -> Snapshot needs { sql.Db, s
 }
 
 priv fn save_part(id: shop.Id<Snapshot>, number: u64, move rows: Vec<shop.Image>) needs { sql.Db } fails { sql.Error } {
-    let payload = std.json.encode(Snapshot.Part { snapshot_id: id.clone(), part_number: shop.Positive.new(number), rows })
+    let payload = std.json.encode(Snapshot.Part { snapshot_id: id.clone(), part_number: shop.Positive.new(number), rows: Known { items: rows } })
     let _ = sql"""
         INSERT INTO snapshot_parts VALUES($id, $number, ${payload.len()}, ${sha256_hex(payload)}, $payload)
         """.exec()?

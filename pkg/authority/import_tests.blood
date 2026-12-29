@@ -66,12 +66,12 @@ test "an import that is not whole is refused" {
         ]
         for (entity, message) in cases {
             let p = std.json.decode<Snapshot.Part>(part)?
-            p.rows.retain { r => r.entity.name() != entity }
+            p.rows.items.retain { r => r.entity.name() != entity }
             std.test.assert_eq(entity, import_refusal(std.json.encode(p), request(digest))?, message)
         }
 
         let doubled = std.json.decode<Snapshot.Part>(part)?
-        doubled.rows.push(doubled.rows[0].clone())
+        doubled.rows.items.push(doubled.rows.items[0].clone())
         assert import_refusal(std.json.encode(doubled), request(digest))? == "The import holds the same record twice."
     }
 }

@@ -8,13 +8,13 @@ test "a replica can start from a snapshot" {
         let m = acquire_snapshot(cashier(), ask)?
         assert m.horizon == Sequence { n: 2 }
         // One of each kind, and three movements: the delivery, the opened pack and the sale.
-        assert [c.row_count for c in m.entity_counts] == [1, 1, 1, 1, 1, 3, 1, 1, 1]
+        assert [c.row_count for c in m.entity_counts.items] == [1, 1, 1, 1, 1, 3, 1, 1, 1]
         assert m.parts.len() == 1
 
         let part = snapshot_part(cashier(), m.snapshot_id, 1)?
         assert part.sha256 == m.parts[0].sha256
         assert part.payload.len() == m.parts[0].byte_length
-        assert std.json.decode<Snapshot.Part>(part.payload)?.rows.len() == 11
+        assert std.json.decode<Snapshot.Part>(part.payload)?.rows.items.len() == 11
         assert acquire_snapshot(cashier(), ask)? == m
     }
 }
@@ -28,9 +28,9 @@ test "a snapshot is split when a part is full" {
             let _ = sent(cashier(), submission("till", k + 1, k, categories("op-$k", writes)))?
         }
         let s = sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { build_snapshot(Sequence { n: 3 }, 0)? } }?
-        let sizes = [std.json.decode<Snapshot.Part>(snapshot_part(cashier(), s.snapshot_id, n)?.payload)?.rows.len() for n in 1..=2]
+        let sizes = [std.json.decode<Snapshot.Part>(snapshot_part(cashier(), s.snapshot_id, n)?.payload)?.rows.items.len() for n in 1..=2]
         assert sizes == [2_000, 1_000]
-        let last = std.json.decode<Snapshot.Part>(snapshot_part(cashier(), s.snapshot_id, 2)?.payload)?.rows
+        let last = std.json.decode<Snapshot.Part>(snapshot_part(cashier(), s.snapshot_id, 2)?.payload)?.rows.items
         assert last[999].entity_id == "c-2-999"
     }
 }
