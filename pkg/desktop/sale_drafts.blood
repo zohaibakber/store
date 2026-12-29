@@ -50,10 +50,20 @@ pub fn SaleDrafts.keep(drafts: SaleDrafts, mut t: Turn) {
     t.run(.Keep { key: SALE_DRAFTS.clone(), value: std.json.encode(drafts) })
 }
 
-/// The drafts of the last run, or none when they can't be read.
+/// The drafts of the last run, or none when they can't be read. A sale whose invoice was saved just
+/// before the app was cut off is not open any more.
 pub fn SaleDrafts.kept() -> SaleDrafts needs { sql.Db } fails { sql.Error } {
     let text = kept(SALE_DRAFTS)? ?? return SaleDrafts { used: 0, books: [] }
-    std.json.decode<SaleDrafts>(text) catch { std.json.Bad { .. } => SaleDrafts { used: 0, books: [] } }
+    let drafts = std.json.decode<SaleDrafts>(text) catch { std.json.Bad { .. } => SaleDrafts { used: 0, books: [] } }
+    for i in 0..drafts.books.len() {
+        let open: Vec<SaleDraft> = []
+        for draft in drafts.books[i].open {
+            let sold = sql"SELECT count(*) FROM invoices WHERE id = ${draft.id}".scalar<u64>()? > 0
+            if !sold { open.push(draft.clone()) }
+        }
+        drafts.books[i].open = move open
+    }
+    drafts
 }
 
 pub fn SaleDraft.blank(draft: SaleDraft) -> bool { draft.lines.is_empty() && draft.customer.trim().is_empty() }
